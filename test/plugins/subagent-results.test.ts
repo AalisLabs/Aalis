@@ -643,7 +643,7 @@ describe('结果通知', () => {
     });
   });
 
-  it('子代理在父会话收到结果之前已删，通知用会话 id 代替名字', async () => {
+  it('子代理在父会话收到结果之前已删：通知照样写它的名字', async () => {
     const { hub, create, parentTurn } = await setup();
     let id = '';
     await parentTurn(async turnId => {

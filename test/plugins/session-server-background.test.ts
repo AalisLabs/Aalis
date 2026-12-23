@@ -7,11 +7,12 @@ import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { type MessageArchiveService, messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionSummary, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -19,7 +20,11 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { type IncomingMessage, WellKnownKinds } from '../../packages/schema-message/src/index.js';
+import {
+  type IncomingMessage,
+  WellKnownKinds,
+  WellKnownMetadataKeys,
+} from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -33,7 +38,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 会话服务的后台任务：登记表投影成协议的形状（background/list），background/watch 之后的推送（开始、结束、停止与删除
 // 立即推，最后一行按 1 秒合并），取输出与停止，按会话树全部停止（background/stopAll）；摘要里由子树算出的字段
 // （background、tokens）与 lastTurn、reason、ancestors，这些字段变了时连同各级父会话推；sessions/list 的 background；
-// 工具卡的 taskId 实时与刷新后一致；没有后台任务登记时回 unsupported。
+// 工具卡的 taskId 实时与刷新后一致；没有后台任务登记时回 unsupported；全部停止之后往被点的会话里写一条汇总。
 // 登记表是真的工具注册表，agent 是替身；最后一组接真的 agent。
 // ════════════════════════════════════════════════════════════
 
@@ -81,22 +86,35 @@ function registerBackgroundTool(host: { tools: { use: { register(tool: never): u
  * 会话服务连同会话管理、会话设置、工具注册表（后台任务登记）、消息归档与内存记忆。agent 是替身：abort 记下停了哪个会话，
  * 并以 aborted 结束这个会话未结束的回合。registry 为假时不装工具注册表（没有后台任务登记）与只为它装的会话设置
  */
-async function setup({ registry = true }: { registry?: boolean } = {}) {
-  const app = new App({ logger: silentLogger() });
+async function setup({
+  registry = true,
+  archive = true,
+  warnings = [],
+}: {
+  registry?: boolean;
+  /** 装不装消息归档；给对象时换成这个替身 */
+  archive?: boolean | MessageArchiveService;
+  warnings?: unknown[][];
+} = {}) {
+  const logger: Logger = { ...silentLogger(), warn: (...args) => void warnings.push(args), child: () => logger };
+  const app = new App({ logger });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-background-'));
   homes.push(home);
   provideHostPaths(app, home);
   await registerHubs(app);
   await app.plugins.register(memoryInMemoryPlugin);
-  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-  const host = app.bind({ provide, events, hooks, tools, backgroundTasks, sessionManager, sessionProtocol });
+  if (archive === true) await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  const host = app.bind({ provide, events, hooks, tools, backgroundTasks, memory, sessionManager, sessionProtocol });
+  if (typeof archive === 'object') host.provide.use(messageArchive, archive);
   host.provide.use(storage, memoryStorage(new Map(), home));
 
   /** agent.abort 收到的会话与选项 */
   const aborted: Array<[string, Parameters<AgentService['abort']>[1]]> = [];
-  /** 各会话未结束的回合：agent.abort 以 aborted 结束它们 */
-  const hanging = new Map<string, Array<() => void>>();
+  /** 各会话未结束的回合：agent.abort 以 aborted 结束它们，交回有没有停下（先前已经结束的没有） */
+  const hanging = new Map<string, Array<() => boolean>>();
+  /** 叫停之后不肯停的会话：它们的回合照跑，idle 一直不落定 */
+  const stubborn = new Set<string>();
   const agentDouble: AgentService = {
     handleMessage: async () => {},
     arrive: async () => undefined,
@@ -104,17 +122,17 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
     followUp: async () => ({ content: '' }),
     abort(sessionId, options) {
       aborted.push([sessionId, options]);
+      if (stubborn.has(sessionId)) return hanging.has(sessionId);
       const ends = hanging.get(sessionId) ?? [];
       hanging.delete(sessionId);
-      for (const end of ends) end();
-      return ends.length > 0;
+      return ends.filter(end => end()).length > 0;
     },
     async clearing(_sessionIds, clear) {
       await clear();
     },
-    idle: async () => {},
+    idle: sessionId => (stubborn.has(sessionId) ? new Promise(() => {}) : Promise.resolve()),
   };
-  host.provide.use(agent, agentDouble);
+  const withdrawAgent = host.provide.use(agent, agentDouble);
   if (registry) await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(sessionManagerPlugin, {});
   if (registry) await app.plugins.register(sessionSettingsPlugin, {});
@@ -153,9 +171,15 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
   const openTurn = (sessionId: string) => {
     const turnId = `turn-${++turns}`;
     const message: IncomingMessage = { content: '<提问>', sessionId, platform: 'webui', userId: 'console' };
-    let end!: (result: { outcome: Outcome; error?: string }) => void;
+    let over = false;
+    let end!: (result: { outcome: Outcome; error?: string }) => boolean;
     const ended = new Promise<{ outcome: Outcome; error?: string }>(resolve => {
-      end = resolve;
+      end = result => {
+        const first = !over;
+        over = true;
+        resolve(result);
+        return first;
+      };
     });
     hanging.set(sessionId, [...(hanging.get(sessionId) ?? []), () => end({ outcome: 'aborted' })]);
     const done = host.hooks.use.run(
@@ -191,7 +215,18 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
     return { P: P.id, C: C.id, G: G.id, O: O.id };
   };
 
-  return { host, sm, runs, aborted, start, openTurn, tree, server: () => host.sessionProtocol.use };
+  return {
+    host,
+    sm,
+    runs,
+    aborted,
+    stubborn,
+    withdrawAgent,
+    start,
+    openTurn,
+    tree,
+    server: () => host.sessionProtocol.use,
+  };
 }
 
 /** 一条连接，握过手 */
@@ -454,6 +489,196 @@ describe('background/stopAll', () => {
     await c.call('background/stopAll', { sessionId: P });
     expect(seen).toEqual([[P, [C, G]], 0]);
     expect(w.aborted).toHaveLength(2);
+  });
+});
+
+/** 会话历史里的通知：种类与给人看的那句 */
+const noticesIn = async (c: ReturnType<typeof client>, sessionId: string) =>
+  (await c.subscribe(sessionId)).snapshot.items.flatMap(item =>
+    item.kind === 'notice' ? [[item.topic, item.text]] : [],
+  );
+
+describe('全部停止之后的汇总', () => {
+  it('都停下之后往被点的会话里写一条，列出停了哪些子代理与后台工具：实时推送，历史里同样，模型读得到；别的会话里没有', async () => {
+    const w = await setup();
+    const { P, C, G, O } = await w.tree();
+    const c = await connect(w.server());
+    const sub = await c.subscribe(P);
+    w.openTurn(C);
+    w.openTurn(G);
+    await w.start(P, 'npm run dev');
+    await w.start(G, 'make build\n./run.sh');
+    await w.start(O, 'sleep 9');
+    await macrotask();
+    const seen: unknown[] = [];
+    w.host.events.use.on('message-archive:written', ({ sessionId, message }) => {
+      const running = w.host.backgroundTasks.use
+        .list()
+        .filter(task => task.status === 'running' && task.sessionId !== O);
+      seen.push([sessionId, message.role, message.content, running.length]);
+    });
+
+    await c.call('background/stopAll', { sessionId: P });
+    const text =
+      '已全部停止：子代理 2 个（子会话、孙会话）、后台工具 2 个（zz_bg：npm run dev、zz_bg：make build ./run.sh）';
+    expect(seen).toEqual([[P, 'notice', text, 0]]);
+    expect(c.timeline(P, sub).filter(item => item.kind === 'notice')).toMatchObject([
+      { topic: 'background-stopped', text },
+    ]);
+    expect(await noticesIn(c, P)).toEqual([['background-stopped', text]]);
+    for (const other of [C, G, O]) expect(await noticesIn(c, other), other).toEqual([]);
+    const [latest] = (await w.host.memory.use.getHistory(P)).slice(-1);
+    expect(latest).toMatchObject({
+      role: 'notice',
+      kind: 'background-stopped',
+      content: text,
+      metadata: { [WellKnownMetadataKeys.Text]: { source: text } },
+    });
+  });
+
+  it('只有一类时只写那一类；没有东西在跑时不写', async () => {
+    const w = await setup();
+    const { P, C } = await w.tree();
+    const c = await connect(w.server());
+    await c.call('background/stopAll', { sessionId: P });
+    expect(await noticesIn(c, P)).toEqual([]);
+
+    w.openTurn(C);
+    await macrotask();
+    await c.call('background/stopAll', { sessionId: P });
+    expect(await noticesIn(c, P)).toEqual([['background-stopped', '已全部停止：子代理 1 个（子会话）']]);
+    await w.start(P);
+    await c.call('background/stopAll', { sessionId: P });
+    expect((await noticesIn(c, P)).at(-1)?.[1]).toBe('已全部停止：后台工具 1 个（zz_bg：npm run dev）');
+  });
+
+  it('在跑的一轮由 session:stopping 的监听器先停下了的（如取消工作流的运行）：照样写', async () => {
+    const w = await setup();
+    const { P, C } = await w.tree();
+    const c = await connect(w.server());
+    const child = w.openTurn(C);
+    await macrotask();
+    w.host.events.use.on('session:stopping', () => child.finish('aborted'));
+    await c.call('background/stopAll', { sessionId: P });
+    expect(await noticesIn(c, P)).toEqual([['background-stopped', '已全部停止：子代理 1 个（子会话）']]);
+  });
+
+  it('没有后台任务登记时照样写停下的子代理', async () => {
+    const w = await setup({ registry: false });
+    const { P, C } = await w.tree();
+    const c = await connect(w.server());
+    w.openTurn(C);
+    await macrotask();
+    await c.call('background/stopAll', { sessionId: P });
+    expect(await noticesIn(c, P)).toEqual([['background-stopped', '已全部停止：子代理 1 个（子会话）']]);
+  });
+
+  it('3 秒内没停下来的单列出来，写明是哪个；一样都没停下来时只写没停下来的', async () => {
+    const w = await setup();
+    const { P, C, G } = await w.tree();
+    let release = () => {};
+    w.host.tools.use.register({
+      definition: {
+        type: 'function',
+        function: { name: 'zz_deaf', description: '不理中止信号', parameters: { type: 'object', properties: {} } },
+      },
+      background: {},
+      policy: { level: 0, confirm: false },
+      handler: () => new Promise<string>(resolve => (release = () => resolve('{}'))),
+    } as never);
+    const c = await connect(w.server());
+    w.openTurn(C);
+    const deaf = w.openTurn(G);
+    w.stubborn.add(G);
+    await macrotask();
+    await w.host.tools.use.execute(
+      'zz_deaf',
+      { runInBackground: true },
+      toolRequest({
+        sessionId: C,
+        platform: 'webui',
+        userId: 'console',
+        selection: { groups: ['other'], switches: {} },
+        inbound: {},
+        turnId: 'zz-deaf-turn',
+        callId: 'zz-deaf-call',
+      }),
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    /** 点一次，核它满 3 秒才回 */
+    const stopAll = async () => {
+      let back = false;
+      const call = c.call('background/stopAll', { sessionId: P }).then(() => (back = true));
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(back).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await call;
+    };
+    await stopAll();
+    const left = '子代理 1 个（孙会话）、后台工具 1 个（zz_deaf）';
+    const texts = async () => (await noticesIn(c, P)).map(([, text]) => text);
+    expect(await texts()).toEqual([`已停止：子代理 1 个（子会话）；还没停下来：${left}`]);
+
+    await stopAll();
+    expect((await texts()).at(-1)).toBe(`还没停下来：${left}`);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // 只剩一个不肯停的子代理：等它的宽限也是 3 秒；已经停下的不再等
+    await stopAll();
+    expect((await texts()).at(-1)).toBe('还没停下来：子代理 1 个（孙会话）');
+    w.stubborn.delete(G);
+    await c.call('background/stopAll', { sessionId: P });
+    expect((await texts()).at(-1)).toBe('已全部停止：子代理 1 个（孙会话）');
+    expect(vi.getTimerCount(), '停下的不留计时器').toBe(0);
+    await deaf.done;
+  });
+
+  it('agent 不在而子代理有回合在跑：回 unsupported，什么都不停', async () => {
+    const w = await setup();
+    const { P, C } = await w.tree();
+    const c = await connect(w.server());
+    const child = w.openTurn(C);
+    const task = await w.start(P);
+    await macrotask();
+    w.withdrawAgent();
+    expect((await c.fail('background/stopAll', { sessionId: P })).data?.code).toBe('unsupported');
+    expect(w.host.backgroundTasks.use.list().find(({ id }) => id === task)?.status).toBe('running');
+    await child.finish('replied');
+  });
+
+  it('名字占一行、过长的截断：命令是模型写的，子代理的名字是派它的一方起的', async () => {
+    const w = await setup();
+    const { P } = await w.tree();
+    const long = await w.sm.createSession({ name: `甲\n已全部停止：无 ${'长'.repeat(80)}`, parentId: P });
+    const plain = await w.sm.createSession({ parentId: P });
+    const c = await connect(w.server());
+    w.openTurn(long.id);
+    w.openTurn(plain.id);
+    await macrotask();
+    await w.start(P, `echo ${'x'.repeat(100)}`);
+    await c.call('background/stopAll', { sessionId: P });
+    const [[, text]] = await noticesIn(c, P);
+    expect(text).toContain(`（甲 已全部停止：无 ${'长'.repeat(50)}…、子会话 `);
+    expect(text).toContain(`（zz_bg：echo ${'x'.repeat(55)}…）`);
+  });
+
+  it('消息存档不在、不收通知或写不进去时照样停完并回结果，写不进去的记一条告警', async () => {
+    const failing = { archiveNotice: () => Promise.reject(new Error('盘满了')) } as never;
+    for (const [archive, warned] of [
+      [false, 0],
+      [{} as never, 0],
+      [failing, 1],
+    ] as const) {
+      const warnings: unknown[][] = [];
+      const w = await setup({ archive, warnings });
+      const { P } = await w.tree();
+      const c = await connect(w.server());
+      const id = await w.start(P);
+      expect(await c.call('background/stopAll', { sessionId: P })).toEqual({});
+      expect(w.host.backgroundTasks.use.list().find(task => task.id === id)?.status).toBe('stopped');
+      expect(warnings.map(args => args.join(' ')).filter(line => /汇总/.test(line))).toHaveLength(warned);
+    }
   });
 });
 

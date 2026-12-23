@@ -1,10 +1,11 @@
 // ════════════════════════════════════════════════════════════
 // 后台任务：把后台任务登记（api-tools 的 backgroundTasks）投影成协议的形状，按它的变化推给 background/watch 的连接；
-// 取输出、停止，以及按会话树全部停止。开始、结束、停止与删除立即推，任务所在会话连同各级父会话的摘要一起推；
+// 取输出、停止，以及按会话树全部停止（停完往被点的会话里写一条汇总）。开始、结束、停止与删除立即推，任务所在会话连同各级父会话的摘要一起推；
 // 只有最后一行与最后输出时间变了的先暂存，每秒推一次。
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
+import type { MessageArchiveService } from '@aalis/api-message-archive';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type { BackgroundTask, Identity, SessionNotificationParams } from '@aalis/api-session-protocol';
 import type {
@@ -14,17 +15,67 @@ import type {
   BackgroundTask as RegisteredTask,
   ToolDisplay,
 } from '@aalis/api-tools';
-import type { ServiceSelection } from '@aalis/core';
+import type { Logger, ServiceSelection } from '@aalis/core';
+import { type TextRef, textClauses, toSource } from '@aalis/schema-i18n';
+import { truncateChars } from '@aalis/util-text-normalize';
 import { failure, type MethodHandlers } from './connection.js';
 import { resolveDisplay } from './display.js';
+import { oneLine } from './marks.js';
 import { t } from './texts.js';
 
 /** 只有最后一行与最后输出时间变了的，暂存起来按这个节拍推 */
 const COALESCE_MS = 1000;
+/** 全部停止等子会话的回合收尾的宽限：与后台任务登记的 stop 一样 */
+const STOP_GRACE_MS = 3000;
+/** 汇总里一个名字、一条命令最多写多少字 */
+const NAME_MAX = 60;
+
+/** 全部停止叫停的一样：子会话的一轮或一个后台任务 */
+interface Halted {
+  name: string | TextRef;
+  /** 宽限内停没停下来 */
+  ended: boolean;
+}
+
+const brief = (name: string) => truncateChars(oneLine(name), NAME_MAX, '…');
+
+/** 汇总给人看的那句；什么都没停时没有 */
+function haltedText(agents: readonly Halted[], tasks: readonly Halted[]): TextRef | undefined {
+  const list = (ended: boolean) => {
+    const names = (all: readonly Halted[]) => all.filter(each => each.ended === ended).map(each => each.name);
+    const [children, tools] = [names(agents), names(tasks)];
+    return [
+      ...(children.length > 0 ? [t('haltedAgents', { count: children.length, names: children })] : []),
+      ...(tools.length > 0 ? [t('haltedTasks', { count: tools.length, names: tools })] : []),
+    ];
+  };
+  const [stopped, left] = [list(true), list(false)];
+  if (left.length === 0) return stopped.length > 0 ? t('allHalted', { what: stopped }) : undefined;
+  return textClauses([
+    ...(stopped.length > 0 ? [t('someHalted', { what: stopped })] : []),
+    t('notHalted', { what: left }),
+  ]);
+}
+
+/** work 在宽限内落定没有 */
+function settles(work: Promise<void>): Promise<boolean> {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), STOP_GRACE_MS);
+    void work.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+}
 
 interface BackgroundDeps {
   tasks: ServiceSelection<BackgroundTaskService>;
   agent: ServiceSelection<AgentService>;
+  /** 全部停止之后的汇总经它写进会话历史 */
+  archive: ServiceSelection<MessageArchiveService>;
+  logger: Pick<Logger, 'warn'>;
+  /** 会话的标题 */
+  titleOf(info: SessionInfo): string | TextRef;
   /** 这个会话里这一条登记声明的展示种类：后台任务的展示同工具卡 */
   displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
   requireSession(id: string): SessionInfo;
@@ -108,31 +159,72 @@ export function createBackground(deps: BackgroundDeps) {
 
   /**
    * 全部停止：先发 session:stopping、等监听器做完，停各级子会话在跑的回合并放掉它们排着的输入（经 agent 的 abort，只有排着的
-   * 追问、没有在跑一轮的子会话同样放掉；停下的人 by 是发起的连接身份），再停本会话与各级子会话在跑的后台任务、等它们落定。本会话自己的回合不停。子会话有
-   * 回合在跑、agent 却不在时回 unsupported，什么都不停
+   * 追问、没有在跑一轮的子会话同样放掉；停下的人 by 是发起的连接身份），同时停本会话与各级子会话在跑的后台任务。等这些回合与任务落定，
+   * 最多等 3 秒，再往本会话里写一条汇总：停了哪些、哪些还没停下来；它只记进聊天记录，不开新的一轮。没有在跑的就不写。本会话自己的
+   * 回合不停。子会话有回合在跑、agent 却不在时回 unsupported，什么都不停
    */
   async function stopAll(sessionId: string, by: Identity): Promise<void> {
     const session = deps.requireSession(sessionId);
     const below = deps.descendantsOf(session);
-    if (!deps.agent.present && below.some(info => deps.isRunning(info.id))) {
-      throw failure('unsupported', t('noAgentForSubsessions'));
-    }
+    // 发事件之前取：监听器会先停下其中一些（如取消工作流的运行）
+    const running = new Set(below.filter(info => deps.isRunning(info.id)));
+    if (!deps.agent.present && running.size > 0) throw failure('unsupported', t('noAgentForSubsessions'));
     await deps.stopping(
       sessionId,
       below.map(info => info.id),
     );
-    if (deps.agent.present) {
-      for (const info of below) deps.agent.use.abort(info.id, { queued: true, reason: '全部停止', by });
+    const text = haltedText(...(await Promise.all([haltTurns(below, running, by), haltTasks([session, ...below])])));
+    if (!text || !deps.archive.present) return;
+    try {
+      await deps.archive.use.archiveNotice?.({
+        sessionId,
+        noticeType: 'background-stopped',
+        content: toSource(text),
+        text,
+      });
+    } catch (err) {
+      deps.logger.warn(`全部停止的汇总没写进会话 ${sessionId}:`, err);
     }
-    if (!deps.tasks.present) return;
-    const service = deps.tasks.use;
-    const ids = new Set([session.id, ...below.map(info => info.id)]);
-    await Promise.all(
-      service
-        .list()
-        .filter(task => task.status === 'running' && ids.has(task.sessionId))
-        .map(task => service.stop(task.id)),
+  }
+
+  /** 停这些会话在跑的一轮、放掉它们排着的输入，等停下的各轮收尾；running 是点的那一刻在跑的 */
+  async function haltTurns(
+    sessions: readonly SessionInfo[],
+    running: ReadonlySet<SessionInfo>,
+    by: Identity,
+  ): Promise<Halted[]> {
+    if (!deps.agent.present) return [];
+    const service = deps.agent.use;
+    const halted = sessions.filter(
+      info => service.abort(info.id, { queued: true, reason: '全部停止', by }) || running.has(info),
     );
+    return Promise.all(
+      halted.map(async info => {
+        const title = deps.titleOf(info);
+        const name = typeof title === 'string' ? brief(title) : title;
+        return { name, ended: await settles(service.idle(info.id)) };
+      }),
+    );
+  }
+
+  /** 停这些会话在跑的后台任务，等它们落定 */
+  async function haltTasks(sessions: readonly SessionInfo[]): Promise<Halted[]> {
+    if (!deps.tasks.present) return [];
+    const service = deps.tasks.use;
+    const ids = new Set(sessions.map(info => info.id));
+    const running = service.list().filter(task => task.status === 'running' && ids.has(task.sessionId));
+    return Promise.all(
+      running.map(async task => ({
+        name: taskName(task),
+        ended: (await service.stop(task.id))?.status !== 'running',
+      })),
+    );
+  }
+
+  /** 工具名，执行命令的带上命令 */
+  function taskName(task: RegisteredTask): string | TextRef {
+    const { display, label } = project(task);
+    return display?.kind === 'command' ? t('haltedTask', { tool: label, command: brief(display.command) }) : label;
   }
 
   const handlers: Pick<

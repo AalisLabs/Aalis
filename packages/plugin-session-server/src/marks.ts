@@ -41,7 +41,7 @@ const ACTIVE = /((?:https?:\/\/|www\.)[!-_a-~]*|[-.\w+]+@[-\w.]+)|[\\`*_\]<&$]|~
  */
 const literal = (text: string) =>
   oneLine(text).replace(ACTIVE, (mark, address?: string) => (address ? `\`${address}\`` : `\\${mark}`));
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 const mentions = (text: string) =>
   text.replace(AT, (_, id: string | undefined, name: string) => {

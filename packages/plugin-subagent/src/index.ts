@@ -123,10 +123,13 @@ export default definePlugin({
     const parsed = parseConfig(configSchema, caps.config.use, caps.logger.use);
     if (!parsed.enabled) return;
     const limits = { ...parsed, maxWaitMs: parsed.maxWaitMs || configSchema.maxWaitMs.default };
-    // 工作流运行的节点子代理用完预算时取消那次运行：运行只在工作流读回之后才有
-    let workflows: { overBudget(runId: string): void } | undefined;
+    // 节点子代理用完预算、全部停止点在锚会话上时取消运行：运行只在工作流读回之后才有
+    let workflows: Awaited<ReturnType<typeof registerWorkflows>> | undefined;
     const fields = caps.sessionSettings.use.fields(configSchema, caps);
-    const subagents = registerSubagents(caps, limits, fields, runId => workflows?.overBudget(runId));
+    const subagents = registerSubagents(caps, limits, fields, {
+      onRunSpent: runId => workflows?.overBudget(runId),
+      onAnchorStopped: workflowId => workflows?.cancelRuns(workflowId),
+    });
     // 类型扫完第一遍才登记 subagent_create（它的说明里列出各类型）、才读工作流（节点按类型建子代理）
     await watchTypes(caps, types => subagents.setTypes(types));
     const maxRuns = parsed.maxRuns > 0 ? parsed.maxRuns : configSchema.maxRuns.default;

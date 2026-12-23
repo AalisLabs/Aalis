@@ -124,8 +124,8 @@ interface Workflows {
 }
 
 /**
- * 读定义与运行历史、挂触发器、登记工作流页与工具。返回 overBudget：一次运行的节点子代理用完预算时调，运行按取消收尾、原因写用完
- * 预算
+ * 读定义与运行历史、挂触发器、登记工作流页与工具。返回 cancelRuns（取消一个工作流在飞的各次运行）与 overBudget（一次运行的节点
+ * 子代理用完预算时调，运行按取消收尾、原因写用完预算）
  */
 export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Nodes) {
   const { events, lifecycle, webui } = caps;
@@ -140,6 +140,10 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
   /** 在飞 run 的取消开关，按 runId */
   const aborts = new Map<string, AbortController>();
+  /** 取消一个工作流在飞的各次运行 */
+  const cancelRuns = (workflowId: string) => {
+    for (const run of runStore.list(workflowId)) aborts.get(run.runId)?.abort();
+  };
   // 本插件开始关（含应用停止）的那一刻就打断在飞的运行：不再调度新节点，阻塞中的 wait、agent 节点立即结束、它们开的一轮停下。
   // 停机时工具在同一拍撤回登记，留到清理时才中止的话，tool 节点会先因工具撤回记成失败
   lifecycle.use.signal.addEventListener(
@@ -499,7 +503,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         await track(loader.removeDef(id, signal));
         lifecycle.use.signal.throwIfAborted();
         triggers.unregister(id);
-        for (const run of runStore.list(id)) aborts.get(run.runId)?.abort();
+        cancelRuns(id);
         runStore.forget(id); // 定义没了，once 记录与定义者不留孤儿：同 id 重建算新工作流
         await nodes.dropAnchors(workflowId => workflowId !== id);
         page.invalidate();
@@ -538,6 +542,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   logger.info(`${loaded.length} 个工作流已加载`);
 
   return {
+    cancelRuns,
     overBudget(runId: string): void {
       const abort = aborts.get(runId);
       if (!abort) return;

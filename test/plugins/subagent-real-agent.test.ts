@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -9,6 +10,7 @@ import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
+import { passingReach } from '../fixtures/reach.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { deferred } from '../helpers/deferred.js';
@@ -261,6 +263,203 @@ describe('「全部停止」之后安静：没做完的不再告诉派它们的�
     expect(h.textsOf(ROOM)[0]).toContain('这一轮被停下了');
     expect(h.turnsOf(h.child)).toEqual([]);
   });
+
+  it('停它们的会话自己订了对方空闲：不为它停下来开一轮；订别的会话的照样收到', async () => {
+    const h = await setup({ holds: ['<子代理的活>', '<对方的活>'] });
+    h.say(ROOM_B, '<对方的活>');
+    await h.send(ROOM, h.child, '<子代理的活>');
+    await h.running(h.child);
+    await h.running(ROOM_B);
+    await h.subscribe(ROOM, h.child);
+    await h.subscribe(ROOM, ROOM_B);
+    await h.stopAll(ROOM, [h.child]);
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual([]);
+    h.release('<对方的活>');
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual([IDLE]);
+  });
+
+  /** 子代理派了两个下一级，一个做完了、一个在跑，它自己也在跑；对派它的会话点「全部停止」 */
+  const stoppedBranch = async () => {
+    const h = await setup({ holds: ['<子代理的活>', '<下一级的活>'] });
+    const [done, nested] = await Promise.all(
+      ['<做完的>', '<下一级>'].map(async name => (await h.hub.sm.createChildSession(h.child, { name })).id),
+    );
+    h.say(h.child, '<子代理的活>');
+    await h.running(h.child);
+    await h.send(h.child, done, '<短活>');
+    await h.send(h.child, nested, '<下一级的活>');
+    await vi.waitFor(() => expect(h.turnsOf(done)).toEqual(['subagent:message replied']));
+    await h.running(nested);
+    await h.stopAll(ROOM, [h.child, done, nested]);
+    await h.quiet();
+    return h;
+  };
+
+  it('停下的一级不因为下一级早先做完了自己又跑起来；有人再叫它，那一轮结束时交给它', async () => {
+    const h = await stoppedBranch();
+    expect(h.turnsOf(h.child)).toEqual(['人 aborted']);
+    h.say(h.child, '<接着做>');
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual(['人 aborted', '人 replied', RESULT]);
+    expect(h.textsOf(h.child).at(-1)).toContain('<做完的>');
+    expect(h.textsOf(h.child).at(-1)).not.toContain('<下一级>');
+  });
+
+  it.each([
+    '还在网关里排着',
+    '刚开轮、还没走到本插件',
+  ])('停的时候给它的一句%s：开了轮就停，下一级早先做完的照样不交', async when => {
+    const gate = deferred();
+    const command = definePlugin({
+      name: 'zz-command',
+      uses: { hooks },
+      apply({ hooks }) {
+        hooks.use.middleware('inbound:command', async ({ message }, next) => {
+          if (message.content === '<慢指令>') await gate.promise;
+          else await next();
+        });
+      },
+    });
+    const h = await setup({ holds: ['<占着>'], hubOpts: { plugins: [command] } });
+    const done = (await h.hub.sm.createChildSession(h.child, { name: '<做完的>' })).id;
+    if (when === '还在网关里排着') {
+      h.say(h.child, '<占着>');
+      await h.running(h.child);
+      h.say(h.child, '<慢指令>');
+      await h.send(ROOM, h.child, '<后来的话>');
+    } else {
+      h.opening.set(h.child, gate.promise);
+      h.say(h.child, '<后来的话>');
+    }
+    await h.send(h.child, done, '<短活>');
+    await vi.waitFor(() => expect(h.turnsOf(done)).toEqual(['subagent:message replied']));
+    await h.stopAll(ROOM, [h.child, done]);
+    gate.resolve();
+    await h.quiet();
+    await h.quiet();
+    expect(h.turnsOf(h.child).filter(what => !what.endsWith('aborted'))).toEqual([]);
+    h.say(h.child, '<接着做>');
+    await h.quiet();
+    expect(h.turnsOf(h.child).slice(-2)).toEqual(['人 replied', RESULT]);
+  });
+
+  it('停下之后删掉的子代理：攒给它的不再交给谁', async () => {
+    const h = await stoppedBranch();
+    await h.hub.sm.deleteSession(h.child);
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual([]);
+  });
+
+  it.each([
+    ['点了之后又按群里的停止键', true],
+    ['点了之后群里那一轮照常说完', false],
+  ])('子代理做完了自己的一轮、它给群里传的话在跑，%s：子代理不自己跑起来', async (_name, stop) => {
+    const h = await setup({ holds: ['<子代理给群的话>'] });
+    await h.send(h.child, ROOM, '<子代理给群的话>');
+    await h.running(ROOM);
+    await h.stopAll(ROOM, [h.child]);
+    if (stop) h.host.agent.use.abort(ROOM, { reason: '停止键' });
+    else h.release('<子代理给群的话>');
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual([]);
+    h.say(h.child, '<接着做>');
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual(['人 replied', ...(stop ? [] : [RESULT])]);
+  });
+
+  it('subagent_stop 停下的一样：下一级早先做完的留到有人再叫它', async () => {
+    const h = await setup({ holds: ['<子代理的活>'] });
+    const done = (await h.hub.sm.createChildSession(h.child, { name: '<做完的>' })).id;
+    h.say(h.child, '<子代理的活>');
+    await h.running(h.child);
+    await h.send(h.child, done, '<短活>');
+    await vi.waitFor(() => expect(h.turnsOf(done)).toEqual(['subagent:message replied']));
+    const ctx = { sessionId: ROOM, platform: 'webui', inbound: {}, turnId: 'ty' };
+    expect(await h.hub.call('subagent_stop', { id: h.child }, ctx)).toMatchObject({ status: 'stopped' });
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual(['人 aborted']);
+    await h.send(ROOM, h.child, '<接着做>');
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual(['人 aborted', 'subagent:message replied', RESULT]);
+  });
+
+  it('本插件停着时开的一轮随它停下、还在收尾，有人又叫它做事、那一轮被按了停止键：照常告诉派它的会话', async () => {
+    const slow = deferred();
+    let hold = true;
+    const slowAfter = definePlugin({
+      name: 'zz-slow-after',
+      uses: { hooks },
+      apply({ hooks }) {
+        hooks.use.middleware('agent:turn:after', async (data, next) => {
+          await next();
+          if (hold && data.outcome === 'aborted') await slow.promise;
+        });
+      },
+    });
+    const h = await setup({ holds: ['<第一件>', '<第二件>'], hubOpts: { plugins: [slowAfter] } });
+    await h.hub.app.plugins.disable(subagentPlugin.name);
+    h.say(h.child, '<第一件>');
+    await h.quiet();
+    await h.hub.app.plugins.enable(subagentPlugin.name);
+    await h.quiet();
+    await h.stopAll(ROOM, [h.child]);
+    await h.quiet();
+    h.say(h.child, '<第二件>');
+    await h.quiet();
+    hold = false;
+    slow.resolve();
+    await h.quiet();
+    h.host.agent.use.abort(h.child, { reason: '停止键' });
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual(['人 aborted', '人 aborted']);
+    expect(h.turnsOf(ROOM)).toEqual([RESULT]);
+  });
+});
+
+describe('对工作流的锚会话点「全部停止」：停掉它在跑的运行', () => {
+  const owner = { sessionId: ROOM_B, platform: 'webui', userId: 'console', inbound: {}, turnId: 'tw' };
+  /** 起一次运行：同层两个节点，名额只有一个 */
+  const runs = async (id: string, marks: [string, string]) => {
+    const h = await setup({
+      holds: marks,
+      hubOpts: { reach: passingReach, config: { maxConcurrent: 1 } },
+    });
+    const node = (name: string, mark: string) => `  - { id: ${name}, type: agent, instruction: "${mark}" }`;
+    const yaml = [`id: ${id}`, 'trigger: { type: manual }', 'nodes:', node('a', marks[0]), node('b', marks[1])];
+    expect(await h.hub.call('workflow_define', { yaml: yaml.join('\n'), persist: false }, owner)).toMatchObject({
+      ok: true,
+    });
+    const run = h.hub.call('workflow_run', { id }, owner);
+    const anchor = await vi.waitFor(() => {
+      const found = h.hub.sm.listSessions({ parentId: null }).find(session => session.name === id);
+      expect(found?.children).toHaveLength(1);
+      return found!;
+    });
+    await h.quiet();
+    return { h, run, anchor };
+  };
+
+  it('在跑的节点停下，排着等名额的不接上来，运行记成已取消', async () => {
+    const { h, run, anchor } = await runs('zz-sample', ['<甲活>', '<乙活>']);
+    const [first] = anchor.children;
+    await h.stopAll(anchor.id, [first]);
+    expect(await run).toMatchObject({ status: 'cancelled' });
+    await h.quiet();
+    expect(h.turnsOf(first)).toEqual(['subagent:task aborted']);
+    expect(h.hub.sm.getSession(anchor.id)?.children).toEqual([first]);
+  });
+
+  it('只停一个节点的子代理时，运行照旧收尾，排着的接上来', async () => {
+    const { h, run, anchor } = await runs('zz-sample', ['<甲活>', '<乙活>']);
+    const [first] = anchor.children;
+    h.host.agent.use.abort(first, { queued: true, reason: '停止键' });
+    await h.stopAll(first, []);
+    await vi.waitFor(() => expect(h.hub.sm.getSession(anchor.id)?.children).toHaveLength(2));
+    h.release('<乙活>');
+    expect(await run).toMatchObject({ status: 'failed' });
+  });
 });
 
 describe('通知已经注入、排在别的话后面：开轮时按那时还攒着的写，一件不剩就不开', () => {
@@ -315,6 +514,13 @@ describe('通知已经注入、排在别的话后面：开轮时按那时还攒�
     expect(await finish()).toEqual([]);
   });
 
+  it('那句话的一轮里把做完了的子代理删掉了：照样按它的名字说', async () => {
+    const { h, finish } = await queued(h => h.send(ROOM, h.child, '<短活>'));
+    await h.hub.call('subagent_delete', { id: h.child }, ctx);
+    expect(await finish()).toEqual([RESULT]);
+    expect(h.textsOf(ROOM).at(-1)).toContain(`<子代理>(${h.child})这一轮回复了`);
+  });
+
   it('订了空闲通知的对方删掉了：不说它空闲', async () => {
     const { h, finish } = await queued(async h => {
       h.say(ROOM_B, '<乙的活>');
@@ -341,6 +547,39 @@ describe('通知已经注入、排在别的话后面：开轮时按那时还攒�
     expect(await finish()).toEqual([RESULT, IDLE]);
     expect(h.textsOf(ROOM).at(-1)).toContain('现在又在忙');
   });
+});
+
+it('订了空闲通知的对方空闲过，等着交时对方正在删、它那一轮还在收尾：不说它空闲，也不出错', async () => {
+  const slow = deferred();
+  const slowAfter = definePlugin({
+    name: 'zz-slow-after',
+    uses: { hooks },
+    apply({ hooks }) {
+      hooks.use.middleware('agent:turn:after', async (data, next) => {
+        await next();
+        if (data.outcome === 'aborted') await slow.promise;
+      });
+    },
+  });
+  const h = await setup({ holds: ['<长活>', '<乙的活>', '<乙的第二件>'], hubOpts: { plugins: [slowAfter] } });
+  h.say(ROOM_B, '<乙的活>');
+  await h.running(ROOM_B);
+  await h.subscribe(ROOM, ROOM_B);
+  h.say(ROOM, '<长活>');
+  await h.running(ROOM);
+  h.release('<乙的活>');
+  await vi.waitFor(() => expect(h.turnsOf(ROOM_B)).toEqual(['人 replied']));
+  h.say(ROOM_B, '<乙的第二件>');
+  await h.running(ROOM_B);
+  const deleting = h.hub.sm.deleteSession(ROOM_B);
+  await vi.waitFor(() => expect(h.turnsOf(ROOM_B)).toEqual(['人 replied', '人 aborted']));
+  h.release('<长活>');
+  await h.quiet();
+  expect(h.turnsOf(ROOM)).toEqual(['人 replied']);
+  // 记忆替身不收正文，存不下的告警不算
+  expect(h.hub.warns.filter(line => !line.includes('saveMessage'))).toEqual([]);
+  slow.resolve();
+  await deleting;
 });
 
 it('刚开轮就被新来的话打断、还没走到本插件，这时把子代理停下：之后不再说它被停下', async () => {
@@ -571,6 +810,78 @@ describe.each([
     await h.quiet();
     expect(h.turnsOf(ROOM)).toEqual(['人 interrupted', '人 replied', RESULT]);
     expect(h.textsOf(ROOM)[2]).toContain('这一轮被停下了。');
+  });
+});
+
+describe('会话管理重载、停用', () => {
+  it.each([
+    ['没删过', false],
+    ['删过又建回来', true],
+  ])('会话表一时读不出、后来读出来了，派它的会话%s：攒着的结果照样交', async (_name, again) => {
+    const h = await setup({ holds: ['<长活>'] });
+    let { child } = h;
+    if (again) {
+      await h.hub.sm.deleteSession(ROOM);
+      await h.hub.sm.ensureSession(ROOM);
+      child = (await h.hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
+    }
+    h.say(ROOM, '<长活>');
+    await h.running(ROOM);
+    await h.send(ROOM, child, '<短活>');
+    await vi.waitFor(() => expect(h.turnsOf(child)).toEqual(['subagent:message replied']));
+    const table = h.hub.host.services.use.get(memory)!;
+    const listing = vi.spyOn(table, 'listMetadata').mockRejectedValue(new Error('<连不上>'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      const reloading = h.reload(sessionManagerPlugin.name);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await reloading;
+      await h.quiet();
+      expect(h.hub.sm.getSession(ROOM), '读不出时是空表').toBeUndefined();
+      listing.mockRestore();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.waitFor(() => expect(h.hub.sm.getSession(ROOM)).toBeDefined());
+    } finally {
+      vi.useRealTimers();
+    }
+    h.say(ROOM, '<接着做>');
+    await h.quiet();
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual(['人 interrupted', '人 replied', RESULT]);
+  });
+
+  /** 给子代理的一条送达在网关里排在它的一条慢指令后面 */
+  const behindCommand = async () => {
+    const gate = deferred();
+    const command = definePlugin({
+      name: 'zz-command',
+      uses: { hooks },
+      apply({ hooks }) {
+        hooks.use.middleware('inbound:command', async ({ message }, next) => {
+          if (message.content !== '<慢指令>') return next();
+          await gate.promise;
+        });
+      },
+    });
+    const h = await setup({ holds: [], hubOpts: { plugins: [command] } });
+    h.say(h.child, '<慢指令>');
+    await h.quiet();
+    await h.send(ROOM, h.child, '<子代理的活>');
+    await h.quiet();
+    return { h, gate };
+  };
+
+  it.each(['subagent_wait', 'subagent_stop'])('不在一轮里的 %s 正等着时停用会话管理：当场回错误', async tool => {
+    const { h, gate } = await behindCommand();
+    const args = tool === 'subagent_wait' ? { ids: [h.child] } : { id: h.child };
+    let answer: unknown;
+    const waiting = h.hub.call(tool, args, { sessionId: ROOM }).then(result => (answer = result));
+    await h.quiet();
+    await h.hub.app.plugins.disable(sessionManagerPlugin.name);
+    await h.quiet();
+    expect(answer).toEqual({ error: expect.stringContaining('没有会话管理服务') });
+    gate.resolve();
+    await waiting;
   });
 });
 

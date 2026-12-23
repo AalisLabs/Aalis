@@ -988,7 +988,7 @@ it('叫停子树时，孙会话的正常回复照交，叫停产生的通知只�
   expect(h.notices[1].content).not.toContain('被停下');
 });
 
-it('停下时树内的正常结果照交，树外的中止结果仍交给发件会话', async () => {
+it('停下之后不为别人交回的结果自己跑起来；有人再叫它，那一轮结束时交：树内做完的、树外被停下的', async () => {
   const { h, child, root, ctx, call } = await setup();
   const sibling = await h.sm.createChildSession(root.id, { name: '同级' });
   await h.turn(child.id, 'replied', {
@@ -1002,11 +1002,14 @@ it('停下时树内的正常结果照交，树外的中止结果仍交给发件�
   await h.deliveryTurn('replied', { reply: '完成' });
   await h.deliveryTurn('aborted');
   expect((await stop).message).toBe('已停止');
-  const results = h.notices.filter(m => m.sessionId === child.id);
-  expect(results.map(m => m.content)).toEqual([expect.stringContaining('完成'), expect.stringContaining('被停下')]);
+  const results = () => h.notices.filter(m => m.sessionId === child.id).map(m => m.content);
+  expect(results()).toEqual([]);
+  await h.turn(child.id, 'replied');
+  await vi.waitFor(() => expect(results()).toHaveLength(1));
+  expect(results()[0]).toMatch(/完成[\s\S]*被停下/);
 });
 
-it('停下子树时，中间一级只收到停下前已攒着的正常回复', async () => {
+it('停下子树时，攒给中间一级的只留做完的，到它下一轮结束时交', async () => {
   const { h, child, ctx, call } = await setup();
   let stopping: Promise<unknown>;
   await h.turn(child.id, 'aborted', {
@@ -1020,10 +1023,12 @@ it('停下子树时，中间一级只收到停下前已攒着的正常回复', a
     },
   });
   await stopping!;
-  const notices = h.notices.filter(m => m.sessionId === child.id);
-  expect(notices).toHaveLength(1);
-  expect(notices[0].content).toContain('整理完成');
-  expect(notices[0].content).not.toContain('被停下');
+  const notices = () => h.notices.filter(m => m.sessionId === child.id);
+  expect(notices()).toEqual([]);
+  await h.turn(child.id, 'replied');
+  await vi.waitFor(() => expect(notices()).toHaveLength(1));
+  expect(notices()[0].content).toContain('整理完成');
+  expect(notices()[0].content).not.toContain('被停下');
 });
 
 it.each([

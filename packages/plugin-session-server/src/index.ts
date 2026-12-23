@@ -10,7 +10,7 @@ import { hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { sessionAttachments } from '@aalis/api-media';
 import { compression, historyCleared, memory } from '@aalis/api-memory';
-import { speakerOf } from '@aalis/api-message-archive';
+import { messageArchive, speakerOf } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
@@ -99,6 +99,8 @@ const uses = {
   tools: optional(tools),
   /** 后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数；缺席时这几个方法回 unsupported（watch 与全部停止除外） */
   backgroundTasks: optional(backgroundTasks),
+  /** 全部停止之后把停了哪些写进会话历史；缺席时不写 */
+  messageArchive: optional(messageArchive),
   /** 删之前列出会一起停掉的，按会话管理的 session:holdings 登记数；缺席时 sessions/holdings 回 unsupported */
   contributions: optional(contributions),
   /** 出帧里的文字对象按全局层的语言渲染；缺席时按原文 */
@@ -242,6 +244,9 @@ async function run(caps: Caps): Promise<void> {
   const background = createBackground({
     tasks: caps.backgroundTasks,
     agent: caps.agent,
+    archive: caps.messageArchive,
+    logger: logger.use,
+    titleOf: sessions.titleOf,
     displaySpec,
     requireSession: sessions.requireSession,
     descendantsOf: sessions.descendantsOf,

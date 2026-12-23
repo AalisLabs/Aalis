@@ -1171,6 +1171,13 @@
 - @aalis/plugin-webui-server：插件前端能用 WebAssembly 与由 blob 起的 Worker：框架 CSP 的 `script-src` 加 `'wasm-unsafe-eval'`，另加 `worker-src blob:`；`webui/` 里的 `.wasm` 文件取得到，原先按白名单外的扩展名回 404。外站脚本、内联脚本与 `eval` 照旧不执行，Worker 里也一样。
 - @aalis/plugin-tools、@aalis/plugin-subagent：她停自己的东西不用批。`background_stop`（停本会话的后台任务）改为 0 级、不确认，原先 2 级、要确认；新增 `subagent_stop`，停一个直接子代理连同它下面各级在跑的一轮、排着的消息与后台任务，不删会话，0 级、不确认，停出来的结果不再通知。删子代理（`subagent_delete`）照旧要 owner 批。`session_list` 给空闲的子代理带上最近一轮怎么结束的（`last`：`completed`、`stopped`、`error`、`interrupted`）。
 - @aalis/plugin-subagent：整棵子代理一起停下时（界面上的「全部停止」、`subagent_stop`），中间一级不再因为下一级停下的通知又自己开一轮；「全部停止」时中间一级已经答完、闲着等下一级的，照样收到下一级停下的通知、开一轮。
+- @aalis/plugin-session-server：点「全部停止」之后，等各级子代理的回合与后台工具都停下来（最多 3 秒），在这个会话里写一条汇总，列出停了哪些子代理与后台工具，如「已全部停止：子代理 2 个（查资料、写测试）、后台工具 1 个（exec：npm run dev）」；还没停下来的也写在里面。它记进聊天记录，她下次说话时看得到，不为它开新的一轮。
+- @aalis/plugin-subagent、@aalis/plugin-session-server：子代理一起停下时（界面上的「全部停止」、`subagent_stop`）就此安静：停下的、没做完的不再告诉停它们的那个会话，也不在各级之间说，订过的空闲通知撤掉（含停它们的会话订的）；停下的各级在有人再叫它们之前不自己跑起来，下一级早先做完的留到那时再交。停它们的会话照样收到早先做完的结果。
+- @aalis/plugin-subagent：对工作流的锚会话点「全部停止」时，它在跑的运行一起取消。原先只停在跑的节点，空出的名额让同层排着的节点接着开跑。
+- @aalis/plugin-subagent：会话管理重载、会话表一时读不出时，攒着的子代理结果不丢，读出来之后照交；不在一轮里的 `subagent_wait` 当场返回。
+- @aalis/api-session-manager：新事件 `session:stopping`，一个会话下面的各级子会话要一起停下时，在停它们的回合之前发。
+- @aalis/plugin-subagent：子代理的结果通知与空闲通知排在别的话后面时，轮到它才按那时的实情写：排着的时候已经用 `subagent_wait` 取走的、没做完又被停下或删掉的不再说，一件不剩就不开这一轮，对方又忙起来的照实写。原先照注入时写好的说，取走的结果会再说一遍。
+- @aalis/plugin-subagent：`subagent_wait`、`subagent_stop`、带 `wait` 的 `session_send` 等着时本插件停用或重载（如改了它的配置），当场回错误，写明那一轮的下落；原先一直等着，或拿上一轮的结局、「没有开这一轮」顶替。
 - @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-sandbox-os：批准读或写一个受保护的目录，连它下面一起放，文件工具与沙箱里的命令一样；下面另有规则管的照样要批，批过读的不连带写、批过写的不连带读。原先受保护的位置只放批过的那一个路径：批了读 `~/.ssh`，列得出它、读不了里面的文件；范围外的写，命令连下面一起放而文件工具只认那一个路径。批过的目标由新加的 `withApproved` 并进触及，存储兜底与沙箱策略都从它取，`SandboxPolicy` 去掉 `readAllow` 与 `writeAllow`：自己写沙箱后端的删掉这两段。
 - @aalis/api-reach（破坏性）、@aalis/plugin-sandbox-os：沙箱里的命令在 `node_modules` 里也写不了受保护的名字（`.git`、`.vscode`、`.husky`、`.env`、`AGENTS.md` 等）。原先放行，为的是装得了自带这些文件的依赖包；可是在 `node_modules` 里摆好、把上级目录改名挪进项目，就不经批准造出了打开项目或跑工具时会执行的文件（Seatbelt 对改名只核两端的路径）。npm 装带这些文件的包时丢掉它们、照常装完，pnpm 报错装不上，要经批准在沙箱外装。`SandboxPolicy` 去掉 `writeExceptions` 与 `locatedDeny`，两张清单里的拒写都在 `writeDeny`：自己写沙箱后端的删掉这两段。
 - @aalis/plugin-sandbox-os：沙箱里的命令看得到受保护位置的属性（有没有、大小、时间），内容照旧读不到、目录照旧列不出：`ls -la` 一个装着受保护目录的目录（如用户主目录、`~/Library`）照常列完。原先它查不到那一项的属性，报「Operation not permitted」、退出码是 1。隔离档另看得到批过写的地方的属性：原先批了写范围外的目录，`rm`、`mv` 照样失败，它们动手之前要先查属性。

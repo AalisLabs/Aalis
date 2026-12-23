@@ -112,8 +112,12 @@ interface Due {
 interface Handoff extends Due {
   /** 收件的会话 */
   to: string;
+  /** 派活时收件会话的代号：之后变大的是删过了，结果不交 */
+  generation: number;
   /** 结束这一轮的会话 */
   session: string;
+  /** 派活时它的名字：交出时它已经删了的按这个写 */
+  name: string;
   result: TurnResult;
   /** 发件那一轮的回合 id：同一轮派出的合成一条通知；不是送达开的一轮的没有，各自一条 */
   group?: string;
@@ -234,9 +238,14 @@ const activities = new WeakMap<SessionManagerService, ActivityTable>();
 const scope = new AsyncLocalStorage<Delivery>();
 
 /**
- * onRunSpent：一次工作流运行的节点子代理用完预算时调，交运行 id
+ * onRunSpent：一次工作流运行的节点子代理用完预算时调，交运行 id。onAnchorStopped：全部停止点在工作流的锚会话上时调，交工作流 id
  */
-export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, onRunSpent: (runId: string) => void) {
+export function registerSubagents(
+  caps: Caps,
+  cfg: Limits,
+  fields: ModelField,
+  { onRunSpent, onAnchorStopped }: { onRunSpent(runId: string): void; onAnchorStopped(workflowId: string): void },
+) {
   const { tools, events, hooks, logger, sessionManager, agent, sessionSettings, gateway, backgroundTasks } = caps;
   const { lifecycle, contributions, authority } = caps;
 
@@ -262,6 +271,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   };
   /** 交给各会话的结果，收得下时交出（flush） */
   const held = new Set<Handoff>();
+  /** 被一起停下（halt）、之后还没有谁再叫过的子代理：攒给它的先留着，不让它自己跑起来，到它下一轮结束时再交 */
+  const stilled = new Set<string>();
   /** 从 items 里去掉合条件的 */
   const drop = <T>(items: Set<T>, gone: (item: T) => boolean) => {
     for (const item of items) if (gone(item)) items.delete(item);
@@ -452,9 +463,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     const { to } = group[0];
     const names: string[] = [];
     let hasChild = false;
-    const describe = ({ session, result }: Handoff): string => {
+    const describe = ({ session, result, ...sent }: Handoff): string => {
       const record = sm.getSession(session);
-      const name = record ? nameOf(record) : session;
+      const name = record ? nameOf(record) : sent.name;
       names.push(name);
       if (record?.parentId === to) hasChild = true;
       const head = getSenderLabel(name, session);
@@ -511,16 +522,17 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   const returning = new Set<{ session: string; to: string; stopped: boolean }>();
   function returnTo(session: string, to: string, fromTurn: FromTurn, group?: string, stopped = false) {
     // 这几样派活时就记下：交回时会话管理可能正在重载、会话可能已删，都问不出
-    const generation = tracked?.generationOf(to);
-    const own = tracked?.getSession(session)?.parentId === to;
+    const generation = tracked?.generationOf(to) ?? 0;
+    const child = tracked?.getSession(session);
+    const own = child?.parentId === to;
+    const name = child ? nameOf(child) : session;
     const target = tracked?.getSession(to);
     const workflow = target && recordOf(target).workflow;
     const pending = { session, to, stopped };
     returning.add(pending);
     return (result?: TurnResult) => {
       returning.delete(pending);
-      // 会话管理这时撤下了（在重载）的照样攒着
-      if (!result || (tracked && tracked.generationOf(to) !== generation)) return;
+      if (!result) return;
       // 锚会话不跑回合：节点自己等，等不到的结果不交给谁
       if (workflow !== undefined) {
         logger.use.info(`工作流 ${workflow} 的节点子代理这一轮结束了，没人等，结果不交回`);
@@ -528,7 +540,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       }
       if (own && result.outcome !== 'none') supersede(to, session);
       if (pending.stopped && wasStopped(result)) return;
-      held.add({ to, session, result, group, fromTurn });
+      held.add({ to, generation, session, name, result, group, fromTurn });
       flush(to);
     };
   }
@@ -539,26 +551,35 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   }
 
   /**
-   * 会话 by 下面的一支（ids）要停下，在停它们的回合之前调：它们订的空闲通知撤掉，没做完的不再告诉 by 与它们彼此，还没落定的送达
-   * 开轮即停
+   * 会话 by 下面的一支（ids）要停下，在停它们的回合之前调。之后这一支在有人再叫它们之前不自己跑起来：它们订的空闲通知与 by 订的
+   * 它们的撤掉，没做完的在 by 与它们之间不再说，还没落定的送达开轮即停，别的结果留到各自下一轮结束时交
    */
   function halt(by: string, ids: readonly string[]): void {
-    drop(idleWatch, watch => ids.includes(watch.subscriber));
+    drop(
+      idleWatch,
+      ({ subscriber, target }) => ids.includes(subscriber) || (subscriber === by && ids.includes(target)),
+    );
     dismiss(by, ids);
     for (const id of ids) {
+      stilled.add(id);
       for (const delivery of activity(id)?.pending ?? []) delivery.stopped = true;
       holdUnseen(id);
       const early = unseen.get(id);
       if (early) early.stopped = true;
     }
   }
-  events.use.on('session:stopping', halt);
+  events.use.on('session:stopping', (by, ids) => {
+    // 点在工作流的锚会话上的是停掉它在跑的运行：只停在跑的节点的话，排着等名额的会接上来
+    const anchor = tracked?.getSession(by);
+    const workflow = anchor && recordOf(anchor).workflow;
+    if (workflow !== undefined) onAnchorStopped(workflow);
+    halt(by, ids);
+  });
 
-  /** 会话 by 自己停下、删掉子代理连同它下面各级（ids）：它们没做完的，在途的与攒着的，不再告诉 by 与它们彼此 */
+  /** 会话 by 停下、删掉自己下面的一支（ids）：没做完的，在途的与攒着的，不再在 by 与它们之间说 */
   function dismiss(by: string, ids: readonly string[]): void {
-    const subtree = new Set(ids);
-    const told = ({ session, to }: { session: string; to: string }) =>
-      subtree.has(session) && (to === by || subtree.has(to));
+    const branch = new Set([by, ...ids]);
+    const told = ({ session, to }: { session: string; to: string }) => branch.has(session) && branch.has(to);
     for (const pending of returning) if (told(pending)) pending.stopped = true;
     drop(held, item => told(item) && halted(item.result));
   }
@@ -588,12 +609,10 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   function hand(to: string): void {
     const sm = tracked;
     if (!sm) return;
+    // 派活之后收件会话删过的不交。只看代号：会话表一时读不出时会话不在表里、代号是 0，等它读出来
+    drop(held, item => item.to === to && sm.generationOf(to) > item.generation);
     const target = sm.getSession(to);
-    if (!target) {
-      // 会话管理撤下那段时间落定的，收件会话可能在那之前就删了
-      drop(held, item => item.to === to);
-      return;
-    }
+    if (!target || stilled.has(to)) return;
     dropDeleting(sm);
     const items = [...held].filter(item => item.to === to && !item.via);
     const idle = [...idleWatch].filter(watch => watch.idle && watch.subscriber === to && !watch.via);
@@ -677,6 +696,11 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   hooks.use.middleware('agent:turn:after', async (data, next) => {
     const result: TurnResult = { outcome: data.outcome, reply: data.reply, error: data.error };
     if (outcomes.has(data.turnId)) outcomes.set(data.turnId, result);
+    else {
+      // 没走到开轮钩子的一轮到头了：之前叫停的是它，不算到之后走到的一轮头上
+      const early = unseen.get(data.sessionId);
+      if (early) early.stopped = false;
+    }
     if (tracked?.getSession(data.sessionId)) lastTurns.set(data.sessionId, result);
     const store = scope.getStore();
     if (store && !store.done && store.turnId === data.turnId) store.result = result;
@@ -728,6 +752,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
             undefined,
             early?.stopped,
           );
+    // 叫停的那一轮之外又开了一轮：有人再叫它了
+    if (!early?.stopped && !delivery?.stopped) stilled.delete(sessionId);
     const finish = begin(sessionId);
     early?.release();
     outcomes.set(turnId, undefined);
@@ -1505,6 +1531,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     cancelExpiry(sessionId);
     exhausted.delete(sessionId);
     lastTurns.delete(sessionId);
+    stilled.delete(sessionId);
     running.delete(sessionId);
     drop(idleWatch, watch => watch.subscriber === sessionId || watch.target === sessionId);
     changed();
@@ -1544,6 +1571,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       for (const early of [...unseen.values()]) early.release();
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
+      changed(); // 等着的当场返回，排着等名额的节点当场失败
     };
   });
 

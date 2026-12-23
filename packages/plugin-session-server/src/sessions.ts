@@ -706,5 +706,6 @@ export function createSessions(deps: SessionDeps) {
     sectionOf,
     ancestorsOf,
     descendantsOf,
+    titleOf,
   };
 }
