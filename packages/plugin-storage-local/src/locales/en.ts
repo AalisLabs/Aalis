@@ -2,7 +2,7 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
-  displayName: 'Local storage roots (naming + path resolution)',
+  displayName: 'Local storage',
   provideLabel: 'Local storage',
   badUri: 'Invalid storage URI: {uri}',
   readSecrets: "The host's secrets file cannot be read through storage (only the host reads and writes it)",

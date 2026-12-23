@@ -1,20 +1,27 @@
-# @aalis/plugin-llm-ollama
+# Ollama
 
-Ollama 本地 LLM 提供者
-## 角色
+让 Aalis 用 Ollama 里的模型聊天。模型跑在你自己的机器上，不用 API key。
 
-运行时插件
+## 要先准备什么
 
-## 安装
+- 装好并运行 [Ollama](https://ollama.com)。
+- 用 `ollama pull <模型名>` 下载至少一个能对话的模型。
 
-```bash
-pnpm add @aalis/plugin-llm-ollama
-```
+装好插件后，它会自己列出 Ollama 里能对话的模型。之后又下载了新的，在选模型的地方点「刷新模型列表」。
 
-## 文档
+## 常改的设置
 
-详见 [docs/plugins/plugin-llm-ollama.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-llm-ollama.md)。
+- 「Ollama 地址」：默认连本机；Ollama 在别的机器上时，改成它的地址。
+- 「上下文长度」：一次能看多长的内容，默认 32768。调大占的内存更多，内存不够就调小。
+- 「模型保活时间」：不说话多久后把模型从内存里放掉，默认 `5m`。想一直留着写 `-1m`，下次说话就不用等它重新载入。
+- 「停顿超时（秒）」：默认 120 秒。模型大、出字慢，老是报超时的，把它调大。
+- 「默认档位」：能思考的模型平时要不要先思考，默认开。
 
-## 许可
+## 要注意
 
-见仓库根目录 LICENSE。
+- 聊天内容发给你填的那个地址上的 Ollama。
+- 不会用工具的模型只能聊天，Aalis 不会给它工具。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-llm-ollama`，点「安装」。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-llm-ollama.md)

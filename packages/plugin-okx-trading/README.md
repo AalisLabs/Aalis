@@ -1,20 +1,30 @@
-# @aalis/plugin-okx-trading
+# OKX 交易
 
-OKX 行情/交易工具插件
-## 角色
+让 Aalis 查 OKX 的行情、账户和订单，也能在你批准后下单、撤单、平仓。默认用模拟盘，不动真钱。
 
-运行时插件
+## 要先准备什么
 
-## 安装
+在 OKX 创建一个 API Key：默认连的是模拟盘，要到 OKX 的模拟交易页面里建，实盘的 Key 用不了；以后要用实盘，再另建一个。把「API Key」「Secret Key」「Passphrase」填进配置，Passphrase 是创建时你自己设的口令。缺一项都不工作。它不会提现，API Key 不要给提现权限。
 
-```bash
-pnpm add @aalis/plugin-okx-trading
-```
+## 常改的设置
 
-## 文档
+- 「模拟盘」：默认打开。关掉后连的就是真实账户。
+- 「确认实盘风险」：关掉「模拟盘」后，这一项也打开才能交易，不打开只能查询。
+- 「启用交易工具」：下单、撤单、平仓、调杠杆，默认打开。
+- 「启用策略委托」：止盈止损与计划委托，默认关。
+- 「启用资金划转」：资金账户与交易账户互转，默认关。
 
-详见 [docs/plugins/plugin-okx-trading.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-okx-trading.md)。
+后三项各管各的，只想查询就都关掉。
 
-## 许可
+## 要注意
 
-见仓库根目录 LICENSE。
+- 实盘动的是真钱，亏损由你承担。模型可能看错行情、填错数量或误解你的话，批准前逐项核对审批卡上的交易对、方向、数量和价格。
+- 下单、撤单、改单、平仓、调杠杆和划转，默认每次都要你（owner）批准。在「权限」页关掉确认，或会话开了「免确认」，它就不再问，定时任务也能直接交易。
+- 超时或断线时，OKX 可能已经成交。先查订单和持仓，别急着重下。
+- 停用插件不会撤掉挂着的单，也不会平仓。
+- 1 级起的人能让它查你的余额、持仓和订单，行情谁都能查。QQ 群和私聊里默认不开，要用时先在会话设置的「工具分组」里选上「OKX 交易」，选之前想好群里有谁。
+- 请求发给 OKX。查到的账户数据会进对话，也就会发给你用的聊天模型。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-okx-trading`，点「安装」。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-okx-trading.md)

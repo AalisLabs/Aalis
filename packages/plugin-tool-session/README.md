@@ -1,11 +1,22 @@
-# @aalis/plugin-tool-session
+# 会话工具
 
-会话历史读取工具。提供三个工具与 `session-history` 服务：`session_get_history` 按 Aalis sessionId 读取指定会话的消息，`session_read_message` 按字数取一条长消息里的一段，`session_search_messages` 按字、按人、按时间找原话。能读哪些会话按会话管理的跨会话规则。
+让 Aalis 翻聊天记录：找这个会话更早说过的话，或者看看别的会话里聊了什么，比如在 WebUI 里问它「群里今天下午说了什么」。
 
-详见 [docs/plugins/plugin-tool-session.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-session.md)。
+## 怎么用
 
-## 安装
+直接问，说清哪个会话、哪段时间。QQ 群和私聊里，先在会话设置的「工具分组」里选上「会话历史读取」。
 
-```bash
-pnpm add @aalis/plugin-tool-session
-```
+## 常改的设置
+
+- 「默认读取条数」：没说读多少时读几条，默认 20。调高了它看得更全，也更费 token。
+- 「单次最多读取条数」：一次最多读几条，默认 100。
+
+## 要注意
+
+- 选上这一组之后，1 级起的人就能让它读自己所在的会话；默认别的群的记录也读得到。不想让几个群互相看见，在会话设置里改「能读到的会话」。
+- 别人的私聊和你在 WebUI 里的会话，在别处要读时先问你（owner）。
+- 它按时间和条数翻记录，也能按原话里的字、按是谁说的找。要按意思找很久以前的话，用「向量记忆」插件。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-tool-session`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-session.md)

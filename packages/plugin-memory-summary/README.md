@@ -1,20 +1,22 @@
-# @aalis/plugin-memory-summary
+# 记忆摘要
 
-对话摘要记忆：LLM 将历史压缩为摘要
-## 角色
+聊得太长、模型快看不下时，把较早的部分压成一份摘要，再接着聊，Aalis 就不会忘了前面说过什么。没有它时，超出的部分从最早的开始直接不给模型看。
 
-运行时插件
+## 怎么用
 
-## 安装
+平时会自己压缩，不用管。想马上压一次，在网页上会话的菜单里点「压缩对话」。
 
-```bash
-pnpm add @aalis/plugin-memory-summary
-```
+## 常改的设置
 
-## 文档
+- 「自动压缩线」：聊天用到模型窗口的多少时压缩，默认 0.8，也就是八成。调低更省 token，压得也更勤；填 0 就不按这个压。可以按会话设。
+- 「摘要预算」：摘要写多长，按压缩线的比例算，默认 0.1。调高记得更细，之后每次回话也多花一些 token。
+- 「用会话的模型压缩」：默认关，写摘要的模型跟随设置里的「服务偏好」；打开后用这个会话自己的模型。
 
-详见 [docs/plugins/plugin-memory-summary.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-summary.md)。
+## 要注意
 
-## 许可
+- 要有一个能对话的模型。每次压缩都要多调用一次，要压的聊天内容会发给它，按那个模型计费。
+- 原文不会删：压缩之后模型只看摘要，你在网页上照样能翻到以前的消息。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-memory-summary`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-summary.md)

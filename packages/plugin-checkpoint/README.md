@@ -1,20 +1,23 @@
-# @aalis/plugin-checkpoint
+# 回滚检查点
 
-会话检查点：每一轮改动本机文件之前备份原内容，能回滚这一轮的文件与对话
-## 角色
+Aalis 用文件工具改你电脑上的文件之前，它先备份原来的内容。改坏了可以回到这一轮之前，文件和对话都能退回去。
 
-运行时插件
+## 怎么用
 
-## 安装
+在 WebUI 里你自己的会话中，每一轮的末尾有「回到这一轮之前」，点开选只回滚文件、只回滚对话，或两样都回滚。从这一轮到会话末尾的都会退掉。回滚完，提示里可以点「撤销这次回滚」。
 
-```bash
-pnpm add @aalis/plugin-checkpoint
-```
+## 常改的设置
 
-## 使用
+- 「记检查点的会话」：默认只记受众只有你的会话（WebUI、终端和你自己的私聊），群和别人的私聊不记。想在某个群里也能回滚，到那个群的会话设置里选「记」；群里回滚的只是点开的那一轮，删掉的对话不能恢复，能撤销的只有文件。
+- 「每个会话保留的回合数」：默认 200 轮，更早的不能再回滚。
+- 「单文件大小上限（字节）」：默认 10 MB。更大的文件不备份，改过它的那一轮就回滚不了文件。
 
-参考 [docs/architecture.md](https://github.com/AalisLabs/Aalis/blob/main/docs/architecture.md) 与 [docs/guide/third-party-plugin.md](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/third-party-plugin.md)。
+## 要注意
 
-## 许可
+- 只管文件工具做的改动。她跑命令改的、外部工具改的，退不回去。
+- 这一轮之后又被改过的文件不会动，回滚完会列给你看。
+- 备份存在数据目录的 `state/checkpoints`，重启后还在；默认留最近 20 个会话的，删会话时一起删。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-checkpoint`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-checkpoint.md)

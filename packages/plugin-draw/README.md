@@ -1,24 +1,31 @@
-# @aalis/plugin-draw
+# 绘图
 
-让纯文本模型画图：SVG/HTML 标记渲染为图片与 GIF 动图（无头浏览器 + ffmpeg），也能在会话里的图上加字、拼图、裁剪、打码
+让 Aalis 画图：图标、示意图、图文卡片、表格、海报，还有会动的 GIF。也能在聊天里的图上加字、打码、裁剪，或把几张拼成一张。聊天模型不会生成图片也能用；它画的是图形和排版，要照片、插画那样的图，另装「图像生成」。
 
-## 安装
+## 要先准备什么
 
-```bash
-pnpm add @aalis/plugin-draw
-```
+- Chrome：安装这个插件时会自动下载一份。没下载成的，在「Chrome 路径」里填本机 Chrome 的路径。
+- 「图片发送」插件：有它才能把画好的图发进聊天。
+- 画动图要另装 ffmpeg，只画静态图不用。
+- Linux 上要装中文和 emoji 字体，否则这些字显示成方块。
 
-## 提供 / 依赖
+## 怎么用
 
-`definePlugin` 默认导出：
+直接说要画什么，或要把哪张图改成什么样，如「把这两张拼在一起，上面写『出游』」。在 WebUI 和终端里建的会话直接能用；QQ 群和私聊里，先在会话设置的「工具分组」里选上「绘图」。
 
-- 提供：无
-- uses：`sessionManager`（`session-manager`，判引用的图是哪个会话的）、`logger`、`lifecycle`、`config`；可选 `tools`、`storage`、`processService`（`process`）、`attachments`（`session-attachments`，画好的图存成会话附件，没有时 `draw_image` 与 `draw_animation` 报错）、`memory`（历史里记过的图也能引用）
+## 常改的设置
 
-## 文档
+- 「截图缩放倍率」：静态图的清晰度，默认 2，调低了文件更小。
+- 「动图时长上限（秒）」：一段动图最长几秒，默认 8。
+- 「渲染并发上限」：同时最多画几张，默认 2，多出来的排队。机器内存小就调低。
+- 「Chromium 沙箱」：打开后更安全；Linux 上以 root 运行或在容器里时，打开后可能启动不了。
 
-详见 [docs/plugins/plugin-draw.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-draw.md)。
+## 要注意
 
-## 许可
+- 图在本机画，画的时候不联网，网上的图片和字体放不进去。
+- 选上「绘图」的群里，谁都能让它画。
+- 画好的图算这个会话的附件，默认最多留 90 天，删会话时一起删。想早些清掉，发 `/clear -t image`：这个会话里的图片都清掉，别人发来的也在内；不带 `-t` 的 `/clear` 连聊天记录、文件一起清。清掉的找不回来。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-draw`，点「安装」。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-draw.md)

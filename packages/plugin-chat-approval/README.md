@@ -1,21 +1,28 @@
-# @aalis/plugin-chat-approval
+# 聊天审批
 
-聊天审批：IM 的聊天窗口作审批面（契约见 `@aalis/api-approval`），群与私聊同一条规则：这个窗口发起的审批一推出就发在这个窗口里，不看那里有谁、谁最近说过话，发起方认可的人都能批，没人批就等满时限过期，别的窗口与 WebUI、终端发起的不转过来。亲手回「同意」即批：引用审批消息的批那一张，不引用的批这个窗口里在等的那张（私聊直接回，群里要 @ 她），回复不交给 agent；卡在等时叫到她的别的话按拒绝结算。
+她在 QQ 这类聊天窗口里要做需要批准的事时，把审批直接发在那个窗口里，回一句「同意」就行，不用去打开 WebUI。
 
-## 角色
+## 要先准备什么
 
-运行时插件，登记审批面 `chat`。
+在设置的「权限」页把你的 QQ 号加成 owner。不加的话，你在 QQ 里回的「同意」不算数。
 
-## 安装
+## 怎么用
 
-```bash
-pnpm add @aalis/plugin-chat-approval
-```
+- 私聊里直接回「同意」；群里引用那条审批，或 @ 她回「同意」。
+- 回「这一轮都同意」，她这一轮里再用这个工具就不再问。审批里写着能这样回时才有用。
+- 回别的话算拒绝。在群里，没叫到她的话不算。
+- 30 秒没人回就过期，这件事不做，可以让她再申请一次。
 
-## 使用
+谁能批，写在审批里：有的只有 owner，有的够等级的人就行。
 
-参考 [docs/plugins/plugin-chat-approval.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-chat-approval.md) 与 [docs/api/api-approval.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-approval.md)。
+没有设置，装上就能用。
 
-## 许可
+## 要注意
 
-MIT，见本目录 LICENSE。
+- 审批里有命令、文件路径和要改的内容的原文，会经过聊天平台的服务器，群里的人都看得到。介意的话就别装。
+- 只管聊天窗口里发起的审批；你在 WebUI、终端里发起的，还在那边批。
+- 没装它时，聊天窗口里发起的审批只能在 WebUI 或终端里批；那时没人在，就直接按拒绝处理。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-chat-approval`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-chat-approval.md)

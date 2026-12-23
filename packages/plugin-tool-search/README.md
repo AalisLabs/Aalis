@@ -1,20 +1,21 @@
-# @aalis/plugin-tool-search
+# 搜索工具
 
-工具搜索层：工具多时按需检索，省 token
-## 角色
+工具装得多时帮你省 token：不把每个工具的说明都发给模型，只给它一个查找的入口，用到哪个再查哪个。
 
-运行时插件
+它找的是 Aalis 自己的工具，不是上网搜索。要上网搜索，装「Serper 网络搜索」。
 
-## 安装
+## 常改的设置
 
-```bash
-pnpm add @aalis/plugin-tool-search
-```
+装上就能用，下面几项按需要改：
 
-## 文档
+- 「直传阈值」：可用的工具不超过这个数时，全部直接发给模型，默认 5。
+- 「直出工具名单」：常用的工具写在这里，每次都直接给，不用先找。填工具名，如 `web_search`。
+- 「启用工具搜索层」：关掉后全部工具的说明每次都发给模型，少了查找这一步，花的 token 更多。
 
-详见 [docs/plugins/plugin-tool-search.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-search.md)。
+## 要注意
 
-## 许可
+模型第一次用某个工具之前，要多查一步。它总是找不到该用的工具时，把那个工具写进「直出工具名单」。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-tool-search`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-search.md)

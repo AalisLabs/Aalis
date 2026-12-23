@@ -1,20 +1,21 @@
-# @aalis/plugin-session-manager
+# 会话管理
 
-会话管理：生命周期、场所、会话树
-## 角色
+管着所有的会话：新建、改名、归档、删除，给每个群和私聊各留一个会话，也保管会话里收发的图片和文件。停用后，对话、工具、技能、图片和文件、定时任务这些插件都会跟着停，没法聊天了。
 
-运行时插件
+## 常改的设置
 
-## 安装
+- 「自动带进来的会话」：她在一个会话里，会自动想起哪些别处聊过的内容。默认全部，你在 WebUI 里和她聊的，在群里也可能被她提起。不想这样，就在那个群的会话设置里少勾几项。
+- 「能读到的会话」：她主动去翻别处的聊天记录和文件时，哪些群不用你批。默认全部群；别人的私聊和你自己的会话，从别处去读都要你批准，同一个工作区里的会话之间不用。
+- 「附件保留天数」：会话里的图片、语音和文件留几天，默认 90 天，过了自动删掉。填 0 一直留着。
+- 「附件总量上限（MB）」：默认不限。填了之后，超出时从最早的删起。
 
-```bash
-pnpm add @aalis/plugin-session-manager
-```
+想早些清掉附件：只清一个会话的，在那个会话里发 `/clear -t image`，图片就都清掉，换成 `-t file` 清的是文件。按日期清，发 `/attachments clean 2026-01-01 2026-01-31`：全部会话在这几天收发的附件都删掉，别的群和别人的私聊也在内。两种都找不回来。
 
-## 文档
+## 要注意
 
-详见 [docs/plugins/plugin-session-manager.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-session-manager.md)。
+- 删掉一个会话，它的聊天记录、附件和派出去的子会话都一起删掉，不能恢复。
+- 你新建的会话没取名时，会用模型起一个标题，多一次很短的模型调用。
 
-## 许可
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-session-manager`，点「安装」。用默认模板建的项目已经带上了。
 
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-session-manager.md)

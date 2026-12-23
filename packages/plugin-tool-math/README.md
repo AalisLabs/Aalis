@@ -1,20 +1,20 @@
-# @aalis/plugin-tool-math
+# 数学工具
 
-数学计算工具：表达式求值
-## 角色
+让 Aalis 真的去算，不靠模型心算：长算式、统计、矩阵、单位换算、贷款月供、解方程、求导和积分。模型自己算容易出错，要准数时有用。
 
-运行时插件
+## 怎么用
 
-## 安装
+直接问就行。在 WebUI 和终端里建的会话直接能用；QQ 群和私聊里，先在会话设置的「工具分组」里选上「数学工具」。
 
-```bash
-pnpm add @aalis/plugin-tool-math
-```
+## 常改的设置
 
-## 文档
+每一类计算各有一个开关，默认都打开。用不到的关掉，模型要看的工具说明就短一些。
 
-详见 [docs/plugins/plugin-tool-math.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-math.md)。
+## 要注意
 
-## 许可
+- 计算都在本机做，不联网。
+- 「符号代数 (mathjs)」（化简、展开、求导公式）要有「本地进程」插件，建项目时已带上。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-tool-math`，点「安装」。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-math.md)

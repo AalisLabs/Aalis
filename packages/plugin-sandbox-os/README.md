@@ -1,24 +1,16 @@
-# @aalis/plugin-sandbox-os
+# 系统沙箱
 
-系统沙箱：按触及给的策略在 macOS 的 sandbox-exec 里跑命令
+Aalis 跑命令时，把命令关在 macOS 自带的沙箱里：只能改允许它改的文件夹，读不到你的密钥和浏览器资料，能不能联网也管得住。有了它，范围内的命令不用一条条问你。
 
-## 安装
+装上就生效，没有设置。允许碰哪些地方由「触及」插件的「档位」定，两个要一起装。
 
-```bash
-pnpm add @aalis/plugin-sandbox-os
-```
+## 要注意
 
-## 提供 / 依赖
+- 目前只支持 macOS，不用另装别的东西。在别的系统上装了也不起作用：除「全机」档外，每条命令都要你批，批了直接在电脑上跑。
+- 「全机」档的命令不进沙箱。
+- 沙箱里的命令联网时只能上公网，连不上本机的服务和局域网，ssh 和多数数据库客户端也用不了。要用时她会申请在沙箱外跑，由你批。
+- 它不等于虚拟机，系统本身有漏洞时挡不住。
 
-`definePlugin` 默认导出：
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-sandbox-os`，点「安装」。用默认模板建的项目已经带上了。
 
-- 提供：`sandbox`（服务名 `sandbox`）
-- uses：`processService`（`process`）、`logger`、`lifecycle`、`provide`
-
-## 文档
-
-详见 [docs/plugins/plugin-sandbox-os.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-sandbox-os.md)。
-
-## 许可
-
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-sandbox-os.md)

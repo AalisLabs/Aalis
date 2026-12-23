@@ -1,20 +1,21 @@
-# @aalis/plugin-tools
+# 工具注册表
 
-AI 工具注册表：聚合并向 LLM 暴露可调用工具
-## 角色
+画图、跑命令、上网搜索这些工具，都由它收在一起交给模型用。它是给别的插件打底的；停用后 Aalis 一个工具都用不了，只能聊天，「用户工具」「Office 文档工具」「MCP 客户端」「MCP 服务端」和「定时任务」会跟着停。
 
-运行时插件
+## 怎么用
 
-## 安装
+- 设置的「工具」里列出全部工具。
+- 哪个会话能用哪些，在会话右侧的「工具」页开关，也可以改会话设置的「工具分组」。
+- 都没设过时，在 WebUI 和终端里建的会话能用全部工具；QQ 群和私聊只开收发文件与图片、长期记忆这几组，别的要你自己选上。
 
-```bash
-pnpm add @aalis/plugin-tools
-```
+## 常改的设置
 
-## 文档
+- 「每个会话同时在跑的上限」：跑得久的工具会转到后台接着做，这里限制一个会话同时跑几个，默认 4。
 
-详见 [docs/plugins/plugin-tools.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tools.md)。
+## 要注意
 
-## 许可
+停用、重载它或重启 Aalis 时，还在后台跑的任务会中断。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-tools`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tools.md)

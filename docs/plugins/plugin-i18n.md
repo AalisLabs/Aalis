@@ -53,7 +53,7 @@ export default definePlugin({
 |---|---|---|---|
 | `language` | multiselect（有序） | `['en']` | 给人看的文字用的语言，靠前的优先，缺译文时依次用后面的。可选项来源 `i18n-languages`，可排序 |
 
-- `language` 是可按会话覆盖的字段（[api-session-settings](../api/api-session-settings.md)），显眼程度 common，只适用于房间，1 级能改本会话这一层。全局层就是这里的插件配置（`aalis.config.yaml` 的 `plugins['@aalis/plugin-i18n'].language`），WebUI 里在设置「会话默认」全局层的「语言」一行与本插件详情里改；房间单独的设置在房间的会话设置或「会话默认」的平台档、平台类型档里改。
+- `language` 是可按会话覆盖的字段（[api-session-settings](../api/api-session-settings.md)），显眼程度 common，只适用于房间，1 级能改本会话这一层；owner 会话按全局层、子会话跟根会话，所以都不列这一项，建子会话时也不写下。全局层就是这里的插件配置（`aalis.config.yaml` 的 `plugins['@aalis/plugin-i18n'].language`），WebUI 里在设置「会话默认」全局层的「语言」一行与本插件详情里改；房间单独的设置在房间的会话设置或「会话默认」的平台档、平台类型档里改。
 - 校验与读的一侧同一判据：每项是经 schema-i18n 的 `normalizeLanguages` 规范化后合法的语言标签，`zh_CN` 这类系统写法收下，读时整理成 `zh-CN`；不合法的拒收，点名是哪一项。完全相同的重复项由字段的 `ordered` 去掉，写法不同的同一语言读时规范化后去重。
 - 可选项来源 `i18n-languages` 经贡献点 `webui:options` 交出：`languages()` 的语言，值是语言标签，显示自称。
 - 列表里都是明确的语言标签，本插件不看系统语言（`LANG`）。`npm create aalis` 新建项目时按系统语言写定这份列表（见[脚手架的「配置约定」](../guide/scaffolding.md#配置约定)），之后在设置里改。

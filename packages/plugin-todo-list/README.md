@@ -1,20 +1,14 @@
-# @aalis/plugin-todo-list
+# 任务计划
 
-待办清单：AI 任务的结构化 TODO 跟踪
-## 角色
+事情复杂时，让 Aalis 先列出步骤，再一步步做、一步步勾掉，不容易漏。在 WebUI 里打开会话右侧的「计划」，能看到做到哪一步。
 
-运行时插件
+装上就能用，没有要填的。QQ 群和私聊里，先在会话设置的「工具分组」里选上「任务计划」。
 
-## 安装
+## 要注意
 
-```bash
-pnpm add @aalis/plugin-todo-list
-```
+- 每个会话各有一份计划，删掉会话时一起删。只想清掉计划，让 Aalis 清空就行；敲 `/clear` 也会清掉它，但这个会话的聊天记录、附件和子会话都一起清掉，找不回来。
+- 计划存在记忆插件里，要至少启用一个（如「SQLite 记忆」）它才工作。用「内存记忆」的，重启后计划就没了。
 
-## 文档
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-todo-list`，点「安装」。用默认模板建的项目已经带上了。
 
-详见 [docs/plugins/plugin-todo-list.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-todo-list.md)。
-
-## 许可
-
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-todo-list.md)

@@ -1,23 +1,28 @@
-# @aalis/plugin-user-relation
+# 人物关系图
 
-用户关系图谱：抽取事件/实体/关系
+从群聊里整理出一张关系图：有哪些人，谁和谁是朋友，一起经历过什么事。有人找她说话时，她会带上这个人的那一部分，聊起来像认识大家。
 
-## 安装
+## 怎么用
 
-```bash
-pnpm add @aalis/plugin-user-relation
-```
+装上就开始整理。插件详情里有两页：「人物关系图」看图、按名字找人；「关系图原始数据」删掉不对的人、事件和东西。
 
-## 提供 / 依赖
+群友不想被记，可以自己发 `/relation forget-me`，马上删掉自己和直接连着他的关系，找不回来；以后他再说话，还会记上。
 
-`definePlugin` 默认导出：
+## 常改的设置
 
-- uses：`memory`、`logger`、`lifecycle`、`config`、`events`、`hooks`、`contributions`；可选 `llm`、`persona`、`tools`、`commands`、`webui`（`webui-server`）、`embedding`、`sessionManager`（`session-manager`）、`authority`、`sessionFields`（`session-settings`）、`document`（`host-config`）、`gateway`
+- 「自动触发阈值」：默认 20，每个会话攒够 20 条消息就用模型整理一次。改大更省钱，填 0 不再自动整理。
+- 「提取使用的模型」：建议选一个便宜的，留空用平时聊天的模型。
+- 「从对话中提取新关系」：关掉后不再记新的，已有的照常用。
+- 「向 agent 注入关系上下文」：关掉后她不会自动带上，可以只对某个群关。
 
-## 文档
+## 要注意
 
-详见 [docs/plugins/user-relation.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/user-relation.md)。
+- 整理时会把聊天内容发给所选的模型，由它的服务商计费。
+- 只整理群和别人的私聊，你自己的会话不整理。
+- 图是所有会话共用的，这个群里的事可能在别的群里被提起。想分开，就在那个群的会话设置里改「自动带进来的会话」。
+- 图存在你用的记忆插件里，停用不会删掉。人和事太多时，会自动删掉最旧、最不重要的。
+- 想推倒重来，发 `/relation cleanup all`：只清空这张图，聊天记录不动。`/clear all` 也会清空它，但全部会话的聊天记录、附件和用户档案也一起清掉。都找不回来。
 
-## 许可
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-user-relation`，点「安装」。用默认模板建的项目已经带上了。
 
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-user-relation.md)

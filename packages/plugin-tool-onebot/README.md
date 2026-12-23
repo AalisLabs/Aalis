@@ -1,25 +1,28 @@
-# @aalis/plugin-tool-onebot
+# OneBot 工具
 
-OneBot 平台工具：群管/戳一戳等平台动作
+让她在 QQ 里能做更多事：禁言、踢人、发公告、撤回消息，戳一戳、点赞、贴表情，查群成员和群文件，处理好友和加群申请。要配「OneBot 适配器」才有用。
 
-消息附件到达时太大没存下，或网址已过期时，`onebot_download_attachment` 按 `message_id` 和附件序号 `index`（从 1 起，默认 1）取回图片、语音、视频或文件。QQ 闪传里的文件到达时不下载，也用它取，`index` 写正文里列出的序号。工具按 `onebot_get_msg` 的跨会话规则判定。`onebot_download_group_file` 取群文件列表里的文件。两者都把文件存进调用所在会话，交回附件地址 `ref`。
+## 怎么用
 
-发消息没等到回执时，`onebot_get_recent_msgs` 看当前会话那个群或私聊在平台上最近的几条，核实到底发出去没有。
+你在 WebUI 和终端里建的会话，默认就带着这些工具。QQ 里的会话默认不带，要自己开：在设置的「会话默认」里选平台档 `onebot`，在「工具分组」里勾上要给她的：
 
-## 角色
+- 「OneBot 只读与日常」：查群和好友，戳一戳、点赞、转发消息；
+- 「OneBot 群务」：禁言、踢人、撤回、改名片、公告、审批加群；
+- 「OneBot 个人/私聊」：退群、删好友，处理好友申请和入群邀请。
 
-运行时插件
+改过「工具分组」之后，她只有勾上的那些，原来在用的组要一起勾上。只想给某一个群开，就在那个群的「场所设置」里改。
 
-## 安装
+## 常改的设置
 
-```bash
-pnpm add @aalis/plugin-tool-onebot
-```
+「群管理工具」「群信息查询」「账号与好友」「特殊交互」「会话历史读取」各有一个开关，默认都开。关掉的那一类，在哪个会话里都用不了。
 
-## 文档
+## 要注意
 
-详见 [docs/plugins/plugin-tool-onebot.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-onebot.md)。
+- 勾了「OneBot 群务」，这个群里谁都可以叫她在本群禁言、踢人、发公告；勾了「OneBot 个人/私聊」，还可以叫她退出本群、删好友、处理申请。做不做她自己判断，不会先问你。不放心就别勾，或到设置的「权限」页，在「操作门槛」里把要的等级调高。
+- 让她去管别的群，要够等级的人叫她，还要批准：发公告 1 级，禁言、踢人这些 2 级。
+- 她的 QQ 号在群里得是管理员或群主，禁言、踢人才做得成。
+- 按群号或 QQ 号翻聊天记录，还要装「会话工具」。
 
-## 许可
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-tool-onebot`，点「安装」。
 
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-onebot.md)

@@ -1,20 +1,28 @@
-# @aalis/plugin-memory-vector
+# 向量记忆
 
-语义向量记忆：相似度 + 时间衰减检索历史
-## 角色
+让 Aalis 按意思想起很久以前聊过的内容：每次回话前，自动找出和眼下话题有关的旧消息给它看；它也能自己去搜。
 
-运行时插件
+## 要先准备什么
 
-## 安装
+另外两个插件，缺一个它都不启动：
 
-```bash
-pnpm add @aalis/plugin-memory-vector
-```
+- 把文字换算成向量的：「OpenAI Embedding」（要 API key）或「Ollama Embedding」（在本机算）；
+- 存数据的：「Flat 向量库」（不用设置）或「LanceDB 向量库」（聊得多时用）。
 
-## 文档
+## 常改的设置
 
-详见 [docs/plugins/plugin-memory-vector.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-vector.md)。
+- 「召回条数」：每次最多找回几条，默认 5。越多花的 token 越多。
+- 「时间权重」：0 是只看意思像不像，1 是只看新旧，默认 0.3。
+- 「召回角色范围」：要不要把 Aalis 自己说过的话也找回来，默认要。
+- 「跨会话召回」：默认开。关掉后，每个会话只想得起自己聊过的。可以按会话设。
 
-## 许可
+## 要注意
 
-见仓库根目录 LICENSE。
+- 默认什么会话都找：你在网页上、私聊里说过的话，Aalis 在群里回话时也可能想起来、说出来。不想这样，给群关掉「跨会话召回」，或者在会话设置的「自动带进来的会话」里只勾要带的。
+- 从启用那一刻开始记，之前的聊天不会补上。
+- 要记的每条消息都会发给你选的那个 embedding 服务；用收费的服务时按它计费。
+- 想清掉记下的：`/clear -t vector` 只清这个会话的，`/clear all -t vector` 清全部会话的。清掉的找不回来，聊天记录都还在。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-memory-vector`，点「安装」。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-vector.md)

@@ -1,24 +1,22 @@
-# @aalis/plugin-usage-stats
+# 用量统计
 
-用量统计：订阅 `@aalis/api-llm` 的 `llm:usage`，把每次模型调用（服务商、模型、调用方、会话、用途、起止时刻、输入、缓存命中、输出 token）记进数据目录 `state/usage/llm-calls.jsonl`；「用量统计」页按天、按周、按模型列出用量，配置里填了单价才显示估算费用，服务商实现了余额查询才显示余额。
+记下每次调用模型用了多少 token，按天、按周、按模型列出来。填了单价，还能估算花了多少钱。
 
-## 安装
+## 怎么用
 
-```bash
-pnpm add @aalis/plugin-usage-stats
-```
+装上之后才开始记，以前的补不回来。在插件详情的「用量统计」页看。
 
-## 提供 / 依赖
+## 常改的设置
 
-`definePlugin` 默认导出：
+- 「单价」：每行一个模型，写成 `模型 id=输入, 缓存命中, 输出`，都是每百万 token 的价格，如 `deepseek-flash=2, 0.04, 8`。价格要自己照服务商的价目表填，少写一个或写成别的，插件会启动不了，改对就好。
+- 「币种」：默认 `CNY`，只影响显示，不换算。
 
-- 提供：无
-- uses：`config`、`logger`、`lifecycle`、`events`、`storage`；可选 `webui-server`（页面）、`llm`（余额）、`plugins`（服务商显示名）
+## 要注意
 
-## 文档
+- 费用只是估算，以服务商的账单为准。没填单价的模型不算在内。
+- 记录存在数据目录的 `state/usage/llm-calls.jsonl`，只记是哪个模型、哪个会话、多少 token，不记聊天内容。
+- 记录在停用、重启后都还在，也不会自动清理。想从头记，就删掉这个文件，再重启。
 
-详见 [docs/plugins/plugin-usage-stats.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-usage-stats.md)。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-usage-stats`，点「安装」。
 
-## 许可
-
-MIT，见本目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-usage-stats.md)

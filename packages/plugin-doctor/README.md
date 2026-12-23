@@ -1,24 +1,18 @@
-# @aalis/plugin-doctor
+# 系统诊断
 
-自检诊断：体检配置/服务/依赖并给出修复建议
+哪里不对劲时先跑一遍它：Node 版本够不够、有没有插件启动失败或缺东西、密钥有没有丢、数据目录写不写得进去，一项一项查，不对的写明出了什么事、该怎么修。
 
-## 安装
+## 怎么用
 
-```bash
-pnpm add @aalis/plugin-doctor
-```
+- WebUI：在插件详情里打开「系统诊断」页，点「立即运行」。
+- 聊天或终端里：发 `/doctor`。
 
-## 提供 / 依赖
+它不会自己定时跑。别的插件也会加上自己的检查，比如「触及」会查命令沙箱能不能用。
 
-`definePlugin` 默认导出：
+## 要注意
 
-- 提供：`doctor`
-- uses：`provide`、`logger`、`events`、`services`；可选 `plugins`、`commands`、`webui`（`webui-server`）、`hostConfig`（`host-config`）、`source`（`plugin-source`）
+报告里有你电脑上的文件夹路径和插件的报错原文，所以 `/doctor` 默认要 2 级才能用；要放宽或收紧，在 WebUI 设置的「权限」页里改。
 
-## 文档
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-doctor`，点「安装」。用默认模板建的项目已经带上了。
 
-详见 [docs/services/doctor.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/doctor.md)。
-
-## 许可
-
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-doctor.md)

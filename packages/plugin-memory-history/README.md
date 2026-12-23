@@ -1,24 +1,20 @@
-# @aalis/plugin-memory-history
+# 跨会话历史上下文
 
-跨会话消息历史上下文（基础记忆）
+让 Aalis 在一个会话里也知道别处刚聊过什么：每次回话前，把别的会话里最近的几条消息带给它看，它也能自己去查。
 
-## 安装
+它只管最近的。要按意思找回很久以前的内容，装「向量记忆」。
 
-```bash
-pnpm add @aalis/plugin-memory-history
-```
+## 常改的设置
 
-## 提供 / 依赖
+- 「被动注入 prompt」：关掉后不再自动带。可以按会话设。
+- 「注入条数上限」：一次最多带多少条，默认 30。带得越多，每次回话花的 token 越多。
+- 「时间窗口（分钟）」：只带最近这么久的，默认 180 分钟，0 表示不限。
+- 「每会话最多条数」：一个会话最多带几条，默认 5，免得一个热闹的群把名额占满。
 
-`definePlugin` 默认导出：
+## 要注意
 
-- 提供：无
-- uses：`memory`、`config`、`logger`、`contributions`；可选 `tools`、`sessionManager`（能取哪些会话按它的规则；不在时只取得到当前会话）、`authority`、`sessionFields`（按会话读被动注入的开关；不在时取插件配置里的值）、`document`
+默认什么会话都带：你在网页上、私聊里和 Aalis 说的话，它在群里回话时也看得到，可能会说出来。不想这样，就在会话设置的「自动带进来的会话」里只勾要带的；要一次管住所有的群，去设置的「会话默认」里改。
 
-## 文档
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-memory-history`，点「安装」。用默认模板建的项目已经带上了。
 
-详见 [docs/plugins/plugin-memory-history.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-history.md)。
-
-## 许可
-
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-history.md)

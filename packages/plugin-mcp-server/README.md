@@ -1,65 +1,29 @@
-# plugin-mcp-server
+# MCP 服务端
 
-把 Aalis 注册的 tools 通过 [MCP (Model Context Protocol)](https://modelcontextprotocol.io) 协议**反向暴露**给外部 client（Claude Desktop / Cursor / 其他 MCP-aware app）。
+把 Aalis 的工具借给别的 AI 应用用，它们经 MCP 协议连进来。只在 Aalis 里聊天的话，不用装它。
 
-## 传输方式
+## 要先准备什么
 
-HTTP + SSE。Aalis 是常驻进程，stdio 已被日志占用，因此不使用 stdio 传输。
+- 一个能连 SSE 地址、能设置请求头的 MCP 客户端。
+- 一串至少 32 个字符的随机令牌，填进「访问令牌」。在命令行运行 `openssl rand -hex 32` 就能生成。不填，插件不工作。
 
-- SSE endpoint: `http://<bind>:<port>/sse`
-- POST messages: `http://<bind>:<port>/messages?sessionId=<这条连接的会话>`，整个地址由 SSE 流的第一条消息（`endpoint` 事件）给出
+## 怎么用
 
-> SSE 同时只支持一个活跃连接（本实现的限制），带对令牌的新连接会挤掉旧连接，旧连接的客户端再发来的请求回 404，不执行。
+在客户端里把地址填成 `http://127.0.0.1:7861/sse`，请求头加上 `Authorization: Bearer <令牌>`。完整说明里有配置样例。
 
-## 安全约束
+## 常改的设置
 
-- 默认 `bind: 127.0.0.1`（仅本机访问）—— **不要随便暴露到公网**
-- 每个请求要带 `Authorization: Bearer <token>`，否则回 401；这是静态令牌，不是 OAuth 授权，配不了请求头的客户端连不上
-- 只暴露门槛不高于 `maxLevel`（缺省 0）的工具，只有 owner 能用的工具（碰本机的工具等）一律不暴露
-  - `ListTools` 与 `CallTool` 两端都过滤，防止 client 越界
-- `toolGroups` 白名单：仅暴露指定分组（空数组或 `['*']` = 全部允许，但仍受 `maxLevel` 约束）
-  - 必须是分组名的字符串数组；非数组或含对象、布尔成员时激活失败、不监听，数字成员转成字符串分组名
-- 工具执行仍走 Aalis 的 `ToolService.execute`，因此 authority 注入的 ExecutionGuard 同样生效
+- 「允许的工具分组」：只借出选中的几组。不选就是全部分组。
+- 「最高暴露门槛」：默认 0，只借出人人都能用的工具。调高之后，还要在「权限」页加一个用户并设好等级，平台填 `mcp`，用户 ID 填 `mcp-client`，否则照样被拒。
+- 「监听端口」：7861 被占用时换一个。
 
-## 配置示例
+## 要注意
 
-```yaml
-plugins:
-  "@aalis/plugin-mcp-server":
-    port: 39870
-    bind: 127.0.0.1
-    token: "<至少 32 个可见 ASCII 字符的随机串>"   # 密钥：启动时移进 secrets.yaml
-    toolGroups:
-      - search
-      - system
-    maxLevel: 0
-```
+- 拿到令牌的程序就能调用借出去的工具，搜索这类收费的服务也算在你账上。令牌不要外传。
+- 只有你（owner）能用的工具，如跑命令、读写本机文件，一律不借出；要确认的工具从这里调用会被拒。
+- 默认只有本机能连。要让别的机器连，两步都要做：先在「网络出口」的「入站」里打开「允许监听本机以外的地址」，再把这里的「监听地址」改成这台机器的局域网地址，或者 `0.0.0.0`。它走的是没加密的 HTTP，不要直接放到公网上。
+- 同一时间只能连一个客户端，新连上的会把旧的挤掉。
 
-以支持 HTTP+SSE 传输、能配请求头的 MCP client 为例（令牌是静态 Bearer 令牌，不走 OAuth；各 host 配置格式不同，以其文档为准；只认 URL 的客户端可以经能加请求头的本地桥接转发）：
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-mcp-server`，点「安装」。
 
-```json
-{
-  "mcpServers": {
-    "aalis": {
-      "type": "sse",
-      "url": "http://127.0.0.1:39870/sse",
-      "headers": { "Authorization": "Bearer <令牌>" }
-    }
-  }
-}
-```
-
-## 依赖
-
-- `@modelcontextprotocol/sdk` ^1.29.0
-- uses：`tools`、`logger`、`lifecycle`、`config`、`network`（监听端口经它开）；可选 `paths`（自报的服务端名字按应用名派生）
-
-## 工具调用上下文
-
-由于 MCP 协议不传递 session/user 概念，每次调用注入合成 `ToolCallContext`：
-
-```ts
-{ sessionId: 'mcp-server', userId: 'mcp-client', platform: 'mcp', people: [{ platform: 'mcp', userId: 'mcp-client' }] }
-```
-
-如果你的工具依赖 sessionId 做权限隔离，需自行处理 platform === 'mcp' 分支。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-mcp-server.md)

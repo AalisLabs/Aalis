@@ -1,26 +1,33 @@
-# @aalis/plugin-image-generation
+# 图像生成
 
-用图像模型画照片、插画，或照要求改会话里的图（换背景、换画风、加减东西），走 OpenAI 的图像接口
+让她用图像模型画照片、插画，也能照你说的改聊天里的图：换背景、换画风、加东西、去掉东西。每画一张都由你填的那家服务商收费。
 
-## 安装
+## 要先准备什么
 
-```bash
-pnpm add @aalis/plugin-image-generation
-```
+- 一个能画图的服务商的 API Key，接口要和 OpenAI 的图像接口一样写；很多中转站也行。
+- 「图片发送」插件：有它才能把画好的图发进聊天。
+- 改图要本机装有 ffmpeg，从零画不用。
 
-装好后填 `apiKey` 才启用。改图要本机装有 ffmpeg，从零画不用。
+## 怎么用
 
-## 提供 / 依赖
+1. 在插件设置里填「API Key」。用的不是 OpenAI 的，把「Base URL」换成那家的地址，写到 `/v1` 这一级为止。
+2. 直接跟她说：「画一只在雨里打伞的猫」「把这张照片的背景换成海边」。
 
-`definePlugin` 默认导出：
+在 WebUI 和终端里建的会话直接能用；QQ 群和私聊里，先在会话设置的「工具分组」里选上「图像生成」。
 
-- 提供：无（登记工具 `generate_image`）
-- uses：`network`、`storage`、`attachments`（`session-attachments`，画好的图存成会话附件）、`sessionManager`（`session-manager`，判引用的图是哪个会话的）、`events`（发用量）、`logger`、`lifecycle`、`config`；可选 `tools`、`processService`（`process`，改图时起 ffmpeg）、`memory`（历史里记过的图也能引用）
+## 常改的设置
 
-## 文档
+- 「模型」：默认 `gpt-image-2.6-flare`，换成别的要是图像模型。
+- 「画质」：默认 `low`，最便宜也最快；想要更细的写 `medium` 或 `high`，更贵、更慢。
 
-详见 [docs/plugins/plugin-image-generation.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-image-generation.md)。
+## 要注意
 
-## 许可
+- 没有次数限制。选上「图像生成」的群里，谁都能让它画，钱都算在你的 Key 上。
+- 改图会把那张图发给服务商。
+- 排字、表格、拼图、打码用「绘图」：在本机画，不花钱，字也不会写错。
+- 真人的照片可以换背景、调光、修旧，不改他们的脸、身体、衣着和动作。
+- 画好的图算这个会话的附件，和别的附件一起按天数清理。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-image-generation`，点「安装」。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-image-generation.md)

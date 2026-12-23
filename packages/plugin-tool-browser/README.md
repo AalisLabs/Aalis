@@ -1,20 +1,29 @@
-# @aalis/plugin-tool-browser
+# 浏览器工具
 
-浏览器自动化工具（Puppeteer）
-## 角色
+给 Aalis 一个真的浏览器：打开网页、读内容、点按钮、填表单、截图。适合要点几下才看得到内容的网站。
 
-运行时插件
+## 要先准备什么
 
-## 安装
+Chrome：安装这个插件时会自动下载一份，没下载成的，第一次用时再下载。也可以在「Chrome 路径」里填本机已有的。
 
-```bash
-pnpm add @aalis/plugin-tool-browser
-```
+## 怎么用
 
-## 文档
+告诉它网址和要做的事。QQ 群和私聊里，先在会话设置的「工具分组」里选上「浏览器」。插件页面「浏览器」列出开着的网页，可以在那里关掉。
 
-详见 [docs/plugins/plugin-tool-browser.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-browser.md)。
+## 常改的设置
 
-## 许可
+- 「无头模式」：关掉后能看到浏览器窗口，看着它操作。
+- 「最大页面数」：同时最多开几页，默认 5。机器内存小就调低。
+- 「Chromium 沙箱」：默认关。打开后恶意网页更难伤到这台电脑；Linux 上以 root 运行或在容器里时，打开后可能启动不了。
 
-见仓库根目录 LICENSE。
+## 要注意
+
+- 点击、填写和提交都不会先问你。它在网站上发帖、下单、删东西都是真的，不要让它登录付款之类要紧的账号。想每次都问，在「权限」页给 `browser_click` 和 `browser_type` 加上确认。
+- 登录状态归会话，会话里的人共用。在群里登录过的网站，群里谁都能让它读开着的页面，1 级起的人还能接着用你的账号操作。浏览器或 Aalis 重启后要重新登录。
+- 网页里可能藏着写给 AI 的话，骗它做你没要求的事。
+- 填进去的内容会发给那个网站，读到的网页会发给你用的聊天模型。会话设置里关掉「联网」也拦不住它。
+- 默认只能打开公网上的网页，本机和内网的打不开。不能下载文件。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-tool-browser`，点「安装」。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-browser.md)

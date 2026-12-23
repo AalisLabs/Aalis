@@ -3,7 +3,7 @@ import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
-  displayName: '本地存储根（命名 + 路径解析）',
+  displayName: '本地存储',
   provideLabel: '本地存储',
   badUri: '存储 URI 不合法：{uri}',
   readSecrets: '不能经存储读取宿主的密钥文件（只经宿主读写）',

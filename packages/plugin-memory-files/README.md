@@ -1,20 +1,23 @@
-# @aalis/plugin-memory-files
+# 文件记忆
 
-文件记忆后端：消息与元数据存成能直接打开、搜索、手改的文件
-## 角色
+把聊天记录存成普通的文本文件，能直接打开、搜索、手改，不用数据库。会话列表、摘要、待办这些也存成文件。只想存得住、不打算自己翻文件的，用「SQLite 记忆」就好。
 
-运行时插件
+## 怎么用
 
-## 安装
+文件在数据目录的 `state/memory/` 里，每个会话一个文件，一条消息一行：
 
-```bash
-pnpm add @aalis/plugin-memory-files
-```
+- `messages/`：还在用的聊天；
+- `archive/`：压缩成摘要之后收起来的原文；
+- `metadata/`：会话列表、摘要、待办等别的数据。
 
-## 文档
+要手改，先停用这个插件，改完再启用。有一行改坏了，那个会话就读不出来，报错里写着是哪个文件的第几行，改好就恢复。
 
-详见 [docs/plugins/plugin-memory-files.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-files.md)。
+## 要注意
 
-## 许可
+- 聊天记录是明文，能看到这台机器上文件的人都读得到。
+- 几种记忆只用一个：同时启用时，「SQLite 记忆」和「MongoDB 记忆」都排在它前面。要用它，就停用别的。
+- 换过来时，原来的聊天不会自己跟过来。要带上「SQLite 记忆」里的：两个都启用着，发 `/memory copy` 看两边的名字，再发 `/memory copy <原来的> <新的>`，拷完停用「SQLite 记忆」。拷的时候别聊天。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-memory-files`，点「安装」。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-files.md)

@@ -83,6 +83,6 @@ export default definePlugin({
 - LLM 服务契约：[api/api-llm.md](../api/api-llm.md)
 - 工具服务契约：[api/api-tools.md](../api/api-tools.md)
 - 指令服务契约：[api/api-commands.md](../api/api-commands.md)
-- 关系图：[user-relation.md](./user-relation.md)
+- 关系图：[plugin-user-relation.md](./plugin-user-relation.md)
 - 入站消息归档（`inbound:message:archived` 事件来源）：[plugin-message-archive.md](./plugin-message-archive.md)
 - 页面契约（「用户档案」页）：[api/api-webui.md](../api/api-webui.md)

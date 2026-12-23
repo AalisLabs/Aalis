@@ -6,7 +6,7 @@
 
 - 服务注册名：`'trigger'`（描述符 `trigger`）
 - 契约包：`@aalis/api-trigger`（描述符、服务接口，以及触发插件共用的函数）
-- 触发插件：`@aalis/plugin-trigger-policy`（规则：点名、计数与评分，另有闲置主动开口）；`@aalis/plugin-trigger-laya`（模型：经本机侧车由 Laya 模型判定，侧车与模型不在包里、要另外放好，说明见该包 README）
+- 触发插件：`@aalis/plugin-trigger-policy`（规则：点名、计数与评分，另有闲置主动开口）；`@aalis/plugin-trigger-laya`（模型：经本机侧车由 Laya 模型判定，侧车与模型不在包里、要另外放好，见 [plugin-trigger-laya](../plugins/plugin-trigger-laya.md)）
 - 相邻相位：`inbound:command` → `inbound:trigger`（生效的触发插件）→ `inbound:flow`（flow-control）→ `inbound:dispatch`。
 
 ## 2. 契约

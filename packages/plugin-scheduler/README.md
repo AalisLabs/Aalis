@@ -1,20 +1,26 @@
-# @aalis/plugin-scheduler
+# 定时任务
 
-任务调度：AI 可自主创建定时任务
-## 角色
+让 Aalis 到点自己做事：每天早上发提醒、每小时看一次某件事、明天下午三点叫你。
 
-运行时插件
+## 怎么用
 
-## 安装
+- 直接说「每天九点提醒我……」，它会建好任务。QQ 群和私聊里，先在会话设置的「工具分组」里选上「定时任务」。
+- 插件页面「定时任务」列出全部任务，可以新建、编辑、暂停、删除或立即执行。
 
-```bash
-pnpm add @aalis/plugin-scheduler
-```
+## 常改的设置
 
-## 文档
+- 「不是 owner 建的任务的上限」：管别人建的任务。默认两次至少隔 10 分钟，每人最多 3 个，合计最多 30 个。
+- 任务自己的「时区」：留空时按运行 Aalis 的机器算。
 
-详见 [docs/plugins/plugin-scheduler.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-scheduler.md)。
+## 要注意
 
-## 许可
+- 每到点一次，它就在目标会话里做一轮，要调用模型、花 token；目标是群的，会在群里说话。
+- 任务以建它的人的身份做。到点时没有人在场批准，要批准的操作会直接被拒。
+- 群里的人可以给自己所在的群建任务，删、停自己建的；往别的会话建、动别人的任务，要你（owner）批准。
+- 任务存在本机，重启后还在。停机时错过的一次性任务，启动后补做一次。
+- 删掉会话时，发往它的任务一起删；写在插件配置里的不删，只是不再执行。
+- 要有「Cron 调度引擎」插件才能工作，用默认模板建的项目已带上。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-scheduler`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-scheduler.md)

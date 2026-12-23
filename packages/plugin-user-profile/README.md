@@ -1,20 +1,25 @@
-# @aalis/plugin-user-profile
+# 用户事实档案
 
-用户画像：记录与检索用户信息
-## 角色
+让她记得每个人：喜好、职业、近况、忌讳，下次聊天时带上。她自己从对话里整理，不用你写。
 
-运行时插件
+## 怎么用
 
-## 安装
+装上就开始记。插件详情里的「用户档案」页列出每个人的事实，记错的可以删掉。
 
-```bash
-pnpm add @aalis/plugin-user-profile
-```
+聊天里发 `/profile` 看自己的档案，`/profile clear` 马上清掉自己的全部事实、不再问一遍，找不回来。这两条谁都能用。
 
-## 使用
+## 常改的设置
 
-参考 [docs/architecture.md](https://github.com/AalisLabs/Aalis/blob/main/docs/architecture.md) 与 [docs/guide/third-party-plugin.md](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/third-party-plugin.md)。
+- 「每 N 条消息提取一次」：默认 5，每个人每说 5 句，就用模型整理一次。改大更省钱，记得也更慢；填 0 不再记新的，已有的照常用。
+- 「单用户事实上限」：每人最多记几条，默认 30。满了先丢过期的，再丢最久没更新的。
+- 「群聊其他参与者档案上限」：默认 3，在群里除了正在说话的人，还带上几个人的摘要。填 0 就不带。
 
-## 许可
+## 要注意
 
-见仓库根目录 LICENSE。
+- 整理时会把对话发给你的对话模型，由它的服务商计费。
+- 档案不分会话：谁在私聊里告诉她的事，她在群里也可能提起。
+- 档案存在你用的记忆插件里，停用这个插件不会删掉。要清空所有人的，发 `/profile clear nuke`（只有 owner）。`/clear all` 也会清空，但全部会话的聊天记录、附件也一起清掉。都找不回来。单个会话的 `/clear` 不动档案。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-user-profile`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-user-profile.md)

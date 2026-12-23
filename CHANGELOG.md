@@ -464,6 +464,8 @@
 - @aalis/plugin-package-manager：npm 到了时限还没做完（装、卸与更新前的预检 10 分钟，查包 2 分钟）被停下时，回执写明等了几分钟、已停下与怎么修（检查网络与代理、换一个源），原先写的是退出码与信号，或照 npm 的告警说成别的原因。npm 自己等源等到超时（不回应时报 `network timeout at:`，回到一半停住时报 `EIDLETIMEOUT`）时，回执写明连不上 npm 源与怎么修，原先只给出 npm 的英文报错。
 - create-aalis、@aalis/plugin-package-manager：npm 的告警里点到 `prebuild-install`、出错的却是网络时，写连不上 npm 源，原先说成原生模块编译失败、叫人装编译工具。
 - @aalis/util-net-address（新包）、@aalis/plugin-network：判网段、公网单播与本机回环的几个函数从 @aalis/plugin-network 挪进工具包，模板包判监听地址用同一份。@aalis/plugin-network 的行为不变。
+- 各插件：README 改写给使用者看：能做什么、要先准备什么、怎么用、常改的设置、要注意、怎么装，名字用界面上的显示名。原先写的是提供与依赖的服务和实现细节，这些在文档站各插件的页面里，没有的补了页面：Laya 触发判定、图片发送、包管理器、Cron 调度引擎、系统诊断、本地进程。
+- @aalis/plugin-storage-local：显示名改为「本地存储」，原先是「本地存储根（命名 + 路径解析）」。
 - create-aalis-plugin：生成的 README 开头是给使用者看的骨架：标题用显示名，提示作者写明它让使用者能做什么，另有「要先准备什么」「怎么用」「要注意」三节的提示，「怎么用」按勾选的功能给，后面有一句怎么装；开发说明挪到最后单独一节「开发」。插件市场与插件详情页显示插件的 README，原先开头就是构建命令与安装办法，使用者看不出它能做什么。
 - @aalis/util-chromium、@aalis/plugin-tool-browser、@aalis/plugin-draw：浏览器写回来的一条消息超过 256 MiB 时，强杀这个浏览器、记一条告警，下次用到时重新启动。原先网页往控制台输出一条超过 5 亿字的内容，宿主进程就退出。
 - @aalis/util-chromium、@aalis/plugin-tool-browser：浏览器不再替网页预加载它链接的页面；用 headless shell 时只不在后台先开好，先取回来的请求照发。原先网页配了预加载规则（speculation rules）时，点进浏览器先开好的页面，之后的结果里写的来源仍是原来的网址；点过这种链接之后，在这一页上每次点击都等满 5 秒。

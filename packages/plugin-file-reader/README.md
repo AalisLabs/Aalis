@@ -1,20 +1,26 @@
-# @aalis/plugin-file-reader
+# 文件读取
 
-文件读取：解析多种格式文件供 AI 理解
-## 角色
+让 Aalis 读懂你发来的文件：PDF、Word（docx）、文本、代码和配置文件。发进会话就能直接问里面的内容。
 
-运行时插件
+## 怎么用
 
-## 安装
+只有你和它的会话里，不太长的文件直接把全文给它看，很长的等它用到时再读。会话里有别人时，一律等用到才读。
 
-```bash
-pnpm add @aalis/plugin-file-reader
-```
+收到的文件列在会话右侧面板的「上传的文件」里（点「+」打开），可以在那里删掉。
 
-## 文档
+## 常改的设置
 
-详见 [docs/plugins/plugin-file-reader.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-file-reader.md)。
+- 「单个文件读取上限 (MiB)」：超过的不读，默认 20。
+- 「自动内联阈值（字符）」：多长以内的文件直接给全文。调低省 token，它要多读一步。
+- 「识别文档内嵌图片」：默认开，Word 里的图片也认出来。要有「多模态媒体识别」插件，并在它的配置里选好「识图模型」：聊天用的模型能看图也要选，只在会话设置里选的不算。每份文档会多几次识图，更慢，也多花识图的钱。
 
-## 许可
+## 要注意
 
-见仓库根目录 LICENSE。
+- 读不了的：Excel、PPT、旧版的 .doc、.xls、.ppt，没有文字的扫描件 PDF，不是 UTF-8 编码的文本。PDF 里的图片不认。
+- 文件在本机解析，读出来的文字会发给你用的聊天模型，Word 里的图片会发给识图模型。
+- 解析 PDF 和 Word 要有「本地进程」插件，建项目时已带上。
+- 收到的文件算这个会话的附件，默认最多留 90 天，删会话时一起删。不要的在「上传的文件」里一份份删；`/clear -t file` 清掉这个会话的全部文件，不带 `-t` 的 `/clear` 连聊天记录、图片一起清。清掉的找不回来。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-file-reader`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-file-reader.md)

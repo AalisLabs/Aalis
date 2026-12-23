@@ -1,20 +1,31 @@
-# @aalis/plugin-custom-skills
+# 用户技能
 
-用户技能：数据目录与各项目里的技能目录交给技能注册表，带写技能的工具
-## 角色
+放你自己的技能，也能让 Aalis 替你写。技能是一份写给它看的做事说明，可以附带脚本和资料。要和「技能系统 (Agent Skills)」「触及」两个插件一起用，用默认模板建的项目都带着。
 
-运行时插件
+## 怎么用
 
-## 安装
+**让它写**：比如说「把刚才的做法存成一个技能」。在项目里的会话，技能存进那个项目的 `.aalis/skills`，只在这个项目里用；别的会话里写的，所有会话都能用。QQ 群和私聊里，先在会话设置的「工具分组」里选上「技能编写」。
 
-```bash
-pnpm add @aalis/plugin-custom-skills
+**自己写**：在数据目录的 `self/custom-skills/` 下建一个文件夹，放一个 `SKILL.md`：
+
+```
+---
+name: 写周报
+description: 要写周报或工作总结时用
+---
+这里写具体怎么做
 ```
 
-## 文档
+`description` 写清什么时候用，它靠这一句决定用不用。下一轮对话就生效。
 
-详见 [docs/plugins/plugin-custom-skills.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-custom-skills.md)。
+项目里的技能想在别处也用，在设置的「技能」里点「提升到全局」。
 
-## 许可
+## 要注意
 
-见仓库根目录 LICENSE。
+- 让它写、改、删技能，默认每次都要你（owner）批准；会话的「档位」是「全机」时，你让它做的不再问。
+- 删除技能会删掉它的整个文件夹，包括附带的脚本和资料。
+- 技能是本机上的文件。停用这个插件后技能用不了，文件还在。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-custom-skills`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-custom-skills.md)

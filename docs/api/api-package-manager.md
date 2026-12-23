@@ -2,7 +2,7 @@
 
 **包名**：`@aalis/api-package-manager`  
 **源码**：`packages/api-package-manager/src/index.ts`  
-**实现**：`@aalis/plugin-package-manager`
+**实现**：[@aalis/plugin-package-manager](../plugins/plugin-package-manager.md)
 
 ## 概述
 

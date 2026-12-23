@@ -1,24 +1,26 @@
-# @aalis/plugin-webui-server
+# WebUI 服务端
 
-Web 管理界面后端：会话连接、管理面推送、插件、服务与市场
-## 角色
+在你的电脑上开一个网页服务，让你用浏览器打开 Aalis。网页本身由「Aalis WebUI」提供，两个要一起装。
 
-运行时插件
+## 怎么用
 
-## 安装
+启动后会自动打开浏览器并登录。没打开的话，看数据目录里的 `state/webui/access.txt`，里面有网址和登录口令。
 
-```bash
-pnpm add @aalis/plugin-webui-server
-```
+想用手机或别的电脑打开：先在「网络出口」里打开「允许监听本机以外的地址」，再把这里的「监听地址」改成 `0.0.0.0`。
 
-## 宿主路径
+## 常改的设置
 
-以 `optional(hostPaths)` 声明 `host-paths`（`@aalis/api-host-paths`），从安装集扫描本机包与前端。宿主不提供时无法从安装集发现前端，市场列表和更新预览返回 503。版本查询、依赖图与装包接口不要求宿主提供该服务。Node 宿主 `@aalis/runtime` 总会提供它。
+- 「端口」：默认 3000，被别的程序占了就换一个。
+- 「启动时自动打开浏览器」：装在服务器上时关掉。
+- 「登录口令模式」：默认生成一次就一直用，也可以每次启动换新的，或自己定一个（至少 32 个字符）。
+- 「插件市场 npm 源」：市场搜不出东西时，换成能搜索的 npm 镜像。
 
-## 文档
+## 要注意
 
-详见 [docs/plugins/plugin-webui-server.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-webui-server.md)。
+- 拿到登录口令，就等于有了你的全部权限，包括在这台电脑上跑命令。别发给别人；泄露了就到设置的「系统」页，在「登录口令」里换新。
+- 开放给别的设备时，只在信得过的网络里用。它走的是没加密的 HTTP，要放到公网，前面得再加一层带登录和加密的反向代理。
+- 它不能在网页里停用；停用「网络出口」也会让网页打不开，只能去配置文件里改回来。
 
-## 许可
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-webui-server`，点「安装」。建项目时选了 WebUI 的已经带上了；没带的还没有市场，要在项目目录里执行 `npm install @aalis/plugin-webui-server @aalis/plugin-webui-client @aalis/plugin-package-manager`，再重启 Aalis。
 
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-webui-server.md)

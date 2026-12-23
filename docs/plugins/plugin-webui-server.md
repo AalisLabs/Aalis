@@ -351,7 +351,7 @@ socket.onmessage = event => {
 
 前端不内置在 server 里——它是 `webui-client` 服务的 **provider**：每个前端包用 `package.json` 标 `aalis.client: true` + 构建出 `dist/index.html`，server 激活时就发现前端、开始监听，不等别的插件（主动提供前端的插件之后才上线的，按下面的规则换成它）：由 `client-discovery.ts` 按标记**动态发现**并各注册一个 provider（无硬编码包名，第三方可自带前端）。
 
-扫描的目录是安装集（`host-paths` 的 `app`）下的 `packages/` 与 `node_modules/@aalis`，另按安装集 `package.json` 的依赖解析前端包。宿主不提供 `host-paths` 时，服务端无法从安装集发现前端。如果也没有插件直接提供前端，页面路径回 404「前端未就绪」。缺少安装集目录时，市场列表（`/api/marketplace`）与更新预览（`/api/marketplace/updates`）判断不了已装的包，返回 503。Node 宿主 `@aalis/runtime` 总会提供 `host-paths`。
+扫描的目录是安装集（`host-paths` 的 `app`）下的 `packages/` 与 `node_modules/@aalis`，另按安装集 `package.json` 的依赖解析前端包。宿主不提供 `host-paths` 时，服务端无法从安装集发现前端。如果也没有插件直接提供前端，页面路径回 404「前端未就绪」。缺少安装集目录时，市场列表（`/api/marketplace`）与更新预览（`/api/marketplace/updates`）判断不了已装的包，返回 503；版本查询、依赖图与装包接口不要它。Node 宿主 `@aalis/runtime` 总会提供 `host-paths`。
 
 **挂载哪个**：`servicePreferences['webui-client']` > provider 优先级 > 位次。扫描到的前端由本插件以优先级 -1 代登记，插件主动提供的（缺省 0）默认胜出。改偏好（`POST /api/services/webui-client/prefer` `{contextId}`；默认前端在设置「系统」的服务偏好里改）后**实时重挂静态目录，向 `/admin` 推 `client.reload`**，无需重启进程；主动提供前端的插件运行中上线或下线、胜者换了目录时同样重挂。运行中提供者一家不剩时照旧托管最后挂上的目录、不重挂，刚变成这样时告警一次：`已没有前端提供者（webui-client），仍在托管最后挂上的前端目录: <目录>`。
 

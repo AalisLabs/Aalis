@@ -1,20 +1,23 @@
-# @aalis/plugin-session-settings
+# 会话设置
 
-会话设置：插件配置字段按平台档、平台类型档、场所与会话覆盖的存放、解析与修改，以及 /session 系列指令
-## 角色
+让模型、人设、工具、插话频率这些设置，可以按平台、按群、按单个会话分别来：这个群用便宜的模型，那个会话换一个人设。
 
-运行时插件
+## 怎么用
 
-## 安装
+- 一次改一个平台或所有群：在设置的「会话默认」里选一层改。
+- 只改一个群：在会话列表里打开它的「场所设置」。
+- 只改一个会话：打开会话右侧面板的「设置」。模型这类常用的，输入框旁边就能换。
 
-```bash
-pnpm add @aalis/plugin-session-settings
-```
+同一项几处都设了时，越具体的越优先：先看这个会话，再看群或工作区，再看平台，最后才是插件配置。改了从下一句话起生效，不用重启。
 
-## 文档
+聊天里也能改：`/session` 看能改哪些、现在是什么，`/session set persona work` 把人设换成 `work`，`/session reset persona` 换回来。
 
-详见 [docs/plugins/plugin-session-settings.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-session-settings.md)。
+## 要注意
 
-## 许可
+- 别人也能改一部分：1 级的人在聊天里能换这个会话的模型、思考深度、人设、语言和子代理模型，其余只有 owner 能改。想收紧，到设置的「权限」页，用「操作门槛」调。
+- 停用后，「工具注册表」「触及」「技能系统 (Agent Skills)」和「向量记忆」会跟着停，要用它们的「系统工具」「用户工具」「用户技能」「Office 文档工具」「MCP 客户端」「MCP 服务端」「发布审核」和「定时任务」也一起停。她还能聊天，但一个工具都用不了，也派不了子会话。
+- 停用后，每个会话都只用插件配置里的那一份。分别设过的不会丢，重新启用就恢复。
 
-见仓库根目录 LICENSE。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-session-settings`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-session-settings.md)

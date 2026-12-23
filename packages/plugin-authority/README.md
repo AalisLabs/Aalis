@@ -1,21 +1,25 @@
-# @aalis/plugin-authority
+# 权限管理
 
-权限系统：数字等级与权限组授权、高危操作确认（单 owner）
+谁能让 Aalis 做什么，由它把关：每个人有一个权限等级，每个指令和工具有一道门槛，等级够了才放行。只要有别人能跟她说话（她进了群，或别人能私聊她），就要开着它。
 
-## 角色
+## 怎么用
 
-运行时插件
+在 WebUI 设置的「权限」页里管：
 
-## 安装
+- 「Owner」：把你在聊天平台上的账号加进来，平台填 `onebot` 这样的名字。不加的话，她在群里、私聊里不知道那是你。WebUI 与终端里的你一直是 owner，不用加。
+- 「用户」：给别人设等级，越大权限越高，没设的人是 0。设成负数就是封禁，他说的话她一概不理。
+- 「权限组」：想让几个等级不够的人也能用某几样操作，就建一个组，写明放行哪些，再把人放进去。
+- 「操作门槛」：逐个改指令和工具的门槛，以及用之前要不要确认。
+- 「禁用」：写在这里的操作谁都不能用，你自己也不行。
 
-```bash
-pnpm add @aalis/plugin-authority
-```
+聊天里也能设：`/level <平台:账号> <等级>` 设等级，`/perm <平台:账号> <组名>` 设权限组，这两条只有 owner 能用；`/authority` 查等级，1 级起能用。
 
-## 文档
+## 要注意
 
-详见 [docs/plugins/plugin-authority.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-authority.md)。
+- 工具要确认时会出一张审批卡，在 WebUI 或终端里批，要装「会话服务」插件；想直接在聊天窗口里批，再装「聊天审批」。
+- 停用它之后，封禁不起作用，0 级的操作谁都能用，要更高等级或要确认的操作连你也用不了。
+- 等级、备注与所属的组存在数据目录的 `state/users.json`，重启、停用之后都还在。
 
-## 许可
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-authority`，点「安装」。用默认模板建的项目已经带上了。
 
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-authority.md)

@@ -1,25 +1,31 @@
-# @aalis/plugin-adapter-onebot
+# OneBot 适配器
 
-OneBot v11/v12 协议适配器（QQ 等平台接入，多连接 + 自动重连）
+把 Aalis 接到 QQ 上，让她在群里和私聊里收发文字、图片、语音和文件。它自己不登录 QQ，要连一个登录好 QQ 的 OneBot 实现端（如 NapCat）。
 
-适配器在附件到达时按 `attachmentCache.maxBytes` 自动保存，默认每个文件最多 10 MiB。她主动取回消息附件或群文件时，适配器按 `attachmentCache.fetchMaxBytes` 限制大小，默认每个文件最多 100 MiB。适配器经网络服务下载，把文件存进调用所在会话。
+## 要先准备什么
 
-收到 QQ 闪传（卡片或 `https://qfile.qq.com/q/` 开头的分享链接）时，适配器在正文里列出里面的文件与大小，不自动下载；她要用时按序号取回其中一个，存法与上限同消息附件。实现端要有 `get_flash_file_list` 与 `get_flash_file_url` 两个动作，没有的写明它还不支持闪传。
+- 一个 OneBot 实现端，v11 或 v12 协议都行。在它那边新建的要是 WebSocket 服务器，不是客户端。
+- 本机装好 ffmpeg，没有它收到的语音存不下来。
 
-## 角色
+## 怎么用
 
-运行时插件
+1. 在「连接列表」里加一条，「WebSocket 地址」填实现端的地址，如 `ws://127.0.0.1:8080`；那边设了 token 的，「鉴权 Token」填同一个。有几个 QQ 号就加几条。
+2. 到设置的「权限」页把你自己的 QQ 号加成 owner，平台填 `onebot`。不加的话，她在 QQ 里认不出你。
+3. 装上「触发策略」，由它决定她在群里什么时候开口。没装的话，群里每句话她都会接，只受「消息流控」的冷却限制。
 
-## 安装
+## 常改的设置
 
-```bash
-pnpm add @aalis/plugin-adapter-onebot
-```
+- 「消息分条发送」：打开后，长回复按句子拆成几条发，像真人打字。默认关。
+- 「生成摘要」（在「合并转发处理」里）：收到合并转发时，先让模型写一段摘要再交给她，多花一次模型调用。关掉就只给她原文的前 600 字，后面的要装「OneBot 工具」，她才取得到。
+- 「自动保存的单文件上限（字节）」（在「附件本地缓存」里）：默认 10 MiB，更大的附件到达时不存。装了「OneBot 工具」，她要用时可以再取。
 
-## 文档
+## 要注意
 
-详见 [docs/plugins/plugin-adapter-onebot.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-adapter-onebot.md)。
+- 群里的每句话和附件都会存在你的电脑上，她没回的也存。附件留多久，由「会话管理」定。
+- QQ 闪传不自动下载：她看得到里面有哪些文件，要用时再取，要装「OneBot 工具」。
+- 断线期间漏掉的消息，连上后会补进聊天记录，每个群或私聊最多 100 条，她不会回头去回。
+- 禁言、踢人、处理好友申请这些要另装「OneBot 工具」。
 
-## 许可
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-adapter-onebot`，点「安装」。
 
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-adapter-onebot.md)

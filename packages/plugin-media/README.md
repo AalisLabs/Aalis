@@ -1,28 +1,30 @@
-# @aalis/plugin-media
+# 多模态媒体识别
 
-媒体处理：音视频/图片的转码与收发支撑
+让 Aalis 看得懂你发的图片、动图和视频，听得懂语音和录音。
 
-## 安装
+## 要先准备什么
 
-```bash
-pnpm add @aalis/plugin-media
-```
+- 看图：一个能看图的模型。你直接发来的图片和动图，聊天用的模型能看图就够了。视频的画面和 Word 文件里的图不归它看，要在「识图模型」里选一个，选同一个模型也行；聊天用的模型不能看图时，也要选。OpenAI 和 DeepSeek 的模型能看图时，要在它们插件的「单模型能力覆盖」里写上 `vision`。
+- 听语音：装「OpenAI Whisper ASR」或「Whisper.cpp 本地转写」，或者用一个能听音频的模型。
+- 视频和动图：在这台机器上装好 ffmpeg。没选「识图模型」时，视频只听声音、不看画面。
 
-## 提供 / 依赖
+## 怎么用
 
-`definePlugin` 默认导出：
+直接发图片、语音或视频。当作普通文件发来的录音，让 Aalis 转写一下也行。
 
-- 提供：`media`
-- uses：`logger`、`config`、`lifecycle`、`events`、`hooks`、`provide`、`proc`（`process`）、`storage`、`network`、`sessionManager`（`session-manager`）；可选 `llm`、`asr`、`tools`、`memory`、`reach`、`attachments`（`session-attachments`）、`doctor`、`contributions`、`sessionFields`（`session-settings`）、`document`（`host-config`）
+## 常改的设置
 
-## 工具
+- 「看图方式」：默认自动，聊天用的模型能看图就给它看原图，不能就由识图模型写成描述给它。选「不识别」就都不看。可以按会话设。
+- 「识图模型」：给图片和视频画面写描述的模型，默认没选。什么时候要选，上面看图那一条写了。
+- 「后台识图」：默认开。选了识图模型后，群里没叫它回的图也会识别，描述记进聊天记录，之后能找回来。图多的群可以关掉省钱，或者另选一个便宜的「后台识图模型」。
+- 「音频识别」里的「处理后端」：装了不止一个能转写的，在这里选用哪个。
+- 「视频识别」里的「模式」：看画面并转写声音、只看画面，或者停用。
 
-`analyze_image` 查看图片，`update_image_description` 把描述写回会话历史。`transcribe_audio` 按需转写音频文件或视频音轨，包括作为普通文件收到的录音。用 `audio` 指定会话附件引用或网址，用 `path` 指定本机文件。`language` 省略时使用插件的默认语种。
+## 要注意
 
-## 文档
+- 图片、语音和视频画面会发给你选的模型或转写服务，由它计费。默认还会带上最近几条聊天，帮模型联系上下文；不想带，就关掉「允许媒体识别读取聊天上下文」。
+- 收到的图片存在数据目录的 `attachments/` 里，默认留 90 天，在「会话管理」插件的「附件保留天数」里改。
 
-详见 [docs/plugins/plugin-media.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-media.md)。
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-media`，点「安装」。用默认模板建的项目已经带上了。
 
-## 许可
-
-见仓库根目录 LICENSE。
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-media.md)

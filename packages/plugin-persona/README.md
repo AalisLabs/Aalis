@@ -1,20 +1,37 @@
-# @aalis/plugin-persona
+# 人设系统
 
-角色人格：YAML 角色卡定义性格与结构化输出
-## 角色
+给她名字、性格和说话的口气。人设写在文件里，可以准备好几份，让不同的群和会话各用一份。
 
-运行时插件
+## 怎么用
 
-## 安装
+在数据目录的 `self/persona/` 里新建 `default.yaml`（数据目录在哪，看设置的「系统」页），例如：
 
-```bash
-pnpm add @aalis/plugin-persona
+```yaml
+name: 小雨
+nick_name: [雨雨]
+description: 爱聊天的助手
+prompt: |
+  你是小雨，说话简短，喜欢开玩笑。
 ```
 
-## 文档
+保存就生效，不用重启。`default` 是平时用的那一份，没有这个文件时用内置的默认角色。
 
-详见 [docs/plugins/plugin-persona.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-persona.md)。
+再写一份 `work.yaml`，会话设置的「人设」里就多一个 `work`，可以只给某个群或某个会话换上。
 
-## 许可
+群里有人叫 `name` 或 `nick_name` 里的名字，也算叫她。
 
-见仓库根目录 LICENSE。
+## 常改的设置
+
+- 「人设」：默认用哪一份。
+- 「额外提示」：接在人设后面的一段话，适合写只对某个群说的要求。
+- 「时间注入」：默认开，让她知道现在几点。时间不对的话，要改启动 Aalis 的环境变量 `TZ`。
+- 「状态持久化」：人设里写了心情这类输出字段时，打开它，下一句会接着上一句的心情。重启后从头来。
+
+## 要注意
+
+- 停用后她就没有名字和性格，人设文件还在。
+- 她派出去做事的子会话不带人设。
+
+安装：在 WebUI 的插件市场里搜 `@aalis/plugin-persona`，点「安装」。用默认模板建的项目已经带上了。
+
+[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-persona.md)

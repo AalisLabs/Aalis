@@ -43,9 +43,8 @@ Client 端工具名采用 `mcp_<server-id>_<tool-name>` 前缀避免冲突；非
 
 ## 配置示例
 
-详见各插件 README：
-- [packages/plugin-mcp-client/README.md](https://github.com/AalisLabs/Aalis/blob/main/packages/plugin-mcp-client/README.md)
-- [packages/plugin-mcp-server/README.md](https://github.com/AalisLabs/Aalis/blob/main/packages/plugin-mcp-server/README.md)
+- 作为 client：[plugin-mcp-client 的「配置」](plugin-mcp-client.md#配置)
+- 作为 server：[plugin-mcp-server 的「配置」](plugin-mcp-server.md#配置)与[外部 client 配置示例](plugin-mcp-server.md#外部-client-配置示例)
 
 ## 测试与验证
 
