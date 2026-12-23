@@ -66,7 +66,7 @@ export function mathAndTables(this: unknown, { streaming }: { streaming: boolean
   const data = processor.data();
   const page = { source: '', streaming } as Page;
   data.micromarkExtensions = [...data.micromarkExtensions!, syntax(page, data.micromarkExtensions![0])];
-  data.fromMarkdownExtensions = [...data.fromMarkdownExtensions!, NODES];
+  data.fromMarkdownExtensions = [...data.fromMarkdownExtensions!, nodes(page)];
   const parse = (owners?: Uint32Array, refused = new Set<number>()): Node => {
     Object.assign(page, {
       owners,
@@ -418,26 +418,56 @@ function byLine(page: Page, events: Event[]): Event[] {
   });
 }
 
-/** 公式的节点。整块排的去掉各行共同的缩进与首尾的空行，紧挨在前面的空白与换行也不要：它本来就另起一行 */
-function enter(this: Compiler, token: Token): void {
-  const display = token.type === 'mathDisplay';
-  const text = this.sliceSerialize(token);
-  const mark = /^\$(?!\$)/.test(text) ? 1 : 2;
-  let value = text.slice(mark, -mark);
-  if (display) {
-    // 末尾是收尾与它后面的空白；没收尾的，可能只到了一半
-    const tex = text.slice(2).replace(/(?:\$\$|\\\])\s*$|(?<!\\)[$\\]$/, '');
-    const [first, ...rest] = tex.split('\n').map(line => line.trimEnd());
-    const indent = Math.min(...rest.filter(Boolean).map(line => /^\s*/.exec(line)![0].length));
-    value = [first, ...rest.map(line => line.slice(indent))].join('\n').trim();
-    const before = this.stack.at(-1)!.children!.at(-1);
-    if (before?.type === 'text') before.value = before.value!.trimEnd();
+const CLOSE = /(?:\$\$|\\\])\s*$/;
+/** 环境、花括号、`\left` 与 `\right` 的开头与收尾 */
+const OPENS = /\\(?:begin|left)(?![a-zA-Z])|\{/;
+const SHUTS = /\\(?:end|right)(?![a-zA-Z])|\}/;
+
+/** 还没收尾的公式写完了这几行，画哪几行：到环境、花括号、`\left` 与 `\right` 都收了尾的一行为止，没有这样一行的全画 */
+function whole(lines: string[]): string[] {
+  let [depth, count] = [0, 0];
+  for (const [n, line] of lines.entries()) {
+    const bare = line.replace(/\\[^a-zA-Z]/g, '');
+    depth += bare.split(OPENS).length - bare.split(SHUTS).length;
+    if (depth === 0 && line.trim()) count = n + 1;
   }
-  const className = ['language-math', display ? 'math-display' : 'math-inline'];
-  const data = { hName: 'code', hProperties: { className }, hChildren: [{ type: 'text', value }] };
-  this.enter({ type: display ? 'math' : 'inlineMath', value, data }, token);
+  return lines.slice(0, count || undefined);
 }
-function exit(this: Compiler, token: Token): void {
-  this.exit(token);
+
+/**
+ * 公式的节点。整块排的去掉各行共同的缩进与首尾的空行，紧挨在前面的空白与换行也不要：它本来就另起一行。正在输出、还没收尾的，没写完的
+ * 最后一行与没收尾的环境不画：LaTeX 写到一半排不出来，画的话会在公式与源码之间来回换
+ */
+function nodes(page: Page) {
+  function enter(this: Compiler, token: Token): void {
+    const display = token.type === 'mathDisplay';
+    const text = this.sliceSerialize(token);
+    const mark = /^\$(?!\$)/.test(text) ? 1 : 2;
+    let value = text.slice(mark, -mark);
+    if (display) {
+      const isShut = CLOSE.test(text);
+      const lines = text.slice(2).replace(CLOSE, '').split('\n');
+      if (!isShut && token.end.offset === page.source.length) lines.pop();
+      if (!lines.some(line => line.trim())) {
+        // 头一行还没写完：照原文显示，自成一块的是一段
+        const isAlone = !/^(?:paragraph|heading)$/.test(this.stack.at(-1)!.type);
+        if (isAlone) this.enter({ type: 'paragraph', children: [] }, token);
+        this.enter({ type: 'text', value: text }, token);
+        if (isAlone) this.exit(token);
+        return;
+      }
+      const [first, ...rest] = (isShut ? lines : whole(lines)).map(line => line.trimEnd());
+      const indent = Math.min(...rest.filter(Boolean).map(line => /^\s*/.exec(line)![0].length));
+      value = [first, ...rest.map(line => line.slice(indent))].join('\n').trim();
+      const before = this.stack.at(-1)!.children!.at(-1);
+      if (before?.type === 'text') before.value = before.value!.trimEnd();
+    }
+    const className = ['language-math', display ? 'math-display' : 'math-inline'];
+    const data = { hName: 'code', hProperties: { className }, hChildren: [{ type: 'text', value }] };
+    this.enter({ type: display ? 'math' : 'inlineMath', value, data }, token);
+  }
+  function exit(this: Compiler, token: Token): void {
+    this.exit(token);
+  }
+  return { enter: { mathInline: enter, mathDisplay: enter }, exit: { mathInline: exit, mathDisplay: exit } };
 }
-const NODES = { enter: { mathInline: enter, mathDisplay: enter }, exit: { mathInline: exit, mathDisplay: exit } };

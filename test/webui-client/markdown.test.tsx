@@ -856,7 +856,7 @@ describe('首尾没有竖线的表格，第一格里的定界符与后面几行�
   });
 
   it.each([
-    ['同上，正在输出', '1 | 2\n$$\n|x| = |y|\n+ 1', true, ['|x| = |y|\n+ 1'], 1],
+    ['同上，正在输出', '1 | 2\n$$\n|x| = |y|\n+ 1\n', true, ['|x| = |y|\n+ 1'], 1],
     ['不在表格里的一块，格数正好与表头一样', '1 | 2\n\n$$P(A|B)\n= 1$$', false, ['P(A|B)\n= 1'], 1],
   ])('照样是公式，不套一层段落：%s', (_name, rows, streaming, shown, bodyRows) => {
     const view = show(`写法 | 用处\n---|---\n${rows}`, false, streaming);

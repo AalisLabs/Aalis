@@ -131,8 +131,8 @@ function nextMark({ source, owners }: Page, at: number, wanted: RegExp): RegExpE
  * inside 为这一段从第几格写起，own 为 at 这一行从第几格写起。isRow 为表格的一行：它就是原文的一行，公式不跨行。
  *
  * `$$` 也用来写价位（「人均 $$」），成对的要占满整行才算：开头后面就换行、收尾在行首，或开头在行首、收尾后面就换行；没占满的，
- * 里面要有 LaTeX 命令。`\[` 与 `\]` 没有这一条。正在输出时末尾还没收尾的，开头后面就换行、在行首或里面有命令的先画出来。这几种不
- * 算，照字面显示：
+ * 里面要有 LaTeX 命令。`\[` 与 `\]` 没有这一条。正在输出时末尾还没收尾的，开头后面就换行、在行首或里面有命令的先画写完的几行，头一行还
+ * 没写完的照原文显示。这几种不算，照字面显示：
  * - 里面有空行：开头独占一行、收尾在行首的与收了尾的 `\[` 除外；
  * - 里面有代码围栏或表格的分隔行；
  * - `$$` 在表格的一行里，而里面有竖线：到了别的格子里；
@@ -158,8 +158,7 @@ export function nextDisplay(
     from = start + 2;
     const close = nextMark(page, from, dollars ? /^\$/ : /^\\[[\]]/);
     if (close ? close[0] !== (dollars ? '$$' : '\\]') : !streaming) continue;
-    // 正在输出的收尾可能只到了一半
-    const body = close ? source.slice(from, close.index) : source.slice(from).replace(/(?<!\\)[$\\]$/, '');
+    const body = source.slice(from, close?.index);
     const lines = body.split('\n');
     const isOneLine = lines.length === 1;
     // 刚开了个头，或表格的这一行里没有收尾
@@ -181,14 +180,16 @@ export function nextDisplay(
     const opens = !bare[0];
     const closes = !close || !bare.at(-1);
     const fills = close ? (opens && closes) || (begins && !lineAt(source, end).trim()) : opens || begins;
-    if (!bare.some(Boolean) || (dollars && !fills && !hasCommand(body))) continue;
+    // 还没收尾的，最后一行没写完：不画它（见 latex.ts 的 nodes），也不看里面写了什么
+    const drawn = close ? lines : lines.slice(0, -1);
+    if (!bare.some(Boolean) || (dollars && !fills && !hasCommand(drawn.join('\n')))) continue;
     const spaced = (begins && opens && closes) || (!dollars && close);
     const broken = lines.some((line, n) => {
       if (n === 0) return false;
       if (!bare[n]) return !spaced && n < lines.length - 1;
       const edge = !close && opens && n === 1 ? inside : dollars ? Math.min(inside, own) : 0;
       const left = widthOf(leads[n]) < edge && ((n > 1 && !bare[n - 1]) || NEXT.test(line));
-      return left || SEPARATOR.test(line) || FENCE.test(line);
+      return left || (n < drawn.length && SEPARATOR.test(line)) || FENCE.test(line);
     });
     if (broken) continue;
     let line = from;
