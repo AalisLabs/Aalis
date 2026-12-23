@@ -223,7 +223,7 @@ describe('停用时浏览器关闭一直阻塞或失败', () => {
     const { app, handlers } = await startBrowserTools(new DefaultLogger('app', 'warn', hub));
     fake.closeResult.mockRejectedValueOnce(new Error('zz-close 失败'));
     const pending = navigate(handlers);
-    await new Promise(r => setTimeout(r, 20));
+    await vi.waitFor(() => expect(fake.launch).toHaveBeenCalled(), 5000);
     await app.stop();
     expect((await pending).error).toBe('浏览器工具已停用');
     expect(warns).toContainEqual(expect.stringContaining('关闭浏览器失败: zz-close 失败'));
