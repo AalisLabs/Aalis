@@ -20,12 +20,18 @@ interface HostRestart {
 interface RestartRollback {
   reason: string;
   restore: Array<{ path: string; content: string; deleteIfEmpty?: boolean }>;
-  postRestore?: { cmd: string; args: string[]; cwd: string };
+  postRestore?: {
+    cmd: string;
+    args: string[];
+    cwd: string;
+    env?: Record<string, string | undefined>;
+    display?: string;
+  };
 }
 ```
 
 - `restart(opts)`：请求重启。受理后立即返回，停机与换新实例在之后进行，时序由宿主决定。只受理一次：已受理过的再调是空操作；未受理过而应用已开始停机时抛错。
-- `opts.rollback`：新实例没能接管时，宿主用它把工程恢复原样。由发起方在改动工程之前构造：`restore` 是要还原的文件（绝对路径与原内容；`deleteIfEmpty` 表示这个文件原本不存在，回滚时删掉它），`postRestore` 是还原之后要跑的命令（如重新安装依赖）。凭据只在宿主的内存里，不落盘。
+- `opts.rollback`：新实例没能接管时，宿主用它把工程恢复原样。由发起方在改动工程之前构造：`restore` 是要还原的文件（绝对路径与原内容；`deleteIfEmpty` 表示这个文件原本不存在，回滚时删掉它），`postRestore` 是还原之后要跑的命令（如重新安装依赖），`env` 是它的整份环境，省略时继承宿主的（里面可能有带口令的代理地址，宿主不把它写进输出），`display` 是它写给人看的写法，照着贴进终端就能跑：没跑成、或有文件没还原而跳过它时，宿主把它写进输出，由人手动补跑，省略时写 `cmd` 与 `args` 用空格接起来的样子。凭据只在宿主的内存里，不落盘。
 
 ## Node 宿主的做法
 

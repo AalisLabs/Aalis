@@ -1210,7 +1210,7 @@ describe('update — 流程', () => {
     const restarts: Array<{
       reason: string;
       restore: Array<{ path: string; content: string }>;
-      postRestore?: { cmd: string; args: string[] };
+      postRestore?: { cmd: string; args: string[]; env?: Record<string, string | undefined> };
     }> = [];
     const h = okHarness({ restarts });
     const original = '{"lockfileVersion":3,"name":"demo"}\n';
@@ -1239,6 +1239,8 @@ describe('update — 流程', () => {
     // 而 `^0.9.0` 覆盖刚崩掉的 0.9.2 —— npm 会把它原样装回来，回滚成为一句谎话。
     expect(restarts[0].postRestore?.args).toContain('@aalis/core@0.9.0');
     expect(restarts[0].postRestore?.args).toContain('--no-save'); // 别让 npm 把声明改写成 ^0.9.0
+    // 装回旧版的 npm 与市场自己起的走同一个网络出口
+    expect(restarts[0].postRestore?.env).toEqual(h.deps.npmEnv());
   });
 
   it('拒绝降级：目标版本不高于本地已装版本（registry 的 latest 可能被回滚 tag 到旧版）', async () => {
@@ -1606,7 +1608,7 @@ describe('update — 流程', () => {
       expect(JSON.parse(h.files.get(`${ROOT}/node_modules/${PLUGIN}/package.json`)!).version).toBe('1.1.0');
       expect(r).toMatchObject({ ok: false, restarting: false });
       expect(toSource(r.message)).toContain(`未能确认 ${PLUGIN} 已装到 1.0.0`);
-      expect(toSource(r.message)).toContain(`npm install ${PLUGIN}@1.0.0`);
+      expect(toSource(r.message)).toContain(`npm install "${PLUGIN}@1.0.0"`);
       expect(restarted).not.toHaveBeenCalled();
     });
 
@@ -1645,7 +1647,7 @@ describe('update — 流程', () => {
         message:
           `${PLUGIN} 的新版没有加载上（boom），装回更新前的版本没做完：这些文件没能还原，需要手动恢复：` +
           `${rootPkgPath}（rename 失败）、${lockPath}（rename 失败）；恢复之后在安装目录执行 ` +
-          `npm install ${PLUGIN}@1.0.0 --no-save --no-audit --no-fund 装回旧版`,
+          `npm install "${PLUGIN}@1.0.0" --no-save --no-audit --no-fund 装回旧版`,
       });
     });
 
@@ -1656,7 +1658,7 @@ describe('update — 流程', () => {
       expect(toSource(r.message)).toBe(
         `${PLUGIN} 的新版没有加载上（boom），装回更新前的版本没做完：package.json 与锁文件已还原，装回旧版的安装没成` +
           `（${toSource(describeNpmFailure('npm error code E404'))}）；在安装目录执行 ` +
-          `npm install ${PLUGIN}@1.0.0 --no-save --no-audit --no-fund 即可装回`,
+          `npm install "${PLUGIN}@1.0.0" --no-save --no-audit --no-fund 即可装回`,
       );
     });
 
@@ -3740,6 +3742,8 @@ describe('起 npm：Windows 上用当前的 Node 跑 npm 自己的入口脚本�
       cmd: NODE,
       args: [CLI, 'install', 'foo@1.0.0', '--no-save', '--no-audit', '--no-fund'],
       cwd: ROOT,
+      env: deps.npmEnv(),
+      display: 'npm install foo@1.0.0 --no-save --no-audit --no-fund',
     });
   });
 

@@ -27,8 +27,19 @@ export interface RestartRollback {
   /**
    * 还原文件后需要跑的命令：`package.json` 回退了，`node_modules` 还停在新版，必须再执行一次安装才能真正回到旧状态。
    * 省略则只还原文件。
+   *
+   * `env` 是这条命令的整份环境，省略时继承宿主的。里面可能有带口令的代理地址，宿主不把它写进输出。
+   *
+   * `display` 是这条命令写给人看的写法，照着贴进终端就能跑：没跑成、或有文件没还原而跳过它时，宿主把它写进输出，由人手动补跑。
+   * 省略时写 `cmd` 与 `args` 用空格接起来的样子。
    */
-  postRestore?: { cmd: string; args: string[]; cwd: string };
+  postRestore?: {
+    cmd: string;
+    args: string[];
+    cwd: string;
+    env?: Record<string, string | undefined>;
+    display?: string;
+  };
 }
 
 export interface HostRestart {

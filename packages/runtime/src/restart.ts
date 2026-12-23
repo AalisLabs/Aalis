@@ -336,14 +336,17 @@ export function createProcessRespawnStrategy(
         }
       }
     }
+    const { postRestore } = rollback;
+    const shown = postRestore && (postRestore.display ?? [postRestore.cmd, ...postRestore.args].join(' '));
     if (failed > 0) {
       console.error(
-        `${tag} Rollback incomplete (files not restored: ${failed}); skipped reinstalling so the project is not left in a mixed state.`,
+        `${tag} Rollback incomplete (files not restored: ${failed}); skipped reinstalling so the project is not left in a mixed state.` +
+          (postRestore ? `\n${tag} Once they are restored, run by hand: ${shown} (cwd: ${postRestore.cwd})` : ''),
       );
       return 1;
     }
-    if (rollback.postRestore) {
-      const { cmd, args, cwd } = rollback.postRestore;
+    if (postRestore) {
+      const { cmd, args, cwd, env } = postRestore;
       // **必须看退出码**。这条命令把 node_modules 装回旧版，文件还原只完成了一半的工作。
       // 它失败的途径是现实的：回滚窗口内 registry 不可达、私有源 token 过期、旧版被
       // unpublish、npm cache 为空（pnpm 装的工程正是这种）、原生模块 postinstall 异常退出。
@@ -354,7 +357,7 @@ export function createProcessRespawnStrategy(
       // 它自成进程组、标准输入不接终端：与本进程同在终端的前台进程组时，操作者按 Ctrl+C 它也收到 SIGINT、被打断，
       // 而回滚途中收到停机请求时回滚要照常做完（见上面「宿主发起停机」一段）。不 unref：照旧等它退出、看退出码
       const code = await new Promise<number | null>((resolveCode, reject) => {
-        const p = spawn(cmd, args, { cwd, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+        const p = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
         p.on('exit', resolveCode);
         p.on('error', reject);
       }).catch(err => {
@@ -363,9 +366,9 @@ export function createProcessRespawnStrategy(
       });
       if (code !== 0) {
         console.error(
-          `${tag} Rollback incomplete: reinstalling dependencies failed (${cmd} exited with code ${code}).\n` +
+          `${tag} Rollback incomplete: reinstalling dependencies failed (${shown} exited with code ${code}).\n` +
             `${tag} The files were restored, but node_modules still holds the updated versions: the project declares the old versions while the new ones are installed.\n` +
-            `${tag} Once online, run by hand: ${[cmd, ...args].join(' ')} (cwd: ${cwd})\n` +
+            `${tag} Once online, run by hand: ${shown} (cwd: ${cwd})\n` +
             `${tag} The old version was not started again: it would load the new code and likely keep crashing.`,
         );
         return 1;

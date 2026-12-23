@@ -65,7 +65,7 @@ vi.mock('node:child_process', async importOriginal => {
       spawned.stdio.push(opts?.stdio);
       spawned.handoffs.push(opts?.env?.AALIS_LOCK_HANDOFF);
       spawned.waits.push(opts?.env?.AALIS_LOCK_WAIT);
-      spawned.paths.push(opts?.env?.PATH);
+      spawned.paths.push((opts?.env ?? process.env).PATH);
       const child = Object.assign(new EventEmitter(), {
         pid: spawned.pid,
         kill() {
@@ -819,6 +819,60 @@ describe('createProcessRespawnStrategy', () => {
     expect(spawned.calls).toBe(2);
     expect(readFileSync(file, 'utf-8')).toBe('OLD');
     expect(errors.join('\n')).toContain('reinstalling dependencies failed');
+  });
+
+  it('回滚重装用凭据里给的环境，没给时继承本进程的', async () => {
+    for (const env of [{ PATH: '/from-credential' }, undefined]) {
+      spawned.paths = [];
+      spawned.scripts.push(
+        child => child.emit('exit', 1),
+        child => child.emit('exit', 1),
+      );
+      await expect(
+        restart({ reason: 't', restore: [], postRestore: { cmd: 'npm', args: ['i'], cwd: '/', env } }),
+      ).rejects.toMatchObject({ code: 1 });
+      expect(spawned.paths[1]).toBe((env ?? process.env).PATH);
+      expect(errors.join('\n')).not.toContain('/from-credential');
+    }
+  });
+
+  it.each([
+    [
+      '写明还原之后手动跑哪条命令',
+      { cmd: 'node', args: ['npm-cli.js', 'i'], cwd: '/app', display: 'npm i' },
+      'Once they are restored, run by hand: npm i (cwd: /app)',
+    ],
+    ['没有重装命令的不写这一句', undefined, 'so the project is not left in a mixed state.'],
+  ])('有一份文件没还原成、跳过了重装：%s', async (_name, postRestore, end) => {
+    spawned.scripts.push(child => child.emit('exit', 1));
+    await expect(
+      restart({
+        reason: 't',
+        restore: [{ path: join(dir, 'gone', 'package.json'), content: 'OLD' }],
+        postRestore,
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(spawned.calls).toBe(1);
+    expect(errors.at(-1)?.slice(-end.length)).toBe(end);
+  });
+
+  it.each([
+    [undefined, 'C:\\Program Files\\nodejs\\node.exe npm-cli.js i'],
+    ['npm i', 'npm i'],
+  ])('回滚重装没成时写明手动跑什么：给人看的写法是 %s，写出来的是 %s', async (display, shown) => {
+    spawned.scripts.push(
+      child => child.emit('exit', 1),
+      child => child.emit('exit', 1),
+    );
+    await expect(
+      restart({
+        reason: 't',
+        restore: [],
+        postRestore: { cmd: 'C:\\Program Files\\nodejs\\node.exe', args: ['npm-cli.js', 'i'], cwd: '/', display },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(errors.join('\n')).toContain(`(${shown} exited with code 1)`);
+    expect(errors.join('\n')).toContain(`run by hand: ${shown} (cwd: /)`);
   });
 
   it('回滚成功后重新启动的旧版进程同样拿到交接令牌与原有环境，在启动时的 cwd 里运行', async () => {

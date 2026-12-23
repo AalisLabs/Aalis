@@ -226,6 +226,13 @@ export async function npmCommand(
   throw new TextError(t('npmNotFound', { dir: nodeDir }));
 }
 
+/**
+ * 写给人看的 npm 命令，照着贴进终端就能跑：起 npm 用的那一份在 Windows 上是两个可能带空格的路径。@ 开头的加引号：作用域里带点的，
+ * PowerShell 当成展开变量，整条不执行
+ */
+const npmText = (args: readonly string[]) =>
+  ['npm', ...args.map(arg => (arg.startsWith('@') ? `"${arg}"` : arg))].join(' ');
+
 // ===== 插件入口 =====
 
 const uses = {
@@ -1391,7 +1398,12 @@ export function createPackageManager(
     const rollback: RestartRollback = {
       reason: `marketplace-update:${specs.join(',')}`,
       restore,
-      postRestore: { ...(await npmCommand(reinstall, deps)), cwd: root },
+      postRestore: {
+        ...(await npmCommand(reinstall, deps)),
+        cwd: root,
+        env: deps.npmEnv(),
+        display: npmText(reinstall),
+      },
     };
 
     // ── 原地重载 ──
@@ -1481,7 +1493,7 @@ export function createPackageManager(
     installedVersions: ReadonlyMap<string, string>,
   ): Promise<UpdateResult> {
     log.warn(`更新途中 ${name} 的新代码没导入成（${toSource(reason)}），装回更新前的版本`);
-    const command = ['npm', ...reinstall].join(' ');
+    const command = npmText(reinstall);
     let unfinished: TextRef | undefined;
     const failed = await restoreProject(snapshot);
     if (failed.length > 0) {
