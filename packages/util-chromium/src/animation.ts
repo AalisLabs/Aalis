@@ -59,7 +59,7 @@ export const PAUSE_AND_PROBE = `(() => {
     const end = total < Infinity ? start + Math.max(total, 1000) : Math.max(0, start) + (once < Infinity ? once : 1000);
     max = Math.max(max, end);
     // 没有单次时长的一生效就是最后的样子；循环没有最后的样子，记零等于不记
-    if (stays) settled.push(Math.round(total < Infinity ? start + total : once < Infinity ? 0 : start));
+    if (stays) settled.push(total < Infinity ? start + total : once < Infinity ? 0 : start);
   };
   const simple = el => {
     try { return el.getSimpleDuration() * 1000; } catch { return Infinity; }
@@ -113,23 +113,27 @@ export function seekScript(t: number): string {
 /**
  * 时长：指定 > 探测 > 缺省，受 maxDurationMs 收口；帧数至少 2，受 maxFrames 收口（超出按帧数反推时长）。第 i 帧定格在 i / fps。停在
  * 最后样子的，录到那一刻的各个在那一刻也要有一帧：到结尾才换上的（steps() 的最后一格）只在那时有。别的不多这一帧：循环的会首尾
- * 重复，不停住的会闪回原样
+ * 重复，不停住的会闪回原样。那一刻在末一帧之后的（帧数上限正好去掉那一帧，如 8 秒、每秒 20 帧、上限 160 帧；不是整毫秒的），末一帧
+ * 挪到那一刻，lastMs 是末一帧定格的时刻
  */
 export function planFrames(
   probe: Pick<Probe, 'durationMs' | 'settledMs'>,
   anim: AnimationOptions,
-): { frameCount: number; durationMs: number; truncatedFrom?: number } {
+): { frameCount: number; durationMs: number; lastMs: number; truncatedFrom?: number } {
   if (!(anim.fps > 0)) throw new TypeError(`fps 必须大于 0：${anim.fps}`);
   const wanted = anim.durationMs ?? (probe.durationMs || (anim.defaultDurationMs ?? 0));
   let durationMs = Math.min(wanted, anim.maxDurationMs);
-  const settled = probe.settledMs.reduce((last, at) => (at <= durationMs ? Math.max(last, at) : last), 0);
-  const ending = Math.ceil((settled * anim.fps) / 1000) + 1;
+  // 停住的时刻是原样的，比总时长多出不到半毫秒的零头不算晚：总时长取整了，SMIL 的时刻还是单精度的
+  const settled = () =>
+    probe.settledMs.reduce((last, at) => (Math.round(at) <= durationMs ? Math.max(last, at) : last), 0);
+  const ending = Math.ceil((Math.round(settled()) * anim.fps) / 1000) + 1;
   let frameCount = Math.max(2, Math.round((durationMs / 1000) * anim.fps), ending);
   if (frameCount > anim.maxFrames) {
     frameCount = anim.maxFrames;
     durationMs = Math.round((frameCount / anim.fps) * 1000);
   }
+  const lastMs = Math.max(((frameCount - 1) / anim.fps) * 1000, settled());
   // 照缺省时长录的没有动画，不算截短
   const cut = durationMs < (anim.durationMs ?? probe.durationMs);
-  return { frameCount, durationMs, truncatedFrom: cut ? wanted : undefined };
+  return { frameCount, durationMs, lastMs, truncatedFrom: cut ? wanted : undefined };
 }

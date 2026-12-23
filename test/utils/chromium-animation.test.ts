@@ -107,9 +107,11 @@ it.each([
   expect(probe(animations)).toMatchObject({ count: animations.length, inexactCount });
 });
 
-it('SMIL 的时刻是单精度的：停住的与别的同时结束时，它结束的时刻不比总时长晚', () => {
-  const { durationMs, settledMs } = probe([smil('dur="1.1s" fill="freeze"', 0)], [], Math.fround);
-  expect({ durationMs, settledMs: [...settledMs] }).toEqual({ durationMs: 1100, settledMs: [1100] });
+it('SMIL 的时刻是单精度的：停住的结束的时刻比总时长多出的零头不算晚', () => {
+  const probed = probe([smil('dur="1.4s" fill="freeze"', 0)], [], Math.fround);
+  const plan = planFrames(probed, { fps: 15, maxDurationMs: 8000, maxFrames: 160 });
+  expect(plan).toMatchObject({ frameCount: 22, durationMs: 1400 });
+  expect(plan.lastMs).toBeCloseTo(1400, 2);
 });
 
 it('定格在停住的 SMIL 动画结束那一刻，看到的是结束之后的样子', () => {
@@ -188,8 +190,31 @@ describe('录几帧，每秒 15 帧', () => {
   });
 
   it('帧数受上限收口时按帧数算时长', () => {
-    expect(frames([css(2000)], undefined, { maxFrames: 30 })).toEqual({ frameCount: 30, durationMs: 2000 });
-    expect(frames([css(4000)], undefined, { maxFrames: 30 })).toMatchObject({ frameCount: 30, durationMs: 2000 });
+    const plan = { frameCount: 30, durationMs: 2000, lastMs: (29 / 15) * 1000 };
+    expect(frames([css(2000, infinite)], undefined, { maxFrames: 30 })).toEqual(plan);
+    expect(frames([css(4000)], undefined, { maxFrames: 30 })).toEqual({ ...plan, truncatedFrom: 4000 });
+  });
+
+  it('停在最后样子的，那个样子要么录得到，要么写明截短：缺省上限下各种帧率与时长都是', () => {
+    const missed: string[] = [];
+    for (let fps = 1; fps <= 25; fps++)
+      for (let ms = 10; ms <= 9000; ms += 10) {
+        const plan = planFrames({ durationMs: ms, settledMs: [ms] }, { fps, maxDurationMs: 8000, maxFrames: 160 });
+        if (plan.lastMs < ms && plan.truncatedFrom === undefined) missed.push(`每秒 ${fps} 帧、${ms} 毫秒`);
+      }
+    expect(missed).toEqual([]);
+  });
+
+  it('帧数上限去掉的正好是结束那一刻的一帧时，末一帧挪到那一刻，不算截短：8 秒、每秒 20 帧', () => {
+    expect(frames([css(8000)], undefined, { fps: 20 })).toEqual({ frameCount: 160, durationMs: 8000, lastMs: 8000 });
+  });
+
+  it.each<[string, object[], object, number]>([
+    ['结束的时刻不是整毫秒', [css(666.7, 3)], {}, 2000.1],
+    ['后一个在时长上限之内、过了帧数上限才结束', [css(6400), css(7000)], { fps: 25 }, 6400],
+    ['后一个过了时长上限才结束', [css(6400), css(9000)], { fps: 25 }, 6400],
+  ])('末一帧不早于录到的最后一个停住的那一刻：%s', (_label, animations, limits, lastMs) => {
+    expect(frames(animations, undefined, limits).lastMs).toBeCloseTo(lastMs, 6);
   });
 
   it.each<[string, object[], number | undefined, object, number | undefined]>([

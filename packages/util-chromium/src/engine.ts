@@ -213,10 +213,10 @@ export class OfflineRenderer {
   renderFrames(req: RenderRequest, anim: AnimationOptions): Promise<FramesResult> {
     return this.run(req, async (page, { box, clippedFrom }) => {
       const probe = (await page.evaluate(PAUSE_AND_PROBE)) as Probe;
-      const { frameCount, durationMs, truncatedFrom } = planFrames(probe, anim);
+      const { frameCount, durationMs, lastMs, truncatedFrom } = planFrames(probe, anim);
       const frames: Uint8Array[] = [];
       for (let i = 0; i < frameCount; i++) {
-        await page.evaluate(seekScript(i / anim.fps));
+        await page.evaluate(seekScript(i < frameCount - 1 ? i / anim.fps : lastMs / 1000));
         frames.push(await this.shot(page, box, `frame ${i}`));
       }
       return {

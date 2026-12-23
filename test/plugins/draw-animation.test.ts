@@ -199,6 +199,21 @@ describe('缺省时长（真浏览器）', () => {
   );
 });
 
+describe('帧数上限正好差结束那一刻的一帧（真浏览器）', () => {
+  it('到结尾才换上的照样录得到', async () => {
+    const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
+    try {
+      const plan = resolveCanvas(box('opacity:0;animation:v 2s steps(1) forwards'), 200, caps);
+      const limits = { fps: 4, maxDurationMs: 8000, maxFrames: 8 };
+      const { frames, truncatedFrom } = await renderer.renderFrames(renderRequest(plan, 1, caps.maxPixels), limits);
+      expect({ frames: frames.length, truncatedFrom }).toEqual({ frames: 8, truncatedFrom: undefined });
+      expect(Buffer.from(frames[6]).equals(Buffer.from(frames[7]))).toBe(false);
+    } finally {
+      await renderer.dispose();
+    }
+  }, 60_000);
+});
+
 describe('给的时长正好到没有单次时长的换上那一刻（真浏览器）', () => {
   it.each([
     ['CSS 时长为零的', box('opacity:0;animation:v 0s 2s forwards')],

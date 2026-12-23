@@ -10,6 +10,10 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const fake = vi.hoisted(() => ({
   /** 量到的：元素的框，或整页的高 */
   measured: undefined as unknown,
+  /** 探测到的，几时停在最后的样子 */
+  settledMs: [] as number[],
+  /** 定格交来的脚本，按先后 */
+  seeks: [] as string[],
   /** 截图收到的范围 */
   clips: [] as Array<Record<string, number>>,
 }));
@@ -23,8 +27,11 @@ vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
       setViewport: async () => {},
       goto: async () => {},
       // 等字体与定格交来的是字符串；量尺寸交来的是函数
-      evaluate: async (work: unknown) =>
-        typeof work === 'string' ? { count: 3, durationMs: 500, settledMs: [], inexactCount: 2 } : fake.measured,
+      evaluate: async (work: unknown) => {
+        if (typeof work !== 'string') return fake.measured;
+        fake.seeks.push(work);
+        return { count: 3, durationMs: 500, settledMs: fake.settledMs, inexactCount: 2 };
+      },
       screenshot: async ({ clip }: { clip: Record<string, number> }) => {
         fake.clips.push(clip);
         return new Uint8Array([1]);
@@ -44,6 +51,8 @@ const renderers: OfflineRenderer[] = [];
 afterEach(async () => {
   for (const renderer of renderers.splice(0)) await renderer.dispose();
   fake.clips.length = 0;
+  fake.settledMs = [];
+  fake.seeks.length = 0;
 });
 
 function request(clip: RenderClip, measured: unknown) {
@@ -82,5 +91,15 @@ describe('离线渲染的截图范围', () => {
     expect(drawn).toEqual({ animationCount: 3, durationMs: 500, inexactCount: 2 });
     const cut = await renderer.renderFrames(req, { fps: 4, maxFrames: 9, maxDurationMs: 400 });
     expect(cut).toMatchObject({ durationMs: 400, truncatedFrom: 500 });
+  });
+
+  it.each([
+    ['照每秒几帧定格', [], ['0.000000', '0.250000']],
+    ['帧数上限去掉结束那一刻的一帧时，末一帧定格在那一刻', [500], ['0.000000', '0.500000']],
+  ])('%s', async (_label, settledMs, at) => {
+    const { renderer, req } = request({ kind: 'viewport' }, undefined);
+    fake.settledMs = settledMs;
+    await renderer.renderFrames(req, { fps: 4, maxFrames: 2, maxDurationMs: 1000 });
+    expect(fake.seeks.slice(-2).map(script => /\(([\d.]+)\)$/.exec(script)?.[1])).toEqual(at);
   });
 });
