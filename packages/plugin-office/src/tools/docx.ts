@@ -791,6 +791,8 @@ export function registerDocxTools(
               format: n ? LevelFormat.DECIMAL : LevelFormat.BULLET,
               text: n ? `%${level + 1}.` : '\u2022',
               alignment: AlignmentType.LEFT,
+              // 420 缇是两个五号字宽：第 0 级的编号在左边界，每深一级往右一格
+              style: { paragraph: { indent: { left: 420 * (level + 1), hanging: 420 } } },
             })),
           })),
         },

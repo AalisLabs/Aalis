@@ -760,6 +760,17 @@ it('列表只接受 0 到 4 的整数缩进级别，拒绝的项不写入文档'
   expect(doc.match(/<w:ilvl w:val="[04]"/g)).toHaveLength(2);
 });
 
+it('列表逐级缩进：第 0 级的符号、编号在左边界，每深一级往右一格，换行的文字与首行对齐', async () => {
+  const { run, xml } = await start('doc');
+  await run('add_list', { level: 1, ordered: true, items: ['一项'] });
+  await run('save', {});
+  const levels = [420, 840, 1260, 1680, 2100].map(left => `<w:ind w:left="${left}" w:hanging="420"/>`);
+  const defined = xml(/word\/numbering\.xml$/).match(/<w:abstractNum .*?<\/w:abstractNum>/g)!;
+  // 符号列表与编号列表各一份定义；docx 自己另带的一份不用
+  const own = defined.filter(definition => definition.match(/<w:lvl /g)!.length === levels.length);
+  expect(own.map(definition => definition.match(/<w:ind [^>]*>/g))).toEqual([levels, levels]);
+});
+
 /** 按 Word 的计数规则算文档里每个列表项显示的编号：按编号定义（abstractNum）与级别计数，用到上一级时下面各级重新计 */
 function listNumbers(xml: (name: RegExp) => string): string[] {
   const numbering = xml(/word\/numbering\.xml$/);
