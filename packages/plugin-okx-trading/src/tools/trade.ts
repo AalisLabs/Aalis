@@ -4,6 +4,10 @@ import { errJson, type PageLimitCfg, pickLimit, type RegFn, SZ_DESCRIPTION, trun
 const TGT_CCY_DESCRIPTION =
   '现货市价单的 sz 按哪种货币算：base_ccy(交易货币) / quote_ccy(计价货币)，不写时买入按 quote_ccy、卖出按 base_ccy；只对现货市价单有效';
 
+/** 单笔与批量下单的 reduceOnly 的说明 */
+const REDUCE_ONLY_DESCRIPTION =
+  '只减仓：只减少已有的仓位，不会反向开出新仓，数量超过仓位时 OKX 可能整单拒绝；默认 false。只适用于合约模式与跨币种保证金模式的账户里的杠杆与单向持仓的永续、交割合约（双向持仓的平仓单本来就只减仓）';
+
 export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: PageLimitCfg): void {
   reg({
     definition: {
@@ -22,6 +26,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
             px: { type: 'string', description: '价格（限价单必填）' },
             posSide: { type: 'string', description: '持仓方向：long / short / net（双向持仓时需指定）' },
             tgtCcy: { type: 'string', description: TGT_CCY_DESCRIPTION },
+            reduceOnly: { type: 'boolean', description: REDUCE_ONLY_DESCRIPTION },
           },
           required: ['instId', 'tdMode', 'side', 'ordType', 'sz'],
           additionalProperties: false,
@@ -39,6 +44,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
           px: args.px as string | undefined,
           posSide: args.posSide as 'long' | 'short' | 'net' | undefined,
           tgtCcy: args.tgtCcy as 'base_ccy' | 'quote_ccy' | undefined,
+          reduceOnly: args.reduceOnly as boolean | undefined,
         });
         return JSON.stringify(r.data);
       } catch (e) {
@@ -230,6 +236,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
                   px: { type: 'string' },
                   posSide: { type: 'string' },
                   tgtCcy: { type: 'string', description: TGT_CCY_DESCRIPTION },
+                  reduceOnly: { type: 'boolean', description: REDUCE_ONLY_DESCRIPTION },
                 },
                 required: ['instId', 'tdMode', 'side', 'ordType', 'sz'],
               },
@@ -251,6 +258,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
           px?: string;
           posSide?: string;
           tgtCcy?: string;
+          reduceOnly?: boolean;
           clOrdId?: string;
         }>;
         const r = await client.batchPlaceOrders(orders);

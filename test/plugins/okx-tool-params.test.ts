@@ -112,6 +112,80 @@ describe('接口要的参数', () => {
   });
 });
 
+describe('只减仓', () => {
+  const stop = { tdMode: 'cross', side: 'sell', sz: '1', slTriggerPx: '90000', slOrdPx: '-1' };
+  /** 下一张策略委托，交回发出的请求体 */
+  const place = async (args: Record<string, unknown>) => {
+    await call('okx_place_algo_order', { ...stop, ...args });
+    return requests[0]?.body as Record<string, unknown> | undefined;
+  };
+
+  it.each([
+    ['永续的止损', { instId: 'BTC-USDT-SWAP', ordType: 'conditional' }],
+    ['写明单向持仓的', { instId: 'BTC-USDT-SWAP', ordType: 'conditional', posSide: 'net' }],
+    ['永续的双向止盈止损', { instId: 'BTC-USD_UM-SWAP', ordType: 'oco' }],
+    ['交割的止损', { instId: 'BTC-USD-250926', ordType: 'conditional' }],
+  ])('%s：没写时带上只减仓，仓位先平掉了触发时也不会反向开仓', async (_label, args) => {
+    expect(await place(args)).toEqual({ ...stop, ...args, reduceOnly: true });
+  });
+
+  it('拿 conditional 开仓：写明 reduceOnly 为 false 的照写', async () => {
+    const args = { instId: 'BTC-USDT-SWAP', ordType: 'conditional', reduceOnly: false };
+    expect(await place(args)).toMatchObject({ reduceOnly: false });
+  });
+
+  // 双向持仓的平仓单本来就只减仓；开仓单（buy 配 long）带上它就开不了
+  it.each([
+    ['双向持仓的多仓', { instId: 'BTC-USDT-SWAP', ordType: 'conditional', posSide: 'long' }],
+    ['双向持仓的空仓', { instId: 'BTC-USDT-SWAP', ordType: 'oco', posSide: 'short' }],
+    ['计划委托', { instId: 'BTC-USDT-SWAP', ordType: 'trigger', triggerPx: '90000', orderPx: '-1' }],
+    ['现货与杠杆', { instId: 'BTC-USDT', ordType: 'conditional' }],
+    ['期权', { instId: 'BTC-USD-250926-100000-C', ordType: 'conditional' }],
+  ])('%s：没写时不带', async (_label, args) => {
+    expect(await place(args)).toEqual({ ...stop, ...args });
+  });
+
+  it('写明的 reduceOnly 与 cxlOnClosePos 照带', async () => {
+    const args = {
+      instId: 'BTC-USDT-SWAP',
+      ordType: 'oco',
+      posSide: 'long',
+      reduceOnly: true,
+      cxlOnClosePos: true,
+    };
+    expect(await place(args)).toEqual({ ...stop, ...args });
+  });
+
+  it.each(['reduceOnly', 'cxlOnClosePos'])('计划委托不收 %s：写了 true 就不下单，说明改用哪种', async key => {
+    const args = { instId: 'BTC-USDT-SWAP', ordType: 'trigger', triggerPx: '90000', orderPx: '-1', [key]: true };
+    const reply = await call('okx_place_algo_order', { ...stop, ...args });
+
+    expect(reply.error).toMatch(/trigger.*没有下单.*conditional/);
+    expect(requests).toEqual([]);
+  });
+
+  it('普通下单与批量下单：写了就带，不写就不带', async () => {
+    const order = { instId: 'BTC-USDT-SWAP', tdMode: 'cross', side: 'sell', ordType: 'market', sz: '1' };
+    await call('okx_place_order', { ...order, reduceOnly: true });
+    await call('okx_place_order', order);
+    await call('okx_batch_place_orders', { orders: [{ ...order, reduceOnly: true }, order] });
+
+    expect(requests.map(({ body }) => body)).toEqual([
+      { ...order, reduceOnly: true },
+      order,
+      [{ ...order, reduceOnly: true }, order],
+    ]);
+    expect(propertiesOf('okx_place_order').reduceOnly).toMatchObject({ type: 'boolean' });
+  });
+
+  it('参数表收 reduceOnly 与 cxlOnClosePos，写明不写时按什么、怎样开仓', () => {
+    const { reduceOnly, cxlOnClosePos } = propertiesOf('okx_place_algo_order');
+    expect([reduceOnly, cxlOnClosePos]).toMatchObject([{ type: 'boolean' }, { type: 'boolean' }]);
+    expect(reduceOnly.description).toMatch(/conditional 与 oco 不写时按 true.*开仓.*false/);
+    expect(cxlOnClosePos.description).toMatch(/默认 false/);
+  });
+});
+
 describe('单位与取值的说明', () => {
   it('单笔、批量、策略委托的数量写同一句单位：合约与期权按张，现货市价单买默认按计价货币、卖默认按交易货币', () => {
     const single = propertiesOf('okx_place_order').sz.description;

@@ -284,6 +284,7 @@ export class OkxClient {
     px?: string;
     posSide?: 'long' | 'short' | 'net';
     tgtCcy?: 'base_ccy' | 'quote_ccy';
+    reduceOnly?: boolean;
     clOrdId?: string;
   }) {
     return this.request('POST', '/api/v5/trade/order', params);
@@ -300,6 +301,7 @@ export class OkxClient {
       px?: string;
       posSide?: string;
       tgtCcy?: string;
+      reduceOnly?: boolean;
       clOrdId?: string;
     }>,
   ) {
@@ -375,6 +377,8 @@ export class OkxClient {
     slOrdPx?: string;
     triggerPx?: string;
     orderPx?: string;
+    reduceOnly?: boolean;
+    cxlOnClosePos?: boolean;
   }) {
     return this.request('POST', '/api/v5/trade/order-algo', params);
   }

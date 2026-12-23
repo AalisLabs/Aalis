@@ -1,5 +1,21 @@
 import { errJson, type PageLimitCfg, pickLimit, type RegFn, SZ_DESCRIPTION, truncate } from './_shared.js';
 
+/** 永续与交割合约的产品 ID 以 SWAP 或六位到期日结尾，如 BTC-USDT-SWAP、BTC-USD-250926；期权以 C 或 P 结尾，现货与杠杆只有交易对 */
+const CONTRACT_ID = /-(SWAP|\d{6})$/;
+
+/**
+ * 没写 reduceOnly 时带不带「只减仓」：单向持仓的永续与交割合约上的止盈止损带。OKX 的默认是 false，仓位先平掉了的止损单触发时
+ * 照原数量下单，反向开出一个新仓。双向持仓（posSide 写 long 或 short）的平仓单反不了向，不用带；计划委托本来就用来开仓
+ */
+function reducesByDefault({ instId, ordType, posSide }: Record<string, unknown>): boolean {
+  return (
+    CONTRACT_ID.test(String(instId)) &&
+    (ordType === 'conditional' || ordType === 'oco') &&
+    posSide !== 'long' &&
+    posSide !== 'short'
+  );
+}
+
 export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: PageLimitCfg): void {
   reg({
     definition: {
@@ -22,6 +38,16 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
             slOrdPx: { type: 'string', description: '止损委托价（-1 表示市价）' },
             triggerPx: { type: 'string', description: '计划委托触发价' },
             orderPx: { type: 'string', description: '计划委托委托价（-1 表示市价）' },
+            reduceOnly: {
+              type: 'boolean',
+              description:
+                '只减仓：触发时只减少已有的仓位，不会反向开出新仓。单向持仓的永续与交割合约上 conditional 与 oco 不写时按 true，拿它们开仓要写 false；别的情形不写时是 false。数量超过触发时剩下的仓位，OKX 可能整单拒绝：减过仓的，撤掉按剩下的数量重挂。只适用于合约模式与跨币种保证金模式的账户，别的账户因它被拒时写 false。trigger 不收',
+            },
+            cxlOnClosePos: {
+              type: 'boolean',
+              description:
+                '仓位全部平掉时 OKX 自动撤掉这张止盈止损单，免得留到下一个仓位上触发；写 true 时 reduceOnly 也要是 true，默认 false。适用的账户同上。trigger 不收',
+            },
           },
           required: ['instId', 'tdMode', 'side', 'ordType', 'sz'],
           additionalProperties: false,
@@ -29,6 +55,11 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
       },
     },
     handler: async (args, client) => {
+      if (args.ordType === 'trigger' && (args.reduceOnly || args.cxlOnClosePos)) {
+        return errJson(
+          '计划委托(trigger)不收 reduceOnly 与 cxlOnClosePos，触发后仓位不在时会开出新仓，这次没有下单；给仓位挂止盈止损用 conditional 或 oco',
+        );
+      }
       try {
         const r = await client.placeAlgoOrder({
           instId: args.instId as string,
@@ -43,6 +74,8 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
           slOrdPx: args.slOrdPx as string | undefined,
           triggerPx: args.triggerPx as string | undefined,
           orderPx: args.orderPx as string | undefined,
+          reduceOnly: (args.reduceOnly as boolean | undefined) ?? (reducesByDefault(args) || undefined),
+          cxlOnClosePos: args.cxlOnClosePos as boolean | undefined,
         });
         return JSON.stringify(r.data);
       } catch (e) {

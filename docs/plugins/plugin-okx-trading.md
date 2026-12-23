@@ -75,6 +75,17 @@ okx_place_algo_order   okx_cancel_algo_order   okx_transfer
 
 各组内的查询工具随所在组一起受开关和实盘安全闸控制。
 
+## 只减仓
+
+仓位先平掉了、止损单还挂着的，触发时 OKX 照原数量下单，反向开出一个新仓。所以单向持仓（`posSide` 不写或写 `net`）的永续与交割合约上，`okx_place_algo_order` 的止盈止损（`conditional`、`oco`）没写 `reduceOnly` 时按 `true` 发，触发时只减少已有的仓位；拿它们开仓（如突破买入）要写 `reduceOnly: false`。别的都照 OKX 的默认 `false`、不代填：双向持仓的平仓单本来就只减仓，现货、杠杆与期权不代填，计划委托（`trigger`）本来就用来开仓、不收这个参数，写了 `true` 时不下单、回该改用哪种。
+
+- `cxlOnClosePos: true` 让 OKX 在仓位全部平掉时撤掉这张止盈止损单，须同时是只减仓。默认 `false`：单子留着，之后同方向又开了仓时照样会触发。
+- `okx_place_order` 与 `okx_batch_place_orders` 也收 `reduceOnly`，不写按 `false`。
+- 只减仓适用于合约模式与跨币种保证金模式的账户。组合保证金模式的账户挂合约的止盈止损，OKX 因它拒单时写 `reduceOnly: false`。
+- 数量超过触发时剩下的仓位，OKX 可能整单拒绝：减过仓的，撤掉按剩下的数量重挂。
+
+默认值与适用范围依据 OKX 接口文档的 [策略委托下单](https://www.okx.com/docs-v5/zh/#order-book-trading-algo-trading-post-place-algo-order)与[下单](https://www.okx.com/docs-v5/zh/#order-book-trading-trade-post-place-order)两节。
+
 ## 请求的超时与中止
 
 每个请求带 `timeoutMs` 超时，另接执行器给这次工具调用的中止信号（回合中止时停下），谁先到按谁停。查询类请求中止或超时了就是没查到，回中止原因或超时。改变状态的请求（POST：下单、撤单、改单、平仓、杠杆与仓位模式、保证金、策略委托、划转）发出之后被中止或超时的，OKX 可能已经执行，回「请求已发出后中止，OKX 是否已执行未知：先查询订单、持仓或资金状态，确认之后再决定是否重试」，不报成失败；发出之前已中止的不发请求，回中止原因。改变状态的请求没拿到确切结果的（连接出错、读到一半断开、2xx 而响应体不是 OKX 的回执（截断的 JSON、中转或代理回的网页等）、网关或服务端报 5xx、OKX 的业务码 50004 即它那边的接口超时）同样可能已经执行，回「请求没拿到 OKX 的确切结果（出错原因），是否已执行未知」并提示先查询，连接出错时出错原因带上连接层的错误码（如 `fetch failed: ECONNRESET`）；别的照常报失败。不按连接错误的错误码猜请求发没发出：误报结果未知只多一次查询，误报失败可能让模型重下一单。
