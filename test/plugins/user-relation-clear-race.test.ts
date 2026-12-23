@@ -1,8 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import type { EmbeddingService } from '../../packages/api-embedding/src/index.js';
+import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { provide, services } from '../../packages/core/src/index.js';
-import type { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
-import { makeService } from '../fixtures/user-relation.js';
+import { type Logger, provide, services } from '../../packages/core/src/index.js';
+import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { makeService, makeStore } from '../fixtures/user-relation.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -217,5 +221,109 @@ describe('user-relation: 批量回写期间清空关系图，不得部分复活'
 
     expect(await clearing).toBeGreaterThan(0);
     expect(await graphSize(service)).toEqual(EMPTY);
+  });
+});
+
+describe('user-relation: 整理与事件查重途中清空了关系图：照常收尾，不再写入，也不再问模型', () => {
+  const METHODS = ['getMetadata', 'listMetadata', 'saveMetadata', 'deleteMetadata', 'commitMetadata'] as const;
+  const at = { firstSeenAt: 1, lastReinforcedAt: 1, lastMentionedAt: 1, mentionCount: 1, weight: 0.5, evidence: [] };
+
+  /**
+   * 建一份每一步都有事可做的图，跑 work；第 clearAt 次存储操作前（after 为真时是做完之后）清空一次。交回一共几次存储操作、清空之后
+   * 又问了几次模型、又算了几次向量、记了哪些告警。读等清空做完，写不等（清空要等它落定）
+   */
+  async function clearedAt(
+    clearAt: number,
+    after: boolean,
+    work: (service: RelationService, llm: Parameters<RelationService['findEventDuplicates']>[0]) => Promise<unknown>,
+  ) {
+    const { mem } = await makeStore();
+    let counting = false;
+    let count = 0;
+    let clearing: Promise<unknown> | undefined;
+    const wrapped = wrapMemory(
+      mem,
+      Object.fromEntries(
+        METHODS.map(method => [
+          method,
+          async (...args: never[]) => {
+            const run = () => (mem[method] as (...args: never[]) => Promise<unknown>)(...args);
+            if (!counting || clearing || ++count !== clearAt) return run();
+            const clear = async () => {
+              // 不在发起这次操作的同一拍里清空：写入要先记进在途的
+              await Promise.resolve();
+              clearing = store.clearAll({ info() {} });
+              if (/^(get|list)/.test(method)) await clearing;
+            };
+            if (!after) await clear();
+            const result = await run();
+            if (after) await clear();
+            return result;
+          },
+        ]),
+      ),
+    );
+    const store = new RelationStore(fixedRef(wrapped), silentLogger());
+    let late = 0;
+    /** 两个星图、方舟与方舟行动是同一个，标题相同的事件也是（标题写「不同」的除外），别的都不是；父实体都判是 */
+    const answer = (prompt: string) => {
+      if (clearing) late++;
+      if (prompt.startsWith('实体名称')) return '新摘要';
+      if (prompt.startsWith('候选父实体名')) return '{"accept":true}';
+      if (/^请判断以下 \d/.test(prompt)) return '[{"index":0,"isPartOf":true}]';
+      if (prompt.startsWith('判断以下两个事件')) return JSON.stringify({ isSame: !prompt.includes('标题：不同') });
+      const [a, b] = [...prompt.matchAll(/^名称：(星图|方舟|.*)/gm)].map(([, name]) => name);
+      return JSON.stringify({ verdict: a === b ? 'same' : 'different' });
+    };
+    const chat = async ({ messages }: ChatModelRequest) => ({ content: answer(String(messages[1].content)) });
+    const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
+    const embed = async () => {
+      if (clearing) late++;
+      return [1, 0];
+    };
+    const warns: string[] = [];
+    const logger = { ...silentLogger(), warn: (message: string) => warns.push(message) } as unknown as Logger;
+    const embedding = ref<EmbeddingService>([{ contextId: 'vector', instance: { modelId: 'm', embed } }]);
+    const service = new RelationService(store, logger, embedding);
+
+    await service.observePerson('onebot', '10000');
+    const names = ['星图', '星图', '方舟', '方舟行动', '山海经', '图山海经', '三角洲东', '三角洲西', '海岛'];
+    for (const [i, name] of names.entries())
+      await store.upsertEntity({ ...at, id: `n${i}`, name, entityKind: 'work', summaryStale: i === 8 || undefined });
+    const titles = ['周末爬山', '周末爬山', '聚餐', '聚餐', '不同的事', '不同的事'];
+    for (const [i, title] of titles.entries())
+      await store.upsertEvent({ ...at, id: `v${i}`, title, sessionScope: i === 2 ? 'global' : 's' });
+    const toEvent = { kind: 'person-event', fromPersonId: 'onebot:10000', toEventId: 'v0' } as const;
+    for (const role of ['witness', 'participant'] as const)
+      await store.upsertEdge({ ...at, ...toEvent, id: role, role });
+    const toEntity = { kind: 'event-entity', fromEventId: 'v1', toEntityId: 'n0', directed: true } as const;
+    for (const relationType of ['about', 'uses'])
+      await store.upsertEdge({ ...at, ...toEntity, id: relationType, relationType });
+    counting = true;
+    await work(service, { llm: { models: ref([{ contextId: 'stub/c', instance }]), modelRef: {} } });
+    await clearing;
+    counting = false;
+    return { count, late, warns, left: await graphSize(service) };
+  }
+
+  it.each([
+    [
+      '整理',
+      (service: RelationService, llm: object | undefined) =>
+        service.consolidate({ autoLink: true, lowScoreThreshold: 0, ...llm }),
+    ],
+    ['事件查重', (service: RelationService, llm: object | undefined) => service.findEventDuplicates(llm)],
+  ])('%s：每一次存储操作的前后各清空一次', async (name, work) => {
+    const { count: total, left } = await clearedAt(0, false, work);
+    // 整理的每一步都走到：并掉两个实体，另建一个父实体，并掉两个事件
+    expect(left).toMatchObject(name === '整理' ? { entities: 8, events: 4 } : { entities: 9, events: 6 });
+    const wrong: unknown[] = [];
+    for (let clearAt = 1; clearAt <= total; clearAt++)
+      for (const after of [false, true]) {
+        const got = await clearedAt(clearAt, after, work).catch(err => String(err));
+        if (typeof got === 'string' || got.late || got.warns.length || !isDeepStrictEqual(got.left, EMPTY))
+          wrong.push({ clearAt, after, got });
+      }
+    expect(wrong).toEqual([]);
   });
 });

@@ -505,13 +505,14 @@ export class RelationService {
       if (vector) return { vector, computed: false };
     }
     const text = `${name.trim()}\n${(node.summary || '').trim()}`.trim();
-    if (!text) return;
+    if (!text || this.cleared) return;
     try {
       const vector = await embedding.embed(text, { signal: this.signal });
       if (!Array.isArray(vector) || !vector.length) return;
       if (await this.saveEmbedding(kind, node, vector, hash)) return { vector, computed: true };
     } catch (err) {
       this.signal?.throwIfAborted();
+      if (this.cleared) return;
       this.logger.warn(
         `[user-relation] consolidate ${kind} embed 失败 ${node.id} (${name.slice(0, 20)}): ${stringifyErr(err)}`,
       );
@@ -2189,22 +2190,34 @@ export class RelationService {
     return this.track(() => this.runConsolidate(opts));
   }
 
+  /** 整理的一轮写入，交回写没写完：图已清空的不写；写到一半图被清空的停在那里，不算失败，要改的图已经没有了 */
+  private async writeUntilCleared(write: () => Promise<void>) {
+    if (this.cleared) return false;
+    try {
+      await write();
+      return true;
+    } catch (err) {
+      if (!this.cleared) throw err;
+      return false;
+    }
+  }
+
   // 模型推理不占写入队列。落笔前在队列内核对每个端点，核对和写入之间不能插入删除或合并。
   @graphWrite
   private async withUnchangedNames(nodes: (EntityNode | EventNode)[], write: () => Promise<void>) {
     for (const node of nodes) {
       const live = 'title' in node ? await this.store.getEvent(node.id) : await this.store.getEntity(node.id);
-      if (!sameName(node, live) || this.cleared) return false;
+      if (!sameName(node, live)) return false;
     }
-    await write();
-    return true;
+    return this.writeUntilCleared(write);
   }
 
   // 核验不占写入队列。判定是否仍适用、写图和计数都在同一轮写入里完成。
   @graphWrite
   private async withCurrentGraph(write: (graph: RelationGraphSnapshot) => Promise<void>) {
     const graph = await this.store.loadAll();
-    if (!this.cleared) await write(graph);
+    await this.writeUntilCleared(() => write(graph));
+    return graph;
   }
 
   private saveRejection(record: Omit<MergeRejectRecord, 'decidedAt'>) {
@@ -2385,6 +2398,7 @@ export class RelationService {
             );
             continue;
           }
+          if (this.cleared) continue;
           const v = await verifyAliasPair(llmModel, a, b, this.signal);
           // 模型调用失败（出错、限流、模型插件重载）不是否决：这一对这次不判，不记缓存，下次整理再判
           if (v.failed) {
@@ -2551,6 +2565,7 @@ export class RelationService {
           );
           continue;
         }
+        if (this.cleared) break;
         const v = await verifyAliasPair(llmModel, a, b, this.signal, {
           aEvidenceQuotes: evidenceQuotes(a),
           bEvidenceQuotes: evidenceQuotes(b),
@@ -2624,10 +2639,7 @@ export class RelationService {
 
     // 角色边和事件实体边在同一轮写入中读取、折叠，防止删除或合并插入读写之间。
     await breathe();
-    let graph = await this.withGraph(async () => {
-      const graph = await this.store.loadAll();
-      if (this.cleared) return graph;
-
+    let graph = await this.withCurrentGraph(async graph => {
       // ─── (3)(3b) 角色边遗留数据整理：同一人对同一事件（实体）的几条按建边规则折叠（foldRoleEdges），只计真有边被并掉的组
       const roleLinks = new Map<string, RoleEdge[]>();
       for (const e of graph.edges) {
@@ -2683,15 +2695,14 @@ export class RelationService {
         }
         eventEdgesNormalized++;
       }
-
-      return graph;
-    }, true);
+    });
 
     // (B) 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），基于最新 snapshot 收集它的别名/相关事件/相关人物
     if (llmModel && graph.entities.some(e => e.summaryStale)) {
       graph = await reread();
       const { person: personById, event: eventById, entity: entityById } = indexNodes(graph);
       for (const ent of graph.entities) {
+        if (this.cleared) break;
         if (!ent.summaryStale) continue;
         const canonicalId = ent.id;
         // 收集别名（含 is-alias-of 关联实体的 name 与 aliases）
@@ -2778,7 +2789,7 @@ export class RelationService {
       }
       entityHierarchyCandidates = hierarchyCandidates.length;
 
-      if (hierarchyCandidates.length > 0 && llmModel) {
+      if (hierarchyCandidates.length > 0 && llmModel && !this.cleared) {
         // LLM 核验：批量确认
         const results = await inferEntityHierarchy(this.logger, llmModel, hierarchyCandidates, this.signal);
         if (results.length)
@@ -2868,6 +2879,7 @@ export class RelationService {
       if (llmModel) {
         for (const { kind, cluster } of clusters) {
           await breathe();
+          if (this.cleared) break;
           const entityKind = kind as EntityNode['entityKind'];
           // 父名若已作为同 kind 实体存在则跳过（交给 (3d)）；这一步建的随时补进 graph，等模型期间别处建的到落笔时再认
           if (await this.findEntityByKindAndName(entityKind, cluster.lcp, graph)) continue;
@@ -3036,6 +3048,7 @@ export class RelationService {
         return { verdict: { isSame: false, reason: `mergeReject 缓存：${cached.reason}` }, cacheHit: true };
       }
 
+      if (this.cleared) return;
       nodes ??= indexNodes(graph);
       const verdict = await verifyEventPair(llmModel, a, b, this.signal, {
         aEvidenceQuotes: evidenceQuotes(a),
@@ -3242,6 +3255,7 @@ export class RelationService {
                 logger.info(`[user-relation] consolidate event 真合并：${memberId} → ${canonicalId}`);
               }
             } catch (err) {
+              if (this.cleared) return;
               logger.warn(
                 `[user-relation] consolidate event 合并失败 ${memberId} → ${canonicalId}: ${stringifyErr(err)}`,
               );
