@@ -17,8 +17,9 @@ import { registerWorkflowDependencies } from '../fixtures/workflow.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 工作流页：新建或覆盖是带输入的动作（粘贴完整 YAML），「查看 YAML」是定义表格的详情，启用与停用按行状态显示，只在内存里的
-// 定义（含覆盖了写过文件的那一份的）启停只改内存，不写文件、不记定义者。定义表列出
+// 工作流页：新建或覆盖是带输入的动作（粘贴完整 YAML），「查看 YAML」是定义表格的详情，启用与停用按行状态显示，按定义文件此刻的
+// 内容只改启用这一项，文件用不了时报错、不写；只在内存里的定义（含覆盖了写过文件的那一份的）启停只改内存，不写文件、不记定义者。
+// 定义表列出
 // 定义者，没有定义者的（如手写进定义目录的）写「匿名」。运行表里在跑的运行能「取消运行」（要确认），取消之后照常收尾、留在表里；
 // 在跑的不在最近 50 次里也列出，运行历史按上限裁剪时也不裁，运行已经记下终态之后点取消回已经结束。进程没有正常退出时留下的
 // 「运行中」载入时收口成被打断。概况的 24 小时失败只数失败的。
@@ -199,6 +200,102 @@ describe('工作流页', () => {
       body: { message: expect.objectContaining({ source: '已启用 zz-manual' }) },
     });
     expect(invalidated(before)).toContainEqual(WHOLE_PAGE);
+  });
+
+  it('载入之后在磁盘上改过的定义，停用时只改启用这一项：改的内容、注释与排版都留着，内存里随之换成文件此刻的定义', async () => {
+    const { listed } = await boot();
+    const edited = `# 每天跑一次
+id:   zz-manual     # id 别改
+name: 改过的名字
+trigger: { type: manual }   # 先手动
+nodes:
+- id: a
+  type: wait
+  seconds: 0
+- id: b    # 新加的一步
+  type: wait
+  deps: [a]
+  seconds: 0
+enabled: true   # 开着
+`;
+    writeFileSync(join(defsDir(), 'zz-manual.yaml'), edited);
+    expect(toSource(await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-manual' }))).toEqual({
+      status: 200,
+      body: { message: '已停用 zz-manual' },
+    });
+    expect(readFileSync(join(defsDir(), 'zz-manual.yaml'), 'utf8')).toBe(
+      edited.replace('enabled: true ', 'enabled: false '),
+    );
+    expect(await listed()).toMatchObject([{ id: 'zz-manual', name: '改过的名字', nodeCount: 2, enabled: false }]);
+  });
+
+  it.each([
+    ['按行写', `# 说明\n${MANUAL_YAML}`, `# 说明\nenabled: false\n${MANUAL_YAML}`],
+    [
+      '整份缩进',
+      '  id: zz-manual\n  trigger: { type: manual }\n  nodes: [{ id: a, type: wait, seconds: 0 }]\n',
+      '  enabled: false\n  id: zz-manual\n  trigger: { type: manual }\n  nodes: [{ id: a, type: wait, seconds: 0 }]\n',
+    ],
+    [
+      '写成 JSON',
+      '{"id":"zz-manual","trigger":{"type":"manual"},"nodes":[{"id":"a","type":"wait","seconds":0}]}',
+      '{enabled: false, "id":"zz-manual","trigger":{"type":"manual"},"nodes":[{"id":"a","type":"wait","seconds":0}]}',
+    ],
+    ['开头带字节顺序标记', `\uFEFF${MANUAL_YAML}`, `\uFEFFenabled: false\n${MANUAL_YAML}`],
+  ])('定义文件没写启用这一项（%s）：停用时加上它，别的不动，重启后照样载入、停着', async (_, before, after) => {
+    writeFileSync(join(defsDir(), 'zz-manual.yaml'), before);
+    await boot();
+    expect((await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-manual' })).status).toBe(200);
+    expect(readFileSync(join(defsDir(), 'zz-manual.yaml'), 'utf8')).toBe(after);
+    await app.stop();
+    pages.dispose();
+    const { listed } = await boot();
+    expect(await listed()).toMatchObject([{ id: 'zz-manual', enabled: false }]);
+  });
+
+  it.each([
+    ['删了', undefined, /不存在|ENOENT|no such file/],
+    ['写到一半、解析不了', 'id: zz-manual\nnodes: [', /YAML|Flow|line/i],
+    ['少了必填的', 'id: zz-manual\n', /缺少必填字段或字段类型不符/],
+    ['清空了', '# 待写\n', /缺少必填字段或字段类型不符/],
+  ])('定义文件此刻%s：停用报错，写明是哪个文件与原因，文件与内存都不动', async (_, damaged, reason) => {
+    const { listed } = await boot();
+    const file = join(defsDir(), 'zz-manual.yaml');
+    if (damaged === undefined) rmSync(file);
+    else writeFileSync(file, damaged);
+    const reply = toSource(await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-manual' })) as {
+      status: number;
+      body: { error: string };
+    };
+    expect(reply.status).toBe(500);
+    expect(reply.body.error).toContain('没有改动：定义文件 zz-manual.yaml 此刻用不了');
+    expect(reply.body.error).toMatch(reason);
+    expect(existsSync(file) ? readFileSync(file, 'utf8') : undefined).toBe(damaged);
+    expect(await listed()).toMatchObject([{ id: 'zz-manual', enabled: true }]);
+  });
+
+  it('停用与启用紧挨着点：按先后各做一次，手改的内容都在', async () => {
+    const { listed } = await boot();
+    const edited = `${MANUAL_YAML.replace('手动计数', '改过的名字')}# 尾注\n`;
+    writeFileSync(join(defsDir(), 'zz-manual.yaml'), edited);
+    const replies = await Promise.all(
+      ['disableWorkflow', 'enableWorkflow'].map(action => pages.act('workflows', action, { rowKey: 'zz-manual' })),
+    );
+    expect(replies.map(reply => reply.status)).toEqual([200, 200]);
+    expect(readFileSync(join(defsDir(), 'zz-manual.yaml'), 'utf8')).toBe(`enabled: true\n${edited}`);
+    expect(await listed()).toMatchObject([{ name: '改过的名字', enabled: true }]);
+  });
+
+  it('停用与覆盖撞在一起：后到的停用改的是覆盖之后的那一份', async () => {
+    const { listed } = await boot();
+    const yaml = MANUAL_YAML.replace('手动计数', '覆盖的名字');
+    const replies = await Promise.all([
+      pages.act('workflows', 'defineWorkflow', { input: { yaml, persist: true } }),
+      pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-manual' }),
+    ]);
+    expect(replies.map(reply => reply.status)).toEqual([200, 200]);
+    expect(await listed()).toMatchObject([{ name: '覆盖的名字', enabled: false }]);
+    expect(readFileSync(join(defsDir(), 'zz-manual.yaml'), 'utf8')).toMatch(/覆盖的名字[\s\S]*enabled: false/);
   });
 
   it('只在内存里的工作流停用、启用只改内存：定义目录里没有它的文件，定义者不写进运行历史文件', async () => {

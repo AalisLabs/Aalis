@@ -71,6 +71,8 @@ export default defineLocale<Source>()({
     'A workflow id may only use letters, digits, underscores and hyphens (it is the file name of the definition): {id}',
   fileTaken:
     'The definition file {file} is already used by workflow {other}; give workflow {id} another id (on a file system that ignores case or character forms, ids that look different can land on the same file)',
+  fileUnusable:
+    'Nothing was changed: the definition file {file} cannot be used right now. Fix it first, or save the definition again with “New or overwrite”. Reason: {error}',
   definitions: 'Definitions',
   stateEnabled: 'Enabled',
   stateDisabled: 'Disabled',

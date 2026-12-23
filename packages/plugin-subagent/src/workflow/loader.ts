@@ -7,7 +7,7 @@ import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { BoundWebui, NoticeHandle } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { parse, stringify } from 'yaml';
+import { isMap, parse, parseDocument, stringify } from 'yaml';
 import { t } from '../texts.js';
 import { validName } from '../types.js';
 import { validateGraph } from './engine.js';
@@ -67,6 +67,19 @@ function fileDef(raw: unknown, fallbackId: string): LoadedDef {
   const err = validateGraph(def);
   if (err) throw new TextError(err);
   return def;
+}
+
+/** 定义文件的文本里只换 enabled 的值，注释、排版与别的项一个字不动；没写 enabled 的加在第一个键前面 */
+function withEnabled(text: string, enabled: boolean): string {
+  const { contents } = parseDocument(text);
+  // 不是一份定义的原样交回，由 fileDef 拒
+  if (!isMap(contents) || !contents.range) return text;
+  const written = contents.get('enabled', true)?.range;
+  if (written) return `${text.slice(0, written[0])}${enabled}${text.slice(written[1])}`;
+  const [start] = contents.range;
+  if (contents.flow) return `${text.slice(0, start + 1)}enabled: ${enabled}, ${text.slice(start + 1)}`;
+  const [indent] = / *$/.exec(text.slice(0, start))!;
+  return `${text.slice(0, start)}enabled: ${enabled}\n${indent}${text.slice(start)}`;
 }
 
 async function sha256(text: string): Promise<string> {
@@ -187,10 +200,30 @@ export class WorkflowLoader {
     return complete;
   }
 
-  /** 写回原文件或新建，返回文件摘要。调用方经 putMemory 登记定义。 */
-  async saveDef(def: LoadedDef, signal: AbortSignal): Promise<string> {
+  /**
+   * 写了文件的定义启停：读文件此刻的内容，只换 enabled。交回要写的文本、它的定义与改之前那份文本的摘要；文件不在、读不出、不是合法
+   * 定义或换成了别的工作流的抛错。写入另经 saveDef
+   */
+  async toggled(id: string, enabled: boolean): Promise<{ def: LoadedDef; text: string; sha256: string }> {
+    const path = this.pathOf(id);
+    const file = fileOf(path);
+    let before: string;
+    let text: string;
+    let def: LoadedDef;
+    try {
+      before = String(await this.storage.readFile(path, 'utf-8'));
+      text = withEnabled(before, enabled);
+      def = fileDef(parse(text), idFromFile(file));
+    } catch (err) {
+      throw new TextError(t('fileUnusable', { file, error: textOf(err) }));
+    }
+    if (def.id !== id) throw new TextError(t('fileTaken', { file, other: def.id, id }));
+    return { def, text, sha256: await sha256(before) };
+  }
+
+  /** 写回原文件或新建，text 是要写的文本，不给时按定义写出；返回文件摘要。调用方经 putMemory 登记定义。 */
+  async saveDef(def: LoadedDef, signal: AbortSignal, text = stringify(def)): Promise<string> {
     const path = this.pathOf(def.id);
-    const text = stringify(def);
     const digest = await sha256(text);
     await this.checkFile(def.id, path);
     signal.throwIfAborted();

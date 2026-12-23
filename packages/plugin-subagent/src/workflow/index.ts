@@ -102,7 +102,10 @@ interface Workflows {
   get(id: string): LoadedDef;
   /** 定义或覆盖，定义者换成 definer（覆盖即换成覆盖者，空名单即匿名） */
   define(def: LoadedDef, persist: boolean, definer: TurnPeople, callCtx?: ToolCallContext): Promise<void>;
-  /** 启用或停用，定义者与持久化方式沿用原来的；交回改后的定义与这次写没写文件 */
+  /**
+   * 启用或停用，持久化方式沿用原来的；交回改后的定义与这次写没写文件。写了文件的只改文件里 enabled 一项，定义换成文件此刻的，
+   * 文件用不了时抛错、什么都不改；定义者沿用原来的，文件在磁盘上改过的没有定义者
+   */
   setEnabled(id: string, enabled: boolean): Promise<{ def: LoadedDef; persist: boolean }>;
   /** 现在的定义者，空名单即匿名 */
   definedBy(id: string): TurnPeople;
@@ -442,14 +445,14 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       throw new TextError(t('approvedFileChanged', { id, approved, file }));
   }
 
-  // 停用不注册触发器，允许停用触发器写错的定义，启用时再校验。
-  async function save(def: LoadedDef, persist: boolean, definer: TurnPeople, signal: AbortSignal) {
+  // 停用不注册触发器，允许停用触发器写错的定义，启用时再校验。text 是要写进文件的文本，不给时按定义写出
+  async function save(def: LoadedDef, persist: boolean, definer: TurnPeople, signal: AbortSignal, text?: string) {
     const err = def.enabled === false ? null : triggerError(def.trigger);
     if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
     if (persist) {
       signal.throwIfAborted();
       // 写入一旦开始，拆卸等定义者入队后再等运行历史写完。
-      await track(loader.saveDef(def, signal).then(digest => runStore.recordDefiner(def.id, definer, digest)));
+      await track(loader.saveDef(def, signal, text).then(digest => runStore.recordDefiner(def.id, definer, digest)));
       if (lifecycle.use.signal.aborted) return;
     }
     loader.putMemory(def, definer, persist);
@@ -477,11 +480,17 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     },
     setEnabled: (id, enabled) =>
       edit(undefined, async signal => {
-        const next = { ...workflows.get(id), enabled };
+        const current = workflows.get(id);
         // 只在内存里的（含覆盖了已有文件的那一份）只改内存：不写文件，定义者也不记进运行历史文件
-        const persist = loader.persisted(id);
-        await save(next, persist, loader.definedBy(id), signal);
-        return { def: next, persist };
+        if (!loader.persisted(id)) {
+          const def = { ...current, enabled };
+          await save(def, false, loader.definedBy(id), signal);
+          return { def, persist: false };
+        }
+        // 写了文件的按文件此刻的内容：载入之后在磁盘上改过的不盖掉，内存里随之换成它，定义者与载入时一样按文本认
+        const { def, text, sha256 } = await loader.toggled(id, enabled);
+        await save(def, true, runStore.definerOf(id, sha256), signal, text);
+        return { def, persist: true };
       }),
     definedBy: id => loader.definedBy(id),
     triggerError,
@@ -554,7 +563,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
 /** 工作流页：返回页面的句柄，定义增删与运行起止时让它重取 */
 function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
-  /** 启用或停用：写进了文件的改写文件，只在内存里的只改内存，定义者沿用原来的 */
+  /** 启用或停用：写进了文件的改文件里的这一项，只在内存里的只改内存 */
   const setEnabled = async (id: string, enabled: boolean): Promise<TextRef> => {
     const { def, persist } = await workflows.setEnabled(id, enabled);
     const note = onceSkippedNote(def, persist, workflows.onceLedgerReadable(), t('runNow'));

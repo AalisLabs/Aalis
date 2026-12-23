@@ -371,6 +371,18 @@ describe('定义者记录', () => {
     expect(ownerOnlyRuns).toBe(0);
   });
 
+  it('定义文件在磁盘上改过之后停用再启用：改的内容生效，没有定义者，与重载一样按匿名', async () => {
+    const s = await boot();
+    await s.tool('workflow_define', { yaml: MANUAL }, OWNER);
+    writeFileSync(defFile(), readFileSync(defFile(), 'utf8').replace(/\bwho\b/g, 'edited'));
+    await s.act('disableWorkflow', { rowKey: ID });
+    await s.act('enableWorkflow', { rowKey: ID });
+    const run = await s.tool('workflow_run', { id: ID }, OWNER);
+    expect(run.nodes).toContainEqual(expect.objectContaining({ id: 'edited', status: 'success' }));
+    expect(actors).toEqual([[]]);
+    expect(ownerOnlyRuns).toBe(0);
+  });
+
   it.each(['经 workflow_remove 删除', '手删文件后重启一次'])('定义没了（%s）再手写同样的文本：按匿名', async how => {
     const first = await boot();
     await first.tool('workflow_define', { yaml: MANUAL }, OWNER);
