@@ -1,7 +1,7 @@
 // 每次选中一个记忆后端，按会话从进度 W 之后顺序读历史。事件只通知位置，排队也只记位置，
 // 开始向量化前再读这一毫秒的全部消息。W 之前（含 W）该收录的都已落定，没记过的从首次启用时刻起读。
-// 游标可以领先 W，未定稿、排队和在途的位置挡住 W。已读区间的插入与替换单独记在元数据里，
-// 停用或换后端时保留未完成的位置，下次启动继续。
+// 游标可以领先 W，未定稿、排队和在途的位置挡住 W。已读区间的插入与替换单独记在元数据里，收录失败的位置也记在那里、
+// 记下了才算落定。停用或换后端时保留未完成的位置，下次启动继续。
 import type { HistoryEntry, MemoryService } from '@aalis/api-memory';
 import type { VectorStoreService } from '@aalis/api-vectorstore';
 import type { Logger } from '@aalis/core';
@@ -86,7 +86,9 @@ class Session {
 interface Job {
   session: Session;
   timestamp: number;
-  rewrite?: { key: string; insert: boolean; saved?: Promise<void> };
+  rewrite?: { key: string; insert: boolean; saved?: Promise<boolean> };
+  /** 失败留着的，这次运行里已经再试过 */
+  retried?: boolean;
   controller?: AbortController;
   work?: Promise<void>;
   writing?: boolean;
@@ -104,6 +106,8 @@ export function createProgress(deps: ProgressDeps) {
   // jobs 供清理按范围撤销，含等空位、队列内和在途的所有位置。每个位置只有一笔能开始向量化。
   const jobs = new Set<Job>();
   const queue = new Set<Job>();
+  // 失败留着、等这次运行里又有收录成功时各再试一次的。
+  const failed = new Set<Job>();
   const beforeEmbed = new Map<string, Job>();
   const indexing = new Map<string, Promise<void>>();
   const pauses = new Set<{ id?: string; held?: (() => void)[] }>();
@@ -164,7 +168,7 @@ export function createProgress(deps: ProgressDeps) {
     try {
       await mem.deleteMetadata(REWRITES, rewrite.key);
     } catch (err) {
-      logger.warn('删除向量改写记录失败:', err);
+      logger.warn('删除向量重做记录失败:', err);
     }
   }
 
@@ -172,11 +176,29 @@ export function createProgress(deps: ProgressDeps) {
     if (beforeEmbed.get(key) === job) beforeEmbed.delete(key);
   }
 
+  function settle(s: Session, timestamp: number) {
+    s.pending.delete(timestamp);
+    advance(s);
+  }
+
+  // 失败的留下重做记录，下次启动照它补。另留一项在 jobs 里，清理时连记录一起撤掉。记录写不进时不算落定，照旧挡住进度。
+  // 又有收录成功之后再试仍失败的，是这一条自己的问题，这次运行里不再试。
+  async function keep({ session: s, timestamp, rewrite, retried }: Job) {
+    const job: Job = { session: s, timestamp, rewrite: rewrite ?? saveRewrite(s, timestamp, true) };
+    jobs.add(job);
+    if (!rewrite) {
+      if (await job.rewrite!.saved) settle(s, timestamp);
+      else job.rewrite = undefined;
+    }
+    if (!retried && jobs.has(job)) failed.add(job);
+  }
+
   async function index(job: Job, key: string) {
     const { session: s, timestamp, rewrite } = job;
     job.controller = new AbortController();
     const sessionId = s.id;
     let active = AbortSignal.any([signal, job.controller.signal]);
+    let lost = false;
     try {
       if (rewrite?.saved) await rewrite.saved;
       // 重读这一组期间收到修改通知，手上的快照已失效。开始算向量之后的修改另排到这一笔后面。
@@ -213,8 +235,7 @@ export function createProgress(deps: ProgressDeps) {
         if (rewrite && !rewrite.insert) {
           if (!deleted || job.controller.signal.aborted) return;
           // 删除确认了这个位置需要替换。即使切换后端，恢复时也必须写入，不再依赖下一次的删除条数。
-          rewrite.saved = saveRewrite(rewrite.key, sessionId, timestamp, true);
-          await rewrite.saved;
+          await Object.assign(rewrite, saveRewrite(s, timestamp, true, rewrite.key)).saved;
         }
         if (active.aborted) return;
       } else if (rewrite) {
@@ -226,16 +247,23 @@ export function createProgress(deps: ProgressDeps) {
         await store.add(entry.vec, entry.metadata);
       }
       await store.save();
+      // 又收得进了，从最早留着的一条起再试，成了接着试下一条。
+      const [next] = failed;
+      if (next) {
+        failed.delete(next);
+        next.retried = true;
+        void enqueue(next);
+      }
     } catch (err) {
       if (!active.aborted) logger.warn(`向量收录失败 (session=${sessionId}, timestamp=${timestamp}):`, err);
+      lost = true;
     } finally {
       detach(job, key);
       if (!active.aborted) {
-        if (rewrite) await removeRewrite(rewrite);
-        else {
-          s.pending.delete(timestamp);
-          advance(s);
-        }
+        // 不支持按条件删除时不做单点重做，失败的照样越过。
+        if (lost && replace) await keep(job);
+        else if (rewrite) await removeRewrite(rewrite);
+        else settle(s, timestamp);
       }
     }
   }
@@ -258,10 +286,9 @@ export function createProgress(deps: ProgressDeps) {
   }
 
   // 定稿与单点重做也受队列容量约束。等空位时只保留位置，改写无需另排一项。
-  async function enqueue(s: Session, timestamp: number, rewrite?: Job['rewrite']) {
-    const job: Job = { session: s, timestamp, rewrite };
+  async function enqueue(job: Job) {
     jobs.add(job);
-    beforeEmbed.set(position(s, timestamp), job);
+    beforeEmbed.set(position(job.session, job.timestamp), job);
     if (full() || admission) {
       // 一次只让下一条等空位。批量定稿时，每腾出一个空位都叫醒整批会导致平方级开销。
       const previous = admission;
@@ -286,10 +313,15 @@ export function createProgress(deps: ProgressDeps) {
     }
   }
 
-  function saveRewrite(key: string, sessionId: string, timestamp: number, insert: boolean) {
-    return mem
-      .saveMetadata(REWRITES, key, { sessionId, timestamp, ...(insert && { insert }) })
-      .catch(err => logger.warn('记下向量改写位置失败:', err));
+  function saveRewrite(s: Session, timestamp: number, insert: boolean, key: string = crypto.randomUUID()) {
+    const saved = mem.saveMetadata(REWRITES, key, { sessionId: s.id, timestamp, ...(insert && { insert }) }).then(
+      () => true,
+      err => {
+        logger.warn('记下向量重做位置失败:', err);
+        return false;
+      },
+    );
+    return { key, insert, saved };
   }
 
   function redo(s: Session, timestamp: number, insert: boolean) {
@@ -303,10 +335,9 @@ export function createProgress(deps: ProgressDeps) {
       logger.warn(REWRITE_UNSUPPORTED);
       return;
     }
-    const key = crypto.randomUUID();
-    const saved = saveRewrite(key, s.id, timestamp, insert);
-    void enqueue(s, timestamp, { key, insert, saved });
-    return saved;
+    const rewrite = saveRewrite(s, timestamp, insert);
+    void enqueue({ session: s, timestamp, rewrite });
+    return rewrite.saved;
   }
 
   // 已经开始写向量的要等到保存结束。其余的立即让出并发位，即使向量化提供者尚未返回。
@@ -316,6 +347,7 @@ export function createProgress(deps: ProgressDeps) {
       if (!matches(job)) continue;
       job.controller?.abort();
       queue.delete(job);
+      failed.delete(job);
       const key = position(job.session, job.timestamp);
       detach(job, key);
       const work = job.work;
@@ -362,7 +394,7 @@ export function createProgress(deps: ProgressDeps) {
               if (pending >= cut || !s.pending.has(pending)) continue;
               s.arrived.delete(pending);
               // 归档可能已去掉标记，定稿通知还在等附件描述。由收录任务重读后判定。
-              await enqueue(s, pending);
+              await enqueue({ session: s, timestamp: pending });
               if (stale()) break positions;
             }
           }
@@ -373,7 +405,7 @@ export function createProgress(deps: ProgressDeps) {
             s.pending.add(ts);
             s.order.push(ts);
             if (!final && candidates.some(arrived)) s.arrived.add(ts);
-            else await enqueue(s, ts);
+            else await enqueue({ session: s, timestamp: ts });
           }
           advance(s);
         }
@@ -408,21 +440,24 @@ export function createProgress(deps: ProgressDeps) {
       const { sessionId, timestamp, insert } = data;
       if (signal.aborted) return;
       if (typeof sessionId === 'string' && isTimestamp(timestamp))
-        void enqueue(session(sessionId), timestamp, { key, insert: insert === true });
+        void enqueue({ session: session(sessionId), timestamp, rewrite: { key, insert: insert === true } });
     }
   }
   const ready = load().catch(err => logger.warn('读向量收录进度或改写位置失败:', err));
 
   const onPosition =
-    (handle: (s: Session, ts: number) => void | Promise<void>, create = false) =>
-    async (id: string, ts: number | undefined) => {
+    (handle: (s: Session, ts: number) => unknown, create = false) =>
+    async (id: string, ts: number | undefined): Promise<void> => {
       await ready;
       if (signal.aborted || !isTimestamp(ts)) return;
       const s = create ? session(id, replace && loaded ? undefined : ts) : sessions.get(id);
       if (!s) return;
       // 游标之后恢复顺读即可。按原时间补记的位置可能在游标及以前，等清理结果确定再判。
       const held = paused(id)?.held;
-      if (!held || ts > s.cursor) return handle(s, ts);
+      if (!held || ts > s.cursor) {
+        await handle(s, ts);
+        return;
+      }
       held.push(() => {
         if (sessions.get(id) === s) void handle(s, ts);
       });
@@ -451,7 +486,7 @@ export function createProgress(deps: ProgressDeps) {
     finalized: onPosition((s, ts) => {
       if (ts > s.cursor) s.finalized.add(ts);
       else if (s.arrived.delete(ts)) {
-        if (!paused(s.id)) void enqueue(s, ts);
+        if (!paused(s.id)) void enqueue({ session: s, timestamp: ts });
       } else return redo(s, ts, false);
     }),
     rewritten: onPosition((s, ts) => {

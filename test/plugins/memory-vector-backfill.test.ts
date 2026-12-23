@@ -421,6 +421,20 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     ).toHaveLength(1);
   });
 
+  it('不支持按条件删除时，失败的一条告警后越过，不留重做记录', async () => {
+    const f = fakes({ deleteByFilter: false });
+    f.memory.setProgress(S, BASE);
+    const w = await start(f);
+    vi.spyOn(f.embedder.service, 'embed').mockRejectedValueOnce(new Error('嵌入失败'));
+    await w.archive.inbound(said(BASE + 1, '失败的'));
+    await until(() => expect(f.memory.progress(S)).toBe(BASE + 1));
+    expect(w.logs.warn.filter(line => line.includes('嵌入失败'))).toHaveLength(1);
+    expect(await f.memory.service.listMetadata('memory-vector-rewrites')).toEqual([]);
+    await w.archive.inbound(said(BASE + 2, '新消息'));
+    await until(() => expect(f.memory.progress(S)).toBe(BASE + 2));
+    expect(f.store.contents()).toEqual(['新消息']);
+  });
+
   it('不支持按条件删除时，只报了插入的会话不从插入处读：它之后收过的不重收', async () => {
     const f = fakes({ deleteByFilter: false });
     f.memory.setProgress(S, BASE + 3);
