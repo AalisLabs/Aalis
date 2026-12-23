@@ -385,15 +385,18 @@ describe('plugin-user-profile: 提取在跑、失败与结转', () => {
     expect(run.warns).toEqual([]);
   });
 
-  it('重试后仍不是合法 JSON 也算失败：留到下一批一起提取', async () => {
+  it.each([
+    ['不是合法 JSON', NOT_JSON],
+    ['是事实的数组', { content: '[{"text":"喜欢猫","sourceQuote":"<m00>"}]', finishReason: 'stop' as const }],
+  ])('重试后仍%s也算失败：留到下一批一起提取', async (_, bad) => {
     const run = await setup({ extractEveryNMessages: 1 });
     const lines = chat(11, [0, 10]);
     await run.save(lines);
     await run.announce(lines[0]);
     await run.calledTimes(1);
-    run.calls[0].resolve(NOT_JSON);
+    run.calls[0].resolve(bad);
     await run.calledTimes(2);
-    run.calls[1].resolve(NOT_JSON);
+    run.calls[1].resolve(bad);
     await run.announce(lines[10]);
     await run.calledTimes(3);
     expect(run.prompt(2)).toContain('<m00>');

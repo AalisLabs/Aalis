@@ -444,6 +444,15 @@ describe('plugin-user-relation: extractor', () => {
     expect(snap.persons).toHaveLength(0);
   });
 
+  it('LLM 回的是边的数组，提取的各项一个都没有：不当成没有可提取的，重试一次、提示写明缺什么，重试仍是就算这一批失败', async () => {
+    const edges = [{ personPlatform: 'onebot', personUserId: 'a', eventRefKey: 'e1', role: 'initiator' }];
+    const { mem, extractor, calls } = await setup(JSON.stringify(edges));
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', 'hi'));
+    expect(await extractNow(extractor, 'sess1')).toBe(false);
+    expect(calls).toHaveLength(2);
+    expect(String(calls[1].messages.at(-1)?.content)).toContain('里没有要提取的任何一项');
+  });
+
   it('计数器：emit inbound:message:archived 累积到阈值才触发', async () => {
     // person 必须被边引用才能通过反孤儿守卫，所以给条 entity 边
     const llmJson = JSON.stringify({
