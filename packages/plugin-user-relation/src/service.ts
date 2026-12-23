@@ -2205,11 +2205,8 @@ export class RelationService {
   // 2) 角色边整理：同一人对同一事件、同一实体的角色边按建边规则折叠（修正遗留数据）
   // 3) 报告：返回结构化结果，调用方按需展示
   //
-  // 注：不做「自动 part-of」步骤（实体名是事件标题子串时自动建边）。
-  //   原因：consolidate 在初始 snapshot 上运行，无法感知本轮 event 合并后的 rewire 结果，
-  //   导致别名事件的 about 边 rewire 到 canonical 后与 consolidate 新建的 part-of 并存，
-  //   形成同一 (event,entity) 对同时存在两种边类型的脏数据。
-  //   part-of 边应由 extractor LLM 在提取阶段负责建立。
+  // 注：不做「自动 part-of」步骤（实体名是事件标题子串时自动建边）：标题里有这个名字，事件可能围绕它（part-of），也可能只是
+  //   顺带提到（about），要看对话内容，由提取阶段的模型定。
   // ────────────────────────────────────────────────────────────────
   /** 整理，做法见 runConsolidate；在途时记着，本插件关闭时清理等它落定 */
   consolidate(
@@ -3464,7 +3461,7 @@ export class RelationService {
   //    - 照调用方给的方向：aliasId 并进 canonicalId（提取按模型给的边方向，整理在没有方向时先按合并分挑）
   //    - 将所有引用 aliasId 的其它边重写为指向 canonicalId
   //    - 同 dedup key 冲突时合并 evidence/weight 并删除冗余；人与事件、人与实体的角色边改指后与同一人在 canonical 上
-  //      已有的按建边规则折叠（foldRoleEdges）
+  //      已有的按建边规则折叠（foldRoleEdges）；事件与实体的边改指后，同一事件对同一实体只留关系最强的一条（foldEventEntityEdges）
   //    - 合并 alias 的 name（或 title）+ aliases 到 canonical.aliases
   //    - 级联删除 alias 节点本身（含 alias↔canonical 的 is-alias-of 标记边，
   //      由 cascade 自动清掉）
