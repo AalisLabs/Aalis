@@ -77,6 +77,25 @@ function byName(regex: string, data: string): PathRule[] {
   ];
 }
 
+/**
+ * 自己整个换掉要批、里面只有几处要批的目录：名字，与接在名字后面的那几处（都是正则，一处一条）。是链接时，指到的目录里同样只算这几处
+ */
+export interface Holder {
+  readonly name: string;
+  readonly rests: readonly string[];
+}
+/** git 目录：.git（子模块工作树里文件形式的也是），与裸仓库的两种约定名字 .bare、<名字>.git */
+export const GIT_DIR: Holder = { name: '(\\.bare|[^/]*\\.git)', rests: [`($|/${GIT_DIR_LANDING})`] };
+/** 编辑器与其他代理放配置的目录 */
+const TOOL_DIRS: readonly Holder[] = [
+  { name: '\\.vscode', rests: ['$', '/(tasks|settings)\\.json$'] },
+  { name: '\\.claude', rests: ['$', '/settings(\\.local)?\\.json$'] },
+  { name: '\\.cursor', rests: ['$', '/(hooks|mcp|permissions|sandbox|cli)\\.json$'] },
+  { name: '\\.codex', rests: ['$', '/(config\\.toml|hooks\\.json)$', '/(rules|hooks)(/|$)'] },
+];
+export const HOLDERS: readonly Holder[] = [GIT_DIR, ...TOOL_DIRS];
+const inHolder = ({ name, rests }: Holder): string[] => rests.map(rest => `${name}${rest}`);
+
 const MAC_BROWSERS = [
   'Library/Application Support/Google',
   'Library/Application Support/Chromium',
@@ -243,9 +262,8 @@ const CATEGORIES: readonly Category[] = [
     list: 'guardWrite',
     label: t('guardGit'),
     description: t('guardGitNote'),
-    // 按名字认的 git 目录本身与它里面的钩子、配置：.git（子模块工作树里文件形式的也是），与裸仓库的两种约定名字 .bare、
-    // <名字>.git。别的名字的裸仓库认不出，会话自己仓库的 git 目录另由触及按仓库补上
-    rules: ({ paths }) => byName(`(\\.bare|[^/]*\\.git)($|/${GIT_DIR_LANDING})`, paths.data),
+    // 别的名字的裸仓库认不出，会话自己仓库的 git 目录另由触及按仓库补上
+    rules: ({ paths }) => inHolder(GIT_DIR).flatMap(regex => byName(regex, paths.data)),
   },
   {
     name: '@shell',
@@ -292,20 +310,15 @@ const CATEGORIES: readonly Category[] = [
     list: 'guardWrite',
     label: t('guardProjectConfig'),
     description: t('guardProjectConfigNote'),
-    // 项目里会被工具自动执行的配置，其他代理与编辑器的可执行配置；装着它们的 .vscode 这几个目录本身也算
+    // 项目里会被工具自动执行的配置，其他代理与编辑器的可执行配置
     rules: ({ paths }) =>
       [
         '\\.envrc$',
-        '\\.(vscode|claude|cursor|codex)$',
-        '\\.vscode/(tasks|settings)\\.json$',
         '[^/]*\\.code-workspace$',
         '\\.husky(/|$)',
         '\\.pre-commit-config\\.yaml$',
-        '\\.claude/settings(\\.local)?\\.json$',
         '\\.mcp\\.json$',
-        '\\.cursor/(hooks|mcp|permissions|sandbox|cli)\\.json$',
-        '\\.codex/(config\\.toml|hooks\\.json)$',
-        '\\.codex/(rules|hooks)(/|$)',
+        ...TOOL_DIRS.flatMap(inHolder),
       ].flatMap(regex => byName(regex, paths.data)),
   },
   {

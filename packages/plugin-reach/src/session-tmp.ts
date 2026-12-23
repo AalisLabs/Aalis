@@ -13,6 +13,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type { Logger } from '@aalis/core';
+import { inDir, nameOf, under, unopenable } from '@aalis/util-nofollow';
 import { isMissing } from './host-dirs.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -52,7 +53,7 @@ export async function sweepSessionTmp(
     if (dirName(sessionId) !== name) continue;
     const dir = join(root, name);
     try {
-      if (sessionOf(sessionId)?.status === 'active' || (await changedSince(dir, now - STALE_MS))) continue;
+      if (sessionOf(sessionId)?.status === 'active' || (await changedSince(root, name, now - STALE_MS))) continue;
       // 遍历期间会话可能开了新回合
       if (sessionOf(sessionId)?.status === 'active') continue;
       await remove(sessionId);
@@ -65,21 +66,23 @@ export async function sweepSessionTmp(
 }
 
 /**
- * 目录或它下面任何一项在 since 之后改过（不跟随符号链接）；遍历中途被删掉的按刚改过算，这一轮不动它。路径超过长度上限的那一截
- * （沙箱里的命令按相对路径建得出）量不到修改时间，按没改过算：正常的工具用不了这样的路径，留着它只会让临时区一直删不掉
+ * 目录 dir 里名叫 name 的一项或它下面任何一项在 since 之后改过（不跟随符号链接，途中换成了链接的也不跟）；遍历中途被删掉的按刚改过算，
+ * 这一轮不动它。路径超过长度上限的那一截（沙箱里的命令按相对路径建得出）与系统打不开的（见 util-nofollow 的 unopenable）量不到修改
+ * 时间，按没改过算：正常的工具用不了它们，留着只会让临时区一直删不掉
  */
-async function changedSince(path: string, since: number): Promise<boolean> {
+async function changedSince(dir: string | Buffer, name: string | Buffer, since: number): Promise<boolean> {
   try {
-    const entry = await lstat(path);
+    const entry = await inDir(dir, at => lstat(under(at, name)));
     if (entry.mtimeMs > since) return true;
     if (!entry.isDirectory()) return false;
-    for (const name of await readdir(path)) {
-      if (await changedSince(join(path, name), since)) return true;
+    const path = under(dir, name);
+    for (const each of await inDir(path, at => readdir(at, { encoding: 'buffer' }))) {
+      if (await changedSince(path, nameOf(each), since)) return true;
     }
     return false;
   } catch (err) {
     if (isMissing(err)) return true;
-    if ((err as NodeJS.ErrnoException).code === 'ENAMETOOLONG') return false;
+    if (unopenable(err) || (err as NodeJS.ErrnoException).code === 'ENAMETOOLONG') return false;
     throw err;
   }
 }

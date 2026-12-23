@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { LocalFiles, LocalStat } from '../../packages/api-storage/src/index.js';
+import { type LocalFiles, type LocalStat, readLocalFileWithin } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
@@ -28,13 +28,18 @@ function memoryFiles(files: Record<string, string>): Partial<LocalFiles> {
     if (data === undefined) throw Object.assign(new Error(`不存在: ${path}`), { code: 'ENOENT' });
     return data;
   };
+  const createReadStream = async (path: string) => webStream([Buffer.from(content(path), 'utf-8')]);
   return {
     stat: async path => ({ isDirectory: false, size: Buffer.byteLength(content(path), 'utf-8'), path }) as LocalStat,
     writeFile: async (path, data) => {
-      files[path] = String(typeof data === 'function' ? await data(path) : data);
+      files[path] = String(
+        typeof data === 'function'
+          ? await data(limit => readLocalFileWithin({ createReadStream }, path, limit), path)
+          : data,
+      );
       return path;
     },
-    createReadStream: async path => webStream([Buffer.from(content(path), 'utf-8')]),
+    createReadStream,
   };
 }
 

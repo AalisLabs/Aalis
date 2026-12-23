@@ -12,15 +12,18 @@
 import { access, lstat, realpath, rename, rm, writeFile } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 没有 SHELL 时取操作系统账户登记的 login shell
 import { userInfo } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { type ProcessService, proxyVariables, withoutProxyVariables } from '@aalis/api-process';
 import type { ReachCredential } from '@aalis/api-reach';
 import type { SandboxService } from '@aalis/api-sandbox';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { diskAnswers } from '@aalis/util-content-dirs';
-import { isMissing, noFollow, readRegular } from './host-dirs.js';
+import { inDir } from '@aalis/util-nofollow';
+import { isMissing, readRegular } from './host-dirs.js';
 
 export type Env = Record<string, string>;
+
+const isWindows = () => process.platform === 'win32';
 
 /** 不带登录环境时留下的几项：找命令、主目录、用户名、shell、临时目录与语言（LC_ 开头的同样留） */
 const BASIC = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG']);
@@ -249,7 +252,7 @@ export function workspaceEnvs(deps: {
 /**
  * 沙箱里的命令拿到的环境：给的环境（登录环境或 basicEnv）去掉本实例的变量（instancePrefix 开头的，即 api-host-paths 的
  * envPrefix：数据目录这类本实例的配置）、ssh-agent 的 socket 与代理变量一族（沙箱里联网只连得上公网代理，登录环境里的代理连
- * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键、注释与网址里账号密码的副本，写在本会话临时区）、本机
+ * 不上），注入临时目录（本会话临时区）、npm 的用户配置（userNpmrc 去掉认证键、注释与网址里账号密码的副本，写在本会话临时区）、本机
  * Node 的头文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走
  * HTTPS。homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的
  * 代理变量（api-process 的 proxyVariables，网络服务给子进程写的也是这一份）；不写 NO_PROXY：本机别的端口沙箱里本来就连不上
@@ -257,7 +260,7 @@ export function workspaceEnvs(deps: {
 export async function sandboxEnv(
   given: Readonly<Env>,
   sessionTmp: string,
-  userHome: string,
+  userNpmrc: string,
   instancePrefix: string,
   homeInTmp: boolean,
   proxy: string | undefined,
@@ -268,21 +271,19 @@ export async function sandboxEnv(
       Object.entries(given).filter(([name]) => !name.startsWith(instancePrefix) && name !== SSH_AGENT_SOCK),
     ),
   ) as Env;
-  const npmrc = join(sessionTmp, 'npmrc');
-  // 用户常用链接管理自己的配置文件：先取真实路径（跟随链接），再按它不跟随、不阻塞地读。不是普通文件的（命名管道等：主目录在
-  // 可写范围里、又不拦它时，沙箱里的命令换得动）与过大的报错，不当作空的放过
-  const own = join(userHome, '.npmrc');
-  const bytes = await realpath(own)
-    .then(real => readRegular(real, NPMRC_BYTES))
-    .catch(err => {
-      if (isMissing(err)) return Buffer.alloc(0);
-      throw err;
-    });
-  if (bytes === undefined) throw new Error(`${own} 不是普通文件（命名管道、设备等），不读`);
-  if (typeof bytes === 'number') throw new Error(`${own} 超过上限 ${NPMRC_BYTES} 字节，不读`);
+  let npmrc = join(sessionTmp, 'npmrc');
+  // 不跟随链接、不阻塞地读：激活之后路径上哪一级被换成链接，跟过去读到的可以是任何文件。换成了链接的、不是普通文件的（命名管道等：
+  // 主目录在可写范围里、又不拦它时，沙箱里的命令换得动）与过大的报错，不当作空的放过
+  const bytes = await readRegular(userNpmrc, NPMRC_BYTES).catch(err => {
+    if (isMissing(err)) return Buffer.alloc(0);
+    if (err.code !== 'ELOOP') throw err;
+    throw new Error(`${userNpmrc} 不读：它或上级目录在启动之后换成了链接，或者链接绕成了圈。重启后按新的读`);
+  });
+  if (bytes === undefined) throw new Error(`${userNpmrc} 不是普通文件（命名管道、设备等），不读`);
+  if (typeof bytes === 'number') throw new Error(`${userNpmrc} 超过上限 ${NPMRC_BYTES} 字节，不读`);
   const owned = bytes.toString('utf8');
   // 临时区在沙箱里可写，沙箱里的命令随时能把 npmrc、临时区本身换成符号链接，骗守护进程去改写别处：副本先以随机名独占创建，
-  // 再改名盖过去，都不跟随路径上的链接（noFollow）。原处不是普通文件的（链接、目录等，目录改名盖不掉）先把它本身原样改名挪到
+  // 再改名盖过去，都在按住的临时区里做（util-nofollow）。原处不是普通文件的（链接、目录等，目录改名盖不掉）先把它本身原样改名挪到
   // 临时区里的随机名下，随临时区一起清扫：不当场删，沙箱里的命令在里面建出超过路径长度上限的树、权限为 0 的目录也挡不住。
   // 副本放不上去时删掉，不留在临时区里。npm 按回车或换行分行；副本只写 npm 读得到的（见 npmReads），注释对 npm 不起作用，注释
   // 掉的认证行照样是凭据
@@ -291,22 +292,31 @@ export async function sandboxEnv(
     const read = npmReads(line);
     return read === undefined || NPMRC_SECRET.test(npmrcKey(read)) ? [] : [read.replace(URL_USERINFO, '$1')];
   });
-  try {
-    await writeFile(noFollow(staging), kept.join('\n'), { mode: 0o600, flag: 'wx' });
-    const existing = await lstat(noFollow(npmrc)).catch(err => {
-      if (isMissing(err)) return undefined;
-      throw err;
-    });
-    // 同时起的几条命令里先到的已经挪开了的，不用再挪
-    if (existing && !existing.isFile())
-      await rename(noFollow(npmrc), noFollow(join(sessionTmp, `.npmrc-${crypto.randomUUID()}`))).catch(err => {
-        if (!isMissing(err)) throw err;
+  await inDir(sessionTmp, async at => {
+    const target = join(at, 'npmrc');
+    const aside = () => join(at, `.npmrc-${crypto.randomUUID()}`);
+    const staging = aside();
+    try {
+      await writeFile(staging, kept.join('\n'), { mode: 0o600, flag: 'wx' });
+      const existing = await lstat(target).catch(err => {
+        if (isMissing(err)) return undefined;
+        throw err;
       });
-    await rename(noFollow(staging), noFollow(npmrc));
-  } catch (err) {
-    await rm(noFollow(staging), { force: true }).catch(() => {});
-    throw err;
-  }
+      // 同时起的几条命令里先到的已经挪开了的，不用再挪
+      if (existing && !existing.isFile())
+        await rename(target, aside()).catch(err => {
+          if (!isMissing(err)) throw err;
+        });
+      await rename(staging, target).catch(err => {
+        // Windows 上正被别的命令的 npm 读着、或同时起的另一条正在换的换不掉：这条命令用自己写的这一份，随临时区一起清扫
+        if (!isWindows() || err.code !== 'EPERM') throw err;
+        npmrc = join(sessionTmp, basename(staging));
+      });
+    } catch (err) {
+      await rm(staging, { force: true }).catch(() => {});
+      throw err;
+    }
+  });
   const nodeDir = await nodeDirOf(env.PATH);
   const injected: Env = {
     TMPDIR: sessionTmp,

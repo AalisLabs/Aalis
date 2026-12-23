@@ -129,14 +129,20 @@ export interface LocalFiles {
   /** 归还同 {@link StorageReadStreamResult.stream} */
   createReadStream(path: string): Promise<ReadableStream<Uint8Array>>;
   /**
-   * 自动建上级目录，原子写；交回写入的真实路径。data 给函数时，轮到这次写、判过目标之后才调它取内容，参数是要写的真实路径：读原文、
-   * 改、写回要当一件事做的在它里面按这个路径读（按自己手上的写法读，其间路径上的链接换了指向时读到的是别的文件），读到之后到写完，
-   * 别的改动排在后面；它抛的错原样抛出，什么都不写。它里面不能再经视图改这个路径与它的上下级路径（会等自己）。exclusive 为真时目标
-   * 已存在就抛错、不覆盖（同 move）；mode 是写成的文件的权限位（低 9 位），不给时覆写沿用原文件的，新建按默认
+   * 自动建上级目录，原子写（Windows 上目标正被别的程序开着、换不掉时改成原地写）；交回写入的真实路径。exclusive 为真时目标已存在就抛错、不覆盖（同 move）；mode 是写成的文件的权限位（低 9
+   * 位），不给时覆写沿用原文件的，新建按默认。
+   *
+   * 读原文、改、写回要当一件事做的，data 给函数：轮到这次写、判过目标之后才调它取内容，读到之后到写完，别的改动排在后面；它抛的错原样
+   * 抛出，什么都不写。原文经交给它的 original 读：只读要写的那一个文件，不跟随判过之后换上的链接，凭据不许读的照拒，至多读多少字节同
+   * {@link readLocalFileWithin}。它抛错、照样交回了内容的，按 exclusive 写。target 是要写的真实路径。函数里不能再经视图改这个路径与它的
+   * 上下级路径（会等自己）
    */
   writeFile(
     path: string,
-    data: string | Uint8Array | ((target: string) => Promise<string | Uint8Array>),
+    data:
+      | string
+      | Uint8Array
+      | ((original: (limit: number) => Promise<Uint8Array | number>, target: string) => Promise<string | Uint8Array>),
     options?: { readonly exclusive?: true; readonly mode?: number },
   ): Promise<string>;
   /**

@@ -1369,6 +1369,21 @@ describe('清单按真实路径', () => {
       }
     });
 
+    it('途经的链接同样不许换掉：~/.npmrc 先指到项目里的一个链接，再到文件；这个链接旁边的照写', async () => {
+      const project = join(dirs.base, 'dotfiles');
+      const mid = join(project, 'mid');
+      mkdirSync(project);
+      linkFromDotfiles('npmconfig', mid);
+      symlinkSync(mid, join(dirs.user, '.npmrc'));
+      const { sm, svc } = await start();
+      const cred = await svc.forCall(ownerTurn(await projectSession(sm, project)));
+      expect(await verdict(cred, replace(mid))).toContain(GUARD_WRITE);
+      expect(await verdict(cred, replace(join(project, 'mid2')))).toBe('allow');
+      const denied = (path: string) =>
+        cred.sandboxPolicy().writeDeny.some(rule => matchesRule(rule, path, process.platform));
+      expect([mid, join(mid, 'x'), join(project, 'mid2')].map(denied)).toEqual([true, false, false]);
+    });
+
     it('按正则写的规则的例外里以具体路径给的也取真实路径（它不是哪条规则的根时也取）', async () => {
       const real = linkFromDotfiles('kept', join(dirs.user, 'kept-link'), true);
       const lists = {
@@ -1376,7 +1391,10 @@ describe('清单按真实路径', () => {
         guardReadWrite: [{ pattern: '/zz-kept(/|$)', except: [{ path: join(dirs.user, 'kept-link') }] }],
         guardWrite: [],
       };
-      expect(await realRootsOf(lists, { warn() {} })).toEqual(new Map([[join(dirs.user, 'kept-link'), real]]));
+      expect(await realRootsOf(lists, { warn() {} })).toEqual({
+        real: new Map([[join(dirs.user, 'kept-link'), real]]),
+        links: [join(dirs.user, 'kept-link')],
+      });
     });
 
     it('只看某个目录下面的正则规则，那个目录也取真实路径', async () => {
@@ -1386,7 +1404,10 @@ describe('清单按真实路径', () => {
         guardReadWrite: [],
         guardWrite: [{ under: join(dirs.user, 'kept-link'), rest: '^$' }],
       };
-      expect(await realRootsOf(lists, { warn() {} })).toEqual(new Map([[join(dirs.user, 'kept-link'), real]]));
+      expect(await realRootsOf(lists, { warn() {} })).toEqual({
+        real: new Map([[join(dirs.user, 'kept-link'), real]]),
+        links: [join(dirs.user, 'kept-link')],
+      });
     });
 
     it('项目设置：数据目录经符号链接给出时，默认工作区里项目自己的 .aalis/ 按写法、按真实路径都算', async () => {
@@ -1417,6 +1438,250 @@ describe('清单按真实路径', () => {
       const { svc, webui } = await start({ logger });
       expect((await svc.forCall(ownerTurn(webui))).exec).toBe('sandbox');
       expect(warns.filter(w => w.includes('只按写法拦'))).toEqual([expect.stringContaining(join(dirs.user, '.zshrc'))]);
+    });
+  });
+
+  describe('项目里受保护的自己是链接：指到的地方照样保护', () => {
+    const project = () => join(dirs.base, 'proj');
+    const at = (...names: string[]) => join(project(), ...names);
+    const put = (...names: string[]) => {
+      mkdirSync(join(at(...names), '..'), { recursive: true });
+      writeFileSync(at(...names), '');
+    };
+    /** 从项目里的 from 链接到 to（相对 from 所在的目录写） */
+    const link = (from: string, to: string) => {
+      mkdirSync(join(at(from), '..'), { recursive: true });
+      symlinkSync(to, at(from));
+    };
+    async function open(reach: Record<string, unknown> = {}) {
+      const { sm, svc } = await start({ reach });
+      const session = await projectSession(sm, project());
+      const credential = () => svc.forCall(ownerTurn(session));
+      const place = sm.placeOf(session);
+      const enter = (...names: string[]) => sm.setCurrentDir(session, at(...names));
+      return {
+        svc,
+        place,
+        credential,
+        enter,
+        said: async (request: ReachRequest) => verdict(await credential(), request),
+      };
+    }
+    beforeEach(() => mkdirSync(project()));
+
+    it('文件与目录都算：写只有写要批的、读写读写都要批的要问，沙箱策略同样；旁边的照旧', async () => {
+      for (const names of [
+        ['CLAUDE.md'],
+        ['config', 'prod'],
+        ['config', 'dev'],
+        ['editor', 'x'],
+        ['scripts', 'check.sh'],
+      ])
+        put(...names);
+      link('AGENTS.md', 'CLAUDE.md');
+      link('.env', 'config/prod');
+      link('.vscode', 'editor');
+      link('.husky/pre-commit', '../scripts/check.sh');
+      const { credential, said } = await open();
+      const guarded = [at('CLAUDE.md'), at('editor', 'tasks.json'), at('scripts', 'check.sh')];
+      for (const path of guarded) expect(await said(write(path)), path).toContain(GUARD_WRITE);
+      for (const ask of [read, write]) expect(await said(ask(at('config', 'prod')))).toContain(GUARD_READ_WRITE);
+      const free = [at('config', 'dev'), at('scripts', 'other.sh'), at('README.md')];
+      for (const path of free) expect(await said(write(path)), path).toBe('allow');
+      // 装着指到的文件的目录整个挪走，它就到了认不出的地方
+      expect(await said(replace(at('config')))).toContain(GUARD_READ_WRITE);
+      const { readDeny, writeDeny } = (await credential()).sandboxPolicy();
+      const hit = (rules: typeof readDeny) => (path: string) =>
+        rules.some(rule => matchesRule(rule, path, process.platform));
+      expect([...guarded, at('config', 'prod')].map(hit(writeDeny))).toEqual([true, true, true, true]);
+      expect([at('config', 'prod'), ...guarded].map(hit(readDeny))).toEqual([true, false, false, false]);
+      expect(free.map(hit(writeDeny))).toEqual([false, false, false]);
+    });
+
+    it('隔着另一个链接的：中间那个换掉也要问', async () => {
+      put('CLAUDE.md');
+      link('AGENTS.md', 'mid');
+      link('mid', 'CLAUDE.md');
+      const { said } = await open();
+      expect(await said(replace(at('mid')))).toContain(GUARD_WRITE);
+      expect(await said(write(at('CLAUDE.md')))).toContain(GUARD_WRITE);
+    });
+
+    it('写法里进了一个目录又退出来的（tools/../CLAUDE.md）：那个目录换掉也要问，里面照写', async () => {
+      put('CLAUDE.md');
+      put('tools', 'x');
+      link('AGENTS.md', 'tools/../CLAUDE.md');
+      const { said } = await open();
+      expect(await said(write(at('CLAUDE.md')))).toContain(GUARD_WRITE);
+      expect(await said(replace(at('tools')))).toContain(GUARD_WRITE);
+      expect(await said(write(at('tools', 'x')))).toBe('allow');
+    });
+
+    it('从项目往下到会话当前目录的各层里的也算，别的子目录里的不算；换了当前目录、改了链接，下一次调用就跟着变', async () => {
+      link('packages/a/.env', '../../config/a');
+      link('packages/a/src/AGENTS.md', '../README.md');
+      link('packages/b/.env', '../../config/b');
+      const { said, enter } = await open();
+      const asked = async () => {
+        const found: string[] = [];
+        for (const names of [
+          ['config', 'a'],
+          ['packages', 'a', 'README.md'],
+          ['config', 'b'],
+          ['config', 'now'],
+        ])
+          if ((await said(write(at(...names)))) !== 'allow') found.push(names.join('/'));
+        return found;
+      };
+      expect(await asked()).toEqual([]);
+      await enter('packages', 'a', 'src');
+      expect(await asked()).toEqual(['config/a', 'packages/a/README.md']);
+      await enter('packages', 'b');
+      expect(await asked()).toEqual(['config/b']);
+      rmSync(at('packages', 'b', '.env'));
+      link('packages/b/.env', '../../config/now');
+      expect(await asked()).toEqual(['config/now']);
+    });
+
+    it('.git 是链接的：指到的 git 目录里钩子、配置要问，别的照写', async () => {
+      put('store', 'HEAD');
+      put('store', 'objects', 'x');
+      link('sub/.git', '../store');
+      const { said, enter } = await open();
+      await enter('sub');
+      expect(await said(write(at('store', 'hooks', 'pre-commit')))).toContain(GUARD_WRITE);
+      expect(await said(write(at('store', 'objects', 'y')))).toBe('allow');
+    });
+
+    it.each<[string, () => string, Record<string, unknown>]>([
+      [
+        '分开放在项目里、不叫 .git 的',
+        () => {
+          writeFileSync(at('.git'), 'gitdir: store\n');
+          return at('store');
+        },
+        {},
+      ],
+      ['配置里去掉了「git 仓库的钩子与配置」的', () => at('.git'), { guardWrite: ['@project-config'] }],
+      ['会话开在仓库的子目录里、在会话的目录外的', () => join(dirs.base, '.git'), {}],
+    ])('会话所在仓库的 git 目录，%s：里面的钩子是链接时，指到的脚本同样要问', async (_, make, reach) => {
+      const store = make();
+      mkdirSync(join(store, 'objects'), { recursive: true });
+      mkdirSync(join(store, 'hooks'));
+      writeFileSync(join(store, 'HEAD'), '');
+      put('scripts', 'check.sh');
+      symlinkSync(relative(join(store, 'hooks'), at('scripts', 'check.sh')), join(store, 'hooks', 'pre-commit'));
+      const { said } = await open(reach);
+      expect(await said(write(at('scripts', 'check.sh')))).toContain(GUARD_WRITE);
+      expect(await said(write(at('scripts', 'other.sh')))).toBe('allow');
+    });
+
+    it('装着几处要批的目录（.vscode、.claude 这几个）是链接的：指到的目录里只有这几处要问，那里自己是另一种这样的目录时也算', async () => {
+      for (const names of [
+        ['shared', 'x'],
+        ['.cursor', 'x'],
+      ])
+        put(...names);
+      link('.claude', 'shared');
+      link('.codex', '.cursor');
+      const { said } = await open();
+      for (const path of [at('shared', 'settings.json'), at('.cursor', 'config.toml'), at('.cursor', 'hooks', 'a')])
+        expect(await said(write(path)), path).toContain(GUARD_WRITE);
+      expect(await said(replace(at('shared')))).toContain(GUARD_WRITE);
+      for (const path of [at('shared', 'skills', 'a.md'), at('.cursor', 'a.md')])
+        expect(await said(write(path)), path).toBe('allow');
+    });
+
+    it('指到的目录里，受保护的那一份自己又是链接的，接着算', async () => {
+      put('scripts', 'check.sh');
+      put('base.json');
+      link('hooks/pre-commit', '../scripts/check.sh');
+      link('.husky', 'hooks');
+      link('shared/settings.json', '../base.json');
+      link('.claude', 'shared');
+      const { said } = await open();
+      for (const path of [at('scripts', 'check.sh'), at('base.json')])
+        expect(await said(write(path)), path).toContain(GUARD_WRITE);
+    });
+
+    it('两个链接指到同一个目录：里面的按两种算法都算；指到会话的目录外的，整个目录算，里面的链接再指到哪不管', async () => {
+      put('scripts', 'check.sh');
+      const team = join(dirs.base, 'team-hooks');
+      mkdirSync(team);
+      symlinkSync(at('scripts', 'check.sh'), join(team, 'pre-commit'));
+      link('.husky', '../team-hooks');
+      link('.claude', 'agents');
+      link('.codex', 'agents');
+      link('agents/settings.json', '../claude.json');
+      link('agents/hooks.json', '../codex.json');
+      const { said } = await open();
+      for (const path of [join(team, 'other'), at('claude.json'), at('codex.json')])
+        expect(await said(write(path)), path).toContain(GUARD_WRITE);
+      expect(await said(write(at('scripts', 'check.sh')))).toBe('allow');
+    });
+
+    it('指到会话的目录外：照样算；指到设备的不算；读写都要批的目录里的不算（名叫 .env 的虚拟环境里指到系统 python 的）', async () => {
+      const outside = (name: string) => {
+        writeFileSync(join(dirs.base, name), '');
+        return join(dirs.base, name);
+      };
+      const [prod, python, hook] = ['prod', 'python3', 'hook'].map(outside);
+      link('.env', prod);
+      link('.env.local', '/dev/null');
+      link('.env.venv/bin/python3', python);
+      link('.husky/pre-commit', '../mid');
+      link('mid', hook);
+      const { said } = await open();
+      expect(await said(read(prod))).toContain(GUARD_READ_WRITE);
+      expect(await said(write(hook))).toContain(GUARD_WRITE);
+      for (const path of ['/dev/null', python]) expect(await said(read(path)), path).toBe('allow');
+      // 途经的在项目里：换掉它，钩子就换了
+      expect(await said(replace(at('mid')))).toContain(GUARD_WRITE);
+    });
+
+    it('绕成圈的、指到不存在的地方的：别的照旧，不存在的建出来要问', async () => {
+      link('.env', '.env');
+      link('AGENTS.md', 'docs/later.md');
+      const { said } = await open();
+      expect(await said(write(at('README.md')))).toBe('allow');
+      expect(await said(write(at('docs', 'later.md')))).toContain(GUARD_WRITE);
+    });
+
+    it('自己加的正则管这种目录整个的，指到的目录也整个算', async () => {
+      put('shared', 'x');
+      link('.claude', 'shared');
+      const { said } = await open({ guardWrite: ['@project-config', '\\.claude(/|$)'] });
+      expect(await said(write(at('shared', 'a.md')))).toContain(GUARD_WRITE);
+    });
+
+    it('指到会话的目录自己或它的上级：整个算的不算，只有里面几处的照算，那几处自己又是链接的接着算；指到的本来就同样受保护的不多拦装着它的目录', async () => {
+      put('conf', '.env.shared');
+      link('.husky', '.');
+      link('.aalis', '..');
+      link('.claude', '.');
+      link('settings.json', 'conf/claude.json');
+      link('.env', 'conf/.env.shared');
+      const { said } = await open();
+      expect(await said(write(at('README.md')))).toBe('allow');
+      for (const path of [at('settings.json'), at('conf', 'claude.json')])
+        expect(await said(write(path)), path).toContain(GUARD_WRITE);
+      rmSync(at('settings.json'));
+      expect(await said(replace(at('conf')))).toBe('allow');
+    });
+
+    it('附加目录里的同样算，加上之后当场认得出；当前目录在它里面的，往下的各层也算', async () => {
+      const extra = join(dirs.base, 'extra');
+      mkdirSync(join(extra, 'conf'), { recursive: true });
+      writeFileSync(join(extra, 'conf', 'prod'), '');
+      symlinkSync('conf/prod', join(extra, '.env'));
+      symlinkSync('dev', join(extra, 'conf', '.env'));
+      const { said, svc, place, enter } = await open();
+      expect(await said(write(at('README.md')))).toBe('allow');
+      expect(await svc.addDir(place, extra)).toEqual({ path: extra });
+      expect(await said(read(join(extra, 'conf', 'prod')))).toContain(GUARD_READ_WRITE);
+      expect(await said(write(join(extra, 'conf', 'dev')))).toBe('allow');
+      await enter('..', 'extra', 'conf');
+      expect(await said(read(join(extra, 'conf', 'dev')))).toContain(GUARD_READ_WRITE);
     });
   });
 
@@ -1598,6 +1863,20 @@ describe('本会话临时区', () => {
       `cd '${dir}' && i=0; while [ $i -lt 60 ]; do mkdir ${segment} && cd ${segment} || exit 1; i=$((i+1)); done; echo x > leaf; while [ $i -gt 0 ]; do cd .. && touch -t 202001010000 ${segment}; i=$((i-1)); done`,
     ]);
     const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    // 每段 30 层、每层 20 个字符，从最深的一段起接到上一段下面，合计超过这个系统的上限（macOS 1024，Linux 4096）：最深处的文件是
+    // 新的，各层目录改成 8 天前
+    let below: string | undefined;
+    for (let piece = 0; piece < (process.platform === 'linux' ? 7 : 2); piece++) {
+      const top = join(dirs.base, `piece${piece}`);
+      const deepest = join(top, ...new Array<string>(29).fill(segment));
+      mkdirSync(deepest, { recursive: true });
+      if (below) renameSync(below, join(deepest, segment));
+      else writeFileSync(join(deepest, 'leaf'), 'x');
+      for (let at = deepest; at !== dirs.base; at = dirname(at)) utimesSync(at, old, old);
+      below = top;
+    }
+    mkdirSync(dir, { recursive: true });
+    renameSync(below as string, join(dir, segment));
     utimesSync(dir, old, old);
     const debugs: string[] = [];
     const logger: Logger = {
@@ -1633,6 +1912,14 @@ describe('本会话临时区', () => {
       sweepSessionTmp(join(dirs.data, 'tmp'), sessionOf, remove, Date.now(), logger, new AbortController().signal);
     beforeEach(() => {
       warns.length = 0;
+    });
+
+    it.runIf(process.platform === 'linux')('里面有名字不是 UTF-8 的旧文件：照样清掉', async () => {
+      stale('session-odd');
+      const file = Buffer.concat([Buffer.from(`${tmpOf('session-odd')}/sub/`), Buffer.from([0xce, 0xc4])]);
+      writeFileSync(file, 'x');
+      for (const p of [file, join(tmpOf('session-odd'), 'sub')]) utimesSync(p, old, old);
+      await expect(sweep(() => session('completed'))).resolves.toEqual(['session-odd']);
     });
 
     it('遍历时临时区被别处删掉：跳过它，别的照常清扫', async () => {
@@ -1802,7 +2089,7 @@ describe('命令的上限', () => {
 });
 
 describe('逐级解析（linksOn）', () => {
-  it('途经的链接按先后记下，相对的指向接在链接所在的目录后面，.. 按磁盘走；不存在的那一段之后按字面接上', async () => {
+  it('途经的链接按先后记下，相对的指向接在链接所在的目录后面，.. 按磁盘走、记下退出来的目录；不存在的那一段之后按字面接上', async () => {
     const root = dir(join(dirs.base, 'walk'));
     const deep = dir(join(root, 'real', 'deep'));
     symlinkSync('real/deep', join(root, 'a'));
@@ -1810,8 +2097,13 @@ describe('逐级解析（linksOn）', () => {
     expect(await linksOn(`${root}/b/../deep/gone/../x`, process.platform)).toEqual({
       real: join(deep, 'x'),
       links: [join(root, 'b'), join(root, 'a')],
+      left: [deep],
     });
-    expect(await linksOn(join(root, 'real', 'deep'), process.platform)).toEqual({ real: deep, links: [] });
+    expect(await linksOn(join(root, 'real', 'deep'), process.platform)).toEqual({
+      real: deep,
+      links: [],
+      left: [],
+    });
   });
 
   it('跟过的链接至多 32 个：正好 32 个的解析到底，再多一个按读不到，真实路径交回写法（.. 按字面消掉）', async () => {
@@ -1835,6 +2127,7 @@ describe('逐级解析（linksOn）', () => {
       expect(await linksOn(join(root, 'l', 'x'), 'darwin')).toEqual({
         real: join(root, 'l', 'x'),
         links: [join(root, 'l')],
+        left: [],
       });
     },
   );

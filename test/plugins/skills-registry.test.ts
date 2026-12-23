@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashedName } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
@@ -477,6 +477,16 @@ describe('目录变动', () => {
     expect((await s.call('load_skill', { name: 'zz-one' })).references).toEqual(['one', 'two']);
   });
 
+  it.skipIf(process.platform === 'win32')('附属文件名里有反斜杠、像盘符开头的：照列出的名字读得出', async () => {
+    const pack = temp();
+    const files = { 'a\\b.md': '甲', 'c:note.md': '乙' };
+    writeSkill(pack, 'zz-one', {}, files);
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    expect((await s.call('skill_list_files', { name: 'zz-one' })).files).toEqual(Object.keys(files));
+    for (const [relPath, content] of Object.entries(files))
+      expect(await s.call('skill_read_file', { name: 'zz-one', relPath })).toMatchObject({ content });
+  });
+
   it('已启用技能的正文不能经附属文件工具读取', async () => {
     const pack = temp();
     const folder = writeSkill(pack, 'zz-one');
@@ -486,6 +496,24 @@ describe('目录变动', () => {
       expect((await s.call('skill_read_file', { name: 'zz-one', relPath })).content).toBeUndefined();
     }
   });
+
+  // Windows 上做不到不跟随
+  it.skipIf(process.platform === 'win32')(
+    '登记之后技能文件夹、它的上级换成了指到别处的链接：别处的不列出、读不出',
+    async () => {
+      for (const swapped of ['', 'zz-one']) {
+        const [pack, outside] = [join(temp(), 'pack'), temp()];
+        writeSkill(pack, 'zz-one', {}, { 'note.md': '里面的' });
+        writeSkill(outside, 'zz-one', {}, { 'note.md': '外面的', secret: '外面的' });
+        const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+        renameSync(join(pack, swapped), join(dirname(pack), 'aside'));
+        symlinkSync(join(outside, swapped), join(pack, swapped));
+        expect((await s.call('skill_list_files', { name: 'zz-one' })).files, swapped).toEqual([]);
+        for (const relPath of ['note.md', 'secret'])
+          expect((await s.call('skill_read_file', { name: 'zz-one', relPath })).content, swapped).toBeUndefined();
+      }
+    },
+  );
 
   it('正文的文件名写成规范等价的别的字符时，仍不算附属文件：不列出、读不出', async () => {
     const pack = temp();

@@ -3061,18 +3061,20 @@ describe('命令动过、没有备份的如实报，别的照样回去', () => {
   );
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    '原有的目录移走之后没删成：移得回去，只报没有备份的删除',
+    '原有的目录移走之后删到一半没删成：移得回去，只报没有备份的删除',
     async () => {
       disk.put('d/x', 'x0');
+      disk.put('d/sub/y', 'y0');
       await disk.turn(async () => {
         await disk.files.move('d', 'e');
-        chmodSync(disk.at('e'), 0o555);
+        chmodSync(disk.at('e/sub'), 0o555);
         await expect(disk.files.delete('e')).rejects.toThrow('EACCES');
-        chmodSync(disk.at('e'), 0o755);
-        await disk.files.write('e/x', 'x1');
+        chmodSync(disk.at('e/sub'), 0o755);
+        await disk.files.write('e/sub/y', 'y1');
       });
-      expect(await disk.rollback()).toEqual({ tree: { 'd/': null, 'd/x': 'x0' }, errors: ['d'], conflicts: [] });
-      expect(disk.restored()).toEqual(['d', 'd/x']);
+      const tree = { 'd/': null, 'd/sub/': null, 'd/sub/y': 'y0' };
+      expect(await disk.rollback()).toEqual({ tree, errors: ['d'], conflicts: [] });
+      expect(disk.restored()).toEqual(['d', 'd/sub/y']);
     },
   );
 });

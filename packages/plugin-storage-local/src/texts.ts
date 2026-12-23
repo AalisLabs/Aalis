@@ -25,6 +25,7 @@ const SOURCE = {
   readOnly: '存储根 {name} 只读',
   symlink: '不允许写入符号链接',
   brokenLink: '{path} 是断掉的链接，它下面没有东西，也建不了',
+  deletedPartly: '{path} 没有删完，里面的可能已经删掉一部分：{reason}',
   notAbsolute: '本机路径要写绝对路径：{path}',
   localReadRefused: '这个会话此刻不能读 {path}',
   localWriteRefused: '这个会话此刻不能改 {path}',

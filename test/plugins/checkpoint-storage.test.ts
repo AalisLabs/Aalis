@@ -784,6 +784,32 @@ describe('checkpoint × storage (真 fs)', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each([
+    ['有东西的', ['a.txt']],
+    ['空的', []],
+  ])('%s目录删不掉、一项都没动（上级不可写）：不留记录，不说删掉了一部分，回滚不因它报失败', async (_name, inside) => {
+    const note = join(ws, 'note.txt');
+    const upper = join(ws, 'ro');
+    const dir = join(upper, 'top');
+    mkdirSync(dir, { recursive: true });
+    for (const name of inside) writeFileSync(join(dir, name), 'a');
+    chmodSync(upper, 0o555);
+    try {
+      await runTurn('s-kept', async () => {
+        await files.writeFile(note, 'x');
+        await expect(files.delete(dir)).rejects.toMatchObject({
+          code: 'EACCES',
+          message: expect.stringMatching(/^EACCES/),
+        });
+      });
+    } finally {
+      chmodSync(upper, 0o755);
+    }
+    expect(readdirSync(dir)).toEqual(inside);
+    expect(await recordedIn('s-kept')).toEqual([['write-new', note]]);
+    expect(await svc.rollback('s-kept', 'turn-s-kept', 'code', credential)).toMatchObject({ ok: true, errors: [] });
+  });
+
   // 回合目录只读：里面的清单与备份删不掉
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '清检查点删不掉的如实报：memory:clear 的结果行报清空失败；全部清掉时先删完能删的，删不掉的一起报，列不出会话的也报；检查点目录还没建不算失败',
@@ -811,7 +837,10 @@ describe('checkpoint × storage (真 fs)', () => {
 
         // 只有一个删不掉：报它自己的错
         expect(await clear('all')).toMatchObject([
-          { success: false, message: { key: 'clearFailed', params: { error: expect.stringContaining('EACCES') } } },
+          {
+            success: false,
+            message: { key: 'clearFailed', params: { error: expect.stringContaining('EACCES') } },
+          },
         ]);
         expect(existsSync(join(root, 'b'))).toBe(false);
 

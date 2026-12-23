@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 // biome-ignore lint/style/noRestrictedImports: 受保护的路径按操作系统用户的主目录生成
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -50,7 +51,17 @@ import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/sch
 import { diskAnswers } from '@aalis/util-content-dirs';
 import { issueCredential, refusalOf } from './credential.js';
 import { type GuardContext, guardField, guardRules, protectedNote, type ReachPaths } from './guards.js';
-import { canonicalPath, codeDirsOf, ensureDir, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
+import {
+  canonicalPath,
+  codeDirsOf,
+  ensureDir,
+  entryOf,
+  formOf,
+  gitDirOf,
+  linkedGuards,
+  realOf,
+  realRootsOf,
+} from './host-dirs.js';
 import { type InstructionFile, instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
 import { type Env, loginEnvs, type ShellCredential, workspaceEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sessionTmpUri, sweepSessionTmp } from './session-tmp.js';
@@ -324,8 +335,17 @@ async function run(caps: Caps): Promise<void> {
     guardReadWrite: await guardRules('guardReadWrite', cfg.guardReadWrite, deployment),
     guardWrite: await guardRules('guardWrite', cfg.guardWrite, deployment),
   };
-  const realRoots = await realRootsOf(declared, logger.use);
-  const lists = withRealRoots(declared, root => realRoots.get(root));
+  const { real: realRoots, links } = await realRootsOf(declared, logger.use);
+  const widened = withRealRoots(declared, root => realRoots.get(root));
+  // 途经的链接只拦它本身：它指到的目录里别的不在清单里
+  const lists: ProtectedLists = {
+    ...widened,
+    guardWrite: [...widened.guardWrite, ...links.map(link => ({ under: link, rest: '^$' }))],
+  };
+  const withLinked = linkedGuards(lists, logger.use);
+  // 沙箱里的 npm 用的副本照它抄：激活时走到的那个文件，之后途经的链接被换掉也不跟过去
+  const npmrcAt = join(userHome, '.npmrc');
+  const npmrc = await realOf(npmrcAt, lists.platform).catch(() => npmrcAt);
   /** 数据目录的真实路径，取不到时是它的写法：按布局取，不看清单里有没有它（配置里可以去掉它那一类） */
   const dataDir = await realOf(paths.data, process.platform).catch(() => paths.data);
   /**
@@ -432,17 +452,30 @@ async function run(caps: Caps): Promise<void> {
    */
   async function reachOf(sessionId: string, platform: string): Promise<() => Reach> {
     const { home, extraRoots } = dirsOf(sessionId);
-    const gitOf = (dir: string) => gitDirOf(dir, gitStopOf(dir), lists.platform).catch(() => []);
-    const found = (await Promise.all([home, ...extraRoots].map(gitOf))).flat();
+    const repos = await Promise.all(
+      [home, ...extraRoots].map(async dir => ({
+        dir,
+        found: await gitDirOf(dir, gitStopOf(dir), lists.platform).catch(() => []),
+      })),
+    );
+    const found = repos.flatMap(repo => repo.found);
     const gitDirs = [...new Set(found.filter(each => each.recognized).map(each => each.path))];
     const guardOnlyGitDirs = [...new Set(found.filter(each => !each.recognized).map(each => each.path))];
     const proxy = await proxyOf();
     const sharedReadRoots = await Promise.all([...sharedRoots.keys()].map(root => realOf(root, lists.platform)));
     const sessionTmp = sessionTmpOf(tmpDir, sessionId);
+    const currentDir = sm.getSession(sessionId)?.currentDir ?? home;
+    const linked = await withLinked(
+      repos.map(({ dir, found }) => ({
+        dir,
+        layers: layersBelow(dir, currentDir),
+        gitDirs: found.map(each => each.path),
+      })),
+    );
     // 放窗口文件夹的目录整个读写都要批，本会话的主目录除外：只有窗口的会话的主目录在它下面
     const sessionLists = guardsPlaces
-      ? { ...lists, guardReadWrite: [...lists.guardReadWrite, { path: placesDir, except: [{ path: home }] }] }
-      : lists;
+      ? { ...linked, guardReadWrite: [...linked.guardReadWrite, { path: placesDir, except: [{ path: home }] }] }
+      : linked;
     // 上限只量宿主给这个会话建的可写处：聊天窗口的文件夹（工作区的主目录是 owner 的）与本会话临时区
     const { limitSeconds, limitCpuSeconds, limitFolderMegabytes, limitFolderEntries } = live();
     const limits = {
@@ -491,7 +524,7 @@ async function run(caps: Caps): Promise<void> {
         return root && snapshots.get(root.id);
       };
       const deps = {
-        userHome,
+        npmrc,
         instancePrefix,
         // 快照在取环境的那一刻读：签发之后才报的同样用上
         baseEnv: async () => snapshot() ?? loginEnv(),
@@ -509,6 +542,7 @@ async function run(caps: Caps): Promise<void> {
           if (paths) paths.add(path);
           else touched.set(call.sessionId, new Set([path]));
         },
+        expectWrite: (path: string) => (caps.sandbox.present && caps.sandbox.use.expectWrite?.(path)) || (() => {}),
       };
       const credential =
         session !== undefined && !rootSessionOf(session, lookup)
@@ -698,7 +732,13 @@ async function run(caps: Caps): Promise<void> {
   ) {
     // 没有要读的层时不去算触及
     if (layers.length === 0) return [];
-    const reachNow = await reachOf(sessionId, platform ?? 'unknown');
+    const { signal } = rest;
+    signal?.throwIfAborted();
+    const reaching = reachOf(sessionId, platform ?? 'unknown');
+    // 会话的目录里有受保护的链接指到不回话的盘时，算触及要等几秒：按停止的不等
+    if (signal) await Promise.race([reaching, once(signal, 'abort')]);
+    signal?.throwIfAborted();
+    const reachNow = await reaching;
     const readable = async (path: string) => {
       if (given?.(path)) return undefined;
       const real = await realOf(path, lists.platform);

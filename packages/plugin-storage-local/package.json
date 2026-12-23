@@ -35,7 +35,8 @@
     "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-storage": "workspace:>=0.9.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/util-nofollow": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",

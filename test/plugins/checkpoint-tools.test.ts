@@ -912,7 +912,8 @@ describe('别的会话留下的', () => {
     for (const tool of ['file_versions', 'file_restore'])
       expect(await call(tool, { path: '说明.txt', version }), tool).toEqual({ error: HIDDEN });
     // 那个路径现在是链接的，照样按它本身判
-    symlinkSync(at('说明.txt'), at('.env'));
+    put('别的.txt', '');
+    symlinkSync(at('别的.txt'), at('.env'));
     expect(await call('file_versions', { path: '说明.txt', version })).toEqual({ error: HIDDEN });
     rmSync(at('.env'));
     // 现在的路径也要批的，批过才看得出它当时在别处

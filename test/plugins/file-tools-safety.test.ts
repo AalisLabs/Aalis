@@ -3,7 +3,12 @@ import { readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LocalEntry, LocalFiles, LocalStat } from '../../packages/api-storage/src/index.js';
+import {
+  type LocalEntry,
+  type LocalFiles,
+  type LocalStat,
+  readLocalFileWithin,
+} from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerFileTake, registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
@@ -38,20 +43,26 @@ function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound
       throw Object.assign(new Error(`access denied: credentials not found for '${path}'`), { code: 'EACCES' });
     }
   };
+  const open = async (path: string) => {
+    readable(path);
+    return webStream(createReadStream(path));
+  };
   return {
     stat: async path => {
       const st = await stat(path);
       return { path, isDirectory: st.isDirectory(), size: st.size } as LocalStat;
     },
     writeFile: async (path, data) => {
-      await writeFile(path, typeof data === 'function' ? await data(path) : data);
+      await writeFile(
+        path,
+        typeof data === 'function'
+          ? await data(limit => readLocalFileWithin({ createReadStream: open }, path, limit), path)
+          : data,
+      );
       return path;
     },
     // 读内容都走这个口子（file_read、file_search 与 file_edit、file_append 读原文），「存在但读不出来」在这里抛
-    createReadStream: async path => {
-      readable(path);
-      return webStream(createReadStream(path));
-    },
+    createReadStream: open,
     // 照本机文件视图的约定先目录后文件、各按名字排：目录搜索的遍历次序与续搜的断点按它
     list: async path => {
       listed.push(path);

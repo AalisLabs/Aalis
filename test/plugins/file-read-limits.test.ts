@@ -2,7 +2,7 @@ import { closeSync, ftruncateSync, mkdirSync, openSync, statSync } from 'node:fs
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { LocalFiles, LocalStat } from '../../packages/api-storage/src/index.js';
+import { type LocalFiles, type LocalStat, readLocalFileWithin } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
@@ -25,10 +25,10 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 文件工具读进内存的上限：
 //
 // 1. file_edit、file_append 写回的整份内容受 maxWriteSize 管，原文超过它时写回必然超过（追加）或只有删掉大段才不超（编辑）：
-//    原文超过 maxWriteSize 的不读、拒绝。整份读完再判的话，窗口文件夹里一个几百 MB 的稀疏文件，追加一个字就让守护进程分配同样大的
+//    读到超过 maxWriteSize 就停下、拒绝。整份读完再判的话，窗口文件夹里一个几百 MB 的稀疏文件，追加一个字就让守护进程分配同样大的
 //    内存，超过 V8 单个字符串的上限时回的是「Invalid string length」。
-// 2. 判过大小之后文件可能变大（同一轮里并行的命令一直在写）：file_read 整份读与这两个工具读原文时只读到上限，读到超过上限就停下，
-//    照超过上限的那一支回。
+// 2. file_read 先按大小判，超过上限的不读；判过之后文件可能变大（同一轮里并行的命令一直在写），整份读时同样只读到上限，照超过上限的
+//    那一支回。
 // ════════════════════════════════════════════════════════════
 
 /** 上限与按流读的一块：读到超过上限之后，读流最多再预读几块 */
@@ -52,6 +52,11 @@ function oneFile(content: string, grown?: number) {
       yield chunk;
     }
   }
+  const createReadStream = async () => {
+    const stream = Readable.from(chunks(), { objectMode: false, highWaterMark: CHUNK });
+    state.streams.push(stream);
+    return webStream(stream);
+  };
   const files: Partial<LocalFiles> = {
     stat: async path => {
       const size = data.length;
@@ -62,13 +67,13 @@ function oneFile(content: string, grown?: number) {
       state.pulled += data.length;
       return encoding ? data.toString(encoding) : data;
     },
-    createReadStream: async () => {
-      const stream = Readable.from(chunks(), { objectMode: false, highWaterMark: CHUNK });
-      state.streams.push(stream);
-      return webStream(stream);
-    },
+    createReadStream,
     writeFile: async (path, written) => {
-      state.writes.push(String(typeof written === 'function' ? await written(path) : written));
+      const data =
+        typeof written === 'function'
+          ? await written(limit => readLocalFileWithin({ createReadStream }, path, limit), path)
+          : written;
+      state.writes.push(String(data));
       return path;
     },
   };
@@ -95,7 +100,7 @@ function setup(files: Partial<LocalFiles>, limits: { maxReadSize?: number; maxWr
 const EDIT_TOO_LARGE = { error: `原文过大，超过限制 ${LIMIT} 字节，不能编辑` };
 const APPEND_TOO_LARGE = { error: `原文过大，超过限制 ${LIMIT} 字节，不能追加` };
 
-describe('file_edit、file_append：原文超过 maxWriteSize 的不读、拒绝', () => {
+describe('file_edit、file_append：原文读到超过 maxWriteSize 就停下、拒绝', () => {
   it('原文刚好等于上限：照常读，编辑照常写，追加按写回的大小拒', async () => {
     const original = `${'x'.repeat(LIMIT - 3)}OLD`;
     const edit = oneFile(original);
@@ -111,7 +116,7 @@ describe('file_edit、file_append：原文超过 maxWriteSize 的不读、拒绝
     expect(append.state.pulled).toBe(LIMIT);
   });
 
-  it('原文超过上限一个字节：不读，回原文过大，不写', async () => {
+  it('原文超过上限一个字节：回原文过大，不写', async () => {
     for (const [name, args, expected] of [
       ['file_edit', { oldText: 'OLD', newText: 'NEW' }, EDIT_TOO_LARGE],
       ['file_append', { content: 'z' }, APPEND_TOO_LARGE],
@@ -119,25 +124,6 @@ describe('file_edit、file_append：原文超过 maxWriteSize 的不读、拒绝
       const { files, state } = oneFile(`${'x'.repeat(LIMIT - 2)}OLD`);
       const call = setup(files, { maxWriteSize: LIMIT });
       expect(await call(name, args), name).toEqual(expected);
-      expect(state.pulled, name).toBe(0);
-      expect(state.writes, name).toEqual([]);
-    }
-  });
-
-  it('判过大小之后文件变大：读到超过上限就停下、关掉读流，同样回原文过大，不写', async () => {
-    for (const [name, args, expected] of [
-      ['file_edit', { oldText: 'OLD', newText: 'NEW' }, EDIT_TOO_LARGE],
-      ['file_append', { content: 'z' }, APPEND_TOO_LARGE],
-    ] as const) {
-      const { files, state } = oneFile('OLD', LIMIT * 10);
-      const call = setup(files, { maxWriteSize: LIMIT });
-      expect(await call(name, args), name).toEqual(expected);
-      expect(state.pulled, name).toBeGreaterThan(LIMIT);
-      expect(state.pulled, name).toBeLessThanOrEqual(LIMIT + READ_AHEAD);
-      expect(
-        state.streams.every(stream => stream.destroyed),
-        name,
-      ).toBe(true);
       expect(state.writes, name).toEqual([]);
     }
   });
@@ -200,7 +186,7 @@ describe('真实的本机文件视图：窗口文件夹里的大文件', () => {
     removeDirs(dirs);
   });
 
-  it('600 MB 的稀疏文件：file_append、file_edit 不读、按 maxWriteSize 拒，文件不动', async () => {
+  it('600 MB 的稀疏文件：file_append、file_edit 读到 maxWriteSize 为止、拒绝，文件不动', async () => {
     const { app, host } = await startReach(dirs);
     apps.push(app);
     const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();

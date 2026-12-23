@@ -120,7 +120,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, sessio
     });
     const path = credential.at(given);
     /** 给的路径的真实路径，此刻读不得的没有；现在在那里的是链接时不跟随 */
-    const landed = () => credential.permitted('read', path, true);
+    const landed = async () => (await credential.permitted('read', path, true))?.path;
     return {
       credential,
       path,
@@ -230,7 +230,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, sessio
       }
     // 链接指到的地方：读不得的、解析不出的不说
     const target =
-      now?.link === undefined ? undefined : await credential.permitted('read', path).catch(() => undefined);
+      now?.link === undefined ? undefined : (await credential.permitted('read', path).catch(() => undefined))?.path;
 
     const about = {
       now: target ? `${LINK}，指到 ${target}` : await describe(view, now, after, versions.length > 0),

@@ -39,6 +39,7 @@ import {
   removeDirs,
   startReach,
 } from '../fixtures/reach-host.js';
+import { plainPath } from '../helpers/plain-path.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -57,7 +58,7 @@ const opening: { path?: string; before?(): Promise<unknown> } = {};
 vi.mock('node:fs/promises', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   const open = async (...args: Parameters<typeof fs.open>) => {
-    if (opening.path && String(args[0]).endsWith(opening.path)) await opening.before?.();
+    if (opening.path && plainPath(args[0]).endsWith(opening.path)) await opening.before?.();
     return fs.open(...args);
   };
   return { ...fs, open };
@@ -1183,7 +1184,7 @@ describe('一轮中间碰到别的目录', () => {
       const credential = await host.reach.use.forCall(ownerTurn(sessionId));
       const read = { effect: 'read', path: file } as const;
       expect(await credential.require([read], async () => ({ ok: true }))).toEqual({ allowed: true });
-      expect(await credential.permitted('read', file)).toBe(file);
+      expect(await credential.permitted('read', file)).toMatchObject({ path: file });
       await between?.();
       const data = { messages: [], tools: [], acceptsImages: false, sessionId, platform: 'webui' };
       await hub.hooks.use.run('agent:llm:before', data);
@@ -1212,7 +1213,7 @@ describe('一轮中间碰到别的目录', () => {
     await sm.ensureSession(sessionId);
     const credential = await host.reach.use.forCall(ownerTurn(sessionId));
     await credential.require([{ effect: 'read', path: file }], async () => ({ ok: true }));
-    expect(await credential.permitted('read', file)).toBe(file);
+    expect(await credential.permitted('read', file)).toMatchObject({ path: file });
     const next = async (signal?: AbortSignal) => {
       const data = { messages: [], tools: [], acceptsImages: false, sessionId, platform: 'webui', signal };
       await app.bind({ hooks }).hooks.use.run('agent:llm:before', data);
@@ -1234,7 +1235,7 @@ describe('一轮中间碰到别的目录', () => {
     const credential = await host.reach.use.forCall(ownerTurn(sessionId));
     const touch = async (path: string) => {
       await credential.require([{ effect: 'read', path }], async () => ({ ok: true }));
-      expect(await credential.permitted('read', path)).toBe(path);
+      expect(await credential.permitted('read', path)).toMatchObject({ path: path });
     };
     const next = async () => {
       const data = { messages: [] as { content: string }[], tools: [], acceptsImages: false, sessionId };
@@ -1275,8 +1276,7 @@ describe('一轮中间碰到别的目录', () => {
   });
 });
 
-// 只在 macOS 上：别的系统上没有沙箱，没有能在判定与读之间换链接的命令
-it.skipIf(process.platform !== 'darwin')('判过之后那一层目录被换成指向别处的链接：不读链接指向的文件', async () => {
+it.skipIf(process.platform === 'win32')('判过之后那一层目录被换成指向别处的链接：不读链接指向的文件', async () => {
   const layer = dir(join(dirs.base, 'proj', 'sub'));
   put(join(layer, 'AGENTS.md'), '项目里的');
   put(join(dirs.base, 'elsewhere', 'AGENTS.md'), '别处的');
@@ -1292,6 +1292,24 @@ it.skipIf(process.platform !== 'darwin')('判过之后那一层目录被换成�
     { warn: () => {} },
   );
   expect(found.map(each => each.text)).not.toContain('别处的');
+});
+
+it.skipIf(process.platform === 'win32')('判过之后指令文件自己被换成指向别处的链接：不读链接指向的文件', async () => {
+  const layer = dir(join(dirs.base, 'proj'));
+  put(join(layer, 'AGENTS.md'), '项目里的');
+  const elsewhere = put(join(dirs.base, 'elsewhere', 'AGENTS.md'), '别处的');
+  const reading = projectInstructions(
+    [layer],
+    ['AGENTS.md'],
+    async path => {
+      rmSync(path);
+      symlinkSync(elsewhere, path);
+      return path;
+    },
+    dirs.user,
+    { warn: () => {} },
+  );
+  expect(JSON.stringify(await reading.catch(() => []))).not.toContain('别处的');
 });
 
 it('判过之后指令文件被换成命名管道：不挂住，那一层不带', async () => {
@@ -1391,12 +1409,13 @@ describe('/init', () => {
     expect(injected).toHaveLength(0);
   });
 
-  it('判的是 AALIS.md 的真实路径：它链接到不受保护的文件时，要人批时直接拒绝也照起', async () => {
-    const { project, session, run, injected, setReach } = await start();
-    symlinkSync(put(join(project, 'notes.md'), ''), join(project, 'AALIS.md'));
+  it('判的是 AALIS.md 的真实路径：它链接到项目外的文件时，要人批时直接拒绝就不起', async () => {
+    const guardWrite = guardField('guardWrite', process.platform).default.filter(name => name !== '@instructions');
+    const { project, session, run, injected, setReach } = await start({ guardWrite });
+    symlinkSync(put(join(dirs.user, 'notes.md'), ''), join(project, 'AALIS.md'));
     await setReach('onBoundary', 'deny');
-    expect(await run(OWNER_TURN, session, 'init')).toContain('已请她读项目');
-    expect(injected).toHaveLength(1);
+    expect(await run(OWNER_TURN, session, 'init')).toBe('写不了 AALIS.md：超出了可写范围，这个会话要人批时直接拒绝');
+    expect(injected).toHaveLength(0);
   });
 
   it('档位按敲它的那条消息的平台取', async () => {

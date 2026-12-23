@@ -74,6 +74,7 @@
 |  |  | `plugin-reach` | 宿主路径的真实路径（安装集、用户主目录、守护进程的入口、链接装进来的包、清单里各规则的根）、按 `.git` 找仓库的 git 目录、工作区的会话里逐层找与读项目指令文件与它们引用的文件、本会话临时区（0700、清扫）、沙箱用的 npm 配置副本、隔离档上限要量的文件夹大小与项数（按 lstat 不跟随链接合计，目录按句柄逐批读）：这些路径不在存储根内，临时区要按 0700 建、按 lstat 不跟随链接清扫，存储服务没有这些能力；存储单元之后存储服务的宿主路径根要经触及凭据，而凭据正是本插件签发的 |
 |  |  | `plugin-sandbox-os` | `realpath` 取命令 PATH 各项的真实路径，推出读限在根里时另放的工具链目录：这些路径不在存储根里 |
 |  |  | `util-content-dirs` | 列、读、递归监听、删与挪插件包里与项目 `.aalis/` 下的内容目录（技能目录）：这些目录不在存储根里，存储的监听只认存储地址；看人配置的目录在的盘回不回话（`lstat` / `readlink` / `statfs`） |
+|  |  | `util-nofollow` | `open` / `readlinkSync` / `closeSync` / `existsSync`：Linux 上打开判过的目录、核对、经句柄进去；`lstat` / `open` / `readdir` / `rename` / `rmdir` / `unlink`：打开要读的文件、删一棵目录树，途中不跟随链接。调用方要碰的是不在存储根里的真实路径 |
 | `node:child_process` | 走 `@aalis/api-process`（`spawn`/`execFile`） | `plugin-process-local` | ProcessService 的当前实现 |
 | `node:http` / `node:https` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：给认 `http.Agent` 的库交连接池，经代理出口时用 `CONNECT` 建隧道；只放行公网地址的本机代理；先核对主机名与来源的监听 |
 |  |  | `api-network`（仅 `node:http`） | 契约里的类型：`agentFor` 交回的 `http.Agent`，`serve` 的 `Server`、请求与回应 |
@@ -103,8 +104,8 @@
 
 ### 基础设施（服务实现）
 
-- **`plugin-storage-local`** — `node:fs`（`existsSync` / `statSync` / `watch`）+ `node:fs/promises`（CRUD）+ `node:crypto`（`randomBytes`）
-  本地文件系统后端，实现 `StorageService` 接口。其它插件落盘走 `caps.storage.use` 即可，无需绕过它。`randomBytes` 为原子写的临时文件名生成随机段，避免同进程同一毫秒并发写同一路径时临时文件重名。
+- **`plugin-storage-local`** — `node:fs`（`lstatSync` / `readdirSync` / `statSync` / `watch`）+ `node:fs/promises`（CRUD）
+  本地文件系统后端，实现 `StorageService` 接口。其它插件落盘走 `caps.storage.use` 即可，无需绕过它。
 
 - **`plugin-process-local`** — `node:child_process`（`spawn`）+ `node:fs/promises`（`readFile`）
   `ProcessService` 的当前实现：负责 `spawn`/`execFile`/`makeTempDir`/`readExternalFile`。`readExternalFile` 用于 OneBot 实现端动作的应答这类场景，源端给的是 OS 直读路径（如 `/tmp/xxx.jpg`），不属于任何 storage 根，所以刻意绕过 storage 沙箱直接 `fs.readFile`；该方法不受沙箱约束，调用方自行保证路径安全。
@@ -189,7 +190,7 @@
 
 ### 触及
 
-- **`plugin-reach`** — `node:fs`（`existsSync`）+ `node:fs/promises`（`realpath` / `readlink` / `lstat` / `stat` / `readdir` / `opendir` / `open` / `writeFile` / `rename` / `mkdir` / `rm` / `access`）+ `node:os`（`homedir` / `userInfo`）
+- **`plugin-reach`** — `node:fs/promises`（`realpath` / `readlink` / `lstat` / `stat` / `readdir` / `opendir` / `writeFile` / `rename` / `mkdir` / `rm` / `access`）+ `node:os`（`homedir` / `userInfo`）
   它读写的路径不在存储根内（安装集与链接装进来的包、用户主目录、仓库的 `.git`、人给的目录（取真实路径、看是不是目录）、项目里的指令文件），本会话临时区要按 0700 建、按 lstat 不跟随链接清扫，存储服务没有这些能力；存储单元之后，存储服务读写宿主路径时要经触及凭据判，而凭据正是本插件签发的。各处 import 用行内的 `biome-ignore` 写明理由。三张受保护清单按真实路径比较：安装集、用户主目录与经链接装进来的包先取真实路径；仓库的 git 目录从主目录与附加目录往上读 `.git`，走到所在的存储根或数据目录就停；本会话临时区按 0700 建、随会话删、按修改时间清扫；沙箱里 npm 的用户配置是用户主目录 `.npmrc` 去掉 npm 认证键的副本，以随机名独占创建再改名到位，不跟随沙箱换上的符号链接，原处被换成链接、目录这类不是普通文件的先原样改名挪到临时区里的随机名下、随临时区清扫，放不上去时副本不留下。owner 的 login shell 取自 `SHELL`，没有时取操作系统账户登记的（`userInfo`）；本插件经 `ProcessService.execFile` 启动它。
 
 ### 系统沙箱
@@ -199,8 +200,13 @@
 
 ### 内容目录
 
-- **`util-content-dirs`** — `node:fs`（`existsSync` / `watch`）+ `node:fs/promises`（`lstat` / `open` / `readdir` / `readlink` / `realpath` / `rename` / `rm` / `stat` / `statfs`）
+- **`util-content-dirs`** — `node:fs`（`existsSync` / `watch`）+ `node:fs/promises`（`lstat` / `readlink` / `realpath` / `rename` / `stat` / `statfs`）
   读插件包里带的与项目里 `.aalis/` 下的内容目录（技能目录）：列真实子目录、按真实路径限在根内读、递归监听加快照、限在根内删与挪。这些目录不在任何存储根里，存储的监听只认存储地址；写本机文件仍经存储的本机文件视图交触及判定。两处 import 用行内的 `biome-ignore` 写明理由，不整包放开。
+
+### 不跟随链接
+
+- **`util-nofollow`** — `node:fs`（`open` / `readlinkSync` / `closeSync` / `existsSync` / `constants`）+ `node:fs/promises`（`lstat` / `open` / `readdir` / `rename` / `rmdir` / `unlink`）
+  本机存储、触及、内容目录与系统沙箱按判过的真实路径碰磁盘时，判过之后路径上哪一级被换成链接都不能跟过去。Linux 上要先打开目录、核对，再经 `/proc/self/fd` 进去；macOS 上载入时探内核认不认 `/.nofollow` 前缀。它在存储服务的实现之下，用不了存储服务。import 用行内的 `biome-ignore` 写明理由。
 
 ### 终端客户端
 

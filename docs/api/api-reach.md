@@ -155,10 +155,13 @@ interface ProtectedLists {
 const GIT_DIR_LANDING: string; // git 目录里写了就会被执行或读作配置的地方，接在 git 目录后面的正则
 function withRealRoots(lists: ProtectedLists, realOf: (path: string) => string | undefined): ProtectedLists;
 function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): boolean;
+function matching(rules: readonly PathRule[], platform: NodeJS.Platform): (path: string) => boolean; // 同逐条 matchesRule，判很多路径时用
+function sourceOf(matcher: PathMatcher, written?: (dir: string) => string): string; // 去掉例外后的正则源码，给沙箱的生成器
 function foldsCase(platform: NodeJS.Platform): boolean; // macOS 与 Windows 为真：比路径不分大小写，先折叠
 function foldPath(path: string): string;   // 按不分大小写的文件系统认作同名的规则折叠
 function ancestorsOf(path: string): string[]; // 各级上级，由近到远；不含它自己与根目录
 function stagedName(): string;             // 整份写的临时文件的名字：先写它再改名换上，macOS 上沙箱里的命令碰不得它
+function stagedIn(dir: string): PathRule;  // 目录 dir 里这样命名的临时文件
 ```
 
 两张清单由触及服务的提供者按部署算好交来（参考实现的内置类别与写法见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)）。`byName` 标按名字匹配写的规则（正则，不指具体位置，如任何目录下的 `.env*`）：只管匹配上的路径。没有这一项的是写成具体位置的：整个换掉装着它的那几级也要问（见上文「解析与判定」），沙箱里那几级不能改名、删除、新建（见「沙箱策略」的 `writeDeny`）。判定按 JS 正则比（macOS 与 Windows 上不分大小写，点号也中换行），沙箱的生成器把同一条原样交给系统，两边意思要相同：只用两边都认的写法（参考实现收的子集见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)；`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同）。要锚在某个目录上的正则用 `under` 加 `rest` 给（`rest` 以 `^` 开头；余下那一截在目录本身是空串，否则以斜杠开头），不把路径拼进 `pattern`：目录才能按真实路径补。
@@ -228,7 +231,8 @@ interface ReachCredential {
     requests: readonly ReachRequest[],
     approve?: (judgments: readonly Judgment[]) => Promise<Verdict>, // 工具传调用上下文的 approveFor
   ): Promise<ReachVerdict>;
-  permitted(effect: 'read' | 'write', path: string, whole?: true): Promise<string | undefined>; // 存储兜底，含这次调用批过的一次性目标；许的交回判的那个真实路径
+  permitted(effect: 'read' | 'write', path: string, whole?: true): // 存储兜底，含这次调用批过的一次性目标；不许的交回 undefined
+    Promise<{ readonly path: string; wrote(from?: string): void } | undefined>; // 判的那个真实路径，与许写的写完之后要调的
   sandboxPolicy(): SandboxPolicy;                             // 带上这次调用批过的目标（sandboxPolicyOf 的 approved）
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;
 }
@@ -243,7 +247,8 @@ function isReachCredential(value: unknown): value is ReachCredential;
 - `at` 按本机的路径写法规整（去掉 `.`、`..` 与重复的分隔符），不解析链接：判定时 `require` 再取真实路径。没给的与空串是 `cwd`；签发时没有本地效果的接在根上，交判定一律拒，路径只写进回话。
 - `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取；整个换掉的取上级的真实路径接上最后一段，最后一段是链接时不跟随，判的是链接本身，与存储移动、删除的是同一个路径），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为档位许可这一项（判定放行），要问的不在范围内、带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的各项记作这次调用批过的目标（存储兜底与沙箱策略认它们），不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
 - `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件实际占用的空间合计（每个文件取分到的块与大小里大的：macOS 上资源派生里的字节只算在块数里，稀疏文件的块比大小少）与其下的项数（文件、目录与别的项各算一个；不跟符号链接，`folders` 本身被换成链接的同样不跟、不计；目录不在、量的期间删掉的不计），合计的大小超过 `bytes` 或项数超过 `entries` 就停下不再往下量，判不行，回量了哪些、超的是哪一项与它的上限、先删掉用不着的；目录按句柄逐批读，读出的名字一超过 `entries` 就不再读，量的开销以项数上限为界；读不了的目录（没有权限、路径超过长度上限等）量不出，不当成空的放过：判不行，写明是哪一个，并写明用文件工具删掉它在文件夹下的第一层再执行。同时在量的项有上限，判定交回时没有还在走的量。
-- `permitted` 同样先规整路径（`whole` 的同样只取上级的真实路径），按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：先把这次调用批过的目标并进触及（见「批过的目标」），放行的交回判的那个真实路径，要问的与拒的交回 `undefined`。路径在的盘没有回话（如断开的网络盘）时抛错，消息是原因，`require` 也一样：要在一个目录里起进程的，起之前先经它判一次。要碰就按交回的碰：交进来的那个写法，上级可能在判的那一刻是指到别处的链接、判完又换了回来。
+- `permitted` 同样先规整路径（`whole` 的同样只取上级的真实路径），按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：先把这次调用批过的目标并进触及（见「批过的目标」），放行的交回 `path`（判的那个真实路径）与 `wrote`，要问的与拒的交回 `undefined`。路径在的盘没有回话（如断开的网络盘）时抛错，消息是原因，`require` 也一样：要在一个目录里起进程的，起之前先经它判一次。要碰就按 `path` 碰：交进来的那个写法，上级可能在判的那一刻是指到别处的链接、判完又换了回来。
+- `permitted` 许写的，碰完（成没成都算）调交回的 `wrote`；移成了的先调移到的那一端，带上原来在哪（移走的那一端的 `path`）。触及在许写时告诉沙箱、这时撤回：这中间起的命令，结束后也认得出那一处不是它建的（见 [sandbox 服务](../services/sandbox.md) 的 `expectWrite`）。不调的话，之后的命令建这个路径也不问。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；「要人批时」为直接拒绝的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径；终端设备写明命令在沙箱里跑的档位读写不了。
 - `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境（在用户主目录下取；工作区的会话在沙箱里跑的命令，另按场所的目录取，认得到项目里按目录选的工具链），别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）、`SSH_AUTH_SOCK` 与代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`），再注入沙箱要的几项（临时目录指向本会话临时区等）；此刻这条命令的沙箱策略联网时另写上指向公网代理的代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、小写的两个与 npm 的 `npm_config_proxy`、`npm_config_https_proxy`，另写让 Node 自带的 fetch 与 http 认代理变量的 `NODE_USE_ENV_PROXY=1`，不写 `NO_PROXY`：本机本来就连不上）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）。
 - `sandboxPolicy` 只在 `exec` 为 `sandbox` 时可取，其余抛错。

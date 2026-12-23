@@ -3364,6 +3364,9 @@ importers:
       '@aalis/util-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-content-dirs
+      '@aalis/util-nofollow':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-nofollow
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*
@@ -3785,6 +3788,9 @@ importers:
       '@aalis/util-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-content-dirs
+      '@aalis/util-nofollow':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-nofollow
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*
@@ -4941,6 +4947,10 @@ importers:
         version: 5.9.3
 
   packages/util-content-dirs:
+    dependencies:
+      '@aalis/util-nofollow':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-nofollow
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -4978,6 +4988,15 @@ importers:
         version: 5.9.3
 
   packages/util-net-address:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/util-nofollow:
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

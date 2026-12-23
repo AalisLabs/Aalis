@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { parse } from 'yaml';
 import custom from '../../packages/plugin-custom-tools/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { plainPath } from '../helpers/plain-path.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const base = { name: 'demo', description: '原说明', command: 'echo one' };
@@ -81,14 +82,15 @@ vi.mock('node:fs/promises', async original => {
   return {
     ...fs,
     async open(path: string, ...rest: [number]) {
+      const file = plainPath(path);
       const handle = await fs.open(path, ...rest);
-      if (!growth.enabled || !path.endsWith(join('demo', 'tool.yaml'))) return handle;
+      if (!growth.enabled || !file.endsWith(join('demo', 'tool.yaml'))) return handle;
       growth.enabled = false;
       const stat = handle.stat.bind(handle);
       return Object.assign(handle, {
         stat: async () => {
           const info = await stat();
-          await fs.appendFile(path, `\n#${'字'.repeat(150000)}`);
+          await fs.appendFile(file, `\n#${'字'.repeat(150000)}`);
           return info;
         },
       });

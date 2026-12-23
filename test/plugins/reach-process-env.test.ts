@@ -35,6 +35,8 @@ import {
   sessionTmpIn,
   startReach,
 } from '../fixtures/reach-host.js';
+import { deepTree } from '../helpers/deep-tree.js';
+import { onPlatform } from '../helpers/on-platform.js';
 import { alive } from '../helpers/processes.js';
 import { within } from '../helpers/settling.js';
 
@@ -709,26 +711,52 @@ describe('沙箱环境的 npm 配置副本', () => {
     expect(readFileSync(join(tmp, 'npmrc'), 'utf8')).toContain('registry=https://registry.npmmirror.com/');
   };
 
-  it('用户主目录的 .npmrc 是指到普通文件的链接：照常读', async () => {
-    const tmp = dir(join(dirs.base, 'tmp-link'));
-    const kept = join(dir(join(dirs.base, 'dotfiles')), 'npmrc');
-    writeFileSync(kept, 'registry=https://registry.npmmirror.com/\n');
+  it('用户主目录的 .npmrc 是链接：读激活时走到的那个文件，之后途经的链接换成了指到别处的也不跟过去', async () => {
+    const dotfiles = dir(join(dirs.base, 'dotfiles'));
+    const mid = join(dotfiles, 'mid');
+    writeFileSync(join(dotfiles, 'npmrc'), 'registry=https://registry.npmmirror.com/\n');
+    writeFileSync(join(dotfiles, 'secret'), 'ZZ_SECRET=1\n');
+    symlinkSync(join(dotfiles, 'npmrc'), mid);
     rmSync(join(dirs.user, '.npmrc'), { force: true });
-    symlinkSync(kept, join(dirs.user, '.npmrc'));
-    await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
-    npmrcIn(tmp);
+    symlinkSync(mid, join(dirs.user, '.npmrc'));
+    process.env.SHELL = fakeShell();
+    const { svc, webui } = await start();
+    rmSync(mid);
+    symlinkSync(join(dotfiles, 'secret'), mid);
+    await (await svc.forCall(ownerTurn(webui))).processEnv('sandbox');
+    npmrcIn(sessionTmpIn(dirs.data, webui));
+  });
+
+  it.each([
+    ['在激活之后换成了链接', true, (npmrc: string) => symlinkSync(join(dirs.base, 'elsewhere'), npmrc), '换成了链接'],
+    ['是绕成圈的链接', false, (npmrc: string) => symlinkSync(npmrc, npmrc), '链接绕成了圈'],
+    ['没有权限读', false, (npmrc: string) => writeFileSync(npmrc, '', { mode: 0 }), 'EACCES'],
+  ] as const)('用户主目录的 .npmrc %s：不跟过去，照常激活，起命令报错写明原因', async (_what, live, lay, why) => {
+    const npmrc = join(dirs.user, '.npmrc');
+    process.env.SHELL = fakeShell();
+    const swap = () => {
+      rmSync(npmrc);
+      lay(npmrc);
+    };
+    if (!live) swap();
+    const { svc, webui } = await start();
+    if (live) swap();
+    const cred = await svc.forCall(ownerTurn(webui));
+    const said = cred.processEnv('sandbox').then(String, (err: Error) => err.message);
+    expect(await said).toContain(npmrc);
+    expect(await said).toContain(why);
   });
 
   it('用户主目录没有 .npmrc、或它是断掉的链接：副本是空文件，照常起命令', async () => {
     const npmrc = join(dirs.user, '.npmrc');
-    rmSync(npmrc, { force: true });
-    const none = dir(join(dirs.base, 'tmp-none'));
-    await sandboxEnv({ PATH: '/usr/bin:/bin' }, none, dirs.user, 'AALIS_', false, undefined);
-    expect(readFileSync(join(none, 'npmrc'), 'utf8')).toBe('');
-    symlinkSync(join(dirs.base, 'gone'), npmrc);
-    const dangling = dir(join(dirs.base, 'tmp-dangling'));
-    await sandboxEnv({ PATH: '/usr/bin:/bin' }, dangling, dirs.user, 'AALIS_', false, undefined);
-    expect(readFileSync(join(dangling, 'npmrc'), 'utf8')).toBe('');
+    process.env.SHELL = fakeShell();
+    rmSync(npmrc);
+    for (const lay of [() => {}, () => symlinkSync(join(dirs.base, 'gone'), npmrc)]) {
+      lay();
+      const { svc, webui } = await start();
+      await (await svc.forCall(ownerTurn(webui))).processEnv('sandbox');
+      expect(readFileSync(join(sessionTmpIn(dirs.data, webui), 'npmrc'), 'utf8')).toBe('');
+    }
   });
 
   it('用户主目录的 .npmrc 是命名管道：打开不挂住、不读，起命令报错写明原因', async () => {
@@ -738,7 +766,14 @@ describe('沙箱环境的 npm 配置副本', () => {
     try {
       await expect(
         within(
-          sandboxEnv({ PATH: '/usr/bin:/bin' }, dir(join(dirs.base, 'tmp-p')), dirs.user, 'AALIS_', false, undefined),
+          sandboxEnv(
+            { PATH: '/usr/bin:/bin' },
+            dir(join(dirs.base, 'tmp-p')),
+            join(dirs.user, '.npmrc'),
+            'AALIS_',
+            false,
+            undefined,
+          ),
           2000,
         ),
       ).rejects.toThrow(`${npmrc} 不是普通文件`);
@@ -755,18 +790,26 @@ describe('沙箱环境的 npm 配置副本', () => {
     const line = 'registry=https://registry.npmmirror.com/\n';
     writeFileSync(npmrc, line.padEnd(1024 * 1024 + 1, '#'));
     await expect(
-      sandboxEnv({ PATH: '/usr/bin:/bin' }, dir(join(dirs.base, 'tmp-big')), dirs.user, 'AALIS_', false, undefined),
+      sandboxEnv(
+        { PATH: '/usr/bin:/bin' },
+        dir(join(dirs.base, 'tmp-big')),
+        join(dirs.user, '.npmrc'),
+        'AALIS_',
+        false,
+        undefined,
+      ),
     ).rejects.toThrow(`${npmrc} 超过上限`);
     writeFileSync(npmrc, line.padEnd(1024 * 1024, '#'));
     const tmp = dir(join(dirs.base, 'tmp-exact'));
-    await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, join(dirs.user, '.npmrc'), 'AALIS_', false, undefined);
     npmrcIn(tmp);
   });
 
   it('原处是普通文件（上一条命令放的副本）：改名原地盖过去，临时区里不多出挪开的', async () => {
     const tmp = dir(join(dirs.base, 'tmp-f'));
     writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
-    for (let i = 0; i < 2; i++) await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    for (let i = 0; i < 2; i++)
+      await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, join(dirs.user, '.npmrc'), 'AALIS_', false, undefined);
     npmrcIn(tmp);
     expect(readdirSync(tmp)).toEqual(['npmrc']);
   });
@@ -779,7 +822,7 @@ describe('沙箱环境的 npm 配置副本', () => {
     symlinkSync(victim, join(tmp, 'npmrc', 'a', 'file-link'));
     symlinkSync(dirs.base, join(tmp, 'npmrc', 'dir-link'));
     writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
-    const env = await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    const env = await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, join(dirs.user, '.npmrc'), 'AALIS_', false, undefined);
     expect(env.npm_config_userconfig).toBe(join(tmp, 'npmrc'));
     npmrcIn(tmp);
     const aside = movedAside(tmp);
@@ -792,7 +835,8 @@ describe('沙箱环境的 npm 配置副本', () => {
     const tmp = dir(join(dirs.base, 'tmp-c'));
     dir(join(tmp, 'npmrc'));
     writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
-    const prepare = () => sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    const prepare = () =>
+      sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, join(dirs.user, '.npmrc'), 'AALIS_', false, undefined);
     await Promise.all([prepare(), prepare(), prepare(), prepare()]);
     npmrcIn(tmp);
     expect(readdirSync(tmp).filter(name => name !== 'npmrc').length).toBeGreaterThanOrEqual(1);
@@ -801,15 +845,10 @@ describe('沙箱环境的 npm 配置副本', () => {
   it('换成的目录按相对路径建得超过路径长度上限：照样挪开、放上副本', async () => {
     const tmp = dir(join(dirs.base, 'tmp-deep'));
     const segment = 'a'.repeat(20);
-    dir(join(tmp, 'npmrc'));
-    // 60 层每层 20 个字符，合计超过 macOS 的 1024 字节
-    execFileSync('/bin/sh', [
-      '-c',
-      `cd '${join(tmp, 'npmrc')}' && i=0; while [ $i -lt 60 ]; do mkdir ${segment} && cd ${segment} || exit 1; i=$((i+1)); done; echo x > leaf`,
-    ]);
+    deepTree(join(tmp, 'npmrc'), segment, deepest => writeFileSync(join(deepest, 'leaf'), 'x'));
     writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
     try {
-      await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+      await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, join(dirs.user, '.npmrc'), 'AALIS_', false, undefined);
       npmrcIn(tmp);
       expect(readdirSync(movedAside(tmp))).toEqual([segment]);
     } finally {
@@ -825,7 +864,7 @@ describe('沙箱环境的 npm 配置副本', () => {
     chmodSync(locked, 0);
     writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
     try {
-      await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+      await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, join(dirs.user, '.npmrc'), 'AALIS_', false, undefined);
       npmrcIn(tmp);
       expect(readdirSync(movedAside(tmp))).toEqual(['locked']);
     } finally {
@@ -842,7 +881,7 @@ describe('沙箱环境的 npm 配置副本', () => {
       execFileSync('/usr/bin/chflags', ['uchg', npmrc]);
       try {
         await expect(
-          sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined),
+          sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, join(dirs.user, '.npmrc'), 'AALIS_', false, undefined),
         ).rejects.toMatchObject({ code: 'EPERM' });
         expect(readdirSync(tmp)).toEqual(['npmrc']);
       } finally {
@@ -851,8 +890,7 @@ describe('沙箱环境的 npm 配置副本', () => {
     },
   );
 
-  // 只在 macOS 上：别的系统上没有沙箱，没有往本会话临时区里换链接的命令
-  it.skipIf(process.platform !== 'darwin')('本会话临时区本身被换成符号链接时拒绝，不往链接指向的目录里写', async () => {
+  it.skipIf(process.platform === 'win32')('本会话临时区本身被换成符号链接时拒绝，不往链接指向的目录里写', async () => {
     process.env.SHELL = fakeShell();
     const { svc, webui } = await start();
     const cred = await svc.forCall(ownerTurn(webui));
@@ -865,7 +903,7 @@ describe('沙箱环境的 npm 配置副本', () => {
     expect(readdirSync(elsewhere)).toEqual([]);
   });
 
-  it.skipIf(process.platform !== 'darwin')(
+  it.skipIf(process.platform === 'win32')(
     '建副本的那一刻临时区被换成符号链接（之前看它还是目录）：不往链接指向的目录里写',
     async () => {
       const tmp = dir(join(dirs.base, 'tmp-x'));
@@ -879,7 +917,7 @@ describe('沙箱环境的 npm 配置副本', () => {
       });
       try {
         await expect(
-          sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined),
+          sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, join(dirs.user, '.npmrc'), 'AALIS_', false, undefined),
         ).rejects.toThrow();
       } finally {
         spy.mockRestore();
@@ -911,7 +949,7 @@ describe('沙箱环境的 npm 配置副本', () => {
     const env = await sandboxEnv(
       { PATH: '/usr/bin:/bin' },
       dir(join(dirs.base, 'tmp-q')),
-      dirs.user,
+      join(dirs.user, '.npmrc'),
       'AALIS_',
       false,
       undefined,
@@ -945,7 +983,7 @@ describe('沙箱环境的 npm 配置副本', () => {
     const env = await sandboxEnv(
       { PATH: '/usr/bin:/bin' },
       dir(join(dirs.base, 'tmp-u')),
-      dirs.user,
+      join(dirs.user, '.npmrc'),
       'AALIS_',
       false,
       undefined,
@@ -979,7 +1017,7 @@ describe('沙箱环境的 npm 配置副本', () => {
     const env = await sandboxEnv(
       { PATH: '/usr/bin:/bin' },
       dir(join(dirs.base, 'tmp-c')),
-      dirs.user,
+      join(dirs.user, '.npmrc'),
       'AALIS_',
       false,
       undefined,
@@ -1015,7 +1053,7 @@ describe('沙箱环境的 npm 配置副本', () => {
     const env = await sandboxEnv(
       { PATH: '/usr/bin:/bin' },
       dir(join(dirs.base, 'tmp-i')),
-      dirs.user,
+      join(dirs.user, '.npmrc'),
       'AALIS_',
       false,
       undefined,

@@ -4,19 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App, Logger } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { ownerTurn, type ReachDirs, reachDirs, removeDirs, sessionTmpIn, startReach } from '../fixtures/reach-host.js';
+import { plainPath } from '../helpers/plain-path.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及插件删本会话临时区在后台跑：启动时的清扫不阻塞激活，删会话不等删临时区；出错记 warn，收尾时等它们落定。
 // 停下时清扫不再往下扫，正在删的那一个照等。同一个会话的临时区清扫与删会话都要删时只删一次。
-// 删除经 node:fs/promises 的 rm，清扫列目录经它的 readdir，用例按路径把它们挡住，看挡住期间别的照常往前走。
+// 删除经 node:fs/promises 的 rmdir，清扫列目录经它的 readdir，用例按路径把它们挡住，看挡住期间别的照常往前走。
 // ════════════════════════════════════════════════════════════
 
 type Gate = { promise: Promise<void>; open: () => void; fail: (err: Error) => void };
 
 /**
- * 被挡住的 rm 与 readdir：路径 → 放行（按原样做）或以给的错误失败。removing 记下调过 rm 的路径，listed 记下列完的目录；
- * log 记下挡过的 rm 删完的先后，用例另往里记签发与停下
+ * 被挡住的 rmdir（删一棵树先试着删它自己，里面空了再删一次）与 readdir：路径 → 放行（按原样做）或以给的错误失败。removing 记下调过 rmdir 的路径，listed 记下列完的目录；
+ * log 记下挡过的 rmdir 删完的先后，用例另往里记签发与停下
  */
 const { gates, listGates, removing, listed, log } = vi.hoisted(() => ({
   gates: new Map<string, Gate>(),
@@ -28,24 +29,22 @@ const { gates, listGates, removing, listed, log } = vi.hoisted(() => ({
 
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  // 存储删除给 rm 与 readdir 的路径在 macOS 上带 /.nofollow 前缀，按去掉前缀的比
-  const targetOf = (path: PathLike) => String(path).replace(/^\/\.nofollow/, '');
-  const rm: typeof actual.rm = (path, options) => {
-    const target = targetOf(path);
+  const rmdir: typeof actual.rmdir = (path, options) => {
+    const target = plainPath(path);
     removing.push(target);
     const gate = gates.get(target);
     return gate
-      ? gate.promise.then(() => actual.rm(path, options)).then(() => void log.push(`removed ${target}`))
-      : actual.rm(path, options);
+      ? gate.promise.then(() => actual.rmdir(path, options)).then(() => void log.push(`removed ${target}`))
+      : actual.rmdir(path, options);
   };
   const readdir = (async (path: PathLike, options?: never) => {
-    const target = targetOf(path);
+    const target = plainPath(path);
     await listGates.get(target)?.promise;
     const entries = await actual.readdir(path, options);
     listed.push(target);
     return entries;
   }) as typeof actual.readdir;
-  return { ...actual, default: { ...actual, rm, readdir }, rm, readdir };
+  return { ...actual, default: { ...actual, rmdir, readdir }, rmdir, readdir };
 });
 
 /** 挡住 on 里这个路径的那一项操作 */
@@ -60,7 +59,7 @@ function hold(on: Map<string, Gate>, path: string) {
   return { open, fail };
 }
 
-/** 挡住对这个路径的 rm */
+/** 挡住对这个路径的 rmdir */
 const block = (path: string) => hold(gates, path);
 
 let dirs: ReachDirs;
@@ -107,7 +106,7 @@ const ORDERS: Array<[string, 'sweep' | 'delete']> = [
 ];
 
 /**
- * 会话 cli-default 的临时区 7 天没动过，清扫（启动时的那一轮）与删会话按 first 的先后都去删它，删除挡在 rm 上；交回时两方都已
+ * 会话 cli-default 的临时区 7 天没动过，清扫（启动时的那一轮）与删会话按 first 的先后都去删它，删除挡在 rmdir 上；交回时两方都已
  * 要删。删会话先删时，清扫先挡在列 tmp/sessions 上，删会话之后才放行
  */
 async function overlapping(first: 'sweep' | 'delete') {
@@ -125,7 +124,7 @@ async function overlapping(first: 'sweep' | 'delete') {
   await started.sm.deleteSession(id);
   if (listing) {
     await vi.waitFor(() => expect(removing).toContain(tmp));
-    // 删除走到 rm 之前列过它；清扫看修改时间的最后一步是列它这一层，列完在同一轮微任务里就去删它
+    // 删除走到 rmdir 之前列过它；清扫看修改时间的最后一步是列它这一层，列完在同一轮微任务里就去删它
     const seen = listed.filter(path => path === tmp).length;
     listing.open();
     await vi.waitFor(() => expect(listed.filter(path => path === tmp).length).toBeGreaterThan(seen));
@@ -185,7 +184,7 @@ describe('本会话临时区的删除在后台跑', () => {
     expect(sm.getSession(id)).toBeUndefined();
     expect(warns).toEqual([]);
 
-    // 删除先经存储解析地址、走一遍目录，才走到 rm
+    // 删除先经存储解析地址、走一遍目录，才走到 rmdir
     await vi.waitFor(() => expect(removing).toContain(tmp));
     gate.fail(Object.assign(new Error('<删不掉>'), { code: 'EACCES' }));
     await vi.waitFor(() => expect(warns).toHaveLength(1));

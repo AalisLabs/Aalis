@@ -1,5 +1,3 @@
-// biome-ignore lint/style/noRestrictedImports: 清单中的真实文件名须原样读取，不能规整空格与反斜杠
-import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PromptContributionView } from '@aalis/api-agent';
 import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
@@ -1184,9 +1182,7 @@ async function run(caps: Caps): Promise<void> {
       let content: string;
       try {
         if (!isAttachment(relPath) || !(await listFiles(row.info.dir)).includes(relPath)) return notAttached;
-        const path = join(await realpath(row.info.dir), relPath);
-        if ((await realpath(path)) !== path || !(await stat(path)).isFile()) return notAttached;
-        content = await readFile(path, 'utf8');
+        content = await readWithin(row.info.dir, relPath);
       } catch (err) {
         return JSON.stringify({ error: isNotFound(err) ? 'skill 不存在或文件不存在' : errorText(err) });
       }

@@ -108,7 +108,7 @@ describe('回滚结果里的原因按全局层的语言', () => {
     };
     app.bind({ provide }).provide.use(memory, standIn as never);
     const permitted = async (_effect: string, path: string) =>
-      path === join(paths.workspace, 'private.txt') ? undefined : path;
+      path === join(paths.workspace, 'private.txt') ? undefined : { path, wrote() {} };
     app.bind({ provide }).provide.use(reach, {
       forCall: async () => Object.create(fullCredential(), { permitted: { value: permitted } }),
     } as never);

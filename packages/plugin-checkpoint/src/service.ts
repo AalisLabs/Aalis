@@ -697,7 +697,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       return turn.ledger.record(files, at, op, toPath, keep, true);
     });
     // 轮到这次写时才比：同一批里先做的改动已经记下，不会当成人改的
-    const content = async (at: string) => {
+    const content = async (_original: unknown, at: string) => {
       target = at;
       this.savable(at);
       const known = lineage(await this.history(), at);

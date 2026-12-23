@@ -1,5 +1,4 @@
-import { randomBytes } from 'node:crypto';
-import { type BigIntStats, constants, existsSync, type Stats } from 'node:fs';
+import type { BigIntStats, Stats } from 'node:fs';
 import {
   chmod,
   type FileHandle,
@@ -15,11 +14,10 @@ import {
   rmdir,
   stat,
   unlink,
-  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import { checkpoint } from '@aalis/api-checkpoint';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
@@ -33,6 +31,7 @@ import {
   type MutationReader,
   type MutationRecorder,
   type RenewedFile,
+  readLocalFileWithin,
   STORAGE_ROOTS,
   type StorageEntry,
   type StorageListResult,
@@ -50,6 +49,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { definePlugin, type Logger, lifecycle, logger, optional, provide, type Services, services } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import { diskAnswers } from '@aalis/util-content-dirs';
+import { atEntry, entryName, inDir, openToRead, removeTree } from '@aalis/util-nofollow';
 import { t } from './texts.js';
 import { watchPath } from './watch.js';
 
@@ -386,7 +386,7 @@ class ScopedStorageService implements StorageService {
     if (resolve(this.root.realPath, relPath) === this.root.realPath) throw new TextError(t('deleteRoot'));
     const abs = await this.resolveEntry(relPath);
     await this.guard.check(abs, 'write', true);
-    await removeTree(noFollow(abs));
+    await remove(abs);
     this.logger.info(`storage.delete ${toUri(this.root.name, relPath)}`);
   }
 
@@ -537,73 +537,90 @@ class ScopedStorageService implements StorageService {
 }
 
 /**
- * 删时要进的目录最长这么多字节：再接一段名字（最长 255 字节）也在 macOS 的路径长度上限（1024 字节，含结尾的空字节）以内。
- * 交来的路径已带 /.nofollow 前缀，算在里面
- */
-const DEEP_DIR_BYTES = 1023 - 1 - 255;
-
-/**
- * 删一个路径，是目录的连同其下一起删，不跟随链接（链接删的是链接本身）。沙箱里的命令按相对路径建得出合起来超过路径长度上限的
- * 目录树，递归删按整条路径进到深处会报 ENAMETOOLONG：先把路径超过 DEEP_DIR_BYTES 的目录逐个改名挪到 top 下面（挪的目标在要删的
- * 这棵树里），挪完树里每条路径都在上限以内，再交给递归删。挪之前不进那个目录：它下面的路径还没拼出来就挪到了浅处
- */
-async function removeTree(top: string): Promise<void> {
-  if ((await lstat(top)).isDirectory()) {
-    const pending = [top];
-    for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
-      for (const entry of await readdir(dir, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        const path = join(dir, entry.name);
-        if (Buffer.byteLength(path) <= DEEP_DIR_BYTES) pending.push(path);
-        else {
-          const shallow = join(top, randomBytes(8).toString('hex'));
-          await rename(path, shallow);
-          pending.push(shallow);
-        }
-      }
-    }
-  }
-  await rm(top, { recursive: true, force: false });
-}
-
-/**
- * 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份。权限位见调用处；写好了、换上之前调 ready，
- * signal 中止时不再写、不换上
+ * 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份（Windows 上正开着的除外）。权限位见调用处；
+ * 写好了、换上之前调 ready，signal 中止时不再写、不换上
  */
 async function atomicWrite(
   abs: string,
   data: string | Uint8Array | Readable,
   mode: number | undefined,
-  { signal, ready }: { signal?: AbortSignal; ready?: (tmp: string) => Promise<void> } = {},
+  { signal, ready }: { signal?: AbortSignal; ready?: (file: FileHandle) => Promise<void> } = {},
 ): Promise<void> {
   // 随机名避免并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）；不带原名，原名再长也放得下
   const tmp = join(dirname(abs), stagedName());
   try {
-    await writeFile(tmp, data, { mode, signal });
-    if (mode !== undefined) await chmod(tmp, mode).catch(() => {});
-    await ready?.(tmp);
-    await rename(tmp, abs);
+    // 权限位与时间按打开的文件设：按路径设的话，这期间把临时文件换成链接，改到的是链接指向的
+    const file = await open(tmp, 'wx', mode);
+    try {
+      await writeFile(file, data, { signal });
+      if (mode !== undefined) await file.chmod(mode).catch(() => {});
+      await ready?.(file);
+    } finally {
+      await file.close();
+    }
+    await rename(tmp, abs).catch(async err => {
+      // Windows 的沙箱在命令跑着时开着受保护的文件，装着它的目录才挪不走：换不掉它，写得进它。只读的、是目录的这样也写不进
+      if (process.platform !== 'win32' || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+      // 内容是流的要的是另一份，写进原来的不算
+      if (data instanceof Readable) throw err;
+      // 先删：腾出它占的空间，原地写用得上
+      await rm(tmp).catch(() => {});
+      // 还没有的写不进去，报换不上的原因
+      await overwrite(abs, data).catch(later => {
+        throw (later as NodeJS.ErrnoException).code === 'ENOENT' ? err : later;
+      });
+    });
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => {});
     throw err;
   }
 }
 
-/** 路径本身（不跟随最后一段的链接）的信息；不存在（ENOENT）时为 undefined，别的错照抛 */
-const lstatOf = (path: string): Promise<Stats | undefined> =>
-  lstat(path).catch(err => {
+/** 原地改写已有的文件。先定好长度：盘满时在这里就报错，原来的内容不动；写到一半出错的带 partial */
+async function overwrite(abs: string, data: string | Uint8Array): Promise<void> {
+  const file = await open(abs, 'r+');
+  try {
+    await file.truncate(Buffer.byteLength(data));
+    await file.writeFile(data).catch(err => {
+      throw Object.assign(err, { partial: true });
+    });
+  } finally {
+    await file.close();
+  }
+}
+
+/** 不存在（ENOENT）的没有，别的错照抛 */
+const orMissing = <T>(found: Promise<T>): Promise<T | undefined> =>
+  found.catch(err => {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw err;
   });
 
-/**
- * 判过的本机路径照这个写法交给系统调用。macOS 内核认 `/.nofollow/<路径>`：解析时路径上任何一级是符号链接就报 ELOOP（作用在最后
- * 一项本身的调用，如 lstat、rename、unlink、rmdir，对最后一项是链接本身照常），判过之后哪一级被沙箱里的命令换成链接也跟不过去。
- * 别的系统上没有沙箱，命令逐条批了在本机跑，没有能在判过之后换链接的命令，原样交。内核不认这段前缀的 macOS（15.1 及以前，带上
- * 它一律报不存在，载入时探一次）同样原样交：判过之后路径上哪一级被换成链接时跟得过去
- */
-const NOFOLLOW = process.platform === 'darwin' && existsSync('/.nofollow/') ? '/.nofollow' : '';
-const noFollow = (path: string) => `${NOFOLLOW}${path}`;
+/** 路径本身（不跟随最后一段的链接）的信息 */
+const lstatOf = (path: string): Promise<Stats | undefined> => orMissing(lstat(path));
+
+/** 判过的路径这一项本身的信息，它或它的上级不在的没有；判过之后上级换成了链接的报错 */
+const itemAt = (path: string): Promise<Stats | undefined> => orMissing(atEntry(path, at => lstat(at)));
+
+/** 判过的真实路径的信息；判过之后它或它的上级换成了链接的报错 */
+async function statOf(real: string): Promise<Stats> {
+  const s = await atEntry(real, at => lstat(at));
+  if (s.isSymbolicLink()) throw swapped(real);
+  return s;
+}
+const swapped = (real: string) =>
+  Object.assign(new Error(`ELOOP: too many symbolic links encountered, stat '${real}'`), { code: 'ELOOP' });
+
+/** 删判过的这一项，是目录的连同其下一起删。删到一半失败的，已经删掉的回不来：报错里写明，照旧带着 partial */
+async function remove(path: string): Promise<void> {
+  await removeTree(path).catch(err => {
+    if (!err.partial) throw err;
+    throw Object.assign(new TextError(t('deletedPartly', { path, reason: textOf(err) }), { cause: err }), {
+      code: err.code,
+      partial: true,
+    });
+  });
+}
 
 /** 比真实路径用的写法：不分大小写的平台上折叠 */
 const pathKey = (path: string) => (foldsCase(process.platform) ? foldPath(path) : path);
@@ -645,8 +662,8 @@ function regularFile(s: Stats): void {
  * 描述符核一次类型：判过之后换进来的命名管道打开不挂住，照样拒
  */
 async function openRegular(real: string): Promise<FileHandle> {
-  regularFile(await stat(noFollow(real)));
-  const file = await open(noFollow(real), constants.O_RDONLY | constants.O_NONBLOCK);
+  regularFile(await statOf(real));
+  const file = await openToRead(real);
   try {
     regularFile(await file.stat());
     return file;
@@ -698,7 +715,7 @@ async function onDisk(path: string, s: Stats): Promise<string> {
     return pathKey(real) === pathKey(path) ? real : path;
   }
   const dir = dirname(path);
-  const names = await readdir(noFollow(dir));
+  const names = await inDir(dir, inside => readdir(inside));
   if (names.includes(basename(path))) return path;
   // 折叠后相同的可能不止一个（折叠比磁盘多认几对），编号相同的才是它
   for (const name of names.filter(each => pathKey(each) === pathKey(basename(path))))
@@ -716,17 +733,15 @@ async function realDir(dir: string): Promise<string> {
 }
 const absent = (path: string) => Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
 
-/** 照原样交给系统调用的 path 的信息与编号。编号可能超出双精度数能准确表示的，另取一次大整数的 */
-async function infoOf(path: string): Promise<{ s: Stats; id: string }> {
-  const [s, { dev, ino }] = await Promise.all([lstat(path), lstat(path, { bigint: true })]);
-  return { s, id: `${dev}:${ino}` };
-}
-
-/** path 那里的一项：上级的真实写法接上它的名字，它的信息与编号。上级里有链接的（断掉的、指到别处的）算不存在 */
-async function identityOf(path: string): Promise<{ at: string; s: Stats; id: string }> {
+/**
+ * path 那里的一项：上级的真实写法接上它的名字，它的信息与编号。上级里有链接的（断掉的、指到别处的）算不存在。judged：path 是判过的，
+ * 就取它，不再取一次真实写法：这期间上级换成过链接的话，取到的是没判过的别处
+ */
+async function identityOf(path: string, judged?: true): Promise<{ at: string; s: Stats; id: string }> {
   try {
-    const at = join(await realDir(dirname(path)), basename(path));
-    return { at, ...(await infoOf(noFollow(at))) };
+    const at = judged ? path : join(await realDir(dirname(path)), entryName(path));
+    const [s, exact] = await atEntry(at, entry => Promise.all([lstat(entry), lstat(entry, { bigint: true })]));
+    return { at, s, id: idOf(exact) };
   } catch (err) {
     const { code } = err as { code?: string };
     throw code === 'ELOOP' || code === 'ENOTDIR' ? absent(path) : err;
@@ -744,10 +759,10 @@ async function renewFiles(top: string, renewed: RenewedFile[], signal: AbortSign
     if (item.isDirectory()) dirs.push(path);
     else if (item.isFile()) files.push(path);
   };
-  sort(top, await lstat(noFollow(top)));
+  sort(top, await atEntry(top, at => lstat(at)));
   // 边走边往后接
   for (const dir of dirs)
-    for (const item of await readdir(noFollow(dir), { withFileTypes: true })) sort(join(dir, item.name), item);
+    for (const item of await inDir(dir, at => readdir(at, { withFileTypes: true }))) sort(join(dir, item.name), item);
   for (let start = 0; start < files.length; start += RENEW_FILES) {
     const batch = files.slice(start, start + RENEW_FILES).map(async path => {
       renewed.push(await renewFile(path, signal));
@@ -762,36 +777,57 @@ async function renewFiles(top: string, renewed: RenewedFile[], signal: AbortSign
 
 /** 另写 path 这个文件一份换上 */
 async function renewFile(path: string, signal: AbortSignal | undefined): Promise<RenewedFile> {
-  const { s, id: was } = await infoOf(noFollow(path));
+  const { s, id: was } = await identityOf(path, true);
   let now!: LocalItem;
   const file = await openRegular(path);
   try {
     // 只读到此刻的大小：开着的描述符可能一直在往里加
     const content = file.createReadStream({ autoClose: false, end: Math.max(0, s.size - 1) });
-    await atomicWrite(noFollow(path), content, s.mode & 0o777, {
-      signal,
-      // 换上之后只剩交回：那时再做的有一步没成，换过了却没有报
-      async ready(tmp) {
-        await utimes(tmp, s.atime, s.mtime);
-        const made = await infoOf(tmp);
-        now = { ...localStat(path, made.s), id: made.id, nlink: made.s.nlink };
-      },
-    });
+    await atEntry(path, at =>
+      atomicWrite(at, content, s.mode & 0o777, {
+        signal,
+        // 换上之后只剩交回：那时再做的有一步没成，换过了却没有报
+        async ready(renewed) {
+          await renewed.utimes(s.atime, s.mtime);
+          const [made, exact] = await Promise.all([renewed.stat(), renewed.stat({ bigint: true })]);
+          now = { ...localStat(path, made), id: idOf(exact), nlink: made.nlink };
+        },
+      }),
+    );
   } finally {
     await file.close();
   }
   return { was, now };
 }
 
-/** 以独占方式占住判过的目标：directory 为真建空目录，否则建空文件；目标已在（含查过之后才出现的）时报目标已存在 */
-async function occupy(target: string, directory: boolean): Promise<void> {
-  try {
-    if (directory) await mkdir(noFollow(target));
-    else await (await open(noFollow(target), 'wx')).close();
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new TextError(t('targetExists'));
-    throw err;
-  }
+/** 没做成的一次改动动过没有：删到一半、写到一半的错带着 partial */
+const unfinished = (err: unknown): MutationOutcome => ((err as { partial?: boolean }).partial ? 'partial' : 'undone');
+
+const taken = () => new TextError(t('targetExists'));
+
+/**
+ * 以独占方式占住判过的目标：directory 为真建空目录，否则建空文件；目标已在（含查过之后才出现的）时报目标已存在。交回的函数看按目标打开的
+ * at 那里还是不是这个占位：装着它的目录整个换成了别的、占位里写进了东西的不是，占位没了的算是
+ */
+async function occupy(target: string, directory: boolean): Promise<(at: string) => Promise<boolean>> {
+  const own = await atEntry(target, async at => {
+    if (directory) {
+      await mkdir(at);
+      return idOf(await lstat(at, { bigint: true }));
+    }
+    const file = await open(at, 'wx');
+    try {
+      return idOf(await file.stat({ bigint: true }));
+    } finally {
+      await file.close();
+    }
+  }).catch(err => {
+    throw (err as NodeJS.ErrnoException).code === 'EEXIST' ? taken() : err;
+  });
+  return async at => {
+    const now = await orMissing(lstat(at, { bigint: true }));
+    return !now || (idOf(now) === own && (directory || now.size === 0n));
+  };
 }
 
 /** 列目录的次序：先目录后文件，各按名字排 */
@@ -812,8 +848,8 @@ function localEntry(name: string, path: string, s: Stats): LocalEntry {
 
 /**
  * 按一张触及凭据开的本机文件视图（契约见 api-storage 的 LocalFiles）。路径先取真实路径再交凭据判，读写的就是凭据交回的、判的那个路径：
- * 判过之后的系统调用都经 {@link noFollow}，这期间路径上哪一级被换成链接就报错、什么都不动。写的落点按上级的真实路径取，最后一段
- * 是链接时写入拒、移动与删除动的是链接本身
+ * 判过之后的读写都经 util-nofollow，这期间路径上哪一级被换成链接也不碰它指到的地方，报错，或照旧动判过的那个目录。写的落点按上级的
+ * 真实路径取，最后一段是链接时写入拒、移动与删除动的是链接本身
  */
 class LocalView implements LocalFiles {
   constructor(
@@ -824,31 +860,33 @@ class LocalView implements LocalFiles {
 
   async list(path: string): Promise<LocalEntry[]> {
     const dir = await this.readable(path);
-    if (!(await stat(noFollow(dir))).isDirectory()) throw new TextError(t('notDirectory'));
+    if (!(await statOf(dir)).isDirectory()) throw new TextError(t('notDirectory'));
     // dir 是判过的真实路径，它下面不是链接的项直接拼就是真实路径，只有链接取真实路径。断掉的链接、读不了的、指到没回话的盘上的
     // 跳过；跟随链接后读不得的（读写都要批的、指到范围外的）不列。一批 LIST_STATS 项同时判、取属性，按目录里的次序收
-    const items = await readdir(noFollow(dir), { withFileTypes: true });
     const entries: LocalEntry[] = [];
-    for (let start = 0; start < items.length; start += LIST_STATS) {
-      const batch = await Promise.all(
-        items.slice(start, start + LIST_STATS).map(async item => {
-          const child = join(dir, item.name);
-          const followed = () => diskAnswers(child).then(() => realpath(child));
-          const real = item.isSymbolicLink() ? await followed().catch(() => undefined) : child;
-          const judged = real === undefined ? undefined : await this.credential.permitted('read', real);
-          if (judged === undefined) return undefined;
-          const s = await stat(noFollow(judged)).catch(() => undefined);
-          return s && localEntry(item.name, child, s);
-        }),
-      );
-      for (const entry of batch) if (entry) entries.push(entry);
-    }
+    await inDir(dir, async at => {
+      const items = await readdir(at, { withFileTypes: true });
+      for (let start = 0; start < items.length; start += LIST_STATS) {
+        const batch = await Promise.all(
+          items.slice(start, start + LIST_STATS).map(async item => {
+            const child = join(dir, item.name);
+            const followed = () => diskAnswers(child).then(() => realpath(child));
+            const real = item.isSymbolicLink() ? await followed().catch(() => undefined) : child;
+            const judged = real === undefined ? undefined : (await this.credential.permitted('read', real))?.path;
+            if (judged === undefined) return undefined;
+            const s = await (judged === child ? lstat(join(at, item.name)) : statOf(judged)).catch(() => undefined);
+            return s && !s.isSymbolicLink() ? localEntry(item.name, child, s) : undefined;
+          }),
+        );
+        for (const entry of batch) if (entry) entries.push(entry);
+      }
+    });
     return entries.sort(dirsFirstByName);
   }
 
   async stat(path: string): Promise<LocalStat> {
     const real = await this.readable(path);
-    return localStat(real, await stat(noFollow(real)));
+    return localStat(real, await statOf(real));
   }
 
   async lstat(path: string): Promise<LocalItem> {
@@ -870,41 +908,62 @@ class LocalView implements LocalFiles {
 
   async writeFile(
     path: string,
-    data: string | Uint8Array | ((target: string) => Promise<string | Uint8Array>),
-    options?: { readonly exclusive?: true; readonly mode?: number },
+    data: Parameters<LocalFiles['writeFile']>[1],
+    options: { readonly exclusive?: true; readonly mode?: number } = {},
   ): Promise<string> {
-    return inOrder([path], async at => {
+    return this.change([path], async (permit, at) => {
+      let { exclusive } = options;
       const existing = await lstatOf(at);
       if (existing?.isSymbolicLink()) throw new TextError(t('symlink'));
       if (existing?.isDirectory()) throw new TextError(t('overwriteDirectory'));
-      const permitted = await this.permit(at);
-      if (existing && options?.exclusive) throw new TextError(t('targetExists'));
+      const permitted = await permit(at);
+      if (existing && exclusive) throw taken();
       const place = existing ? await onDisk(permitted, existing) : permitted;
-      const content = typeof data === 'function' ? await data(place) : data;
+      const createReadStream = async () => {
+        if ((await this.permitRead(place)) !== place) throw swapped(place);
+        return webStream(await openRegular(place));
+      };
+      const original = (limit: number) =>
+        readLocalFileWithin({ createReadStream }, place, limit).catch(err => {
+          // 没有原文的，与此刻读不到的（装着它的目录刚好被挪开）：写的时候那里已经有文件的，不能盖掉
+          exclusive = true;
+          throw err;
+        });
+      const content = typeof data === 'function' ? await data(original, place) : data;
       // 先建目录再快照文件：清单里目录排在文件之前，回滚逆序先删文件、再删空了的目录
       const target = join(await this.makeDir(dirname(place)), basename(place));
-      /** 排他写占住目标的空文件还在 */
-      let occupying = false;
+      let held: Awaited<ReturnType<typeof occupy>> | undefined;
       await this.recorded(
         'write',
         target,
         async () => {
           // 排他写同移动先以独占方式占住目标：查过之后才出现的占不住，报目标已存在、不盖掉；改名原子地换掉占位
-          if (options?.exclusive) {
-            await occupy(target, false);
-            occupying = true;
-          }
-          // 没给权限位的，覆盖已有文件时沿用它的，否则可执行脚本写一次就从 755 掉到 644
-          await atomicWrite(noFollow(target), content, options?.mode ?? (existing && existing.mode & 0o777));
+          if (exclusive) held = await occupy(target, false);
+          await atEntry(target, async at => {
+            // 在写的地方看原来的：判之前看到的，可以是上级换成链接的那一刻别处的
+            const old = await lstatOf(at);
+            if (existing && !old) throw absent(target);
+            // 没给权限位的，覆盖已有文件时沿用它的，否则可执行脚本写一次就从 755 掉到 644
+            const mode = options.mode ?? (old && !old.isSymbolicLink() ? old.mode & 0o777 : undefined);
+            await atomicWrite(at, content, mode, {
+              ready: async () => {
+                if (held && !(await held(at))) throw taken();
+              },
+            });
+          });
         },
         {
-          failed: async () => {
-            const removed = () => {
-              occupying = false;
-            };
-            if (occupying) await unlink(noFollow(target)).then(removed, () => {});
-            // 占位删不掉的，新建了一个空文件
-            return occupying ? 'done' : 'undone';
+          failed: async err => {
+            // 那里已经不是占位的不动它。占位删不掉的，新建了一个空文件；装着它的目录不在了、换成了别的，那里没有这次建的
+            const left =
+              held &&
+              (await atEntry(target, async at => {
+                if (await held?.(at)) await rm(at, { force: true });
+              }).then(
+                () => false,
+                ({ code }: NodeJS.ErrnoException) => !['ENOENT', 'ELOOP', 'ENOTDIR'].includes(code ?? ''),
+              ));
+            return left ? 'done' : unfinished(err);
           },
         },
       );
@@ -918,12 +977,12 @@ class LocalView implements LocalFiles {
     to: string,
     { signal }: { readonly signal?: AbortSignal } = {},
   ): Promise<{ from: string; to: string }> {
-    return inOrder([from, to], async (at, dest) => {
+    return this.change([from, to], async (permit, at, dest) => {
       const moving = await lstat(at);
-      const permitted = await this.permit(at, true);
-      const place = await this.permit(dest, true);
+      const permitted = await permit(at, true);
+      const place = await permit(dest, true);
       const source = await onDisk(permitted, moving);
-      const target = join(await this.makeDir(dirname(place)), basename(place));
+      const target = join(await this.makeDir(dirname(place)), entryName(place));
       const existing = await lstatOf(target);
       // 大小写不敏感的卷上只改大小写：目标就是源本身（身份相同、同一个上级、名字折叠后相同），照常改名，不占位。目标的写法是目录里
       // 另有的一项时不算（大小写敏感的卷上名字只差大小写的两个硬链接）；同一个文件的别的名字（硬链接）也不算：改名对同一个文件的
@@ -934,10 +993,10 @@ class LocalView implements LocalFiles {
         existing.ino === moving.ino &&
         dirname(source) === dirname(target) &&
         foldPath(basename(source)) === foldPath(basename(target)) &&
-        !(await readdir(noFollow(dirname(target)))).includes(basename(target));
+        !(await inDir(dirname(target), dir => readdir(dir))).includes(basename(target));
       // 先以独占方式占住目标（源是目录建空目录，否则建空文件）再交快照：快照读源文件期间别人在目标位置建出的东西不会被改名盖掉。
       // 目标已在（早就在的与查过之后才出现的）就占不住，报目标已存在，这时还没有记下这次移动
-      if (!recase) await occupy(target, moving.isDirectory());
+      const held = recase ? undefined : await occupy(target, moving.isDirectory());
       let moved = false;
       const renewed: RenewedFile[] = [];
       try {
@@ -945,10 +1004,15 @@ class LocalView implements LocalFiles {
           'rename',
           source,
           async () => {
-            // Windows 上改名换不掉已有的目录：先删目录占位，从这里到改名之间别人在目标位置建出的东西让改名失败
-            if (!recase && moving.isDirectory() && process.platform === 'win32') await rmdir(noFollow(target));
-            // 空目录与文件的占位由改名原子地换掉
-            await rename(noFollow(source), noFollow(target));
+            await atEntry(source, from =>
+              atEntry(target, async to => {
+                if (held && !(await held(to))) throw taken();
+                // Windows 上改名换不掉已有的目录：先删目录占位，从这里到改名之间别人在目标位置建出的东西让改名失败
+                if (held && moving.isDirectory() && process.platform === 'win32') await rmdir(to);
+                // 空目录与文件的占位由改名原子地换掉
+                await rename(from, to);
+              }),
+            );
             moved = true;
             // 命令不经批准写不了那里：它先前给里面的文件留的别的名字、开着的描述符也不能改到
             const { allowed } = await this.credential.require([{ effect: 'write', path: target, whole: true }]);
@@ -961,7 +1025,7 @@ class LocalView implements LocalFiles {
             failed: async () => {
               if (!moved) return 'undone';
               try {
-                await rename(noFollow(target), noFollow(source));
+                await atEntry(target, from => atEntry(source, to => rename(from, to)));
               } catch {
                 return 'done';
               }
@@ -972,8 +1036,11 @@ class LocalView implements LocalFiles {
           },
         );
       } catch (err) {
-        // 删掉自己的占位；删不掉的（目录里被放进了东西）留着，报原来的错
-        if (!recase && !moved) await (moving.isDirectory() ? rmdir : unlink)(noFollow(target)).catch(() => {});
+        // 删掉自己的占位；那里已经不是它的、删不掉的（目录里被放进了东西）留着，报原来的错
+        if (held && !moved)
+          await atEntry(target, async at => {
+            if (await held(at)) await (moving.isDirectory() ? rmdir : unlink)(at);
+          }).catch(() => {});
         throw err;
       }
       this.logger.info(`storage.local.move ${source} -> ${target}`);
@@ -982,8 +1049,8 @@ class LocalView implements LocalFiles {
   }
 
   async mkdir(path: string, options?: { readonly mode?: number }): Promise<string> {
-    return inOrder([path], async at => {
-      const permitted = await this.permit(at);
+    return this.change([path], async (permit, at) => {
+      const permitted = await permit(at);
       // 点名的就是链接的，判的是它指到的地方：指到目录的算已经在了；断掉的照系统的报已存在，不在它指到的地方建
       if ((await lstatOf(at))?.isSymbolicLink() && !(await lstatOf(permitted)))
         throw Object.assign(new Error(`EEXIST: file already exists, mkdir '${at}'`), { code: 'EEXIST' });
@@ -994,12 +1061,12 @@ class LocalView implements LocalFiles {
   }
 
   async delete(path: string): Promise<string> {
-    return inOrder([path], async at => {
+    return this.change([path], async (permit, at) => {
       const s = await lstat(at);
-      const target = await onDisk(await this.permit(at, true), s);
-      await this.recorded('delete', target, () => removeTree(noFollow(target)), {
+      const target = await onDisk(await permit(at, true), s);
+      await this.recorded('delete', target, () => remove(target), {
         // 目录可能已经删掉一部分
-        failed: () => (s.isDirectory() ? 'partial' : 'undone'),
+        failed: unfinished,
       });
       this.logger.info(`storage.local.delete ${target}`);
       return target;
@@ -1007,13 +1074,13 @@ class LocalView implements LocalFiles {
   }
 
   async rmdir(path: string): Promise<void> {
-    await inOrder([path], async at => {
+    await this.change([path], async (permit, at) => {
       const s = await lstat(at);
-      const target = await onDisk(await this.permit(at, true), s);
+      const target = await onDisk(await permit(at, true), s);
       if (!s.isDirectory()) throw Object.assign(new TextError(t('notDirectory')), { code: 'ENOTDIR' });
-      if ((await readdir(noFollow(target))).length > 0)
+      if ((await inDir(target, dir => readdir(dir))).length > 0)
         throw Object.assign(new TextError(t('notEmpty')), { code: 'ENOTEMPTY' });
-      await this.recorded('rmdir', target, () => rmdir(noFollow(target)));
+      await this.recorded('rmdir', target, () => atEntry(target, entry => rmdir(entry)));
       this.logger.info(`storage.local.rmdir ${target}`);
     });
   }
@@ -1031,8 +1098,8 @@ class LocalView implements LocalFiles {
     const at = await onDisk(found.at, found.s);
     const real = await this.permitRead(at, changing, true);
     // 判的那一刻上级是链接的，判的是另一处：按那一处另取
-    const { s, id } = real === at ? found : await identityOf(real);
-    const link = s.isSymbolicLink() ? { link: await readlink(noFollow(real)) } : undefined;
+    const { s, id } = real === at ? found : await identityOf(real, true);
+    const link = s.isSymbolicLink() ? { link: await atEntry(real, entry => readlink(entry)) } : undefined;
     return { ...localStat(real, s), id, nlink: s.nlink, ...link };
   }
 
@@ -1043,15 +1110,39 @@ class LocalView implements LocalFiles {
   private async permitRead(real: string, changing: readonly string[] = [], itself?: true): Promise<string> {
     if (changing.some(target => isInside(pathKey(target), pathKey(real)))) return real;
     const judged = await this.credential.permitted('read', real, itself);
-    if (judged === undefined) throw new TextError(t('localReadRefused', { path: real }));
-    return judged;
+    if (!judged) throw new TextError(t('localReadRefused', { path: real }));
+    return judged.path;
   }
 
-  /** 凭据此刻许写这个落点；whole 为整个换掉它（移动的两端、删除）。交回判的那个路径，改按它改 */
-  private async permit(target: string, whole?: true): Promise<string> {
-    const judged = await this.credential.permitted('write', target, whole);
-    if (judged === undefined) throw new TextError(t('localWriteRefused', { path: target }));
-    return judged;
+  /**
+   * 按先后改 paths 这几处（{@link inOrder}）。permit 判凭据此刻许写这个落点，whole 为整个换掉它（移动的两端、删除），交回判的那个路径，
+   * 改按它改；落定之后告诉凭据写完了，两处的是从前一处移到后一处，移成了的先说移到的
+   */
+  private change<T>(
+    paths: readonly string[],
+    act: (permit: (target: string, whole?: true) => Promise<string>, ...places: string[]) => Promise<T>,
+  ): Promise<T> {
+    const permitted: NonNullable<Awaited<ReturnType<ReachCredential['permitted']>>>[] = [];
+    const permit = async (target: string, whole?: true) => {
+      const judged = await this.credential.permitted('write', target, whole);
+      if (!judged) throw new TextError(t('localWriteRefused', { path: target }));
+      permitted.push(judged);
+      return judged.path;
+    };
+    const tell = (done: boolean) => {
+      const [from] = permitted;
+      for (const each of permitted.reverse()) each.wrote(done && each !== from ? from.path : undefined);
+    };
+    return inOrder(paths, (...places) => act(permit, ...places)).then(
+      result => {
+        tell(true);
+        return result;
+      },
+      err => {
+        tell(false);
+        throw err;
+      },
+    );
   }
 
   /**
@@ -1059,7 +1150,7 @@ class LocalView implements LocalFiles {
    * 看得到先到的建好了
    */
   private async makeDir(dir: string, mode?: number): Promise<string> {
-    const existing = await lstatOf(dir);
+    const existing = await itemAt(dir);
     if (existing?.isDirectory()) return onDisk(dir, existing);
     const made = making.then(() => this.makeLevels(dir, mode));
     making = made.catch(() => {});
@@ -1069,10 +1160,10 @@ class LocalView implements LocalFiles {
   /** 要新建的每一级从上往下各交一次检查点，回滚时空了才删 */
   private async makeLevels(dir: string, mode?: number): Promise<string> {
     // 根目录都不在的（Windows 上没有这个盘符）照系统的报错
-    const existing = await (dirname(dir) === dir ? lstat : lstatOf)(dir);
+    const existing = await (dirname(dir) === dir ? lstat : itemAt)(dir);
     if (existing) {
       // 那里是别的，照系统的报错。判过之后换进来的链接也是，不跟过去
-      if (!existing.isDirectory()) await mkdir(noFollow(dir));
+      if (!existing.isDirectory()) await atEntry(dir, at => mkdir(at));
       return onDisk(dir, existing);
     }
     const path = join(await this.makeLevels(dirname(dir)), basename(dir));
@@ -1081,11 +1172,15 @@ class LocalView implements LocalFiles {
       'mkdir',
       path,
       async () => {
-        // 刚看过之后别人建出来的照用
-        await mkdir(noFollow(path), { recursive: true });
+        await atEntry(path, async at => {
+          await mkdir(at).catch(async err => {
+            // 刚看过之后别人建出来的照用
+            if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || !(await lstat(at)).isDirectory()) throw err;
+          });
+        });
         made = true;
         // 建的时候给的权限位还要过一道 umask
-        if (mode !== undefined) await chmod(noFollow(path), mode);
+        if (mode !== undefined) await inDir(path, at => chmod(at, mode));
       },
       { failed: () => (made ? 'done' : 'undone') },
     );
@@ -1107,7 +1202,7 @@ class LocalView implements LocalFiles {
     }: {
       toPath?: string;
       renewed?: readonly RenewedFile[];
-      failed?: () => MutationOutcome | Promise<MutationOutcome>;
+      failed?: (err: unknown) => MutationOutcome | Promise<MutationOutcome>;
     } = {},
   ): Promise<void> {
     const reader = this.readerFor(toPath === undefined ? [path] : [path, toPath]);
@@ -1116,7 +1211,7 @@ class LocalView implements LocalFiles {
     try {
       await step();
     } catch (err) {
-      outcome = await failed();
+      outcome = await failed(err);
       throw err;
     } finally {
       await report?.(outcome, renewed);
@@ -1151,10 +1246,14 @@ async function landing(path: string): Promise<string> {
   const { real, stat } = await identify(dirname(abs));
   for (let at = real; !stat && dirname(at) !== at; at = dirname(at)) {
     const found = await lstatOf(at);
-    if (found?.isSymbolicLink()) throw Object.assign(new TextError(t('brokenLink', { path: at })), { code: 'ENOENT' });
+    if (found?.isSymbolicLink()) {
+      // 链接成环、指到进不去的地方的照系统的报
+      await orMissing(realpath(at));
+      throw Object.assign(new TextError(t('brokenLink', { path: at })), { code: 'ENOENT' });
+    }
     if (found) break;
   }
-  return join(real, basename(abs));
+  return join(real, entryName(abs));
 }
 
 /**

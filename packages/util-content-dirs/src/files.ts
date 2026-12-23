@@ -1,11 +1,12 @@
 // 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删与挪，以及按工作区列表取各项目里的目录
 
 // biome-ignore lint/style/noRestrictedImports: 内容目录在插件包里与项目里，不在存储根里；监听要递归，存储的监听只认存储地址
-import { constants, existsSync, watch } from 'node:fs';
+import { watch } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径、删与挪的内容目录在插件包里与项目里，不在存储根里
-import { lstat, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { lstat, realpath, rename, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { buffer } from 'node:stream/consumers';
+import { atEntry, entriesOf, inDir, openToRead, removeTree } from '@aalis/util-nofollow';
 import { diskAnswers } from './disk.js';
 
 /** 错误码是 ENOENT（不存在）的错误 */
@@ -19,6 +20,9 @@ function inside(root: string, path: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+/** 查不到属性的一项不收，别的照列 */
+const skip = async () => undefined;
+
 /** 目录下的真实子目录（不收符号链接与点开头的），交回真实路径，按名字的码元序；目录不存在时为空，别的读错抛出 */
 export async function listFolders(dir: string): Promise<string[]> {
   await diskAnswers(dir);
@@ -29,19 +33,24 @@ export async function listFolders(dir: string): Promise<string[]> {
     if (isNotFound(err)) return [];
     throw err;
   }
-  return (await readdir(base, { withFileTypes: true }))
-    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
-    .map(entry => entry.name)
+  return (await entriesOf(base, skip))
+    .flatMap(entry =>
+      typeof entry.name === 'string' && entry.isDirectory() && !entry.name.startsWith('.') ? [entry.name] : [],
+    )
     .sort()
     .map(name => join(base, name));
 }
 
-/** 文件夹下的全部文件（递归，不跟随符号链接），相对路径用 `/` 分段，按码元序；读不出的子目录跳过 */
+/**
+ * 文件夹下的全部文件（递归，不跟随符号链接，dir 自己与它的上级换成了链接的同样不跟），相对路径用 `/` 分段，按码元序；读不出的
+ * 目录跳过
+ */
 export async function listFiles(dir: string): Promise<string[]> {
   const out: string[] = [];
   const walk = async (at: string, prefix: string): Promise<void> => {
-    const entries = await readdir(at, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
+    for (const entry of await inDir(at, real => entriesOf(real, skip)).catch(() => [])) {
+      // 名字不是 UTF-8 的写不成路径
+      if (typeof entry.name !== 'string') continue;
       const rel = prefix + entry.name;
       if (entry.isDirectory()) await walk(join(at, entry.name), `${rel}/`);
       else if (entry.isFile()) out.push(rel);
@@ -71,23 +80,16 @@ export function checkExactRelPath(rel: string): string {
 }
 
 /**
- * macOS 内核认 `/.nofollow/<路径>`：解析时路径上任何一级是符号链接就报 ELOOP。别的系统，与内核不认它的 macOS（15.1 及以前，带上
- * 它一律报不存在，载入时探一次）上只靠 O_NOFOLLOW 不跟随最后一段
- */
-const NOFOLLOW = process.platform === 'darwin' && existsSync('/.nofollow/') ? '/.nofollow' : '';
-const noFollow = (path: string) => `${NOFOLLOW}${path}`;
-
-/**
- * 读根下一个文件的文本（UTF-8）：相对路径先校验，取真实路径，落在根的真实路径之外的（经符号链接指出去的）抛错；
- * 按判过的真实路径不跟随链接（{@link noFollow} 与 O_NOFOLLOW）、以不阻塞的方式打开，按打开的句柄核是普通文件、核大小，再从
+ * 读根下一个文件的文本（UTF-8）。root 要是 {@link listFolders} 交回的写法，不再取真实路径（理由见 {@link checkWithin}）。rel 原样
+ * 接在后面，取真实路径，落在根之外的（写着 `..` 的、经符号链接指出去的、根自己换成了链接的）抛错；
+ * 按判过的真实路径不跟随链接（util-nofollow 与 O_NOFOLLOW）、以不阻塞的方式打开，按打开的句柄核是普通文件、核大小，再从
  * 这个句柄读：判过之后换成链接的报错、不读链接指到的；换进来的命名管道、设备打开不挂住，报不是普通文件。给了 maxBytes 的超过
  * 时抛错。不存在时抛带 ENOENT 的错误
  */
 export async function readWithin(root: string, rel: string, maxBytes?: number): Promise<string> {
-  const base = await realpath(root);
-  const real = await realpath(join(base, checkRelPath(rel)));
-  if (!inside(base, real)) throw new Error(`${rel} 落在 ${base} 之外`);
-  const file = await open(noFollow(real), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  const real = await realpath(join(root, rel));
+  if (!inside(root, real)) throw new Error(`${rel} 落在 ${root} 之外`);
+  const file = await openToRead(real);
   try {
     const s = await file.stat();
     if (!s.isFile()) throw new Error(`${rel} 不是普通文件（命名管道、设备等），不读`);
@@ -150,27 +152,34 @@ export async function snapshot(dir: string, file: string, includeFiles = false):
   return parts.join('\n');
 }
 
-/** 根下的一个文件夹的真实路径：它要是真实目录（不是符号链接）、真实路径在根的真实路径之下且不是根本身，不然抛错 */
-async function folderWithin(root: string, dir: string): Promise<string> {
+/**
+ * dir 要是 {@link listFolders} 交回的写法（真实路径）、此刻是真实目录（不是符号链接）、在根的真实路径之下且不是根本身，不然抛错。dir 不再取
+ * 真实路径：它或它的上级在列过之后换成了链接的，取到的是链接指到的地方
+ */
+async function checkWithin(root: string, dir: string): Promise<void> {
   const base = await realpath(root);
-  if ((await lstat(dir)).isSymbolicLink()) throw new Error(`${dir} 是符号链接`);
-  const real = await realpath(dir);
-  if (real === base || !inside(base, real)) throw new Error(`${dir} 不在 ${base} 之下`);
-  return real;
+  if (dir === base || !inside(base, dir)) throw new Error(`${dir} 不在 ${base} 之下`);
+  const own = await atEntry(dir, at => lstat(at));
+  if (own.isSymbolicLink()) throw new Error(`${dir} 是符号链接`);
+  if (!own.isDirectory()) throw new Error(`${dir} 不是目录`);
 }
 
-/** 删掉根下的一个文件夹连同其下（要求同 {@link moveWithin}） */
+/** 删掉根下的一个文件夹连同其下（要求同 {@link moveWithin}）。删到一半失败的，已经删掉的回不来，报错里写明 */
 export async function removeWithin(root: string, dir: string): Promise<void> {
-  await rm(await folderWithin(root, dir), { recursive: true });
+  await checkWithin(root, dir);
+  await removeTree(dir).catch(err => {
+    if (!err.partial) throw err;
+    throw new Error(`${dir} 没有删完，里面的可能已经删掉一部分：${err.message}`, { cause: err });
+  });
 }
 
 /**
- * 把根下的一个文件夹连同其下挪到另一个根下、文件夹名不变：它要是真实目录（不是符号链接）、真实路径在根的真实路径之下且不是根
- * 本身，另一个根下已经有这个名字的不挪。两处不在同一个卷上时 rename 的 EXDEV 原样抛出
+ * 把根下的一个文件夹连同其下挪到另一个根下、文件夹名不变：dir 是 {@link listFolders} 交回的写法，要是真实目录（不是符号链接）、在根的
+ * 真实路径之下且不是根本身，另一个根下已经有这个名字的不挪。两处不在同一个卷上时 rename 的 EXDEV 原样抛出
  */
 export async function moveWithin(root: string, dir: string, toRoot: string): Promise<void> {
-  const real = await folderWithin(root, dir);
-  const to = join(toRoot, basename(real));
+  await checkWithin(root, dir);
+  const to = join(await realpath(toRoot), basename(dir));
   const taken = await lstat(to).then(
     () => true,
     (err: unknown) => {
@@ -178,8 +187,8 @@ export async function moveWithin(root: string, dir: string, toRoot: string): Pro
       throw err;
     },
   );
-  if (taken) throw new Error(`${toRoot} 下已经有 ${basename(real)}`);
-  await rename(real, to);
+  if (taken) throw new Error(`${toRoot} 下已经有 ${basename(dir)}`);
+  await atEntry(dir, from => atEntry(to, at => rename(from, at)));
 }
 
 /** 各项目工作区（带目录的工作区）里的 `.aalis/<sub>`，场所键是 `workspace:<id>` */

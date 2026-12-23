@@ -34,17 +34,6 @@ interface TakeDeps extends LocalDeps {
   maxWriteSize: number;
 }
 
-/**
- * 编辑、追加要改的原文，按字节交回（不解码：不是 UTF-8 的原文解码再编码会改坏没动的字节）。写回的整份内容受 maxWriteSize 管，
- * 原文超过它时写回必然超过（追加）或只有删掉大段才不超（编辑）：超过的不读，交回 undefined；判过大小之后文件变大的，读到超过
- * 也停下
- */
-async function readOriginal(files: LocalFiles, path: string, maxWriteSize: number): Promise<Buffer | undefined> {
-  const { size } = await files.stat(path);
-  const data = size > maxWriteSize ? size : await readLocalFileWithin(files, path, maxWriteSize);
-  return typeof data === 'number' ? undefined : Buffer.from(data);
-}
-
 function jsonError(err: unknown): string {
   return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
 }
@@ -733,12 +722,12 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
 
         let editedLines: { start: number; count: number } | undefined;
         // 读—改—写当一件事做：别的会话可能同时在改同一个文件，各读各写的话会读到同一份原文，后写的盖掉先写的
-        const written = await files.writeFile(path, async target => {
-          const original = await readOriginal(files, target, config.maxWriteSize);
-          if (original === undefined) throw new Error(`原文过大，超过限制 ${config.maxWriteSize} 字节，不能编辑`);
+        const written = await files.writeFile(path, async read => {
+          const original = await read(config.maxWriteSize);
+          if (typeof original === 'number') throw new Error(`原文过大，超过限制 ${config.maxWriteSize} 字节，不能编辑`);
           // 不是 UTF-8 的原文解码再编码会改坏没动的字节：不改
           if (!isUtf8(original)) throw new Error('文件不是 UTF-8 编码，不能按文本编辑；整份重写用 file_write');
-          const raw = original.toString('utf-8');
+          const raw = Buffer.from(original).toString('utf-8');
           // 行尾感知定位：只替换命中的那一段，编辑处之外的字节（含混合行尾、孤 \r）原样保留
           const hit = locateEdit(raw, oldText);
           if (hit.count === 0) throw new Error('在文件中未找到 oldText。请确保文本精确匹配（包括空格和缩进）。');
@@ -793,20 +782,17 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           { effect: 'read', path },
           { effect: 'write', path },
         ]);
-        const appendContent = args.content as string;
+        const added = Buffer.from(args.content as string, 'utf-8');
         let size = 0;
-        // 读—改—写当一件事做，理由同 file_edit
-        const written = await files.writeFile(path, async target => {
-          // 读原文失败不能吞成空串——整篇写回等于把原文静默截断成只剩新增部分。
-          // 只有 not-found 才走「创建」；读原文的其余错误（权限/瞬时 IO）一律原样上报，
-          // 宁可这次追加失败，也不拿空串当原文。
-          const existing = await readOriginal(files, target, config.maxWriteSize).catch(err => {
-            if (!isStorageNotFound(err)) throw err;
-            return Buffer.alloc(0);
+        // 读—改—写当一件事做，理由同 file_edit。没有原文的新建；别的读不到不拿空串当原文写回：那等于把它截断成只剩新增的部分
+        const written = await files.writeFile(path, async read => {
+          const original = await read(config.maxWriteSize).catch(err => {
+            if (isStorageNotFound(err)) return Buffer.alloc(0);
+            throw err;
           });
-          if (existing === undefined) throw new Error(`原文过大，超过限制 ${config.maxWriteSize} 字节，不能追加`);
+          if (typeof original === 'number') throw new Error(`原文过大，超过限制 ${config.maxWriteSize} 字节，不能追加`);
           // 按字节接在原文后面：原文是什么编码都原样保留
-          const content = Buffer.concat([existing, Buffer.from(appendContent, 'utf-8')]);
+          const content = Buffer.concat([original, added]);
           size = content.length;
           if (size > config.maxWriteSize) throw new Error(`追加后内容过大，超过限制 ${config.maxWriteSize} 字节`);
           return content;

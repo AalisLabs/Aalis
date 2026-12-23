@@ -143,12 +143,13 @@ export function inList(
  */
 export function fullCredential(): ReachCredential {
   return issueCredential(() => reachOf({ tier: 'full' }), {
-    userHome: USER,
+    npmrc: `${USER}/.npmrc`,
     instancePrefix: 'AALIS_',
     owner: true,
     baseEnv: async () => ({}),
     canonical: async path => path,
     noSandbox: () => undefined,
+    expectWrite: () => () => {},
     touched: () => undefined,
   });
 }
@@ -162,12 +163,13 @@ export const allows = async (
 /** 只放行 home 的隔离档凭据：别处的写要逐项批，批了写不等于批了读；canonical 缺省把路径原样当真实路径 */
 export function isolatedCredential(home: string, canonical = async (path: string) => path): ReachCredential {
   return issueCredential(() => reachOf({ tier: 'isolated', home }), {
-    userHome: USER,
+    npmrc: `${USER}/.npmrc`,
     instancePrefix: 'AALIS_',
     owner: true,
     baseEnv: async () => ({}),
     canonical,
     noSandbox: () => undefined,
+    expectWrite: () => () => {},
     touched: () => undefined,
   });
 }

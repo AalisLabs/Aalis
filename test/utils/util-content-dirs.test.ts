@@ -2,11 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   constants,
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -14,6 +16,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { snapshot, watchDir } from '../../packages/util-content-dirs/src/files.js';
@@ -37,6 +40,7 @@ const hooks = vi.hoisted(() => ({
   afterStat: undefined as (() => void) | undefined,
   /** 给了时，监听挂上了、一个事件都不来（Linux 上监听数用完时就是这样，不报错），记下挂过的 */
   deaf: undefined as undefined | (EventEmitter & { closed?: true })[],
+  opened: [] as FileHandle[],
 }));
 vi.mock('node:fs', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs')>();
@@ -55,6 +59,7 @@ vi.mock('node:fs/promises', async importOriginal => {
     open: (async (...args: Parameters<typeof fs.open>) => {
       hooks.beforeOpen?.();
       const file = await fs.open(...args);
+      hooks.opened.push(file);
       const stat = file.stat.bind(file);
       file.stat = (async (...statArgs: Parameters<typeof file.stat>) => {
         const result = await stat(...statArgs);
@@ -72,6 +77,10 @@ afterEach(() => {
   hooks.afterStat = undefined;
   hooks.deaf = undefined;
   removeTemp(temps);
+  expect(
+    hooks.opened.splice(0).filter(file => file.fd !== -1),
+    '打开的文件都关了',
+  ).toEqual([]);
 });
 
 const temp = () => {
@@ -98,7 +107,12 @@ describe('readWithin', () => {
     symlinkSync(join(outside, 'secret.md'), join(root, 'out.md'));
     expect(await readWithin(root, 'in.md')).toBe('里面的');
     for (const limit of [9, 9.5, Number.MAX_VALUE]) expect(await readWithin(root, 'in.md', limit)).toBe('里面的');
-    await expect(readWithin(root, 'out.md')).rejects.toThrow('之外');
+    mkdirSync(join(root, 'sub'));
+    for (const [at, rel] of [
+      [root, 'out.md'],
+      [join(root, 'sub'), '../in.md'],
+    ])
+      await expect(readWithin(at, rel), rel).rejects.toThrow('之外');
     await expect(readWithin(root, 'in.md', 3)).rejects.toThrow('超出大小上限 9B > 3B');
   });
 
@@ -149,8 +163,7 @@ describe('readWithin', () => {
     await expect(readWithin(root, 'in.md')).rejects.toMatchObject({ code: 'ELOOP' });
   });
 
-  // 别的系统上只不跟随最后一段
-  it.skipIf(process.platform !== 'darwin')('判过之后上级目录换成指向根外的链接：不读', async () => {
+  it.skipIf(process.platform === 'win32')('判过之后上级目录换成指向根外的链接：不读', async () => {
     const root = temp();
     const outside = temp();
     mkdirSync(join(root, 'sub'));
@@ -161,7 +174,7 @@ describe('readWithin', () => {
       rmSync(join(root, 'sub'), { recursive: true });
       symlinkSync(outside, join(root, 'sub'));
     };
-    await expect(readWithin(root, 'sub/in.md')).rejects.toMatchObject({ code: 'ELOOP' });
+    await expect(readWithin(root, 'sub/in.md')).rejects.toThrow();
   });
 
   it('按句柄核过大小之后文件变大：读到超过上限就停下，报超出大小上限', async () => {
@@ -189,6 +202,36 @@ describe('removeWithin', () => {
     await removeWithin(root, join(root, 'a'));
     expect(existsSync(join(root, 'a'))).toBe(false);
   });
+
+  it('列过之后换成了普通文件：不删、不挪', async () => {
+    const root = temp();
+    const file = join(root, 'a');
+    writeFileSync(file, 'x');
+    await expect(removeWithin(root, file)).rejects.toThrow('不是目录');
+    await expect(moveWithin(root, file, temp())).rejects.toThrow('不是目录');
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '删到一半失败：报错写明里面的可能已经删掉一部分与原因',
+    async () => {
+      const root = temp();
+      const locked = join(root, 'a', 'locked');
+      mkdirSync(join(locked, 'x'), { recursive: true });
+      writeFileSync(join(root, 'a', 'tool.yaml'), 'x');
+      chmodSync(locked, 0o300);
+      try {
+        await expect(removeWithin(root, join(root, 'a'))).rejects.toThrow(
+          /没有删完，里面的可能已经删掉一部分：EACCES.*locked/,
+        );
+        expect(readdirSync(join(root, 'a'))).toEqual(['locked']);
+        // 剩下的这一项删不掉，别的都没动
+        await expect(removeWithin(root, join(root, 'a'))).rejects.toThrow(/^EACCES/);
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
 });
 
 it('目录快照默认只跟踪入口文件，附属文件变化不触发工具重读', async () => {

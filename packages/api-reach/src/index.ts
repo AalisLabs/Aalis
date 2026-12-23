@@ -91,7 +91,8 @@ export type NetworkSetting = 'tier' | 'on' | 'off';
  *   以斜杠开头）。要锚在某个目录上的正则用这一种给，不把路径拼进 `pattern`：目录才能按真实路径补（withRealRoots）。
  *
  * 判定按 JS 正则比，点号也中换行；macOS 与 Windows 上不分大小写（路径按 {@link foldPath} 折叠后比），Windows 上反斜杠按斜杠比较。沙箱的生成器把同一条原样交给系统，
- * 只用两边意思相同的写法（`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同），`rest` 以 ^ 开头
+ * 只用两边意思相同的写法（`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同），`rest` 以 ^ 开头，最外层
+ * 有选择的括起来
  */
 export type PathMatcher =
   | { readonly path: string }
@@ -122,16 +123,45 @@ function hit(matcher: PathMatcher, path: string, platform: NodeJS.Platform): boo
   return rest !== undefined && matches(matcher.rest, rest);
 }
 
-/** key 是 root 或在它下面时，去掉 root 之后余下的那一截（空串，或以斜杠开头）；不在它下面时为 undefined */
+/** key 是 root 或在它下面时，去掉 root 之后余下的那一截（空串，或以斜杠开头）；不在它下面时为 undefined。root 可以带结尾的斜杠 */
 function below(root: string, key: string): string | undefined {
-  if (key === root) return '';
-  const prefix = root.endsWith('/') ? root : `${root}/`;
-  return key.startsWith(prefix) ? key.slice(prefix.length - 1) : undefined;
+  const dir = root.replace(/\/$/, '');
+  return key === dir || key.startsWith(`${dir}/`) ? key.slice(dir.length) : undefined;
 }
 
 /** 这个平台上比路径不分大小写，先按 {@link foldPath} 折叠再比（macOS 与 Windows 的卷默认不分） */
 export function foldsCase(platform: NodeJS.Platform): boolean {
   return platform === 'darwin' || platform === 'win32';
+}
+
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 规则去掉例外后的正则（源码），锚在目录上的把目录拼进去；目录先经 written 换写法，缺省照原样 */
+export function sourceOf(matcher: PathMatcher, written = (dir: string) => dir): string {
+  if ('pattern' in matcher) return matcher.pattern;
+  const root = escapeRegex(written('path' in matcher ? matcher.path : matcher.under).replace(/\/$/, ''));
+  return `^${root}${'path' in matcher ? '(/|$)' : matcher.rest.slice(1)}`;
+}
+
+/**
+ * 中不中 rules 里的一条，同逐条 {@link matchesRule}，判很多路径时用它：正则先编好，路径只折叠一次。多数路径一条都不中，合成一条先筛；
+ * 筛到的再分开判，例外只免它自己那一条
+ */
+export function matching(rules: readonly PathRule[], platform: NodeJS.Platform): (path: string) => boolean {
+  const keyed = (path: string) => keyOf(path, platform);
+  const anyOf = (matchers: readonly PathMatcher[]): ((key: string) => boolean) => {
+    if (matchers.length === 0) return () => false;
+    const source = matchers.map(matcher => `(?:${sourceOf(matcher, keyed)})`).join('|');
+    const any = new RegExp(source, foldsCase(platform) ? 'si' : 's');
+    return key => any.test(key);
+  };
+  const any = anyOf(rules);
+  const plain = anyOf(rules.filter(rule => !rule.except));
+  const carved = rules.flatMap(rule => (rule.except ? [{ hit: anyOf([rule]), spared: anyOf(rule.except) }] : []));
+  return path => {
+    const key = keyed(path);
+    return any(key) && (plain(key) || carved.some(({ hit, spared }) => hit(key) && !spared(key)));
+  };
 }
 
 const slash = (path: string, platform: NodeJS.Platform) => (platform === 'win32' ? path.replaceAll('\\', '/') : path);
@@ -473,7 +503,10 @@ const TERMINAL_DEVICES: PathRule = {
  */
 export const stagedName = (): string => `.aalis-${crypto.randomUUID().slice(0, 8)}.tmp`;
 // macOS 沙箱的正则不认 {8} 这种次数的写法
-const STAGED: PathRule = { pattern: '/\\.aalis-[0-9a-f]+\\.tmp$' };
+const STAGED = { pattern: '/\\.aalis-[0-9a-f]+\\.tmp$' };
+
+/** 目录 dir 里这样命名的临时文件（{@link stagedName}） */
+export const stagedIn = (dir: string): PathRule => ({ under: dir, rest: `^${STAGED.pattern}` });
 
 /**
  * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全机）一律放行，两张清单也不拦；其余按属性：
@@ -688,11 +721,16 @@ export interface ReachCredential {
   ): Promise<ReachVerdict>;
   /**
    * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整（whole 的同样只取上级的真实路径）；whole 同 {@link ReachRequest}
-   * （整个换掉这个路径：改名、删除、移走的两端）。认这次调用批过的一次性目标（{@link withApproved}）。许的交回判的那个真实路径，
-   * 不许的交回 undefined：要碰就按交回的碰，交进来的那个写法上级可能在判的那一刻是指到别处的链接、判完又换了回来。路径在的盘没
-   * 有回话（如断开的网络盘）时抛错，消息是原因：要在一个目录里起进程的，起之前先经它判一次
+   * （整个换掉这个路径：改名、删除、移走的两端）。认这次调用批过的一次性目标（{@link withApproved}）。不许的交回 undefined。
+   * 许的交回 path，判的那个真实路径：要碰就按它碰，交进来的那个写法上级可能在判的那一刻是指到别处的链接、判完又换了回来；许写的写完了（成没成
+   * 都算）调 wrote，移成了的先调移到的那一端，带上 from：原来在哪。在这之前，沙箱不把新出现的它当成命令建的；移过来的目录里原有的，也认得出。
+   * 路径在的盘没有回话（如断开的网络盘）时抛错，消息是原因：要在一个目录里起进程的，起之前先经它判一次
    */
-  permitted(effect: 'read' | 'write', path: string, whole?: true): Promise<string | undefined>;
+  permitted(
+    effect: 'read' | 'write',
+    path: string,
+    whole?: true,
+  ): Promise<{ readonly path: string; wrote(from?: string): void } | undefined>;
   /** 这条命令的沙箱策略，带上这次调用批过的目标（见 {@link sandboxPolicyOf}）；只在 exec 为 sandbox 时可取 */
   sandboxPolicy(): SandboxPolicy;
   /**

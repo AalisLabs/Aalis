@@ -255,7 +255,7 @@ describe('插件里', () => {
     const file = put(join(root, 'a', 'x.txt'), '甲');
     const credential = await host.reach.use.forCall(ownerTurn(session));
     await credential.require([{ effect: 'read', path: file }], async () => ({ ok: true }));
-    expect(await credential.permitted('read', file)).toBe(file);
+    expect(await credential.permitted('read', file)).toMatchObject({ path: file });
     await host.sessionManager.use.setCurrentDir(session, join(root, 'a'));
     cut();
     const looks = [
@@ -281,6 +281,8 @@ describe('插件里', () => {
     const turn = (signal?: AbortSignal) =>
       Promise.all([first.opening('instructions', signal), first.opening('dir-instructions', signal)]);
     await giveUp(turn);
+    // 停下的那一轮等了 1.2 秒；满 5 秒才算没回话
+    await sleep(4000);
     for (const reload of [false, false, true]) {
       if (reload) await first.app.plugins.reload(reachPlugin.name);
       expect(await within(turn(), 1000)).toEqual([[expect.stringContaining('全局的指令')], null]);

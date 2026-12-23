@@ -41,6 +41,11 @@ export interface SandboxService {
    * 命令不在沙箱里执行（档位改了，或没有本地效果）时抛错
    */
   spawn(command: SandboxCommand): Promise<SpawnHandle>;
+  /**
+   * 文件工具准了写这个路径（本机的真实路径），正要写；写完（成没成都算）调交回的函数，移成了的先调移到的那一端的，给它原来在哪。命令结束后才查
+   * 新建的受保护文件的沙箱凭它认出：这不是这时在跑的、写完之前起的命令建的，不用问；从那条命令写不到的地方移进来的目录，里面原有的也是
+   */
+  expectWrite?(path: string): (from?: string) => void;
 }
 
 /** `sandbox` 是普通调用型服务：业务层就是提供者的形状，每次调用打到选中的那一家 */

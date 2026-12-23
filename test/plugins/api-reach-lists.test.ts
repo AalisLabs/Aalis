@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ancestorsOf,
+  foldPath,
   matchesRule,
+  matching,
   type PathRule,
   type ProtectedLists,
   withRealRoots,
@@ -503,6 +505,98 @@ describe('大小写与分隔符', () => {
       ],
       win,
     );
+  });
+});
+
+it('折叠：只有 ASCII 可见字符的写法，与混着别的字时折叠出来的一样', () => {
+  const ascii = String.fromCharCode(...Array.from({ length: 95 }, (_, i) => 32 + i));
+  expect(foldPath(`${ascii}中`)).toBe(`${foldPath(ascii)}中`);
+});
+
+describe('一批规则编成的判断（matching）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const ENV = { pattern: '/\\.env[^/]*(/|$)', except: [{ pattern: '/\\.env\\.example$' }], byName: true } as const;
+  const DATA = { path: '/app/data', except: [{ path: '/app/data/workspace' }, { path: '/app/data/tmp/s' }] };
+  const RULES: PathRule[] = [
+    DATA,
+    ENV,
+    { pattern: '/\\.git(/|$)', byName: true, except: [] },
+    { path: '/' },
+    { path: '/a.b' },
+    { under: '/app', rest: '^/(data/(.+/)?key|x[^/]*)$', except: [{ under: '/app/data', rest: '^/ok(/|$)' }] },
+    { under: '/', rest: '^/lib(/|$)' },
+    { path: '\\App\\Straße' },
+  ];
+
+  it.each(['linux', 'darwin', 'win32'] as const)('与逐条判的结果相同：例外只免它自己那一条（%s）', platform => {
+    const names = [
+      'app',
+      'data',
+      'workspace',
+      'tmp',
+      's',
+      'ok',
+      'key',
+      'a.b',
+      'aXb',
+      '.env',
+      '.env.example',
+      '.git',
+      'lib',
+      'x\n1',
+      'STRASSE',
+      'App',
+    ];
+    let seed = 7;
+    const pick = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    let hits = 0;
+    for (let i = 0; i < 20_000; i++) {
+      const rules = RULES.filter(() => pick(3) === 0);
+      const slashed = `/${Array.from({ length: pick(5) }, () => names[pick(names.length)]).join('/')}`;
+      const path = platform === 'win32' && pick(2) ? slashed.replaceAll('/', '\\') : slashed;
+      const expected = rules.some(rule => matchesRule(rule, path, platform));
+      expect(matching(rules, platform)(path), `${path} ${JSON.stringify(rules)}`).toBe(expected);
+      if (expected) hits++;
+    }
+    expect(hits).toBeGreaterThan(5000);
+    expect(hits).toBeLessThan(15_000);
+    // 随机排不大到的：名字里有换行的一级、只多出几个字的同级
+    const slashed: PathRule[] = [
+      { path: '/srv/keys/' },
+      { under: '/srv/keys/', rest: '^$' },
+      { under: '/', rest: '^$' },
+    ];
+    for (const path of ['/app/data/x\n1/key', '/app/data2', '/a.bc', '/srv/keys', '/srv/keys/a', '/srv/keysets', '/'])
+      for (const rule of [...RULES, ...slashed])
+        expect(matching([rule], platform)(path), `${path} ${JSON.stringify(rule)}`).toBe(
+          matchesRule(rule, path, platform),
+        );
+  });
+
+  it('目录写成带结尾斜杠的：它自己也算', () => {
+    for (const rule of [{ path: '/srv/keys/' }, { under: '/srv/keys/', rest: '^$' }])
+      expect(matchesRule(rule, '/srv/keys', process.platform)).toBe(true);
+  });
+
+  it('判的时候不再编正则：整个数据目录除外几处的那条，管得到每条命令要看的几万个文件', () => {
+    const look = matching([DATA, ENV], process.platform);
+    const compiled = vi.fn();
+    vi.stubGlobal(
+      'RegExp',
+      class extends RegExp {
+        constructor(...args: ConstructorParameters<typeof RegExp>) {
+          compiled();
+          super(...args);
+        }
+      },
+    );
+    expect(look('/app/data/workspace/a.js')).toBe(false);
+    expect(look('/app/data/a.js')).toBe(true);
+    expect(compiled).not.toHaveBeenCalled();
   });
 });
 

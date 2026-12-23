@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Server } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { release, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type SandboxPolicy, sandboxPolicyOf, stagedName } from '../../packages/api-reach/src/index.js';
 import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
 import { reachOf } from '../fixtures/reach.js';
@@ -169,7 +169,7 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     ]);
   });
 
-  it('整个换掉就换掉了写成具体位置的拒写的目录（策略给出的）：不能改名、删除、新建，里面照常；挪走、改、挪回改不了受保护的', () => {
+  it('整个换掉就换掉了写成具体位置的拒写的目录（策略给出的）：不能改名、删除、新建、改权限，里面照常；挪走、改、挪回改不了受保护的', () => {
     const app = join(W, 'app');
     mkdirSync(join(app, 'node_modules'), { recursive: true });
     mkdirSync(join(app, 'packages', 'a', 'dist'), { recursive: true });
@@ -185,6 +185,8 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     const p = sandboxPolicyOf(reachOf({ home: W, lists }));
     expect(run(p, `mv '${app}' '${join(W, 'app2')}'`).status).not.toBe(0);
     expect(run(p, `mv '${join(app, 'packages')}' '${join(app, 'pk')}'`).status).not.toBe(0);
+    // 改成列不出，触及就看不到里面受保护的链接指到哪
+    for (const dir of [W, app, join(app, 'packages')]) expect(run(p, `chmod 311 '${dir}'`).status, dir).not.toBe(0);
     const moved = join(W, 'moved');
     run(
       p,

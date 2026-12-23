@@ -1,9 +1,19 @@
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, existsSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PromptContribution } from '../../packages/api-agent/src/index.js';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
@@ -38,6 +48,17 @@ import { within } from '../helpers/settling.js';
 // 取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
 
+/** 读原文之前、之后另做的一步 */
+const reading = vi.hoisted(() => ({ before: () => {}, after: () => {} }));
+vi.mock('../../packages/api-storage/src/index.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../packages/api-storage/src/index.js')>();
+  const readLocalFileWithin: typeof actual.readLocalFileWithin = async (...args) => {
+    reading.before();
+    return actual.readLocalFileWithin(...args).finally(() => reading.after());
+  };
+  return { ...actual, readLocalFileWithin };
+});
+
 const REACH = reachPlugin.name;
 const OWNER_IM = { platform: 'onebot', userId: OWNER_QQ };
 
@@ -52,6 +73,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  Object.assign(reading, { before: () => {}, after: () => {} });
   for (const app of apps.splice(0)) await app.stop();
   process.env.HOME = savedHome;
   removeDirs(dirs);
@@ -320,6 +342,38 @@ describe('一批里同时改同一个文件：读原文、改、写回中间不�
     expect(readFileSync(path, 'utf-8')).toBe('head\nA1\nB1\ntail\n');
     await Promise.all(['x', 'y'].map(content => call('file_append', { path, content })));
     expect(['head\nA1\nB1\ntail\nxy', 'head\nA1\nB1\ntail\nyx']).toContain(readFileSync(path, 'utf-8'));
+  });
+
+  it('两次追加到同一个还没有的文件：先到的新建，后到的接在后面', async () => {
+    const { project, call } = await start();
+    const path = join(project, 'log');
+    const added = await Promise.all(['x', 'y'].map(content => call('file_append', { path, content })));
+    expect(added.map(result => result.error)).toEqual([undefined, undefined]);
+    expect(['xy', 'yx']).toContain(readFileSync(path, 'utf-8'));
+  });
+
+  it('追加：没有原文的新建；读原文的那一刻它的目录被挪开、随即挪回来的，不当成没有原文，原文不丢', async () => {
+    const { project, call } = await start();
+    const path = join(dir(join(project, 'd')), 'a');
+    expect(await call('file_append', { path, content: '头一段' })).toMatchObject({ path, size: 9 });
+    const away = join(project, 'away');
+    reading.before = () => renameSync(join(project, 'd'), away);
+    reading.after = () => renameSync(away, join(project, 'd'));
+    expect((await call('file_append', { path, content: '，加的' })).error).toEqual(expect.any(String));
+    expect(readFileSync(path, 'utf-8')).toBe('头一段');
+  });
+
+  it('追加：原文读不了的，报的是读不了，原文不动', async () => {
+    const { project, call } = await start();
+    const path = join(project, 'a');
+    writeFileSync(path, '头一段');
+    reading.before = () => {
+      throw new Error('zz 读不了');
+    };
+    expect(await call('file_append', { path, content: '，加的' })).toEqual({
+      error: expect.stringContaining('zz 读不了'),
+    });
+    expect(readFileSync(path, 'utf-8')).toBe('头一段');
   });
 
   it.each<[string, [string, Record<string, unknown>][], string[]]>([

@@ -23,12 +23,13 @@ import { allows, CODE_DIR, LIMITS, LISTS, PROJECT, PROXY, reachOf, SESSION_TMP }
 // ════════════════════════════════════════════════════════════
 
 const deps = {
-  userHome: '/u',
+  npmrc: '/u/.npmrc',
   instancePrefix: 'AALIS_',
   owner: true,
   baseEnv: async () => ({ PATH: '/usr/bin' }),
   canonical: async (path: string) => path,
   noSandbox: () => undefined,
+  expectWrite: () => () => {},
   touched: () => undefined,
 };
 

@@ -7,8 +7,8 @@
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 量上限里的目录要不跟随链接地合计大小与项数，存储服务没有这个能力
-import { lstat, opendir } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { lstat, opendir, readdir } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import {
   type CommandLimits,
   commandOnline,
@@ -23,12 +23,13 @@ import {
   withApproved,
 } from '@aalis/api-reach';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
-import { noFollow } from './host-dirs.js';
+import { atEntry, entryName, inDir, nameOf, under, unopenable } from '@aalis/util-nofollow';
+import { isMissing } from './host-dirs.js';
 import { basicEnv, type Env, type ShellCredential, sandboxEnv } from './process-env.js';
 
 interface CredentialDeps {
-  /** 操作系统用户的主目录：沙箱里 npm 的用户配置从这里的 .npmrc 去掉 npm 的认证键 */
-  userHome: string;
+  /** 用户主目录的 .npmrc 的真实路径，激活时取：沙箱里 npm 的用户配置是它去掉认证键的副本 */
+  npmrc: string;
   /** 本实例环境变量名的前缀（api-host-paths 的 envPrefix）：这样开头的不交给沙箱里的命令 */
   instancePrefix: string;
   /** 子进程的基础环境：客户端报的环境快照，没有时在用户主目录下取的 login shell 环境 */
@@ -48,6 +49,8 @@ interface CredentialDeps {
   noSandbox(): TextRef | undefined;
   /** 这次调用碰了这个路径：判定放行、存储接着按它动手的（真实路径） */
   touched(path: string): void;
+  /** 文件工具准了写这个路径，正要写（api-sandbox 的同名方法） */
+  expectWrite(path: string): (from?: string) => void;
 }
 
 /** current 每次调用都算出这次调用当时的触及；noLocal 是没有本地效果时回给模型的缘由 */
@@ -69,7 +72,7 @@ export function issueCredential(
    * 真实路径接上最后一段，判的、卡上写的与存储动的是同一个路径
    */
   const judgedPath = async (path: string, whole?: true) =>
-    whole ? join(await deps.canonical(dirname(path)), basename(path)) : deps.canonical(path);
+    whole ? join(await deps.canonical(dirname(path)), entryName(path)) : deps.canonical(path);
   const canonicalOf = async (request: ReachRequest): Promise<ReachRequest> =>
     'path' in request ? { ...request, path: await judgedPath(request.path, request.whole) } : request;
   const credential: Omit<ReachCredential, typeof REACH_CREDENTIAL> = {
@@ -124,7 +127,7 @@ export function issueCredential(
       const reach = withApproved(now(), approved, effect);
       if (judgeReach(reach, { effect, path: real, ...(whole && { whole }) }).verdict !== 'allow') return undefined;
       if (passed.has(real)) deps.touched(real);
-      return real;
+      return { path: real, wrote: effect === 'write' ? deps.expectWrite(real) : () => {} };
     },
     sandboxPolicy: () => sandboxPolicyOf(now(), approved),
     async processEnv(mode) {
@@ -145,7 +148,7 @@ export function issueCredential(
         // 命令此刻不在沙箱里跑的（换了档）没有沙箱策略，不写代理变量
         const network = reach.exec === 'sandbox' ? sandboxPolicyOf(reach, granted).network : 'off';
         const proxy = network === 'off' ? undefined : `http://127.0.0.1:${network.proxyPort}`;
-        return sandboxEnv(env, reach.sessionTmp, deps.userHome, deps.instancePrefix, fenced(reach), proxy);
+        return sandboxEnv(env, reach.sessionTmp, deps.npmrc, deps.instancePrefix, fenced(reach), proxy);
       };
       // 批的只是这一条命令：在场所目录下起终端的凭据不带批过的目标，项目里的文件借不着
       const shellCredential: ShellCredential = async given => {
@@ -173,40 +176,70 @@ export function issueCredential(
 /** 同时在量的项至多这么多：量的经 libuv 的线程池，守护进程里别的文件读写也要用它 */
 const MEASURE_WIDTH = 8;
 
+/** 一个目录里的项分成这么多一份量，每份只打开一次它们所在的目录 */
+const MEASURE_SHARE = 32;
+
 /**
  * 量上限里的目录：合计的大小或项数超过上限、或量不出来时回原因。大小量的是 folders 下普通文件实际占用的空间合计（分到的块与
  * 大小取大的：macOS 上资源派生里的字节只在块数里，稀疏文件的块比大小少），项数是 folders 下的文件、目录与别的项的个数，不跟
- * 符号链接：folders 是激活时定下的真实路径，读盘经 noFollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是
+ * 符号链接：folders 是激活时定下的真实路径，读盘经 util-nofollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是
  * 同一件事），量不到围栏外。合计的任一项超过上限就停下不再往下量；目录按句柄逐批读，读出的名字一超过项数上限就不再读：几十万个
- * 空文件不计大小，量的开销以项数上限为界。不存在的、量的期间被删掉的不计；别的读不了（没有权限、路径超过长度上限、量的期间被
- * 换成链接等）回量不出，写明用文件工具删掉它在文件夹下的第一层：读不了的目录不能当成空的放过。同时在量的至多 MEASURE_WIDTH 项，
- * 一批都落定才看下一批：回原因时没有还在走的量
+ * 空文件不计大小，量的开销以项数上限为界。不存在的、量的期间被删掉或挪走的不计，Windows 上系统打不开的（unix socket 的文件这类）只计个数；别的读不了（没有权限、路径超过长度上限、量的
+ * 期间被换成指得到地方的链接等）回量不出，写明用文件工具删掉它在文件夹下的第一层：读不了的目录不能当成空的放过。同时在量的至多
+ * MEASURE_WIDTH 份，一份里一项一项来，一批都落定才看下一批：回原因时没有还在走的量
  */
 async function overLimit({ bytes, entries, folders }: CommandLimits): Promise<string | undefined> {
   let used = 0;
   let count = 0;
-  const pending = [...folders];
-  while (pending.length > 0 && used <= bytes && count <= entries) {
-    const batch = pending.splice(-MEASURE_WIDTH);
-    const settled = await Promise.allSettled(
-      batch.map(async path => {
-        const entry = await lstat(noFollow(path));
-        if (entry.isFile()) used += Math.max(entry.size, entry.blocks * 512);
-        else if (entry.isDirectory())
-          for await (const child of await opendir(noFollow(path))) {
-            pending.push(join(path, child.name));
-            if (++count > entries) break;
+  let failed: { readonly path: string; readonly code: string } | undefined;
+  const note = (path: string | Buffer, err: NodeJS.ErrnoException) => {
+    if (!isMissing(err) && !unopenable(err)) failed ??= { path: String(path), code: err.code ?? '' };
+  };
+  const pending: Array<{ dir: string | Buffer; names: Array<string | Buffer> }> = [];
+  /** 量 path 这一项，at 是它交给系统调用的写法；是目录的把里面的各项排进 pending */
+  const measure = async (path: string | Buffer, at: string | Buffer): Promise<void> => {
+    const entry = await lstat(at);
+    if (entry.isFile()) used += Math.max(entry.size, entry.blocks * 512);
+    if (!entry.isDirectory()) return;
+    let names: Array<string | Buffer> = [];
+    await inDir(path, async inside => {
+      try {
+        // 名字按字节读（见 nameOf）；Node 的类型没写 opendir 的 encoding 收 buffer
+        for await (const child of await opendir(inside, { encoding: 'buffer' as BufferEncoding })) {
+          names.push(nameOf(child.name as unknown as Buffer));
+          if (++count > entries) return;
+        }
+      } catch (err) {
+        if (!isMissing(err)) throw err;
+        // 文件系统不给各项的类型时，Node 照 inside 逐项补查，刚被删掉的一项就让整个目录报不存在。改成只读名字的，不补查；目录自己
+        // 没了的照样报
+        const read = names.length;
+        names = (await readdir(inside, { encoding: 'buffer' })).map(nameOf);
+        // 数过的不减：同时在读的别的目录可能已经因为超过上限停下
+        count += Math.max(0, names.length - read);
+      }
+    });
+    if (count > entries) return;
+    while (names.length > 0) pending.push({ dir: path, names: names.splice(-MEASURE_SHARE) });
+  };
+  await Promise.all(folders.map(folder => atEntry(folder, at => measure(folder, at)).catch(err => note(folder, err))));
+  while (pending.length > 0 && used <= bytes && count <= entries && !failed)
+    await Promise.all(
+      pending.splice(-MEASURE_WIDTH).map(({ dir, names }) =>
+        inDir(dir, async at => {
+          for (const name of names) {
+            if (used > bytes || count > entries) return;
+            try {
+              await measure(under(dir, name), under(at, name));
+            } catch (err) {
+              note(under(dir, name), err as NodeJS.ErrnoException);
+            }
           }
-      }),
+        }).catch(err => note(dir, err)),
+      ),
     );
-    const failed = settled.findIndex(
-      result => result.status === 'rejected' && (result.reason as NodeJS.ErrnoException).code !== 'ENOENT',
-    );
-    if (failed >= 0) {
-      const { code } = (settled[failed] as PromiseRejectedResult).reason as NodeJS.ErrnoException;
-      return `量不出 ${batch[failed]} 的大小（${code}）：用文件工具删掉 ${topEntry(folders, batch[failed])} 之后再执行，删不掉的请 owner 处理`;
-    }
-  }
+  if (failed)
+    return `量不出 ${failed.path} 的大小（${failed.code}）：用文件工具删掉 ${topEntry(folders, failed.path)} 之后再执行，删不掉的请 owner 处理`;
   const measured = `上限量的文件夹（${folders.join('、')}）合计超过`;
   if (count > entries) return `${measured}个数上限 ${entries} 项；先删掉里面用不着的文件与目录再执行`;
   if (used <= bytes) return undefined;

@@ -132,7 +132,7 @@ describe('判路径', () => {
       await expect(within(each.permitted('read', file), 500)).rejects.toThrow(reason);
     expect(disk.most).toBe(1);
     await mend();
-    expect(await (await sign()).permitted('read', file)).toBe(file);
+    expect(await (await sign()).permitted('read', file)).toMatchObject({ path: file });
   });
 
   it('整个换掉的不跟随那一项自己：指到断开的盘上的链接照样删得掉、移得走', async () => {
@@ -141,7 +141,8 @@ describe('判路径', () => {
     const { sign } = await session(root);
     await cut();
     const credential = await sign();
-    expect(await within(credential.permitted('write', join(root, 'data'), true), 500)).toBe(join(root, 'data'));
+    const judged = await within(credential.permitted('write', join(root, 'data'), true), 500);
+    expect(judged?.path).toBe(join(root, 'data'));
     expect(disk.most).toBe(0);
   });
 
@@ -291,7 +292,16 @@ describe('起命令', () => {
     } finally {
       Object.defineProperty(process, 'platform', platform);
     }
-    const policy = { readWithin: [dirs.base], readDeny: [], write: [], writeDeny: [], alwaysDeny: [], unixSockets: [] };
+    const none = {
+      readDeny: [],
+      write: [],
+      writeDeny: [],
+      alwaysDeny: [],
+      unixSockets: [],
+      approvedWrite: [],
+      dirs: [],
+    };
+    const policy = { ...none, readWithin: [dirs.base] };
     const credential = {
       [REACH_CREDENTIAL]: true,
       processEnv: async () => ({ PATH: [...tools, '/usr/bin'].join(delimiter) }),
