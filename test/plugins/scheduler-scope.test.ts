@@ -192,7 +192,7 @@ describe('不是 owner 建的任务的上限', () => {
     const { call, names } = await setup();
     for (const cron of ['every five minutes', '61 * * * *', '0 25 * * *']) {
       const out = String((await call('scheduler_create_job', hourly('zz-bad', { interval: undefined, cron }))).error);
-      expect(out, cron).toContain('非法');
+      expect(out, cron).toMatch(/非法 cron 表达式|cron 第 \d 字段里有一项写错/);
       expect(out, cron).not.toContain('至少隔');
     }
     expect(names()).toEqual([]);

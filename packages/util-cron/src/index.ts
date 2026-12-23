@@ -40,39 +40,34 @@ export function normalizeCronExpr(input: string): string | null {
   return null;
 }
 
+/** 一栏里的各项：半角、全角逗号都算分隔 */
+const fieldItems = (field: string) => field.split(/[,，]/);
+
+/** 一项：`*`、`5`、`1-5`，后面都可以接 `/步进` */
+const ITEM = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/;
+
 /**
- * 解析 cron 字段，返回命中数字集合。支持：`*`、`*\/5`、`1-5`、`1,3,5`、
+ * 一项命中的数，范围夹在 [min,max] 里（分钟的 `1-100` 到 59 为止）；写法不对、步进为 0、落在范围外的单值一个都没有。
+ * `起点/步进` 从起点走到 max
+ */
+function parseItem(item: string, min: number, max: number): number[] {
+  const match = ITEM.exec(item);
+  const step = Number(match?.[3] ?? 1);
+  if (!match || step === 0) return [];
+  const lo = Number(match[1] ?? min);
+  const hi = Number(match[2] ?? (match[1] === undefined || match[3] !== undefined ? max : lo));
+  const hits: number[] = [];
+  for (let i = Math.max(min, lo); i <= Math.min(max, hi); i += step) hits.push(i);
+  return hits;
+}
+
+/**
+ * 解析 cron 字段，返回命中数字集合。支持：`*`、`*\/5`、`1-5`、`1,3,5`（全角逗号也认）、
  * 以及范围+步进 `1-30/5` 与 起点+步进 `0/15`（从起点步进到 max）。
- * 非法字段（如 `abc`、`5-`、超界单值）解析为空集，由 validateCronExpr 在创建期拒绝。
+ * 一个数都没命中的项（如 `abc`、`5-`、超界单值）不计入，由 validateCronExpr 在创建期拒绝。
  */
 export function parseCronField(field: string, min: number, max: number): Set<number> {
-  const result = new Set<number>();
-  for (const part of field.split(',')) {
-    const trimmed = part.trim();
-    // 先拆步进：a-b/step、lo/step、*/step、a-b、lo、* 统一在此处理
-    const [rangePart, stepPart] = trimmed.split('/');
-    const step = stepPart !== undefined ? parseInt(stepPart, 10) : 1;
-    if (Number.isNaN(step) || step <= 0) continue; // 非法/缺失步进值 → 跳过该 part
-    let lo: number;
-    let hi: number;
-    if (rangePart === '*') {
-      lo = min;
-      hi = max;
-    } else if (rangePart.includes('-')) {
-      const [a, b] = rangePart.split('-').map(Number);
-      if (Number.isNaN(a) || Number.isNaN(b)) continue; // "5-"、"abc-def" 等
-      lo = a;
-      hi = b;
-    } else {
-      const n = parseInt(rangePart, 10);
-      if (Number.isNaN(n)) continue;
-      lo = n;
-      hi = stepPart !== undefined ? max : n; // `lo/step` → lo..max 步进；裸单值 → 仅该值
-    }
-    // 夹到 [min,max]，避免越界（如分钟字段 "1-100" 不放入 60-99 这些非法分钟）
-    for (let i = Math.max(min, lo); i <= Math.min(max, hi); i += step) result.add(i);
-  }
-  return result;
+  return new Set(fieldItems(field).flatMap(item => parseItem(item, min, max)));
 }
 
 /**
@@ -223,7 +218,8 @@ export function validateCronExpr(input: string): ValidateResult {
   const normalized = normalizeCronExpr(s);
   if (!normalized) return { ok: false, text: t('syntax', { expr: s }) };
   const fields = normalized.split(/\s+/);
-  // 逐字段校验：任一字段解析为空集（如 `abc`、`5-`、超界单值）即拒绝，避免静默生成永不触发的死任务。
+  // 逐项校验：有一项一个数都没命中（如 `abc`、`5-`、超界单值）就整条拒绝并写明是哪一项。丢掉它照收的话，任务会少触发或永不触发，
+  // 没有任何提示。
   const ranges: Array<[number, number]> = [
     [0, 59],
     [0, 23],
@@ -232,9 +228,10 @@ export function validateCronExpr(input: string): ValidateResult {
     [0, 7], // 星期：0-7，0 与 7 均为周日（cron 惯例）
   ];
   for (let i = 0; i < 5; i++) {
-    if (parseCronField(fields[i], ranges[i][0], ranges[i][1]).size === 0) {
-      return { ok: false, text: t('field', { field: i + 1, value: fields[i] }) };
-    }
+    const bad = fieldItems(fields[i]).find(item => parseItem(item, ...ranges[i]).length === 0);
+    // 空的一项只能是多打了逗号：照样写成「哪一项写错」的话，引号里是空的
+    if (bad === '') return { ok: false, text: t('comma', { field: i + 1, value: fields[i] }) };
+    if (bad !== undefined) return { ok: false, text: t('item', { field: i + 1, item: bad }) };
   }
   return { ok: true, kind: 'cron', normalized };
 }

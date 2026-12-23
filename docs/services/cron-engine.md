@@ -55,7 +55,7 @@ export type ValidateResult =
 
 失败分支的 `text` 是给人看的原因：`util-cron` 的实现给它字典里的文字对象，第三方引擎交字符串也可以。交给模型与写日志的取 `toSource`；要抛给人看的错时，字符串用 `Error`，文字对象用 `TextError`。
 
-`validate`（即 `util-cron` 的 `validateCronExpr`）是创建期的护栏：逐字段校验，任一字段解析为空集（如 `abc`、`5-`、超界单值）即拒绝，避免静默生成永不触发的死任务。`@every` 的间隔超过 `MAX_INTERVAL_SECONDS`（2147483 秒，约 24.8 天）同样拒绝：间隔交给 `setInterval`，延时超过 2^31-1 毫秒时 Node 按 1 毫秒处理，任务会每毫秒触发一次。
+`validate`（即 `util-cron` 的 `validateCronExpr`）是创建期的护栏：逐项校验，一栏里有一项写错或超出范围（如 `abc`、`5-`、`1,FRI` 里的 `FRI`、小时里的 `24`）就整条拒绝，原因写明是第几栏的哪一项，多打了逗号的写明多了逗号：丢掉那一项照收的话，任务会少触发或永不触发，没有任何提示。`@every` 的间隔超过 `MAX_INTERVAL_SECONDS`（2147483 秒，约 24.8 天）同样拒绝：间隔交给 `setInterval`，延时超过 2^31-1 毫秒时 Node 按 1 毫秒处理，任务会每毫秒触发一次。
 
 ### 2.3 无状态纯函数（`@aalis/util-cron`，可独立 import，不必经服务）
 
@@ -64,7 +64,7 @@ export type ValidateResult =
 | 函数 | 签名 | 用途 |
 | --- | --- | --- |
 | `normalizeCronExpr` | `(input: string) => string \| null` | 别名（`@daily` 等）展开为 5 字段；`@every` 原样；不识别返回 null |
-| `parseCronField` | `(field, min, max) => Set<number>` | 解析单字段命中集合，支持 `*` `*/5` `1-5` `1,3,5` `1-30/5` `0/15` |
+| `parseCronField` | `(field, min, max) => Set<number>` | 解析单字段命中集合，支持 `*` `*/5` `1-5` `1,3,5`（全角逗号也认）`1-30/5` `0/15`，一个数都没命中的项不计入 |
 | `dateFieldsInTimeZone` | `(date, timeZone?) => {minute,hour,day,month,weekday}` | 按时区拆 Date 为 cron 字段数字 |
 | `compileCron` | `(normalized, timeZone?) => {fields, minutes, matchesHour}` | 将标准化的五字段表达式编译为时区字段读取函数、分钟集合与时、日、月、星期的联合判定 |
 | `matchesCron` | `(expr, date, timeZone?) => boolean` | 判断某时刻是否命中（不处理 `@every`） |
@@ -194,7 +194,7 @@ export default definePlugin({
 - **`nextFireTime` 有上限**：引擎按指定时区查找。当前小时、日、月或星期不匹配时，引擎跳到下一个当地整点。若期间有夏令时切换使当地日期或小时提前变化，引擎逐分钟检查这段时间。cron 在 `lookaheadMinutes`（默认 366×24×60 ≈ 一年零一天）内没命中就返回 `null`，极稀疏的表达式（如 `2/30` 月）可能落空。
 - **进程内、非持久化**：所有订阅都是内存 timer，进程重启即丢；持久化任务定义、重启恢复属上层（scheduler/工作流各自落盘后重新 `subscribe`）。**进程停机期间错过的触发不会补跑**（回补只覆盖进程活着但 tick 晚到的情形，且上限 5 分钟）。
 - **`day` 与 `weekday` 取交集而非并集**：`matchesCron` 用 `&&` 串联五个字段（`packages/util-cron/src/index.ts`），与 Vixie cron「日/周谁限定取并集」的传统行为**不同**——同时写日和周会变成「既是某日又是某周几」才触发。
-- **字段越界被静默夹取**：`parseCronField` 把范围夹到 `[min,max]`（`packages/util-cron/src/index.ts`），如分钟字段 `1-100` 不会塞入 60-99；但**整字段解析为空集**会在 `validate` 阶段被拒，不会生成死任务。
+- **范围越界被静默夹取**：`parseCronField` 把范围夹到 `[min,max]`（`packages/util-cron/src/index.ts`），如分钟字段 `1-100` 不会塞入 60-99；单个的数超出范围、或写错的，在 `validate` 阶段被拒，不会生成少触发或永不触发的任务。
 - **午夜的小时数**：`dateFieldsInTimeZone` 使用 `hourCycle: 'h23'`，午夜为 0。其他提供者也应按 0 到 23 点匹配。
 
 ## 8. 交叉链接

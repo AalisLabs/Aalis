@@ -7,7 +7,8 @@ const SOURCE = {
   every: '无法识别的 @every 表达式：{expr}',
   interval: '间隔须大于 0 且不超过 {max, number} 秒（约 24.8 天）：{value}',
   syntax: '非法 cron 表达式（需 5 字段或别名）：{expr}',
-  field: 'cron 第 {field, number} 字段非法（解析为空）：「{value}」',
+  item: 'cron 第 {field, number} 字段里有一项写错或超出范围：「{item}」',
+  comma: 'cron 第 {field, number} 字段里多了一个逗号：「{value}」',
 } as const;
 export type Source = typeof SOURCE;
 

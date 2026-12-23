@@ -278,7 +278,7 @@ describe('新建', () => {
       );
       expect(resolveText(error, ['zh-CN'])).toBe('非法 cron 表达式（需 5 字段或别名）：every five minutes');
       expect(await createByTool({ name: 'k', cron: '61 * * * *', content: 'x' })).toEqual({
-        error: 'cron 第 1 字段非法（解析为空）：「61」',
+        error: 'cron 第 1 字段里有一项写错或超出范围：「61」',
       });
       expect(jobs()).toEqual([]);
       expect(files.has('data:/scheduler-jobs.json')).toBe(false);

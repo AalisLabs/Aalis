@@ -383,7 +383,7 @@ describe('写错的触发器当场拒收', () => {
   it('cron、interval、once 写错：workflow_define 与工作流页都报原因，不保存；写对的照收', async () => {
     await boot();
     const bad: Array<[string, string, string]> = [
-      ['cron 字段越界', '  type: cron\n  expr: "61 * * * *"', 'cron 第 1 字段非法（解析为空）：「61」'],
+      ['cron 字段越界', '  type: cron\n  expr: "61 * * * *"', 'cron 第 1 字段里有一项写错或超出范围：「61」'],
       ['cron 没写表达式', '  type: cron', '表达式为空'],
       ['interval 写成字符串', '  type: interval\n  seconds: abc', badInterval('abc')],
       ['interval 是负数', '  type: interval\n  seconds: -5', badInterval('-5')],
@@ -444,7 +444,7 @@ describe('写错的触发器当场拒收', () => {
     writeFileSync(join(defsDir(), 'zz-cron.yaml'), yamlOf('zz-cron', '  type: cron\n  expr: "61 * * * *"'));
     await boot();
     const unavailable = {
-      status: { text: '触发源不可用：cron 第 1 字段非法（解析为空）：「61」', state: 'attention' },
+      status: { text: '触发源不可用：cron 第 1 字段里有一项写错或超出范围：「61」', state: 'attention' },
       enabled: false,
       disabled: false,
     };

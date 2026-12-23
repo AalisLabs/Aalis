@@ -52,7 +52,6 @@ describe('util-cron: 表达式解析', () => {
     if (ev.ok) expect(ev.intervalSeconds).toBe(30);
     expect(validateCronExpr('').ok).toBe(false);
     expect(validateCronExpr('garbage').ok).toBe(false);
-    // 逐字段校验：解析为空的字段被拒（旧实现只数字段个数会放行 99 这类非法值）
     expect(validateCronExpr('99 * * * *').ok).toBe(false);
     expect(validateCronExpr('1-30/5 9 * * *').ok).toBe(true);
   });
@@ -73,9 +72,43 @@ describe('util-cron: 表达式解析', () => {
       source: '非法 cron 表达式（需 5 字段或别名）：garbage',
     });
     expect(rejected('0 99 * * *')).toEqual({
-      en: 'Cron field 2 is invalid (parses to nothing): “99”',
-      source: 'cron 第 2 字段非法（解析为空）：「99」',
+      en: 'Cron field 2 has an item that is malformed or out of range: “99”',
+      source: 'cron 第 2 字段里有一项写错或超出范围：「99」',
     });
+  });
+
+  it.each([
+    ['0 9 * * 1,FRI', 5, 'FRI'],
+    ['0 8,12,18,24 * * *', 2, '24'],
+    ['0,60 9 * * *', 1, '60'],
+    ['0 9 1,L * *', 3, 'L'],
+    ['0 9 0,15 * *', 3, '0'],
+    ['0 9am * * *', 2, '9am'],
+    ['0 9,18点 * * *', 2, '18点'],
+    ['0 9 * 1-3-5 *', 4, '1-3-5'],
+    ['0 9 * * 5-1', 5, '5-1'],
+    ['*/15x * * * *', 1, '*/15x'],
+    ['1/2/3 * * * *', 1, '1/2/3'],
+  ])('一栏里有一项认不出就整条不收，写明是哪一项：%s', (expr, field, item) => {
+    const result = validateCronExpr(expr);
+    if (result.ok || typeof result.text === 'string') throw new Error(`${expr} 应被拒，原因是文字对象`);
+    expect(result.text.source).toBe(`cron 第 ${field} 字段里有一项写错或超出范围：「${item}」`);
+  });
+
+  it.each([
+    '0 9,18, * * *',
+    '0 ,9 * * *',
+    '0 9，，18 * * *',
+  ])('一栏里多打了逗号：不收，写明多了逗号与这一栏的原文：%s', expr => {
+    const result = validateCronExpr(expr);
+    if (result.ok || typeof result.text === 'string') throw new Error(`${expr} 应被拒，原因是文字对象`);
+    expect(result.text.source).toBe(`cron 第 2 字段里多了一个逗号：「${expr.split(' ')[1]}」`);
+  });
+
+  it('中文逗号当逗号认：校验通过，两个钟点都命中', () => {
+    expect(validateCronExpr('0 9，18 * * *').ok).toBe(true);
+    const at = (hour: number) => new Date(2025, 5, 15, hour, 0);
+    expect([9, 12, 18].map(hour => matchesCron('0 9，18 * * *', at(hour)))).toEqual([true, false, true]);
   });
 });
 
