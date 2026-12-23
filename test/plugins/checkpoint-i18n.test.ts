@@ -107,9 +107,10 @@ describe('回滚结果里的原因按全局层的语言', () => {
       },
     };
     app.bind({ provide }).provide.use(memory, standIn as never);
-    const allows = async (_effect: string, path: string) => path !== join(paths.workspace, 'private.txt');
+    const permitted = async (_effect: string, path: string) =>
+      path === join(paths.workspace, 'private.txt') ? undefined : path;
     app.bind({ provide }).provide.use(reach, {
-      forCall: async () => Object.create(fullCredential(), { allows: { value: allows } }),
+      forCall: async () => Object.create(fullCredential(), { permitted: { value: permitted } }),
     } as never);
     const plugins: Array<{ definition: PluginDefinition; config?: Record<string, unknown> }> = [
       { definition: storageLocalPlugin },

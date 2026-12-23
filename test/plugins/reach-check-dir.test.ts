@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DirCheck } from '../../packages/api-reach/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
+import { allows } from '../fixtures/reach.js';
 import {
   dir,
   OWNER_QQ,
@@ -292,7 +293,7 @@ describe('checkDir', () => {
     apps.push(started.app);
     const webui = (await started.host.sessionManager.use.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     const credential = await started.host.reach.use.forCall(ownerTurn(webui));
-    expect(await credential.allows('read', join(dirs.app, 'data', 'workspace', 'a.md'))).toBe(true);
+    expect(await allows(credential, 'read', join(dirs.app, 'data', 'workspace', 'a.md'))).toBe(true);
   });
 
   it.each([
@@ -456,7 +457,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     apps.push(started.app);
     const webui = (await started.host.sessionManager.use.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     const credential = await started.host.reach.use.forCall(ownerTurn(webui));
-    expect(await credential.allows('read', join(dirs.data, 'workspace', 'a.md'))).toBe(true);
+    expect(await allows(credential, 'read', join(dirs.data, 'workspace', 'a.md'))).toBe(true);
   });
 
   it('用户主目录是数据卷的写法（HOME 这样给）：~ 与短写法的主目录照样太宽，~/.ssh 下照样受保护', async () => {

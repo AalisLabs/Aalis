@@ -114,10 +114,10 @@ export function issueCredential(
       approved.push(...unmet.map(({ request }) => request));
       return { allowed: true };
     },
-    async allows(effect, path, whole) {
+    async permitted(effect, path, whole) {
       const real = await judgedPath(path, whole);
       const reach = withApproved(now(), approved, effect);
-      return judgeReach(reach, { effect, path: real, ...(whole && { whole }) }).verdict === 'allow';
+      return judgeReach(reach, { effect, path: real, ...(whole && { whole }) }).verdict === 'allow' ? real : undefined;
     },
     sandboxPolicy: () => sandboxPolicyOf(now(), approved),
     async processEnv(mode) {

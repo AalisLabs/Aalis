@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OriginTurn } from '../../packages/api-authority/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
+import { allows } from '../fixtures/reach.js';
 import {
   ownerTurn,
   projectSession,
@@ -93,7 +94,7 @@ describe('仓库的 git 目录', () => {
       expect(swap.status, swap.stderr).toBe(0);
 
       const next = await svc.forCall(memberTurn);
-      const allowsWrite = await next.allows('write', ref);
+      const allowsWrite = await allows(next, 'write', ref);
       const inPolicy = next.sandboxPolicy().write.includes(join(dirs.base, 'victim', '.git'));
       spawnSync(
         '/usr/bin/sandbox-exec',
@@ -117,7 +118,7 @@ describe('仓库的 git 目录', () => {
     renameSync(proj, join(dirs.base, 'stash'));
     symlinkSync(join(dirs.base, 'victim'), proj);
     const credential = await svc.forCall(ownerTurn(session));
-    expect(await credential.allows('write', ref)).toBe(false);
+    expect(await allows(credential, 'write', ref)).toBe(false);
     expect(
       credential.sandboxPolicy().write.filter(root => root.endsWith('/.git')),
       '沙箱的可写根里没有 git 目录',
@@ -138,10 +139,10 @@ describe('仓库的 git 目录', () => {
     const { proj, outerObjects, ownObjects } = nested();
     const session = await projectSession(sm, proj);
     const before = await svc.forCall(ownerTurn(session));
-    expect(await before.allows('write', join(ownObjects, 'ab')), '挪走之前：它自己的').toBe(true);
-    expect(await before.allows('write', join(outerObjects, 'ab')), '挪走之前：外层的').toBe(false);
+    expect(await allows(before, 'write', join(ownObjects, 'ab')), '挪走之前：它自己的').toBe(true);
+    expect(await allows(before, 'write', join(outerObjects, 'ab')), '挪走之前：外层的').toBe(false);
     renameSync(proj, join(dirs.base, 'stash'));
-    expect(await (await svc.forCall(ownerTurn(session))).allows('write', join(outerObjects, 'ab'))).toBe(false);
+    expect(await allows(await svc.forCall(ownerTurn(session)), 'write', join(outerObjects, 'ab'))).toBe(false);
   });
 
   it.skipIf(asRoot)('项目目录被改成没有权限进入：不改从上级找，外层仓库的 git 目录不可写', async () => {
@@ -150,7 +151,7 @@ describe('仓库的 git 目录', () => {
     const session = await projectSession(sm, proj);
     chmodSync(proj, 0);
     try {
-      expect(await (await svc.forCall(ownerTurn(session))).allows('write', join(outerObjects, 'ab'))).toBe(false);
+      expect(await allows(await svc.forCall(ownerTurn(session)), 'write', join(outerObjects, 'ab'))).toBe(false);
     } finally {
       chmodSync(proj, 0o700);
     }
@@ -182,7 +183,7 @@ describe('建窗口的文件夹与本会话临时区', () => {
     expect({ home: next.home, sessionTmp: next.sessionTmp }).toEqual({ home, sessionTmp: tmp });
     expect([existsSync(homeTarget), existsSync(tmpTarget)]).toEqual([false, false]);
     expect([lstatSync(home).isSymbolicLink(), lstatSync(tmp).isSymbolicLink()]).toEqual([true, true]);
-    expect(await next.allows('write', join(tmp, 'x'))).toBe(false);
-    expect(await next.allows('write', join(home, 'x'))).toBe(false);
+    expect(await allows(next, 'write', join(tmp, 'x'))).toBe(false);
+    expect(await allows(next, 'write', join(home, 'x'))).toBe(false);
   });
 });

@@ -9,6 +9,7 @@ import type { AuthorityManager } from '../../packages/plugin-authority/src/autho
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { allows } from '../fixtures/reach.js';
 import {
   dir,
   OWNER_QQ,
@@ -450,8 +451,8 @@ describe('加了就生效', () => {
     const extra = dir(join(dirs.base, 'code', 'proj'));
     const { sm, run, svc } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await (await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.md'))).toBe(false);
+    expect(await allows(await svc.forCall(ownerTurn(webui)), 'write', join(extra, 'a.md'))).toBe(false);
     await run(OWNER_TURN, webui, `dir add ${extra}`);
-    expect(await (await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.md'))).toBe(true);
+    expect(await allows(await svc.forCall(ownerTurn(webui)), 'write', join(extra, 'a.md'))).toBe(true);
   });
 });

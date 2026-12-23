@@ -40,7 +40,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { readEntriesOf } from '../fixtures/memory-entries.js';
-import { fullCredential, isolatedCredential } from '../fixtures/reach.js';
+import { allows, fullCredential, isolatedCredential } from '../fixtures/reach.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -203,8 +203,8 @@ describe('checkpoint × storage (真 fs)', () => {
       { effect: 'write' as const, path: join(ws, 'out.md'), whole: true as const },
     ];
     expect(await isolated.require(requests, async () => ({ ok: true }))).toEqual({ allowed: true });
-    expect(await isolated.allows('read', target)).toBe(false);
-    expect(await isolated.allows('read', join(ws, 'out.md'))).toBe(false);
+    expect(await allows(isolated, 'read', target)).toBe(false);
+    expect(await allows(isolated, 'read', join(ws, 'out.md'))).toBe(false);
 
     const turnId = await runTurn('s-fence', async () => {
       const view = storage.local(isolated);
@@ -229,7 +229,7 @@ describe('checkpoint × storage (真 fs)', () => {
     mkdirSync(fence);
     const isolated = isolatedCredential(fence);
     await isolated.require([{ effect: 'write', path: typed }], async () => ({ ok: true }));
-    expect(await isolated.allows('read', join(ws, 'README.md'))).toBe(false);
+    expect(await allows(isolated, 'read', join(ws, 'README.md'))).toBe(false);
 
     const turnId = await runTurn('s-case', async () => {
       await storage.local(isolated).writeFile(typed, 'NEW');
@@ -255,7 +255,7 @@ describe('checkpoint × storage (真 fs)', () => {
       ],
       async () => ({ ok: true }),
     );
-    expect(await isolated.allows('read', join(to, 'keep.txt'))).toBe(false);
+    expect(await allows(isolated, 'read', join(to, 'keep.txt'))).toBe(false);
 
     const turnId = await runTurn('s-moved', async () => {
       await storage.local(isolated).writeFile(join(ws, 'keep.txt'), 'NEW');

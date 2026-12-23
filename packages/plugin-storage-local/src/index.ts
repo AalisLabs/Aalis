@@ -574,15 +574,12 @@ async function atomicWrite(abs: string, data: string | Buffer, mode: number | un
   }
 }
 
-/** 路径本身（不跟随最后一段的链接）的信息；不存在时为 undefined */
-async function lstatOf(path: string): Promise<Stats | undefined> {
-  try {
-    return await lstat(path);
-  } catch (err) {
+/** 路径本身（不跟随最后一段的链接）的信息；不存在（ENOENT）时为 undefined，别的错照抛 */
+const lstatOf = (path: string): Promise<Stats | undefined> =>
+  lstat(path).catch(err => {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw err;
-  }
-}
+  });
 
 /**
  * 判过的本机路径照这个写法交给系统调用。macOS 内核认 `/.nofollow/<路径>`：解析时路径上任何一级是符号链接就报 ELOOP（作用在最后
@@ -720,7 +717,7 @@ function localEntry(name: string, path: string, s: Stats): LocalEntry {
 }
 
 /**
- * 按一张触及凭据开的本机文件视图（契约见 api-storage 的 LocalFiles）。路径先取真实路径再交凭据判，读写的就是判过的那个路径：
+ * 按一张触及凭据开的本机文件视图（契约见 api-storage 的 LocalFiles）。路径先取真实路径再交凭据判，读写的就是凭据交回的、判的那个路径：
  * 判过之后的系统调用都经 {@link noFollow}，这期间路径上哪一级被换成链接就报错、什么都不动。写的落点按上级的真实路径取，最后一段
  * 是链接时写入拒、移动与删除动的是链接本身
  */
@@ -743,8 +740,9 @@ class LocalView implements LocalFiles {
         items.slice(start, start + LIST_STATS).map(async item => {
           const child = join(dir, item.name);
           const real = item.isSymbolicLink() ? await realpath(child).catch(() => undefined) : child;
-          if (real === undefined || !(await this.credential.allows('read', real))) return undefined;
-          const s = await stat(noFollow(real)).catch(() => undefined);
+          const judged = real === undefined ? undefined : await this.credential.permitted('read', real);
+          if (judged === undefined) return undefined;
+          const s = await stat(noFollow(judged)).catch(() => undefined);
           return s && localEntry(item.name, child, s);
         }),
       );
@@ -784,9 +782,9 @@ class LocalView implements LocalFiles {
       const existing = await lstatOf(at);
       if (existing?.isSymbolicLink()) throw new TextError(t('symlink'));
       if (existing?.isDirectory()) throw new TextError(t('overwriteDirectory'));
-      await this.permit(at);
+      const permitted = await this.permit(at);
       if (existing && options?.exclusive) throw new TextError(t('targetExists'));
-      const place = existing ? await onDisk(at, existing) : at;
+      const place = existing ? await onDisk(permitted, existing) : permitted;
       const content = typeof data === 'function' ? await data(place) : data;
       // 先建目录再快照文件：清单里目录排在文件之前，回滚逆序先删文件、再删空了的目录
       const target = join(await this.makeDir(dirname(place)), basename(place));
@@ -821,11 +819,11 @@ class LocalView implements LocalFiles {
   }
 
   async move(from: string, to: string): Promise<{ from: string; to: string }> {
-    return inOrder([from, to], async (at, place) => {
+    return inOrder([from, to], async (at, dest) => {
       const moving = await lstat(at);
-      await this.permit(at, true);
-      await this.permit(place, true);
-      const source = await onDisk(at, moving);
+      const permitted = await this.permit(at, true);
+      const place = await this.permit(dest, true);
+      const source = await onDisk(permitted, moving);
       const target = join(await this.makeDir(dirname(place)), basename(place));
       const existing = await lstatOf(target);
       // 大小写不敏感的卷上只改大小写：目标就是源本身（身份相同、同一个上级、名字折叠后相同），照常改名，不占位。目标的写法是目录里
@@ -865,13 +863,11 @@ class LocalView implements LocalFiles {
 
   async mkdir(path: string, options?: { readonly mode?: number }): Promise<string> {
     return inOrder([path], async at => {
-      await this.permit(at);
-      // 点名的就是指到目录的链接，算已经在了
-      if ((await lstatOf(noFollow(at)))?.isSymbolicLink()) {
-        const real = await realpath(at).catch(() => at);
-        if ((await lstat(noFollow(real))).isDirectory()) return real;
-      }
-      const target = await this.makeDir(at, options?.mode);
+      const permitted = await this.permit(at);
+      // 点名的就是链接的，判的是它指到的地方：指到目录的算已经在了；断掉的照系统的报已存在，不在它指到的地方建
+      if ((await lstatOf(at))?.isSymbolicLink() && !(await lstatOf(permitted)))
+        throw Object.assign(new Error(`EEXIST: file already exists, mkdir '${at}'`), { code: 'EEXIST' });
+      const target = await this.makeDir(permitted, options?.mode);
       this.logger.info(`storage.local.mkdir ${target}`);
       return target;
     });
@@ -880,8 +876,7 @@ class LocalView implements LocalFiles {
   async delete(path: string): Promise<string> {
     return inOrder([path], async at => {
       const s = await lstat(at);
-      await this.permit(at, true);
-      const target = await onDisk(at, s);
+      const target = await onDisk(await this.permit(at, true), s);
       await this.recorded('delete', target, () => removeTree(noFollow(target)), {
         // 目录可能已经删掉一部分
         failed: () => (s.isDirectory() ? 'partial' : 'undone'),
@@ -894,8 +889,7 @@ class LocalView implements LocalFiles {
   async rmdir(path: string): Promise<void> {
     await inOrder([path], async at => {
       const s = await lstat(at);
-      await this.permit(at, true);
-      const target = await onDisk(at, s);
+      const target = await onDisk(await this.permit(at, true), s);
       if (!s.isDirectory()) throw Object.assign(new TextError(t('notDirectory')), { code: 'ENOTDIR' });
       if ((await readdir(noFollow(target))).length > 0)
         throw Object.assign(new TextError(t('notEmpty')), { code: 'ENOTEMPTY' });
@@ -906,33 +900,36 @@ class LocalView implements LocalFiles {
 
   /** 读的路径：跟随链接取真实路径，凭据此刻许读，changing 见 {@link permitRead} */
   private async readable(path: string, changing?: readonly string[]): Promise<string> {
-    const real = await realpath(absolute(path));
-    await this.permitRead(real, changing);
-    return real;
+    return this.permitRead(await realpath(absolute(path)), changing);
   }
 
   /** 路径本身的信息：判许不许读也按它自己的路径 */
   private async itemOf(path: string, changing?: readonly string[]): Promise<LocalItem> {
-    const { at, s, id } = await identityOf(absolute(path));
-    const real = await onDisk(at, s);
-    await this.permitRead(real, changing, true);
+    const found = await identityOf(absolute(path));
+    const at = await onDisk(found.at, found.s);
+    const real = await this.permitRead(at, changing, true);
+    // 判的那一刻上级是链接的，判的是另一处：按那一处另取
+    const { s, id } = real === at ? found : await identityOf(real);
     const link = s.isSymbolicLink() ? { link: await readlink(noFollow(real)) } : undefined;
     return { ...localStat(real, s), id, nlink: s.nlink, ...link };
   }
 
-  /** 凭据此刻许读这个真实路径（itself：是链接时判链接本身）；是 changing（这次要改的路径）之一或在它下面的不判 */
-  private async permitRead(real: string, changing: readonly string[] = [], itself?: true): Promise<void> {
-    if (
-      !changing.some(target => isInside(pathKey(target), pathKey(real))) &&
-      !(await this.credential.allows('read', real, itself))
-    )
-      throw new TextError(t('localReadRefused', { path: real }));
+  /**
+   * 凭据此刻许读这个真实路径（itself：是链接时判链接本身）；是 changing（这次要改的路径）之一或在它下面的不判。交回判的那个路径，
+   * 读按它读
+   */
+  private async permitRead(real: string, changing: readonly string[] = [], itself?: true): Promise<string> {
+    if (changing.some(target => isInside(pathKey(target), pathKey(real)))) return real;
+    const judged = await this.credential.permitted('read', real, itself);
+    if (judged === undefined) throw new TextError(t('localReadRefused', { path: real }));
+    return judged;
   }
 
-  /** 凭据此刻许写这个落点；whole 为整个换掉它（移动的两端、删除） */
-  private async permit(target: string, whole?: true): Promise<void> {
-    if (!(await this.credential.allows('write', target, whole)))
-      throw new TextError(t('localWriteRefused', { path: target }));
+  /** 凭据此刻许写这个落点；whole 为整个换掉它（移动的两端、删除）。交回判的那个路径，改按它改 */
+  private async permit(target: string, whole?: true): Promise<string> {
+    const judged = await this.credential.permitted('write', target, whole);
+    if (judged === undefined) throw new TextError(t('localWriteRefused', { path: target }));
+    return judged;
   }
 
   /**

@@ -13,7 +13,7 @@
  * - 判人给的一个目录能不能当项目工作区（`checkDir`，结果 `DirCheck`），给场所增删附加目录（`addDir`、`removeDir`）。
  *
  * 路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段。纯函数收的由调用方
- * 取好再交进来；凭据的 `require`、`allows` 收绝对路径，自己取。`checkDir`、`addDir`、`removeDir` 例外：收的是人给的写法。
+ * 取好再交进来；凭据的 `require`、`permitted` 收绝对路径，自己取。`checkDir`、`addDir`、`removeDir` 例外：收的是人给的写法。
  */
 
 import type { Judgment, OriginTurn, Verdict } from '@aalis/api-authority';
@@ -643,7 +643,7 @@ export type ReachVerdict = { readonly allowed: true } | { readonly allowed: fals
 
 /**
  * 触及凭据：按一次工具调用签发，只由触及插件构造；工具经触及服务签发后转交给存储与沙箱。home 按签发时的触及；
- * exec、require、allows、sandboxPolicy 与 processEnv 每次按会话当时的设置重算，改档立即生效。签发时没有本地效果的凭据
+ * exec、require、permitted、sandboxPolicy 与 processEnv 每次按会话当时的设置重算，改档立即生效。签发时没有本地效果的凭据
  * 在这次调用里一直没有：主目录与本会话临时区是签发时备的
  */
 export interface ReachCredential {
@@ -681,9 +681,10 @@ export interface ReachCredential {
   ): Promise<ReachVerdict>;
   /**
    * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整（whole 的同样只取上级的真实路径）；whole 同 {@link ReachRequest}
-   * （整个换掉这个路径：改名、删除、移走的两端）。认这次调用批过的一次性目标（{@link withApproved}）
+   * （整个换掉这个路径：改名、删除、移走的两端）。认这次调用批过的一次性目标（{@link withApproved}）。许的交回判的那个真实路径，
+   * 不许的交回 undefined：要碰就按交回的碰，交进来的那个写法上级可能在判的那一刻是指到别处的链接、判完又换了回来
    */
-  allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>;
+  permitted(effect: 'read' | 'write', path: string, whole?: true): Promise<string | undefined>;
   /** 这条命令的沙箱策略，带上这次调用批过的目标（见 {@link sandboxPolicyOf}）；只在 exec 为 sandbox 时可取 */
   sandboxPolicy(): SandboxPolicy;
   /**

@@ -34,6 +34,7 @@ import { sessionTmpOf, sweepSessionTmp } from '../../packages/plugin-reach/src/s
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
+import { allows } from '../fixtures/reach.js';
 import {
   dir,
   OWNER_QQ,
@@ -133,7 +134,7 @@ describe('上限：不看这一轮是谁', () => {
     const home = join(paths.places, 'onebot', 'group', '20001');
     expect(cred).toMatchObject({ exec: 'sandbox', home });
     expect(await verdict(cred, write(join(home, 'a.md')))).toBe('allow');
-    expect(await cred.allows('write', join(home, 'a.md'))).toBe(true);
+    expect(await allows(cred, 'write', join(home, 'a.md'))).toBe(true);
   });
 
   it('布局里的目录链接到别处（聊天窗口的文件夹、默认工作区、临时区、插件状态）：主目录与本会话临时区按真实路径判，状态目录的真实路径读写都要批', async () => {
@@ -148,7 +149,7 @@ describe('上限：不看这一轮是谁', () => {
     const home = join(elsewhere, 'places', 'onebot', 'group', '20001');
     expect(cred.home).toBe(home);
     expect(await verdict(cred, write(join(home, 'a.md')))).toBe('allow');
-    expect(await cred.allows('write', join(paths.places, 'onebot', 'group', '20001', 'a.md'))).toBe(true);
+    expect(await allows(cred, 'write', join(paths.places, 'onebot', 'group', '20001', 'a.md'))).toBe(true);
     const tmp = sessionTmpOf(paths.tmp, GROUP).replace(paths.tmp, join(elsewhere, 'tmp'));
     expect(await verdict(cred, read(join(tmp, 'x')))).toBe('allow');
     expect(await verdict(cred, write(join(elsewhere, 'state', 'db')))).toContain(GUARD_READ_WRITE);
@@ -180,7 +181,7 @@ describe('上限：不看这一轮是谁', () => {
     const cred = await svc.forCall(handTurn(GROUP, MEMBER));
     expect(cred.home).toBe(home);
     expect(await verdict(cred, write(join(home, 'a.md')))).toContain('超出了可写范围');
-    expect(await cred.allows('write', join(other, 'a.md'))).toBe(false);
+    expect(await allows(cred, 'write', join(other, 'a.md'))).toBe(false);
   });
 
   it('找不到根会话的子会话没有本地效果：父会话不在会话表里（坏数据）', async () => {
@@ -202,13 +203,13 @@ describe('上限：不看这一轮是谁', () => {
     expect(isReachCredential(cred)).toBe(true);
     expect(Object.isFrozen(cred)).toBe(true);
     // 品牌不可枚举：展开或 Object.assign 复制出来、改了方法再转交的对象不是凭据
-    expect(isReachCredential({ ...cred, allows: () => true })).toBe(false);
+    expect(isReachCredential({ ...cred, permitted: async (path: string) => path })).toBe(false);
     expect(isReachCredential(Object.assign({}, cred))).toBe(false);
     expect(cred).not.toHaveProperty('home');
     expect(await verdict(cred, read(join(dirs.user, 'notes.md')))).toBe(
       `读 ${join(dirs.user, 'notes.md')}：这个子会话找不到根会话（父会话链断了），没有本地效果`,
     );
-    expect(await cred.allows('read', join(dirs.user, 'notes.md'))).toBe(false);
+    expect(await allows(cred, 'read', join(dirs.user, 'notes.md'))).toBe(false);
     await expect(cred.processEnv('sandbox')).rejects.toThrow('没有本地效果');
     expect(() => cred.sandboxPolicy()).toThrow();
   });
@@ -239,13 +240,13 @@ describe('上限：不看这一轮是谁', () => {
     const fromChild = await svc.forCall(ownerTurn(child));
     for (const cred of [fromGroup, fromChild]) {
       expect(cred.exec, '隔离档').toBe('sandbox');
-      expect(await cred.allows('read', notes)).toBe(false);
+      expect(await allows(cred, 'read', notes)).toBe(false);
     }
     await sm.deleteSession(GROUP);
     expect(sm.getSession(child), '子会话随着删掉').toBeUndefined();
     for (const cred of [fromGroup, fromChild]) {
       expect(cred.exec).toBe('none');
-      expect(await cred.allows('read', notes)).toBe(false);
+      expect(await allows(cred, 'read', notes)).toBe(false);
       expect(await verdict(cred, read(notes))).toContain('没有本地效果');
     }
   });
@@ -254,7 +255,7 @@ describe('上限：不看这一轮是谁', () => {
     const { svc } = await start();
     const cred = await svc.forCall(ownerTurn('zz-unlisted'));
     expect(cred.exec, '工作区档').toBe('sandbox');
-    expect(await cred.allows('read', join(dirs.user, 'notes.md'))).toBe(true);
+    expect(await allows(cred, 'read', join(dirs.user, 'notes.md'))).toBe(true);
   });
 });
 
@@ -283,10 +284,10 @@ describe('主目录、附加目录与档位', () => {
     const extra = dir(join(dirs.base, 'code', 'shared'));
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     expect(await svc.addDir(sm.placeOf(webui), extra)).toEqual({ path: extra });
-    expect(await (await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.txt'))).toBe(true);
+    expect(await allows(await svc.forCall(ownerTurn(webui)), 'write', join(extra, 'a.txt'))).toBe(true);
     // 不在会话表里的会话按 placeOf 也是默认工作区，但没有根会话：不取这一份
     const cred = await svc.forCall({ ...ownerTurn('zz-not-in-table'), ...OWNER_TURN });
-    expect(await cred.allows('write', join(extra, 'a.txt'))).toBe(false);
+    expect(await allows(cred, 'write', join(extra, 'a.txt'))).toBe(false);
   });
 
   it('主目录（homeOf，按会话所在的场所取）是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话；签发的凭据带的是同一个', async () => {
@@ -423,13 +424,13 @@ describe('主目录、附加目录与档位', () => {
     const verdicts = (cred: ReachCredential) => Promise.all(requests.map(r => verdict(cred, r)));
     expect(await verdicts(fromDm)).toEqual(await verdicts(fromWeb));
     expect(Object.keys(fromWeb).sort()).toEqual([
-      'allows',
       'at',
       'cwd',
       'exec',
       'home',
       'limits',
       'networkUnavailable',
+      'permitted',
       'processEnv',
       'require',
       'sandboxPolicy',
@@ -438,7 +439,7 @@ describe('主目录、附加目录与档位', () => {
     expect(await verdict(fromWeb, write(join(paths.workspace, 'a.md')))).toBe('allow');
     expect(await verdict(fromDm, write(join(dmHome, 'a.md')))).toBe('allow');
     expect(await verdict(fromDm, write(join(paths.workspace, 'a.md'))), '私聊里写默认工作区').toContain('可写范围');
-    expect(await fromWeb.allows('read', join(paths.workspace, 'a.md'))).toBe(true);
+    expect(await allows(fromWeb, 'read', join(paths.workspace, 'a.md'))).toBe(true);
   });
 
   describe('数据目录在一个 git 仓库里时（源码形态的部署）：往上找 git 目录走到数据目录就停', () => {
@@ -447,7 +448,7 @@ describe('主目录、附加目录与档位', () => {
     beforeEach(() => {
       outer = gitRepo(dirs.base);
     });
-    const outerWritable = async (cred: ReachCredential) => cred.allows('write', join(outer, 'objects', 'ab'));
+    const outerWritable = async (cred: ReachCredential) => allows(cred, 'write', join(outer, 'objects', 'ab'));
 
     it('默认工作区与窗口会话不把那个仓库的 git 目录算成可写', async () => {
       const { svc, webui } = await start();
@@ -461,7 +462,7 @@ describe('主目录、附加目录与档位', () => {
       const notes = join(paths.workspace, 'notes');
       mkdirSync(notes, { recursive: true });
       const cred = await svc.forCall(ownerTurn(await projectSession(sm, notes)));
-      expect(await cred.allows('write', join(notes, 'a.md'))).toBe(true);
+      expect(await allows(cred, 'write', join(notes, 'a.md'))).toBe(true);
       expect(await outerWritable(cred)).toBe(false);
     });
 
@@ -471,7 +472,7 @@ describe('主目录、附加目录与档位', () => {
       mkdirSync(shared, { recursive: true });
       await sm.setExtraRoots(sm.placeOf(GROUP), [shared]);
       const cred = await svc.forCall(ownerTurn(GROUP));
-      expect(await cred.allows('write', join(shared, 'a.md'))).toBe(true);
+      expect(await allows(cred, 'write', join(shared, 'a.md'))).toBe(true);
       expect(await outerWritable(cred)).toBe(false);
     });
 
@@ -489,7 +490,7 @@ describe('主目录、附加目录与档位', () => {
     it('数据目录自己是一个 worktree：不看它的 .git，它指向的 git 目录不可写', async () => {
       const common = gitRepo(join(dirs.base, 'code', 'main'), dirs.data);
       const { svc, webui } = await start();
-      expect(await (await svc.forCall(ownerTurn(webui))).allows('write', join(common, 'objects', 'ab'))).toBe(false);
+      expect(await allows(await svc.forCall(ownerTurn(webui)), 'write', join(common, 'objects', 'ab'))).toBe(false);
     });
 
     it('默认工作区里一个自己是仓库的项目：登记成项目工作区、或它里面的子目录作附加目录时，它自己的 git 目录照常可写', async () => {
@@ -502,7 +503,7 @@ describe('主目录、附加目录与档位', () => {
       await sm.setExtraRoots(sm.placeOf(GROUP), [docs]);
       for (const id of [await projectSession(sm, proj), GROUP]) {
         const cred = await svc.forCall(ownerTurn(id));
-        expect(await cred.allows('write', join(own, 'objects', 'ab')), id).toBe(true);
+        expect(await allows(cred, 'write', join(own, 'objects', 'ab')), id).toBe(true);
         expect(await verdict(cred, write(join(own, 'hooks', 'pre-commit'))), id).toContain(GUARD_WRITE);
         expect(await outerWritable(cred), id).toBe(false);
       }
@@ -515,7 +516,7 @@ describe('主目录、附加目录与档位', () => {
       mkdirSync(sub, { recursive: true });
       await sm.setExtraRoots(sm.placeOf(GROUP), [sub]);
       const cred = await svc.forCall(ownerTurn(GROUP));
-      expect(await cred.allows('write', join(own, 'objects', 'ab'))).toBe(true);
+      expect(await allows(cred, 'write', join(own, 'objects', 'ab'))).toBe(true);
       expect(await outerWritable(cred)).toBe(false);
     });
   });
@@ -542,27 +543,27 @@ describe('主目录、附加目录与档位', () => {
       await svc.forCall(ownerTurn(GROUP));
       const group = await svc.forCall(ownerTurn(GROUP));
       expect(group.limits, '隔离档').toBeDefined();
-      expect(await group.allows('write', join(outer, 'objects', 'ab'))).toBe(false);
-      expect(await group.allows('write', join(outer, 'refs', 'heads', 'main'))).toBe(false);
-      expect(await group.allows('read', join(outer, 'HEAD'))).toBe(false);
+      expect(await allows(group, 'write', join(outer, 'objects', 'ab'))).toBe(false);
+      expect(await allows(group, 'write', join(outer, 'refs', 'heads', 'main'))).toBe(false);
+      expect(await allows(group, 'read', join(outer, 'HEAD'))).toBe(false);
       expect(group.sandboxPolicy().write).not.toContain(outer);
 
       const placesGit = gitRepo(placesReal);
       const again = await svc.forCall(ownerTurn(GROUP));
-      expect(await again.allows('write', join(placesGit, 'objects', 'ab'))).toBe(false);
+      expect(await allows(again, 'write', join(placesGit, 'objects', 'ab'))).toBe(false);
       expect(again.sandboxPolicy().write).not.toContain(placesGit);
 
       const proj = dir(join(workspaceReal, 'proj'));
       for (const id of [webui, await projectSession(sm, proj)])
-        expect(await (await svc.forCall(ownerTurn(id))).allows('write', join(outer, 'objects', 'ab')), id).toBe(false);
+        expect(await allows(await svc.forCall(ownerTurn(id)), 'write', join(outer, 'objects', 'ab')), id).toBe(false);
     });
 
     it('默认工作区的根自己是仓库：它的 git 目录照旧可写，外层仓库的不可写', async () => {
       const own = gitRepo(workspaceReal);
       const { svc, webui } = await start();
       const cred = await svc.forCall(ownerTurn(webui));
-      expect(await cred.allows('write', join(own, 'objects', 'ab'))).toBe(true);
-      expect(await cred.allows('write', join(outer, 'objects', 'ab'))).toBe(false);
+      expect(await allows(cred, 'write', join(own, 'objects', 'ab'))).toBe(true);
+      expect(await allows(cred, 'write', join(outer, 'objects', 'ab'))).toBe(false);
     });
 
     it('附加目录在这个仓库的子目录里：照旧找到这个仓库，它的 git 目录可写', async () => {
@@ -570,7 +571,7 @@ describe('主目录、附加目录与档位', () => {
       const docs = dir(join(repo, 'docs'));
       expect(await svc.addDir(sm.placeOf(GROUP), docs)).toEqual({ path: docs });
       const cred = await svc.forCall(ownerTurn(GROUP));
-      expect(await cred.allows('write', join(outer, 'objects', 'ab'))).toBe(true);
+      expect(await allows(cred, 'write', join(outer, 'objects', 'ab'))).toBe(true);
     });
   });
 
@@ -583,17 +584,17 @@ describe('主目录、附加目录与档位', () => {
     mkdirSync(docs);
     await sm.setExtraRoots(sm.placeOf(webui), [docs]);
     const cred = await svc.forCall(ownerTurn(webui));
-    expect(await cred.allows('write', join(docs, 'a.md'))).toBe(true);
-    expect(await cred.allows('write', join(notes, 'a.md')), '仓库里附加目录以外的').toBe(false);
-    expect(await cred.allows('write', join(notesGit, 'objects', 'ab')), '附加目录所在仓库').toBe(true);
+    expect(await allows(cred, 'write', join(docs, 'a.md'))).toBe(true);
+    expect(await allows(cred, 'write', join(notes, 'a.md')), '仓库里附加目录以外的').toBe(false);
+    expect(await allows(cred, 'write', join(notesGit, 'objects', 'ab')), '附加目录所在仓库').toBe(true);
     expect(await verdict(cred, write(join(notesGit, 'hooks', 'pre-commit')))).toContain(GUARD_WRITE);
 
     const fromChild = await svc.forCall(ownerTurn((await sm.createChildSession(webui, {})).id));
-    expect(await fromChild.allows('write', join(docs, 'a.md')), '子会话：根会话所在场所的附加目录').toBe(true);
-    expect(await fromChild.allows('write', join(notesGit, 'objects', 'ab')), '子会话：附加目录所在仓库').toBe(true);
+    expect(await allows(fromChild, 'write', join(docs, 'a.md')), '子会话：根会话所在场所的附加目录').toBe(true);
+    expect(await allows(fromChild, 'write', join(notesGit, 'objects', 'ab')), '子会话：附加目录所在仓库').toBe(true);
 
     const beside = await svc.forCall(ownerTurn((await sm.createSession({ name: 'x' }, { createdFrom: 'webui' })).id));
-    expect(await beside.allows('write', join(docs, 'a.md')), '另一个会话：场所的附加目录').toBe(true);
+    expect(await allows(beside, 'write', join(docs, 'a.md')), '另一个会话：场所的附加目录').toBe(true);
   });
 
   it('项目工作区登记在一个 worktree 上：仓库的 git 目录可写、钩子与配置要问，它的子模块的 git 目录（管理目录的 modules/ 下）与主工作树的一样要问，仓库的其他 worktree 不可写', async () => {
@@ -602,14 +603,14 @@ describe('主目录、附加目录与档位', () => {
     const wt = join(dirs.base, 'code', 'main-wt-a');
     const common = gitRepo(main, wt);
     const cred = await svc.forCall(ownerTurn(await projectSession(sm, wt)));
-    expect(await cred.allows('write', join(wt, 'src', 'a.ts'))).toBe(true);
-    expect(await cred.allows('write', join(common, 'objects', 'ab', 'cd'))).toBe(true);
-    expect(await cred.allows('write', join(common, 'worktrees', 'a', 'index'))).toBe(true);
+    expect(await allows(cred, 'write', join(wt, 'src', 'a.ts'))).toBe(true);
+    expect(await allows(cred, 'write', join(common, 'objects', 'ab', 'cd'))).toBe(true);
+    expect(await allows(cred, 'write', join(common, 'worktrees', 'a', 'index'))).toBe(true);
     expect(await verdict(cred, write(join(common, 'hooks', 'pre-commit')))).toContain(GUARD_WRITE);
     expect(await verdict(cred, write(join(common, 'worktrees', 'a', 'modules', 's', 'objects', 'ab')))).toContain(
       GUARD_WRITE,
     );
-    expect(await cred.allows('write', join(main, 'src', 'a.ts')), '仓库的其他 worktree').toBe(false);
+    expect(await allows(cred, 'write', join(main, 'src', 'a.ts')), '仓库的其他 worktree').toBe(false);
     expect(await verdict(cred, write(join(main, 'src', 'a.ts')))).toContain('可写范围');
   });
 
@@ -621,7 +622,7 @@ describe('主目录、附加目录与档位', () => {
       const proj = join(dirs.base, 'code', name);
       mkdirSync(proj, { recursive: true });
       writeFileSync(join(proj, '.git'), `gitdir: ${gitdir(proj)}\n`);
-      return (await svc.forCall(ownerTurn(await projectSession(sm, proj)))).allows('write', objects);
+      return allows(await svc.forCall(ownerTurn(await projectSession(sm, proj))), 'write', objects);
     };
     expect(await pointing('direct', () => victim), '直接指到别的仓库的 git 目录').toBe(false);
     expect(await pointing('borrowed', () => join(victim, 'worktrees', 'a')), '回指是别的 worktree').toBe(false);
@@ -658,14 +659,14 @@ describe('主目录、附加目录与档位', () => {
     const sibling = submodule(common, 'c', join(main, 'c'));
     const own = await svc.forCall(ownerTurn(await projectSession(sm, join(main, 'libs', 'a'))));
     for (const at of ['index', 'HEAD', 'objects/ab', 'refs/heads/main'])
-      expect(await own.allows('write', join(lib, at)), at).toBe(true);
+      expect(await allows(own, 'write', join(lib, at)), at).toBe(true);
     for (const at of [join(lib, 'config'), join(lib, 'hooks', 'pre-commit'), inner, join(inner, 'index'), lib])
       expect(await verdict(own, write(at)), at).toContain(GUARD_WRITE);
     for (const at of [join(sibling, 'index'), join(common, 'index'), join(common, 'config')])
-      expect(await own.allows('write', at), at).toBe(false);
+      expect(await allows(own, 'write', at), at).toBe(false);
     const deep = await svc.forCall(ownerTurn(await projectSession(sm, join(main, 'libs', 'a', 'b'))));
-    expect(await deep.allows('write', join(inner, 'index'))).toBe(true);
-    expect(await deep.allows('write', join(lib, 'index'))).toBe(false);
+    expect(await allows(deep, 'write', join(inner, 'index'))).toBe(true);
+    expect(await allows(deep, 'write', join(lib, 'index'))).toBe(false);
   });
 
   it('同一个场所里上层仓库与它的子模块都在：上层仓库照常拦整棵 modules，只放开这个子模块的', async () => {
@@ -679,8 +680,8 @@ describe('主目录、附加目录与档位', () => {
     expect(await verdict(only, write(join(sub, 'index')))).toContain(GUARD_WRITE);
     await sm.setExtraRoots(sm.placeOf(GROUP), [main, join(main, 'a')]);
     const both = await svc.forCall(ownerTurn(GROUP));
-    expect(await both.allows('write', join(common, 'index'))).toBe(true);
-    expect(await both.allows('write', join(sub, 'index'))).toBe(true);
+    expect(await allows(both, 'write', join(common, 'index'))).toBe(true);
+    expect(await allows(both, 'write', join(sub, 'index'))).toBe(true);
     for (const at of [join(sub, 'config'), join(other, 'index'), join(common, 'config')])
       expect(await verdict(both, write(at)), at).toContain(GUARD_WRITE);
   });
@@ -692,7 +693,8 @@ describe('主目录、附加目录与档位', () => {
       const proj = join(dirs.base, 'code', name);
       mkdirSync(proj, { recursive: true });
       writeFileSync(join(proj, '.git'), `gitdir: ${gitdir}\n`);
-      return (await svc.forCall(ownerTurn(await projectSession(sm, proj)))).allows(
+      return allows(
+        await svc.forCall(ownerTurn(await projectSession(sm, proj))),
         'write',
         join(gitdir, 'objects', 'ab'),
       );
@@ -718,7 +720,7 @@ describe('主目录、附加目录与档位', () => {
     writeFileSync(join(dirs.base, 'code', 'wt', '.git'), 'gitdir: ../main/.git/worktrees/a\n');
     writeFileSync(join(common, 'worktrees', 'a', 'gitdir'), '../../../../wt/.git\n');
     const cred = await svc.forCall(ownerTurn(await projectSession(sm, join(dirs.base, 'code', 'wt'))));
-    expect(await cred.allows('write', join(common, 'objects', 'ab'))).toBe(true);
+    expect(await allows(cred, 'write', join(common, 'objects', 'ab'))).toBe(true);
   });
 
   /** 触及的配置：只有写要批的路径去掉「git 仓库的钩子与配置」，管 .git 的只剩按仓库补上的拦 */
@@ -776,9 +778,9 @@ describe('主目录、附加目录与档位', () => {
     const outer = gitRepo(join(dirs.base, 'code'));
     const plain = dir(join(dirs.base, 'code', 'q', '.git'));
     const cred = await svc.forCall(ownerTurn(await projectSession(sm, dir(join(dirs.base, 'code', 'q', 'p')))));
-    expect(await cred.allows('write', join(plain, 'x')), '不像 git 目录的 .git').toBe(false);
+    expect(await allows(cred, 'write', join(plain, 'x')), '不像 git 目录的 .git').toBe(false);
     expect(cred.sandboxPolicy().write, '沙箱的可写根').not.toContain(plain);
-    expect(await cred.allows('write', join(outer, 'objects', 'ab')), '外层仓库').toBe(false);
+    expect(await allows(cred, 'write', join(outer, 'objects', 'ab')), '外层仓库').toBe(false);
     await expectGitGuarded(cred, plain);
   });
 
@@ -825,7 +827,7 @@ describe('主目录、附加目录与档位', () => {
       for (const [name, change] of Object.entries(changes)) {
         const layout = await bareWithWorktree(started, name);
         const before = await layout.forCall();
-        expect(await before.allows('write', join(layout.common, 'objects', 'ab')), `${name}：认得出时可写`).toBe(true);
+        expect(await allows(before, 'write', join(layout.common, 'objects', 'ab')), `${name}：认得出时可写`).toBe(true);
         change(layout);
         const after = await layout.forCall();
         await expectGitGuarded(after, layout.common);
@@ -1050,7 +1052,7 @@ describe('主目录、附加目录与档位', () => {
     const common = gitRepo(join(dirs.base, 'code', 'main'), wt);
     relink(common, 'objects');
     const cred = await svc.forCall(ownerTurn(await projectSession(sm, wt)));
-    expect(await cred.allows('write', join(common, 'worktrees', 'a', 'index'))).toBe(false);
+    expect(await allows(cred, 'write', join(common, 'worktrees', 'a', 'index'))).toBe(false);
     await expectGitGuarded(cred, common);
   });
 
@@ -1063,7 +1065,7 @@ describe('主目录、附加目录与档位', () => {
     execFileSync('/usr/bin/mkfifo', [back]);
     try {
       const cred = await within(svc.forCall(ownerTurn(await projectSession(sm, wt))), 2000);
-      expect(await cred.allows('write', join(common, 'objects', 'ab')), '回指读不到，认不出').toBe(false);
+      expect(await allows(cred, 'write', join(common, 'objects', 'ab')), '回指读不到，认不出').toBe(false);
       await expectGitGuarded(cred, common);
     } finally {
       // 挂住的读在等写入方：开一次写端放它走（没人等时打开报错，不管）
@@ -1078,10 +1080,10 @@ describe('主目录、附加目录与档位', () => {
     const wt = join(dirs.base, 'code', 'main-wt-a');
     const common = gitRepo(join(dirs.base, 'code', 'main'), wt);
     const id = await projectSession(sm, wt);
-    expect(await (await svc.forCall(ownerTurn(id))).allows('write', join(common, 'objects', 'ab'))).toBe(true);
+    expect(await allows(await svc.forCall(ownerTurn(id)), 'write', join(common, 'objects', 'ab'))).toBe(true);
     writeFileSync(join(wt, '.git'), `gitdir: ${join(common, 'worktrees', 'a')}\n${'\n'.repeat(64 * 1024)}`);
     const cred = await svc.forCall(ownerTurn(id));
-    expect(await cred.allows('write', join(common, 'objects', 'ab'))).toBe(false);
+    expect(await allows(cred, 'write', join(common, 'objects', 'ab'))).toBe(false);
     await expectDotGitFileGuarded(cred, join(wt, '.git'));
   });
 
@@ -1107,9 +1109,9 @@ describe('主目录、附加目录与档位', () => {
       return { dotGit: join(proj, '.git'), cred: await svc.forCall(ownerTurn(await projectSession(sm, proj))) };
     };
     const aws = await project('aws', `gitdir: ${fake}\n`);
-    expect(await aws.cred.allows('write', join(fake, 'credentials'))).toBe(false);
+    expect(await allows(aws.cred, 'write', join(fake, 'credentials'))).toBe(false);
     const pointing = await project('pointing', `gitdir: ${loose}\n`);
-    expect(await pointing.cred.allows('write', join(loose, 'objects', 'ab')), '不像 git 目录的不算可写').toBe(false);
+    expect(await allows(pointing.cred, 'write', join(loose, 'objects', 'ab')), '不像 git 目录的不算可写').toBe(false);
     await expectGitGuarded(pointing.cred, loose);
     for (const { dotGit, cred } of [
       aws,
@@ -1144,8 +1146,8 @@ describe('主目录、附加目录与档位', () => {
     writeFileSync(join(real, 'HEAD'), 'ref: refs/heads/main\n');
     symlinkSync(real, join(proj, '.git'));
     const cred = await svc.forCall(ownerTurn(await projectSession(sm, proj)));
-    expect(await cred.allows('write', join(real, 'objects', 'ab')), '链接指向的 git 目录').toBe(false);
-    expect(await cred.allows('write', join(outer, '.git', 'objects', 'ab')), '外层仓库').toBe(false);
+    expect(await allows(cred, 'write', join(real, 'objects', 'ab')), '链接指向的 git 目录').toBe(false);
+    expect(await allows(cred, 'write', join(outer, '.git', 'objects', 'ab')), '外层仓库').toBe(false);
     expect(cred.sandboxPolicy().write, '沙箱的可写根').not.toContain(join(proj, '.git'));
 
     const locked = join(dirs.base, 'locked');
@@ -1199,9 +1201,9 @@ describe('子代理', () => {
 
     const issued = await svc.forCall(turn);
     expect(issued).toMatchObject({ exec: 'sandbox', home: paths.workspace });
-    expect(await issued.allows('write', join(sessionTmpIn(dirs.data, child), 'x'))).toBe(true);
+    expect(await allows(issued, 'write', join(sessionTmpIn(dirs.data, child), 'x'))).toBe(true);
     const note = join(paths.workspace, 'a.md');
-    expect(await issued.allows('write', note)).toBe(true);
+    expect(await allows(issued, 'write', note)).toBe(true);
 
     const resumed: OriginTurn = {
       sessionId: child,

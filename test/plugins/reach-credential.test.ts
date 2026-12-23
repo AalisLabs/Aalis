@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import type { AccessTier, ReachRequest } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
-import { CODE_DIR, LIMITS, LISTS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { allows, CODE_DIR, LIMITS, LISTS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及凭据：签发时定下场所的主目录；命令在哪执行、判定、沙箱策略与子进程环境每次按会话当时的触及（改档立即生效）。签发时
@@ -73,14 +73,14 @@ describe('凭据按会话当时的触及', () => {
     expect(credential.sandboxPolicy().network).toBe('off');
   });
 
-  it('存储兜底的判定（allows）同样随中途换档：改到关闭档判不行，改到隔离档只有围栏里的行', async () => {
+  it('存储兜底的判定（permitted）同样随中途换档：改到关闭档判不行，改到隔离档只有围栏里的行', async () => {
     const { credential, set } = issue('workspace');
-    expect(await credential.allows('read', '/u/elsewhere/x')).toBe(true);
+    expect(await allows(credential, 'read', '/u/elsewhere/x')).toBe(true);
     set('off');
-    expect(await credential.allows('read', '/u/code/proj/a.ts')).toBe(false);
+    expect(await allows(credential, 'read', '/u/code/proj/a.ts')).toBe(false);
     set('isolated');
-    expect(await credential.allows('read', '/u/code/proj/a.ts')).toBe(true);
-    expect(await credential.allows('read', '/u/elsewhere/x')).toBe(false);
+    expect(await allows(credential, 'read', '/u/code/proj/a.ts')).toBe(true);
+    expect(await allows(credential, 'read', '/u/elsewhere/x')).toBe(false);
   });
 
   it('取子进程环境要等的期间会话关掉了本机的读写与执行：等完不交出环境', async () => {
@@ -134,7 +134,7 @@ describe('凭据按会话当时的触及', () => {
       allowed: false,
       message: '读 /u/code/proj/a.ts：这个会话关掉了本机的读写与执行，没有本地效果',
     });
-    expect(await credential.allows('read', '/u/code/proj/a.ts')).toBe(false);
+    expect(await allows(credential, 'read', '/u/code/proj/a.ts')).toBe(false);
     expect(() => credential.sandboxPolicy()).toThrow('没有沙箱策略');
     await expect(credential.processEnv('host')).rejects.toThrow('没有本地效果');
     expect(shells, '没有本地效果时不去取 login shell 的环境').toBe(0);
@@ -344,7 +344,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
 
   it('批过的目标存储兜底认：读与写都连它下面也认（下面另有自己条目的照旧不认）；批过写的不连带读；没批的不认', async () => {
     const { credential } = issue('isolated');
-    expect(await credential.allows('read', OUT)).toBe(false);
+    expect(await allows(credential, 'read', OUT)).toBe(false);
     await credential.require(
       [
         { effect: 'read', path: OUT },
@@ -352,21 +352,21 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
       ],
       guard().approve,
     );
-    expect(await credential.allows('read', OUT)).toBe(true);
-    expect(await credential.allows('read', `${OUT}/sub/y`)).toBe(true);
-    expect(await credential.allows('read', `${OUT}/.env`)).toBe(false);
-    expect(await credential.allows('write', `${OUT}/w`)).toBe(true);
-    expect(await credential.allows('write', `${OUT}/w/y`)).toBe(true);
-    expect(await credential.allows('write', `${OUT}/w/.env`)).toBe(false);
-    expect(await credential.allows('write', `${OUT}/x`)).toBe(false);
+    expect(await allows(credential, 'read', OUT)).toBe(true);
+    expect(await allows(credential, 'read', `${OUT}/sub/y`)).toBe(true);
+    expect(await allows(credential, 'read', `${OUT}/.env`)).toBe(false);
+    expect(await allows(credential, 'write', `${OUT}/w`)).toBe(true);
+    expect(await allows(credential, 'write', `${OUT}/w/y`)).toBe(true);
+    expect(await allows(credential, 'write', `${OUT}/w/.env`)).toBe(false);
+    expect(await allows(credential, 'write', `${OUT}/x`)).toBe(false);
     const writeOnly = issue('isolated').credential;
     await writeOnly.require([{ effect: 'write', path: '/u/other/w' }], guard().approve);
-    expect(await writeOnly.allows('write', '/u/other/w')).toBe(true);
-    expect(await writeOnly.allows('read', '/u/other/w'), '批过写的不连带读').toBe(false);
-    expect(await credential.allows('read', '/u/other')).toBe(false);
+    expect(await allows(writeOnly, 'write', '/u/other/w')).toBe(true);
+    expect(await allows(writeOnly, 'read', '/u/other/w'), '批过写的不连带读').toBe(false);
+    expect(await allows(credential, 'read', '/u/other')).toBe(false);
     const refused = issue('isolated').credential;
     await refused.require([{ effect: 'read', path: OUT }], guard({ ok: false, reason: '不准' }).approve);
-    expect(await refused.allows('read', OUT)).toBe(false);
+    expect(await allows(refused, 'read', OUT)).toBe(false);
   });
 
   it('沙箱策略带上这次调用批过的目标（范围外写的根、联网）；守卫不准的不带', async () => {
@@ -399,26 +399,26 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
 
   it('批过的受保护目录连它下面一起认，读与写各批各的', async () => {
     const { credential } = issue('workspace');
-    expect(await credential.allows('read', '/u/.ssh/id')).toBe(false);
+    expect(await allows(credential, 'read', '/u/.ssh/id')).toBe(false);
     await credential.require([{ effect: 'read', path: '/u/.ssh' }], guard().approve);
-    expect(await credential.allows('read', '/u/.ssh')).toBe(true);
-    expect(await credential.allows('read', '/u/.ssh/id')).toBe(true);
-    expect(await credential.allows('write', '/u/.ssh/id'), '批过读的不连带写').toBe(false);
+    expect(await allows(credential, 'read', '/u/.ssh')).toBe(true);
+    expect(await allows(credential, 'read', '/u/.ssh/id')).toBe(true);
+    expect(await allows(credential, 'write', '/u/.ssh/id'), '批过读的不连带写').toBe(false);
     await credential.require([{ effect: 'write', path: '/u/code/proj/.husky' }], guard().approve);
-    expect(await credential.allows('write', '/u/code/proj/.husky/pre-commit')).toBe(true);
-    expect(await credential.allows('write', '/u/code/proj/sub/.husky/pre-commit')).toBe(false);
+    expect(await allows(credential, 'write', '/u/code/proj/.husky/pre-commit')).toBe(true);
+    expect(await allows(credential, 'write', '/u/code/proj/sub/.husky/pre-commit')).toBe(false);
   });
 
   it('存储兜底按整个换掉判（改名、删除、移走）：装着某条写成具体位置的规则的根的目录要问、不认，批过这一个之后认，里面受保护的照旧不认', async () => {
     const { credential } = issue('workspace', { extraRoots: ['/opt/plugins'] });
-    expect(await credential.allows('write', '/opt/plugins')).toBe(true);
-    expect(await credential.allows('write', '/opt/plugins', true)).toBe(false);
-    expect(await credential.allows('write', '/opt/plugins/other', true)).toBe(true);
+    expect(await allows(credential, 'write', '/opt/plugins')).toBe(true);
+    expect(await allows(credential, 'write', '/opt/plugins', true)).toBe(false);
+    expect(await allows(credential, 'write', '/opt/plugins/other', true)).toBe(true);
     await credential.require([{ effect: 'write', path: '/opt/plugins' }], guard().approve);
-    expect(await credential.allows('write', '/opt/plugins', true), '不是按整个换掉批的').toBe(false);
+    expect(await allows(credential, 'write', '/opt/plugins', true), '不是按整个换掉批的').toBe(false);
     await credential.require([{ effect: 'write', path: '/opt/plugins', whole: true }], guard().approve);
-    expect(await credential.allows('write', '/opt/plugins', true)).toBe(true);
-    expect(await credential.allows('write', `${CODE_DIR}/index.js`)).toBe(false);
+    expect(await allows(credential, 'write', '/opt/plugins', true)).toBe(true);
+    expect(await allows(credential, 'write', `${CODE_DIR}/index.js`)).toBe(false);
   });
 
   it('没给守卫的（不经工具的调用方）：要问的照旧回这里没有可用的审批', async () => {
@@ -434,7 +434,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     const g = guard();
     expect(await credential.require([{ effect: 'read', path: '/alias/a.ts' }], g.approve)).toEqual({ allowed: true });
     expect(g.judged).toEqual([[{ ok: true, inRange: true }]]);
-    expect(await credential.allows('write', '/alias/b.ts')).toBe(true);
+    expect(await allows(credential, 'write', '/alias/b.ts')).toBe(true);
   });
 
   it('macOS 上按编号够到文件的两种写法（/.vol、/.resolve）判不出是哪个路径：直接拒，不交守卫', async () => {
@@ -449,7 +449,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
         message: `读 ${path}：这种写法按编号够到文件，判不出是哪个路径，换成真实路径`,
       });
     expect(g.judged).toEqual([]);
-    expect(await darwin.allows('read', '/.vol/16777220/2')).toBe(false);
+    expect(await allows(darwin, 'read', '/.vol/16777220/2')).toBe(false);
   });
 
   it('macOS 上的终端设备：直接拒，不交守卫，回话写明读写不了', async () => {
@@ -463,7 +463,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
       message: '读 /dev/ttys004：终端设备，命令在沙箱里跑的档位读写不了',
     });
     expect(g.judged).toEqual([]);
-    expect(await darwin.allows('write', '/dev/ttys004')).toBe(false);
+    expect(await allows(darwin, 'write', '/dev/ttys004')).toBe(false);
   });
 });
 

@@ -19,7 +19,7 @@
 
 文件工具、`cd`、`exec`、下载与 office 的读写经 `forCall` 取凭据（多经 [api-storage](./api-storage.md#碰本机的一次调用) 的 `localCall`），存储经本机文件视图认它（见 [api-storage](./api-storage.md#本机文件视图)），沙箱经 `sandboxPolicy` 与 `processEnv` 认它（见 [sandbox 服务](../services/sandbox.md)）。要问的目标经 `require` 的 `approve` 交给权限守卫（工具传调用上下文的 `approveFor`），没给的判不行（回「这里没有可用的审批」）。
 
-路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段（只交祖先本身的话，新建的受保护文件按名字匹配不上）。纯函数收的由调用方取好再交进来；凭据的 `require`、`allows` 收绝对路径，自己取；触及服务的 `checkDir`、`addDir`、`removeDir` 例外，收的是人给的写法。macOS 与 Windows 上比较不分大小写（路径按 `foldPath` 折叠后比，见「两张清单」），Windows 上反斜杠按斜杠比较。
+路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段（只交祖先本身的话，新建的受保护文件按名字匹配不上）。纯函数收的由调用方取好再交进来；凭据的 `require`、`permitted` 收绝对路径，自己取；触及服务的 `checkDir`、`addDir`、`removeDir` 例外，收的是人给的写法。macOS 与 Windows 上比较不分大小写（路径按 `foldPath` 折叠后比，见「两张清单」），Windows 上反斜杠按斜杠比较。
 
 ## 档位与审批设置
 
@@ -207,7 +207,7 @@ function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean
 - 两张受保护清单里中了它的规则，把它与它下面列为例外。批的是受保护的目录，它下面也放开；下面另有规则管的照样拒（批了 `.vscode`，里面的 `tasks.json` 有自己的规则，照样要批）；
 - 按整个换掉批的（`whole`），装着它管的那一截的规则只把这一处列为例外：改得了名、删得掉它，里面受保护的照样拒。
 
-`sandboxPolicyOf` 的读按并过批准的读算，写按并过批准的写算；凭据的 `allows` 判的也是并过的这一份。批过联网的，按上面联网（有公网代理时）。命令本身（`exec`）与环境变量的判定不改策略。
+`sandboxPolicyOf` 的读按并过批准的读算，写按并过批准的写算；凭据的 `permitted` 判的也是并过的这一份。批过联网的，按上面联网（有公网代理时）。命令本身（`exec`）与环境变量的判定不改策略。
 
 ## 凭据
 
@@ -227,7 +227,7 @@ interface ReachCredential {
     requests: readonly ReachRequest[],
     approve?: (judgments: readonly Judgment[]) => Promise<Verdict>, // 工具传调用上下文的 approveFor
   ): Promise<ReachVerdict>;
-  allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>; // 存储兜底，含这次调用批过的一次性目标
+  permitted(effect: 'read' | 'write', path: string, whole?: true): Promise<string | undefined>; // 存储兜底，含这次调用批过的一次性目标；许的交回判的那个真实路径
   sandboxPolicy(): SandboxPolicy;                             // 带上这次调用批过的目标（sandboxPolicyOf 的 approved）
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;
 }
@@ -238,11 +238,11 @@ function isReachCredential(value: unknown): value is ReachCredential;
 
 凭据按一次工具调用签发，只由触及插件构造；工具经触及服务签发（`forCall`）后转交给存储与沙箱，不自己拼。存储服务与沙箱用 `isReachCredential` 认凭据，不带品牌符号的对象一律当作没有凭据处理。品牌符号登记在全局符号表里，进程里装了两份本包时也认得；它只在本包与触及插件里出现（守卫 `test/architecture/reach-credential.test.ts`），凭据上的品牌不可枚举，展开或 `Object.assign` 复制出来的对象不带它。品牌防的是漏传、误传：第一方包由守卫禁止拼凭据，插件是可信代码，进程内蓄意伪造挡不住。
 
-- `home`、`sessionTmp` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`limits`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home`、`sessionTmp` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
+- `home`、`sessionTmp` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`limits`、`require`、`permitted`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home`、`sessionTmp` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
 - `at` 按本机的路径写法规整（去掉 `.`、`..` 与重复的分隔符），不解析链接：判定时 `require` 再取真实路径。没给的与空串是 `cwd`；签发时没有本地效果的接在根上，交判定一律拒，路径只写进回话。
 - `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取；整个换掉的取上级的真实路径接上最后一段，最后一段是链接时不跟随，判的是链接本身，与存储移动、删除的是同一个路径），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为档位许可这一项（判定放行），要问的不在范围内、带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的各项记作这次调用批过的目标（存储兜底与沙箱策略认它们），不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
 - `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件实际占用的空间合计（每个文件取分到的块与大小里大的：macOS 上资源派生里的字节只算在块数里，稀疏文件的块比大小少）与其下的项数（文件、目录与别的项各算一个；不跟符号链接，`folders` 本身被换成链接的同样不跟、不计；目录不在、量的期间删掉的不计），合计的大小超过 `bytes` 或项数超过 `entries` 就停下不再往下量，判不行，回量了哪些、超的是哪一项与它的上限、先删掉用不着的；目录按句柄逐批读，读出的名字一超过 `entries` 就不再读，量的开销以项数上限为界；读不了的目录（没有权限、路径超过长度上限等）量不出，不当成空的放过：判不行，写明是哪一个，并写明用文件工具删掉它在文件夹下的第一层再执行。同时在量的项有上限，判定交回时没有还在走的量。
-- `allows` 同样先规整路径（`whole` 的同样只取上级的真实路径），按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：先把这次调用批过的目标并进触及（见「批过的目标」），放行的认，要问的与拒的不认。
+- `permitted` 同样先规整路径（`whole` 的同样只取上级的真实路径），按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：先把这次调用批过的目标并进触及（见「批过的目标」），放行的交回判的那个真实路径，要问的与拒的交回 `undefined`。要碰就按交回的碰：交进来的那个写法，上级可能在判的那一刻是指到别处的链接、判完又换了回来。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；「要人批时」为直接拒绝的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径；终端设备写明命令在沙箱里跑的档位读写不了。
 - `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境（在用户主目录下取；工作区的会话在沙箱里跑的命令，另按场所的目录取，认得到项目里按目录选的工具链），别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）、`SSH_AUTH_SOCK` 与代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`），再注入沙箱要的几项（临时目录指向本会话临时区等）；此刻这条命令的沙箱策略联网时另写上指向公网代理的代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、小写的两个与 npm 的 `npm_config_proxy`、`npm_config_https_proxy`，另写让 Node 自带的 fetch 与 http 认代理变量的 `NODE_USE_ENV_PROXY=1`，不写 `NO_PROXY`：本机本来就连不上）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）。
 - `sandboxPolicy` 只在 `exec` 为 `sandbox` 时可取，其余抛错。

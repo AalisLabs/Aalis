@@ -152,6 +152,12 @@ export function fullCredential(): ReachCredential {
   });
 }
 
+/** 凭据此刻许不许读写这个路径 */
+export const allows = async (
+  credential: ReachCredential,
+  ...args: Parameters<ReachCredential['permitted']>
+): Promise<boolean> => (await credential.permitted(...args)) !== undefined;
+
 /** 只放行 home 的隔离档凭据：别处的写要逐项批，批了写不等于批了读；canonical 缺省把路径原样当真实路径 */
 export function isolatedCredential(home: string, canonical = async (path: string) => path): ReachCredential {
   return issueCredential(() => reachOf({ tier: 'isolated', home }), {

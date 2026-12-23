@@ -13,6 +13,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -21,7 +22,7 @@ import {
 import type { FileHandle } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import {
@@ -44,7 +45,7 @@ import type { ReachPaths } from '../../packages/plugin-reach/src/guards.js';
 import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { LIMITS, listsOf, storageDirsIn } from '../fixtures/reach.js';
+import { allows, LIMITS, listsOf, storageDirsIn } from '../fixtures/reach.js';
 import { deferred } from '../helpers/deferred.js';
 import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -599,7 +600,7 @@ describe('本机文件视图', () => {
     symlinkSync(join(outside, 'y.txt'), join(project, 'link'));
     const credential = credentialOf('isolated');
     await credential.require([{ effect: 'write', path: target }], async () => ({ ok: true }));
-    expect(await credential.allows('read', target)).toBe(false);
+    expect(await allows(credential, 'read', target)).toBe(false);
     const files = storage.local!(credential);
     await files.writeFile(target, 'NEW');
     await files.move(join(project, 'link'), join(project, 'moved'));
@@ -1171,6 +1172,75 @@ describe.skipIf(process.platform !== 'darwin')('判过之后路径上哪一级�
     expect(duringJudge).toBeUndefined();
     expect(readdirSync(outside)).toEqual(['x']);
     expect(readFileSync(join(outside, 'x'), 'utf8')).toBe('OUTSIDE');
+  });
+
+  describe('判的那一刻上级是指到别处的链接，判完又换了回来：碰的是判的那一处，受保护的碰不着', () => {
+    const SECRET = 'SECRET'.padEnd(7777);
+    const env = () => join(sub(), '.env');
+    const hooks = () => join(sub(), '.git', 'hooks');
+    let blinks = 0;
+    /** 凭据取真实路径的那一刻 sub 是指到 decoy 的链接，取完换回来；only 只在判名叫它的那一项时 */
+    const blinking = (only?: string) =>
+      credentialOf('workspace', {}, async path => {
+        if (only !== undefined && basename(path) !== only) return realOf(path, process.platform);
+        renameSync(sub(), join(project, 'aside'));
+        symlinkSync(join(project, 'decoy'), sub());
+        try {
+          return await realOf(path, process.platform);
+        } finally {
+          rmSync(sub());
+          renameSync(join(project, 'aside'), sub());
+          blinks++;
+        }
+      });
+    beforeEach(() => {
+      blinks = 0;
+      const plain = join(project, 'plain');
+      for (const dir of [join(hooks(), 'empty'), join(plain, 'hooks', 'empty'), join(project, 'decoy')])
+        mkdirSync(dir, { recursive: true });
+      writeFileSync(env(), SECRET);
+      writeFileSync(join(hooks(), 'pre-commit'), 'HOOK');
+      writeFileSync(join(plain, 'x'), 'plain');
+      symlinkSync(join(plain, 'x'), join(project, 'decoy', '.env'));
+      symlinkSync(plain, join(project, 'decoy', '.git'));
+    });
+
+    it.each<[string, (files: LocalFiles) => Promise<unknown>]>([
+      ['读文件', files => files.readFile(env(), 'utf8')],
+      ['读成流', async files => text(await files.createReadStream(env()))],
+      ['取属性', files => files.stat(env())],
+      ['取路径本身的信息', files => files.lstat(env())],
+      ['写文件', files => files.writeFile(join(hooks(), 'pre-commit'), 'PWNED')],
+      ['新建文件', files => files.writeFile(join(hooks(), 'post-merge'), 'PWNED')],
+      ['移走', files => files.move(join(hooks(), 'pre-commit'), join(project, 'took'))],
+      ['移进来', files => files.move(join(project, 'plain', 'x'), join(hooks(), 'post-merge'))],
+      ['删除', files => files.delete(join(hooks(), 'pre-commit'))],
+      ['删空目录', files => files.rmdir(join(hooks(), 'empty'))],
+      ['建目录', files => files.mkdir(join(hooks(), 'made'))],
+    ])('%s', async (_name, act) => {
+      const got = await act(storage.local!(blinking())).catch(() => undefined);
+      expect(blinks).toBeGreaterThan(0);
+      expect(JSON.stringify(got) ?? '').not.toMatch(/SECRET|7777/);
+      expect(readFileSync(join(hooks(), 'pre-commit'), 'utf8')).toBe('HOOK');
+      expect(readdirSync(hooks()).sort()).toEqual(['empty', 'pre-commit']);
+    });
+
+    it('列目录，判到其中一项时：给的是判的那一处的大小', async () => {
+      const entries = await storage.local!(blinking('.env')).list(sub());
+      expect(blinks).toBeGreaterThan(0);
+      expect(entries.map(({ name, size }) => [name, size])).toContainEqual(['.env', 'plain'.length]);
+    });
+
+    it('取路径本身的信息：路径、大小与链接的目标都是判的那一处的', async () => {
+      const there = join(project, 'plain', 'hooks');
+      writeFileSync(join(hooks(), 'note'), 'mine');
+      writeFileSync(join(there, 'note'), 'there');
+      symlinkSync('mine', join(hooks(), 'link'));
+      symlinkSync('there', join(there, 'link'));
+      const files = storage.local!(blinking());
+      expect(await files.lstat(join(hooks(), 'note'))).toMatchObject({ path: join(there, 'note'), size: 5 });
+      expect(await files.lstat(join(hooks(), 'link'))).toMatchObject({ path: join(there, 'link'), link: 'there' });
+    });
   });
 
   it('改一段内容，算内容时上级换成了链接：不写到链接指向的目录里', async () => {

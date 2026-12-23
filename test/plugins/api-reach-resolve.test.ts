@@ -528,7 +528,7 @@ describe('命令的上限', () => {
 
 describe('凭据的品牌', () => {
   it('只认带品牌符号的对象', () => {
-    expect(isReachCredential({ exec: 'host', allows: () => true })).toBe(false);
+    expect(isReachCredential({ exec: 'host', permitted: async (path: string) => path })).toBe(false);
     expect(isReachCredential({ [REACH_CREDENTIAL]: false })).toBe(false);
     expect(isReachCredential(null)).toBe(false);
     expect(isReachCredential('credential')).toBe(false);
