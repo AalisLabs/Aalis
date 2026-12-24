@@ -26,7 +26,7 @@ import {
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { configError } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf, toSource, withText } from '@aalis/schema-i18n';
-import { type Message, type TurnRecord, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type CheckpointConfig, configSchema } from './config.js';
 import { afterRollbacks, type FileChange, type Item, Ledger } from './ledger.js';
 import { isInside, look } from './path-state.js';
@@ -281,17 +281,16 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /**
    * 检查点在这一轮途中停下过，那之后这一轮还有工具在做：它们改的文件、会话状态没有记下。看停下之后才存进会话历史的：又叫过工具的，或停下时
-   * 正在跑的有了结果、这一轮还接着走到了收尾的。随着停机一起被打断的不算：被中止的工具也存一条结果
+   * 正在跑的有了结果的。随着 agent 停下一起被中止的不算
    */
   private async missed(manifest: TurnManifest): Promise<boolean> {
     if (!manifest.cut) return false;
     const recorded = new Set(manifest.messageTimestamps);
-    const later = (await this.messagesOf(manifest)).filter(message => !recorded.has(message.timestamp));
-    const wentOn = ({ metadata }: Message) => {
-      const record = metadata?.[WellKnownMetadataKeys.TurnRecord] as TurnRecord | undefined;
-      return record !== undefined && record.outcome !== 'interrupted';
-    };
-    return later.some(m => m.toolCalls?.length) || (later.some(m => m.role === 'tool') && later.some(wentOn));
+    return (await this.messagesOf(manifest)).some(
+      ({ timestamp, role, toolCalls, metadata }) =>
+        !recorded.has(timestamp) &&
+        (toolCalls?.length || (role === 'tool' && !metadata?.[WellKnownMetadataKeys.AgentStopped])),
+    );
   }
 
   /** 各贡献方此刻的会话状态；有一项读不出就抛错 */

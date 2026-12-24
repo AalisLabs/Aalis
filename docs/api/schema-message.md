@@ -297,6 +297,7 @@ interface MessageUnit {
 | `Arrived` | `arrived` | 存档：群里一到就记下、还没判完的入站（`recordArrival` 写；交给 `archiveIncoming` 补成最终的样子、在它到的位置另记时不写） | `true` | 它在历史里的位置是到的时候：读历史的一方据此与截断点比（`afterCut`），截断点之后带着它的可能还没交给她 |
 | `Backfilled` | `backfilled` | 存档：事后补记进历史的入站（`backfillIncoming` 写），如平台适配器从平台取回的、断开期间或收到了却没能记下的消息 | `true` | 这一条没交给过她，也没经触发判定。`modelContent` 在时间标注里写「漏收」 |
 | `CallId` | `callId` | agent 写在工具结果上；记投递失败的一方写在经工具发出的消息的投递失败记录上；出站记进历史的各条由存档按出站消息的 `callId` 记下（有才记） | 字符串，即 `ToolCallContext.callId` | 会话服务把历史里的工具卡对回实时推送 |
+| `AgentStopped` | `agentStopped` | agent 写在工具结果上：这次调用返回时处理消息的一方已经停下（停用、重载、停机），它随这一轮一起被中止；有人让这一轮停下的不写 | `true` | 检查点在一轮途中停下过时，据此认出那之后这一轮还有没有工具在正常地做 |
 | `ActualToolName`、`ActualToolArguments` | `actualToolName`、`actualToolArguments` | agent 写在工具结果上：`agent:tool:before` 的中间件处理之后实际执行的工具名与参数（如经转调入口执行别的工具时的真名与内层参数），只在实际执行的名字与模型调用的函数名不同时写；带调用的那条 assistant 照模型发出的原样落库，回放给模型服务时不变 | 字符串；对象 | 会话服务回看历史时把工具卡的名字与参数换成实际执行的 |
 | `ModelInfo` | `modelInfo` | agent 写在这一轮最后的回复上 | 同 `OutgoingMessage.modelInfo` | 会话服务标在回复条目上 |
 | `SentRef`、`SentName` | `ref`、`name` | 存档记发出的附件时（`outboundMediaMessage` 记的那条，见 api-message-archive 的 `recordOutbound`）：原样的地址与文件名 | 字符串 | 会话服务还原发出的附件：占位符里的地址遇到「]」会截断、描述位的「]」「\|」换成了全角，优先取这两个键 |

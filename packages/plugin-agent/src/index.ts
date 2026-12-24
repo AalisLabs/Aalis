@@ -1437,7 +1437,20 @@ class DefaultAgent implements AgentService {
               resultMetadata?: Record<string, unknown>,
             ) => {
               const startTime = toolT0 ?? endTime;
-              return { toolCall, callId, result, toolName, toolArgs, startTime, endTime, resultImages, resultMetadata };
+              // 返回的这一刻就看：同一批里别的还没返回时 agent 才停下的，这一次是正常做完的
+              const { interrupted } = turn;
+              return {
+                toolCall,
+                callId,
+                result,
+                toolName,
+                toolArgs,
+                startTime,
+                endTime,
+                resultImages,
+                resultMetadata,
+                interrupted,
+              };
             };
             /** 这次调用已经发的都送达了的时刻 */
             let announced = Promise.resolve();
@@ -1565,6 +1578,7 @@ class DefaultAgent implements AgentService {
           toolArgs,
           startTime,
           endTime,
+          interrupted,
         } of parallelResults) {
           // callId 随工具结果与时间线落库：没回复就收尾的一轮只落工具调用组，历史里的工具卡靠它对回这次调用
           const toolMessage: Message = {
@@ -1576,6 +1590,7 @@ class DefaultAgent implements AgentService {
               ...resultMetadata,
               [WellKnownMetadataKeys.TurnId]: turnId,
               [WellKnownMetadataKeys.CallId]: callId,
+              ...(interrupted && { [WellKnownMetadataKeys.AgentStopped]: true }),
               // Provider 回放必须保留它实际调用的 dispatch_tool；归档另记守卫实际执行的真名。
               ...(toolName !== toolCall.function.name
                 ? {

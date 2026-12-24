@@ -13,13 +13,20 @@ import {
   TransientError,
 } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
+import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
-import { type IncomingMessage, WellKnownKinds } from '../../packages/schema-message/src/index.js';
+import {
+  type IncomingMessage,
+  WellKnownKinds,
+  WellKnownMetadataKeys,
+} from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { deferred } from '../helpers/deferred.js';
@@ -151,6 +158,56 @@ describe('停下 agent 时在跑的一轮记成被打断', () => {
     expect(ended[0]).not.toHaveProperty('error');
     const notes = (await history(sessionId)).filter(m => m.kind === WellKnownKinds.TurnStopped);
     expect(notes.map(m => String(m.content).slice(0, 5))).toEqual(['[已停下]']);
+  });
+
+  it.each([
+    ['agent 停下', (app: App) => app.plugins.unload(agentPlugin.name), [undefined, true]],
+    [
+      '有人叫停',
+      async (app: App, sessionId: string) => app.bind({ agent: agentService }).agent.use.abort(sessionId),
+      [undefined, undefined],
+    ],
+  ] as const)('%s时还在跑的工具：随 agent 停下一起中止的那一次，结果带 AgentStopped', async (_, stop, marks) => {
+    const calls = ['quick', 'slow'].map(name => ({
+      id: name,
+      type: 'function' as const,
+      function: { name, arguments: '{}' },
+    }));
+    const { app, host, history } = await boot(
+      createMockLLMPlugin({ responses: [{ content: '', toolCalls: calls }, { content: '好了' }] }),
+    );
+    await app.plugins.register(sessionSettingsPlugin);
+    await app.plugins.register(toolsPlugin);
+    const running = deferred<void>();
+    const handlers = {
+      quick: async () => '做完了',
+      slow: async (_args: Record<string, unknown>, { signal }: ToolCallContext) => {
+        running.resolve();
+        await new Promise(resolve => signal!.addEventListener('abort', resolve, { once: true }));
+        return '中止了';
+      },
+    };
+    for (const [name, handler] of Object.entries(handlers))
+      app.bind({ tools }).tools.use.register({
+        definition: {
+          type: 'function',
+          function: { name, description: name, parameters: { type: 'object', properties: {} } },
+        },
+        policy: { level: 0, confirm: false },
+        handler,
+      });
+    const quickDone = deferred<void>();
+    host.events.use.on('tool:execute', ({ toolName, phase }) => {
+      if (toolName === 'quick' && phase === 'end') quickDone.resolve();
+    });
+    const sessionId = 'zz:tools';
+    const turn = host.agent.use.handleMessage(ask(sessionId));
+    await Promise.all([running.promise, quickDone.promise]);
+    await stop(app, sessionId);
+    await turn;
+
+    const results = (await history(sessionId)).filter(({ role }) => role === 'tool');
+    expect(results.map(({ metadata }) => metadata?.[WellKnownMetadataKeys.AgentStopped])).toEqual(marks);
   });
 });
 

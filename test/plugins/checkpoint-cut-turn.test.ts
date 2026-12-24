@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { checkpoint, type RollbackResult, type RollbackScope } from '../../packages/api-checkpoint/src/index.js';
-import type { ChatResponse } from '../../packages/api-llm/src/index.js';
+import { type ChatResponse, TransientError } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -54,15 +54,27 @@ const todo = (title: string): ChatResponse =>
   callTool('manage_todo_list', { todoList: [{ id: 1, title, status: 'not-started' }] });
 const act = (n: number): ChatResponse => callTool('act', { n }, `call-${n}`);
 
-/** base 是数据目录；acts 是模型叫 act 工具时做的，responses 是模型各次的回复；session 是上次启动时建的会话，不给时新建一个 */
-async function start(base: string, acts: readonly Act[], responses: readonly ChatResponse[], session?: string) {
+/**
+ * base 是数据目录；acts 是模型叫 act 工具时做的，responses 是模型各次的回复，给的是错误的那次请求失败；session 是上次启动时建的会话，不给时
+ * 新建一个
+ */
+async function start(
+  base: string,
+  acts: readonly Act[],
+  responses: ReadonlyArray<ChatResponse | TransientError>,
+  session?: string,
+) {
   const work = join(base, 'work');
   mkdirSync(work, { recursive: true });
   const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideHostPaths(app, base);
-  const model = new StepModel((_, n) => responses[n - 1]);
+  const model = new StepModel((_, n) => {
+    const response = responses[n - 1];
+    if (response instanceof Error) throw response;
+    return response;
+  });
   for (const plugin of [
     storageLocalPlugin,
     toolsPlugin,
@@ -161,6 +173,7 @@ const both =
     for (const step of steps) await step(doing);
   };
 const said: ChatResponse = { content: '好了' };
+const offline = new TransientError({ i18n: 'test', key: 'offline', source: '断网' });
 const fine = { ok: true, errors: [], conflicts: [] };
 
 describe('检查点在一轮途中停下，这一轮接着改了文件：回滚写明没记下的，记下的照样回去', () => {
@@ -184,6 +197,27 @@ describe('检查点在一轮途中停下，这一轮接着改了文件：回滚�
     const stop: Act = async () => void run.agent.abort(run.sessionId);
     run = await start(home(), [both(writes('a'), reload, writes('b'), stop)], [act(0), said]);
     await run.turn();
+    expect(await run.rollback()).toEqual({ ok: false, errors: [FILES], conflicts: [] });
+  });
+
+  it('停下时正在跑的工具接着改完了，接着模型请求断了', async () => {
+    const run = await start(home(), [both(writes('a'), reload, writes('b'))], [act(0), offline]);
+    await run.turn();
+    expect([await run.preview('code'), await run.preview('code-and-chat')]).toEqual([false, false]);
+    expect(await run.rollback()).toEqual({ ok: false, errors: [FILES], conflicts: [] });
+    expect([run.read('a'), run.read('b')]).toEqual(['原样', '改过']);
+  });
+
+  it('停下时正在跑的工具接着改完了，下一次调模型时停机', async () => {
+    const base = home();
+    const before = await start(base, [both(writes('a'), reload, writes('b'))], [act(0), said]);
+    const { entered } = before.model.hold(2);
+    const turn = before.turn();
+    await entered;
+    await before.app.stop();
+    await turn;
+    const run = await start(base, [], [], before.sessionId);
+    expect(await run.preview('code')).toBe(false);
     expect(await run.rollback()).toEqual({ ok: false, errors: [FILES], conflicts: [] });
   });
 

@@ -946,6 +946,8 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   这一轮的结局。
  * - `CallId`：工具调用的 id（字符串，即 `ToolCallContext.callId`）。agent 写在工具结果上，记投递失败的一方写在经工具发出的
  *   消息的投递失败记录上，出站记进历史的各条由写方按出站消息的 callId 记下（有才记）；会话服务据此把历史里的工具卡对回实时推送。
+ * - `AgentStopped`：这次工具调用返回时，处理消息的一方已经停下（停用、重载、停机），它随这一轮一起被中止（true）。agent 写在工具结果上；
+ *   有人让这一轮停下的不写。检查点据此认出它停下之后这一轮还有没有工具在正常地做。
  * - `ActualToolName`、`ActualToolArguments`：实际执行的工具名（字符串）与参数（对象），即 `agent:tool:before` 的中间件处理
  *   之后的那一份（如经转调入口执行别的工具时的真名与内层参数）。agent 写在工具结果上，只在实际执行的名字与模型调用的
  *   函数名不同时写：带调用的那条 assistant 照模型发出的原样落库，回放给模型服务时不变；会话服务回看历史时据此把工具卡的
@@ -996,6 +998,7 @@ export const WellKnownMetadataKeys = {
   TriggerType: 'triggerType',
   TurnRecord: 'turnRecord',
   CallId: 'callId',
+  AgentStopped: 'agentStopped',
   ApprovalId: 'approvalId',
   ActualToolName: 'actualToolName',
   ActualToolArguments: 'actualToolArguments',
