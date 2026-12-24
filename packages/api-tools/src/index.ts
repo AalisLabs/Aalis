@@ -152,9 +152,18 @@ export type SandboxEscape = {
  * 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份，出沙箱申请
  * escape 由执行器从调用的参数里取
  */
-export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
+export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'> & {
+  /**
+   * 轮到这次调用（见 {@link RegisteredTool.parallel}）、开始做时调一次，执行器等它返回再往下做。不用等的，在 execute 被调的同一拍里就
+   * 调到；没轮到就收掉的（回合停下、执行器停用）不调。只管交来的这一次，不交给处理函数
+   */
+  onStart?: () => Promise<void>;
+};
 
-/** 工具调用状态通知（WebUI 等前端订阅展示用）。只由 agent 工具循环发出，开始与结束按 callId 配对 */
+/**
+ * 工具调用状态通知（WebUI 等前端订阅展示用）。只由 agent 工具循环发出，每次调用都有开始与结束，按 callId 配对：没有执行就失败、没轮到
+ * 就收掉的，开始与结束挨着发
+ */
 export interface ToolExecuteMessage {
   sessionId: string;
   /** 所在回合的 id */
@@ -166,8 +175,11 @@ export interface ToolExecuteMessage {
   toolName: string;
   /** 传入工具的参数 */
   args: Record<string, unknown>;
-  /** 'start' = 开始调用, 'end' = 调用完成 */
-  phase: 'start' | 'end';
+  /**
+   * 'queued' = 交给了工具服务、还排在同一步里前面几次的后面（见 {@link RegisteredTool.parallel}），不用排的没有；'start' = 轮到了、开始
+   * 调用；'end' = 调用完成
+   */
+  phase: 'queued' | 'start' | 'end';
   /** 工具返回结果（仅在 phase='end' 时存在） */
   result?: string;
 }

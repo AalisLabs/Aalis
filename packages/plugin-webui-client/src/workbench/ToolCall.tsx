@@ -9,12 +9,13 @@ import { clockTime, duration, partsText, speakerName } from '../format';
 import { tr } from '../language';
 import type { BackgroundTask } from '../protocol/session-client';
 import { t } from '../texts';
-import { awaitingApproval, displayOf, kindOf } from './fold';
+import { awaitingApproval, displayOf, kindOf, unfinished } from './fold';
 import type { Item } from './live-session';
 import { useSessionAction } from './session-action';
 import './ToolCall.css';
 
-// 工具卡：一行写动作与对象、右侧写状态，点开看细节；模型还在生成参数时只有工具名与「正在生成」，没有细节可看。
+// 工具卡：一行写动作与对象、右侧写状态，点开看细节；模型还在生成参数时只有工具名与「正在生成」，没有细节可看；排在同一步里前面
+// 几次后面、还没轮到的写「排队中」。
 // 失败用危险色，命令有退出码的写退出码；回合停止时还没结束的写「已停止」，与回合的结局同一个说法，不用危险色。
 // 按会话服务解析好的展示种类（display）渲染，没声明的与认不出的种类走通用卡、逐字列出参数（与审批卡同一种写法：一项一行，
 // 字符串按原文换行）；命令卡的细节写工具名、命令、目录与其他参数（同一种写法），几个工具都按命令画时据此分得清。前端不认识
@@ -84,8 +85,8 @@ export function ToolCall({ item, sessionId, open, onToggle, openLog }: ToolCallP
     !task && item.status === 'completed' && item.durationMs !== undefined && duration(item.durationMs),
   ];
   const tone = waiting ? 'attention' : item.status === 'failed' ? 'danger' : undefined;
-  const busy = !waiting && (generating || item.status === 'running');
-  const status = waiting ? tr('waitingApproval') : busy ? tr(generating ? 'generating' : 'running') : partsText(parts);
+  const busy = !waiting && unfinished(item);
+  const status = waiting ? tr('waitingApproval') : busy ? tr(item.status) : partsText(parts);
   return (
     <div className="tool-call">
       <button
@@ -186,7 +187,7 @@ function ToolDetails({ item, display }: { item: ToolCallItem; display: ToolCallI
       {!display && Object.keys(item.args).length > 0 && (
         <pre className="tool-output">{sanitizeForCard(paramsForCard(item.args))}</pre>
       )}
-      {output !== undefined && (display?.kind !== 'file-change' || item.status === 'failed') && (
+      {output !== undefined && (display?.kind !== 'file-change' || item.status !== 'completed') && (
         <pre className="tool-output">{output}</pre>
       )}
     </div>

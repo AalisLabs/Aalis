@@ -2,8 +2,8 @@
 // 会话的时间线：订阅与快照、条目推送、历史。
 //
 // 在途回合的条目由 agent 的事件实时拼出：回合开始（带这一轮的来源）与结束、流式的思考与正文、工具调用与它的输出、她的回复。
-// 工具卡在模型生成参数时就出现（流式的生成进度带着这次调用的 callId），开始执行时转为 running；生成了却没有执行的
-// 在回合结束时收尾。回合被停止时还没结束的调用（工具返回时回合的中止信号已触发）落成 aborted，之后工具返回什么都不改。
+// 工具卡在模型生成参数时就出现（流式的生成进度带着这次调用的 callId），排在同一步里前面几次后面的转为 queued，轮到了转为
+// running；生成了却没有执行的在回合结束时收尾。回合被停止时还没结束的调用（工具返回时回合的中止信号已触发）落成 aborted，之后工具返回什么都不改。
 // 写进聊天记录的条目（提问、通知、她发出的附件、不是她回复的外发）按存档的写入通知（message-archive:written）推送，与历史归并出同一个
 // itemId（时间戳）；带这个会话的回合 id 的（进了这一轮的提问与通知、回合里的外发）在这一轮还没收尾时并进这一轮，快照的历史跳过它、
 // 由在途条目给出，别的会话的回合 id 不算。落了库的消息被改写（写回图片描述），或一到就记下的那一条补成最终的样子（补上识别结果）时按同一个
@@ -156,7 +156,7 @@ interface Turn {
   /** 这一步带调用的那条回复写下的时间戳，到下一条产出写下为止：这时才出的工具卡落定在这里 */
   issued?: number;
   next: number;
-  /** 这一轮模型回过几次（agent:llm:after）：之后开始的工具调用是这次回复发出的一批 */
+  /** 这一轮模型回过几次（agent:llm:after）：之后交给工具服务的调用是这次回复发出的一批 */
   replied: number;
   /** 正在流式输出的思考或正文 */
   streaming?: Streamed;
@@ -642,7 +642,7 @@ export function createTimeline(deps: TimelineDeps) {
 
   /**
    * 模型正在生成一个工具调用的参数：有了工具名就出卡，之后的进度不再推。之前说的话仍是候选的回复（这次调用可能不执行，
-   * 如达到工具调用上限），开始执行时才收起
+   * 如达到工具调用上限），交给工具服务时才收起
    */
   function generating(turn: Turn, { callId, name }: NonNullable<StreamChunkMessage['toolCallProgress']>): void {
     if (!name || turn.items.has(callId)) return;
@@ -662,12 +662,13 @@ export function createTimeline(deps: TimelineDeps) {
   function tool(info: ToolExecuteMessage): void {
     const turn = live(info.turnId);
     if (!turn) return;
-    if (info.phase === 'start') {
+    if (info.phase !== 'end') {
       // 工具调用之前说的话不是回复：agent 只把最后的回复交给平台，房间里它们没有发进群。
-      // 生成参数时出过的卡由这一条换掉，位置不变
+      // 生成参数时、排着时出过的卡由这一条换掉，位置不变
       dropCandidates(turn, turn.room ? BEFORE_TOOL_UNSENT : undefined);
       const tool = deps.declared(turn.sessionId, info.toolName);
       const display = resolveDisplay(tool?.display, info.args);
+      const queued = info.phase === 'queued';
       const item = produce(turn, {
         kind: 'tool-call',
         itemId: info.callId,
@@ -675,11 +676,11 @@ export function createTimeline(deps: TimelineDeps) {
         at: Date.now(),
         name: info.toolName,
         args: info.args,
-        status: 'running',
+        status: queued ? 'queued' : 'running',
         ...(display ? { display } : {}),
         batch: `${turn.turnId}/${turn.replied}`,
         ...(tool?.lookup ? { lookup: true } : {}),
-        ...(tool?.background ? { canBackground: true } : {}),
+        ...(tool?.background && !queued ? { canBackground: true } : {}),
       });
       push(turn, 'item/started', item);
       // 调用写下之后才出的卡（没报生成进度的调用）推出后落在调用那一条处，执行当中写进存档的条目排在它之后
@@ -778,7 +779,7 @@ export function createTimeline(deps: TimelineDeps) {
     return metadata;
   }
 
-  /** agent:llm:after：模型回了一次，之后开始的工具调用是它发出的一批 */
+  /** agent:llm:after：模型回了一次，之后交给工具服务的调用是它发出的一批 */
   function modelReplied(): void {
     const turn = current();
     if (turn) turn.replied++;

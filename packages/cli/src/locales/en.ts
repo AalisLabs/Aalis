@@ -44,6 +44,7 @@ export default defineLocale<Source>()({
   toolEdit: 'Edit {path}',
   toolCall: 'Call {tool}',
   generating: 'Generating',
+  queued: 'Queued',
   running: 'Running',
   waitingApproval: 'Awaiting your approval',
   failed: 'Failed',

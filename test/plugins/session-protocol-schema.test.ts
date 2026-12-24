@@ -685,6 +685,7 @@ const items: SessionItem[] = [
   },
   // 模型还在生成参数：只有工具名
   { kind: 'tool-call', itemId: 'c3', turnId: 't1', at: 4, name: 'exec', args: {}, status: 'generating' },
+  { kind: 'tool-call', itemId: 'c4', turnId: 't1', at: 4, name: 'exec', args: {}, status: 'queued', batch: 'b1' },
   // 回合停下时还没结束
   { kind: 'tool-call', itemId: 'c4', turnId: 't1', at: 4, name: 'exec', args: {}, status: 'aborted' },
   // 转到了后台：结果是转后台时回给模型的那段，状态看后台任务

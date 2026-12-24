@@ -644,18 +644,10 @@ describe('时间线里转了后台的工具卡', () => {
     const live = cardOf(await main().findByRole('button', { name: /执行 npm run dev/ }));
     fireEvent.click(within(live).getByRole('button', { name: '转到后台' }));
     await act(async () =>
-      server().fail(
-        'background/move',
-        '这次调用现在转不了后台：它不能在后台跑，已经返回或转走了，或者还没轮到它（排在同一步里别的调用后面，前面的返回或转走了才开始）',
-        'not-found',
-      ),
+      server().fail('background/move', '这个会话里没有这次在前台跑、可以转到后台的工具调用', 'not-found'),
     );
     const toasts = within(screen.getByRole('region', { name: '通知' }));
-    expect(
-      await toasts.findByText(
-        '转到后台失败：这次调用现在转不了后台：它不能在后台跑，已经返回或转走了，或者还没轮到它（排在同一步里别的调用后面，前面的返回或转走了才开始）',
-      ),
-    ).toBeTruthy();
+    expect(await toasts.findByText('转到后台失败：这个会话里没有这次在前台跑、可以转到后台的工具调用')).toBeTruthy();
     expect((within(live).getByRole('button', { name: '转到后台' }) as HTMLButtonElement).disabled).toBe(false);
     expect(within(live).queryByRole('button', { name: /^停止/ })).toBeNull();
   });

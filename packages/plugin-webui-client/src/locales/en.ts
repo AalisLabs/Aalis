@@ -603,6 +603,7 @@ export default defineLocale<Source>()({
   toolCall: 'Call {tool}',
   sentToRoom: 'Sent',
   generating: 'Generating',
+  queued: 'Queued',
   notExecuted: 'Not executed',
   approvalCommand: 'Wants to run a command: {tool}',
   approvalFileChange: 'Wants to change files: {tool}',

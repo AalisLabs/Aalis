@@ -639,8 +639,9 @@ const itemBase = {
  *   界面逐字列出参数；sentToRoom 标出房间里经平台工具发出、平台收下的消息；batch 是它所在的一批，模型同一次回复里发出的调用
  *   相同、别的不同（不透明的标识，界面只比相不相同），还在生成参数的、生成了却没有执行的、存档里没记调用 id 的没有；lookup
  *   标出只为找工具、本身不做事的调用（工具登记时声明，生成参数时就带上），界面可以不单独显示它。模型还在
- *   生成参数时先推一次，状态是 generating，只有工具名、args 为空；开始执行时同一个 itemId 转为 running、带上 batch。
- *   结果带 error、或展示里的退出码不为 0 的是 failed。
+ *   生成参数时先推一次，状态是 generating，只有工具名、args 为空；之后同一个 itemId 换成要执行的参数、带上 batch：排在同一步里
+ *   前面几次后面（见 api-tools 的 RegisteredTool.parallel）的先是 queued，轮到了转为 running，不用排的直接是 running。at 与耗时
+ *   从轮到算起。结果带 error、或展示里的退出码不为 0 的是 failed。
  *   回合被停止时还没结束的调用（包括生成了还没执行的）是 aborted，停止之后工具照样返回了结果也不改；生成了却没有执行、
  *   回合不是被停止的（达到工具调用上限、回合出错）在回合结束时以 failed 收尾。生成了却没有执行的调用带 notExecuted、没有
  *   result（界面据此写出没有执行）；它们不落库，历史里没有。历史里没有结果的调用（重启或被打断）是 aborted。
@@ -648,9 +649,8 @@ const itemBase = {
  *   再推一次，发起时就结算、没推给审批面的（没人在场等）同样带；没批准的（拒绝、
  *   没人应答、撤销）状态是 denied。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、
  *   最后一行与输出看后台任务。sentToRoom、approvalId、settlement、taskId 与停止时还没结束随工具结果落库，历史里同样还原；
- *   可转后台的工具（api-tools 的 RegisteredTool.background）的调用交出去之后带 canBackground，轮到它、在前台跑着时可以经
- *   background/move 转到后台（同一步里前面的还没返回时要等，见 RegisteredTool.parallel），返回（含转到后台）、没批准与停止时
- *   不再带，历史里没有；
+ *   可转后台的工具（api-tools 的 RegisteredTool.background）在前台跑着的调用带 canBackground，可以经 background/move 转到
+ *   后台，返回（含转到后台）、没批准与停止时不再带，历史里没有；
  * - notice：宿主事件（会话里的一步、插件发的宿主通知、工具调用达到上限等），topic 区分种类，canContinue 表示可以 turn/continue。
  *   房间里没过定稿校验、什么也没说的一版是 topic 为 rejected 的一条，text 写原因，历史里同样还原。
  *   会话里的一步（schema-message 的 session:step，如识别附件、压缩）从开始推到结束：topic 是它的 kind，text 是报的一方给的那句，
@@ -748,7 +748,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     ...itemBase,
     name: z.string(),
     args: z.record(z.string(), z.unknown()),
-    status: z.enum(['generating', 'running', 'completed', 'failed', 'denied', 'aborted']),
+    status: z.enum(['generating', 'queued', 'running', 'completed', 'failed', 'denied', 'aborted']),
     output: z.string().optional(),
     result: z.string().optional(),
     notExecuted: z.literal(true).optional(),
@@ -1253,8 +1253,8 @@ export const sessionMethods = {
   'background/stop': { params: TaskTargetSchema, result: EmptySchema },
   /**
    * 把一张带 canBackground 的工具卡上的调用当场转到后台，与等满让出时限转后台结果相同：卡片以转后台的那段收尾、带 taskId，
-   * 任务经 background/changed 推出。在等审批的到批准时才转。不是这个会话里在前台跑的可转后台调用（同一步里还没轮到的也不是）
-   * 回 not-found，没有后台任务登记时回 unsupported
+   * 任务经 background/changed 推出。在等审批的到批准时才转。不是这个会话里在前台跑的可转后台调用回 not-found，没有后台任务
+   * 登记时回 unsupported
    */
   'background/move': { params: BackgroundMoveParamsSchema, result: EmptySchema },
   /**

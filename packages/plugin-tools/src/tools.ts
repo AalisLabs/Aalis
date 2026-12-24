@@ -603,7 +603,7 @@ export class ToolRegistry implements ToolService {
   async execute(
     toolName: string,
     args: Record<string, unknown>,
-    callCtx: ToolCallRequest,
+    { onStart, ...callCtx }: ToolCallRequest,
   ): Promise<ToolExecutionResult> {
     // 从进来到记下它没有等待，记下的先后就是交来的先后。这时还找不到的（前面的可能正要建它）按没声明 parallel 的排
     const handed = this.find(toolName, callCtx).entry;
@@ -616,6 +616,7 @@ export class ToolRegistry implements ToolService {
         if (callCtx.signal?.aborted) return failure(TURN_STOPPED);
         if (stopping.aborted) return failure(STOPPING);
       }
+      await onStart?.();
       return await this.perform(toolName, args, callCtx, handed);
     } finally {
       leave();

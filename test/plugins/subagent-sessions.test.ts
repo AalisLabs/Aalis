@@ -71,13 +71,13 @@ describe('session_list', () => {
     ]);
   });
 
-  it('在跑一轮的报 busy，带还没结束的工具里最早开始的那个（后面的可能还没轮到）；只排着送达、没开轮的是 idle', async () => {
+  it('在跑一轮的报 busy，带最近开始、还没结束的工具，排着没轮到的不算；只排着送达、没开轮的是 idle', async () => {
     const { hub, create } = await setup();
     const child = await create();
     const stateOf = async () =>
       (await hub.call('session_list', {}, CTX)).sessions.find((s: { id: string }) => s.id === child);
     expect(await stateOf()).toMatchObject({ state: 'idle' });
-    const tool = (callId: string, toolName: string, phase: 'start' | 'end') =>
+    const tool = (callId: string, toolName: string, phase: 'queued' | 'start' | 'end') =>
       hub.host.events.use.emit('tool:execute', { sessionId: child, turnId: 't', callId, toolName, args: {}, phase });
     await hub.deliveryTurn('replied', {
       during: async () => {
@@ -85,10 +85,11 @@ describe('session_list', () => {
         expect(await stateOf()).not.toHaveProperty('doing');
         await tool('c1', 'web_search', 'start');
         await tool('c2', 'file_read', 'start');
-        expect(await stateOf()).toMatchObject({ state: 'busy', doing: 'web_search' });
-        await tool('c1', 'web_search', 'end');
+        await tool('c3', 'exec', 'queued');
         expect(await stateOf()).toMatchObject({ state: 'busy', doing: 'file_read' });
         await tool('c2', 'file_read', 'end');
+        expect(await stateOf()).toMatchObject({ state: 'busy', doing: 'web_search' });
+        await tool('c1', 'web_search', 'end');
       },
     });
     expect(await stateOf()).toEqual(expect.not.objectContaining({ doing: expect.anything() }));

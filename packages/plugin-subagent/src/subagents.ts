@@ -337,7 +337,7 @@ export function registerSubagents(
   const drop = <T>(items: Set<T>, gone: (item: T) => boolean) => {
     for (const item of items) if (gone(item)) items.delete(item);
   };
-  /** 各会话还没结束的工具调用，按开始的先后：最早的那次在做，后面的可能还没轮到 */
+  /** 各会话正在跑的工具（按开始的先后） */
   const running = new Map<string, Array<{ callId: string; tool: string }>>();
   type Reservation = { parentId: string; name: string };
   /** 每棵树在建的子代理：同时占住树的名额和父会话下的名字 */
@@ -1452,7 +1452,7 @@ export function registerSubagents(
             ? {}
             : { parent: s.parentId, type: typeNameOf(s), depth: branchOf(sm, s).depth }),
           state,
-          ...(state === 'busy' && calls ? { doing: calls[0].tool } : {}),
+          ...(state === 'busy' && calls ? { doing: calls[calls.length - 1].tool } : {}),
           ...(state === 'idle' && last ? { last: endOf(last) } : {}),
           ...(s.id === callCtx.sessionId ? { self: true } : {}),
         };

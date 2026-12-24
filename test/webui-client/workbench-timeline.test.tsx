@@ -443,6 +443,20 @@ describe('时间线', () => {
     expect([...details.querySelectorAll('pre')].map(pre => pre.textContent)).toEqual(['没有执行']);
   });
 
+  it('排在同一步里前面几次后面的工具卡写「排队中」，能展开看参数；轮到了同一张卡写「运行中」', async () => {
+    const queued = toolCall('c1', 'exec', { status: 'queued', display: { kind: 'command', command: 'make test' } });
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([turn('t1'), queued]) });
+    const log = within(await timeline());
+    const line = log.getByRole('button', { name: /执行 make test/ });
+    expect(line.textContent).toContain('排队中');
+    expect(line.querySelector('.spin')).not.toBeNull();
+    fireEvent.click(line);
+    expect(log.getByText('make test')).toBeTruthy();
+    act(() => push('started', { ...queued, status: 'running' }));
+    expect(line.textContent).toContain('运行中');
+    expect(line.textContent).not.toContain('排队中');
+  });
+
   it('模型还在生成参数的工具卡写工具名与「正在生成」，不能展开；开始执行后同一张卡照常', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([turn('t1'), toolCall('c1', 'file_write', { status: 'generating' })]),
@@ -468,6 +482,26 @@ describe('时间线', () => {
     expect(log.queryByText('正在生成')).toBeNull();
     fireEvent.click(running);
     expect(diffRow(log.getByText('全文'))).toEqual({ op: 'added', cells: ['+', '全文'] });
+  });
+
+  it('改文件的那次排着时这一轮停下：展开写着没有执行；做完的只看差异', async () => {
+    const write = (id: string, path: string, over: Parameters<typeof toolCall>[2]) =>
+      toolCall(id, 'file_write', {
+        display: { kind: 'file-change', path, hunks: [{ lines: [{ op: 'added', text: '全文' }] }] },
+        ...over,
+      });
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          turn('t1'),
+          write('c1', 'a.md', { result: '<写好了>' }),
+          write('c2', 'b.md', { status: 'aborted', result: '<未执行>' }),
+        ]),
+    });
+    const log = within(await timeline());
+    for (const name of [/写入 a\.md/, /写入 b\.md/]) fireEvent.click(log.getByRole('button', { name }));
+    expect(log.getByText('<未执行>')).toBeTruthy();
+    expect(log.queryByText('<写好了>')).toBeNull();
   });
 
   it('工具行上来自参数的文字经过清洗：看不见的字符显示出来', async () => {
@@ -2408,7 +2442,7 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.getByRole('button', { name: /^Run echo x{25}…\(25 characters omitted\)…x{30}$/ })).toBeTruthy();
   });
 
-  it('进行中保留末尾批次，结束后处理过程跨批统计失败，待审批和运行中的调用隔开过程', async () => {
+  it('进行中保留末尾批次，结束后处理过程跨批统计失败，待审批、运行中和排队中的调用隔开过程', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
@@ -2425,6 +2459,7 @@ describe('收起、没有回复与运行指示', () => {
           command('e1', 'e1', { batch: 'b4' }),
           command('e2', 'e2', { batch: 'b4', status: 'running' }),
           command('e3', 'e3', { batch: 'b4' }),
+          command('e4', 'e4', { batch: 'b4', status: 'queued' }),
           agentMessage('m4', '四'),
           turn('t2'),
           command('d1', 'd1', { turnId: 't2', batch: 'b5' }),
@@ -2439,6 +2474,7 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.getByRole('button', { name: /5 次工具调用/ })).toBeTruthy();
     expect(log.queryByRole('button', { name: /执行 c2/ })).toBeNull();
     expect(log.getByRole('button', { name: /执行 e2/ }), '中间一条还在运行').toBeTruthy();
+    expect(log.getByRole('button', { name: /执行 e4/ }), '末尾一条还排着').toBeTruthy();
     expect(log.getByRole('button', { name: /执行 d3/ })).toBeTruthy();
 
     act(() => push('completed', command('d3', 'd3', { turnId: 't2', batch: 'b5' })));

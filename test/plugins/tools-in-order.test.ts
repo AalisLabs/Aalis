@@ -282,6 +282,59 @@ describe('轮到之后才做的', () => {
   });
 });
 
+describe('轮到时告诉交来的一方（onStart）', () => {
+  /** 轮到 name 时记一笔「轮 name」，等 told 才返回 */
+  const watched = (name: string, told: Promise<void> = Promise.resolve()) =>
+    run(name, {
+      onStart: () => {
+        log.push(`轮 ${name}`);
+        return told;
+      },
+    });
+
+  it('不用等的在 execute 被调的同一拍里就轮到，排着的到前面的都返回了才轮到；它返回了才往下做', async () => {
+    const told = deferred<void>();
+    approve('a', 'b');
+    const calls = [watched('a', told.promise), watched('b')];
+    expect(log).toEqual(['轮 a']);
+    await macrotask();
+    expect(log, '还没返回').toEqual(['轮 a']);
+    told.resolve();
+    await macrotask();
+    expect(log.splice(0)).toEqual(['轮 a', '问 a', '做 a']);
+    finish('a', 'b');
+    await Promise.all(calls);
+    expect(log).toEqual(['完 a', '轮 b', '问 b', '做 b', '完 b']);
+  });
+
+  it('只管交来的那一次：处理函数收到的上下文里没有它，带着上下文再调的不再触发', async () => {
+    let given: ToolCallContext | undefined;
+    register('zz_outer', {
+      handler: async (_args, ctx) => {
+        given = ctx;
+        return (await registry.execute('a', {}, ctx)).content;
+      },
+    });
+    approve('zz_outer', 'a');
+    finish('a');
+    expect(await watched('zz_outer')).toBe('a');
+    expect(given).not.toHaveProperty('onStart');
+    expect(log.filter(line => line.startsWith('轮'))).toEqual(['轮 zz_outer']);
+  });
+
+  it('没轮到就停下的不调', async () => {
+    const turn = new AbortController();
+    approve('a');
+    const onStart = vi.fn(async () => {});
+    const calls = [run('a', { signal: turn.signal }), run('b', { signal: turn.signal, onStart })];
+    turn.abort();
+    expect(await calls[1]).toBe(refused('回合已中止，未执行'));
+    expect(onStart).not.toHaveBeenCalled();
+    finish('a');
+    await calls[0];
+  });
+});
+
 describe('等着时当场收掉', () => {
   it('这一轮停下：回「回合已中止」，不等在做的那次、不问守卫', async () => {
     const turn = new AbortController();

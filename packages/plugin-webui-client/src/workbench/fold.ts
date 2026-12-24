@@ -27,12 +27,17 @@ export const awaitingApproval = (
 export const hidden = (item: Entry) =>
   item.kind === 'tool-call' && item.lookup === true && item.status !== 'failed' && !awaitingApproval(item);
 
+/** 还没结束：正在生成参数、排着或在跑 */
+export const unfinished = (
+  item: ToolCallItem,
+): item is ToolCallItem & { status: 'generating' | 'queued' | 'running' } =>
+  item.status === 'generating' || item.status === 'queued' || item.status === 'running';
+
 /** 收起会藏掉要看的东西；taskVisible 表示后台任务仍需直接展示 */
 const holding = (call: ToolCallItem, taskVisible: (taskId: string) => boolean) =>
   awaitingApproval(call) ||
   call.status === 'failed' ||
-  call.status === 'generating' ||
-  call.status === 'running' ||
+  unfinished(call) ||
   (call.taskId !== undefined && taskVisible(call.taskId));
 
 export function rowsOf(items: readonly Entry[], live: boolean, taskVisible: (taskId: string) => boolean): Row[] {

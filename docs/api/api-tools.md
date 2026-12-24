@@ -121,6 +121,7 @@ interface RegisteredTool {
 - 等着时这一轮停下的回「回合已中止，未执行」，执行器停用的回「工具注册表正在停用，未执行」，都当场回，不等前面的。
 - 「返回了」只到工具返回为止：写下文件、由别的插件监听到了再重读的（如子代理的类型文件），轮到后一次时可能还没重读完，用的是旧的，下一步再叫。
 - 没有 `turnId` 的（工作流的工具节点、mcp-server）不排。
+- 轮到一次调用、开始做时，执行器调一次它的上下文里的 `onStart`，等它返回再往下做。不用等的，在 `execute` 被调的同一拍里就调到；没轮到就收掉的不调。它只管交来的这一次，处理函数收到的上下文里没有它。
 - 处理函数里再调 `execute` 的，把收到的上下文带上，`callId` 照原样：处理函数还没跑完的里有这个 `callId` 的，就是它自己，不排，转到后台之后再调的也一样。换掉 `callId` 又带着 `turnId` 的，会等自己返回，一直等到这一轮停下。
 
 ### 申请参数
@@ -177,7 +178,9 @@ interface ToolCallContext {
 }
 
 /** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 由执行器给，escape 由执行器从调用的参数里取 */
-type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
+type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'> & {
+  onStart?: () => Promise<void>; // 轮到这次调用、开始做时执行器调一次，见「同一步里的先后」；不交给处理函数
+};
 ```
 
 `people` 是这一轮的人，与 `platform`、`userId` 解耦，不带等级。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时拼；叠进来的人从下一批起带上，已执行的不追溯。执行守卫每次判时按名单里各人此刻的等级与权限组裁决（参考实现见 [plugin-authority](../plugins/plugin-authority.md#一轮的人)）。不在入站回合里的调用方填它代谁执行的名单：工作流填运行身份的名单，mcp-server 填 `[{ platform: 'mcp', userId: 'mcp-client' }]`，没有人的填空列表。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
@@ -265,12 +268,12 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
   platform?: string;
   toolName: string;
   args: Record<string, unknown>;
-  phase: 'start' | 'end';
+  phase: 'queued' | 'start' | 'end';
   result?: string;  // 仅 phase='end'
 }]
 ```
 
-只由 agent 工具循环发出，开始与结束按 `callId` 配对，模型发出的每一次调用都有一对：参数不是合法 JSON 对象、执行前的钩子出错这类没有执行就失败的调用同样发一对，结束的 `result` 是回给模型的错误。会话服务（plugin-session-server）据此给出工具卡，`callId` 就是卡片的 `itemId`；模型生成参数期间，流式片段的工具调用进度已带上同一个 `callId`（见 [schema-message](./schema-message.md)），卡片在那时就出现。
+只由 agent 工具循环发出，开始与结束按 `callId` 配对，模型发出的每一次调用都有一对：参数不是合法 JSON 对象、执行前的钩子出错这类没有执行就失败的，与没轮到就收掉的（这一轮停下、工具服务停用），开始与结束挨着发，结束的 `result` 是回给模型的错误。交给工具服务时要排在同一步里前面几次后面的，先发一条 `queued`，轮到了才发 `start`。会话服务（plugin-session-server）据此给出工具卡，`callId` 就是卡片的 `itemId`；模型生成参数期间，流式片段的工具调用进度已带上同一个 `callId`（见 [schema-message](./schema-message.md)），卡片在那时就出现。
 
 ```ts
 'tool:output': [{

@@ -2,7 +2,7 @@
 // 终端聊天区里工具调用的画法：收起的规则，与工具调用的一行。
 // 收起规则与 plugin-webui-client 的 workbench/fold.ts 是同一份（同名），终端这份按本包的 MIT 发布，两份由
 // test/architecture/tool-call-fold-parity.test.ts 钉住；收起是界面的取舍，不进会话协议。规则：一段里挨着的同一批工具调用（会话
-// 协议的 batch：模型一次回复里发出的）两个起收成一行，按展示种类计数，别的条目把一批隔开；其中有等审批、失败或还在跑的（含转到
+// 协议的 batch：模型一次回复里发出的）两个起收成一行，按展示种类计数，别的条目把一批隔开；其中有等审批、失败或还没结束的（含转到
 // 后台、后台任务还在跑的），或者是还在跑的这一轮最后一段末尾那一批，不收，免得藏掉要看的东西。只为找工具的调用（lookup）不占行，
 // 失败的与等审批的除外。
 // 工具调用的一行前半写做了什么（同 WebUI 工具卡的那一行，来自参数的文字经审批契约的清洗；终端按行画，换行与制表符也写成转义），
@@ -40,6 +40,7 @@ const holding = (call: ToolCallItem, taskRunning: (taskId: string) => boolean) =
   awaitingApproval(call) ||
   call.status === 'failed' ||
   call.status === 'generating' ||
+  call.status === 'queued' ||
   call.status === 'running' ||
   (call.taskId !== undefined && taskRunning(call.taskId));
 
@@ -145,6 +146,8 @@ function statusOf(
   switch (call.status) {
     case 'generating':
       return { text: t('generating') };
+    case 'queued':
+      return { text: t('queued') };
     case 'running':
       return { text: t('running') };
     case 'failed': {

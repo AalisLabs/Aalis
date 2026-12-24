@@ -159,7 +159,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 ## 列会话（`session_list`）
 
-列调用所在会话树里的全部会话，加读的判定判得出来历、在范围内（判定的 `inRange`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最早开始、还没结束的那个工具名：同一步里叫的几个里排在后面的可能还没轮到）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`，空闲的带 `last`：最近一轮怎么结束的（`completed` 做完、`stopped` 被停下、`error` 出错、`interrupted` 被打断、`none` 没开这一轮，插件重载、宿主重启之后按会话记着的写，见「等待」），没跑过一轮的没有。不带内容。
+列调用所在会话树里的全部会话，加读的判定判得出来历、在范围内（判定的 `inRange`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`，空闲的带 `last`：最近一轮怎么结束的（`completed` 做完、`stopped` 被停下、`error` 出错、`interrupted` 被打断、`none` 没开这一轮，插件重载、宿主重启之后按会话记着的写，见「等待」），没跑过一轮的没有。不带内容。
 
 ## 空闲通知（`session_notify_idle`）
 

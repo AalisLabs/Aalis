@@ -134,7 +134,7 @@ const CASES: Array<[string, Item[], boolean, string[]]> = [
     [],
   ],
   [
-    '有待审批、失败、运行中、正在生成的不收，被停止的照收',
+    '有待审批、失败、运行中、排队中、正在生成的不收，被停止的照收',
     [
       command('c1', 'a1', { batch: 'b1' }),
       command('c2', 'a2', { batch: 'b1', status: 'failed' }),
@@ -144,6 +144,8 @@ const CASES: Array<[string, Item[], boolean, string[]]> = [
       command('c8', 'c2', { batch: 'b3', status: 'aborted' }),
       command('e1', 'e1', { batch: 'b4' }),
       command('e2', 'e2', { batch: 'b4', status: 'running' }),
+      command('q1', 'q1', { batch: 'b6' }),
+      command('q2', 'q2', { batch: 'b6', status: 'queued' }),
       tool('g1', 'zz', { status: 'generating' }),
       command('s1', 's1', {
         batch: 'b5',

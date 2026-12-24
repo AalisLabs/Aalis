@@ -587,6 +587,7 @@ const SOURCE = {
   toolCall: '调用 {tool}',
   sentToRoom: '已发出',
   generating: '正在生成',
+  queued: '排队中',
   notExecuted: '没有执行',
   approvalCommand: '要执行一条命令：{tool}',
   approvalFileChange: '要改动文件：{tool}',

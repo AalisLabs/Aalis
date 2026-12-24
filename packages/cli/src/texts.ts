@@ -46,6 +46,7 @@ const SOURCE = {
   toolEdit: '修改 {path}',
   toolCall: '调用 {tool}',
   generating: '正在生成',
+  queued: '排队中',
   running: '运行中',
   waitingApproval: '等你批准',
   failed: '失败',

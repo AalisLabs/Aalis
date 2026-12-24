@@ -43,6 +43,7 @@ import {
   backgroundTasks as backgroundTasksService,
   type ToolCallRequest,
   type ToolDefinition,
+  type ToolExecuteMessage,
   type ToolExecutionResult,
   type ToolSelection,
   tools as toolsService,
@@ -1433,24 +1434,30 @@ class DefaultAgent implements AgentService {
               const startTime = toolT0 ?? endTime;
               return { toolCall, callId, result, toolName, toolArgs, startTime, endTime, resultImages, resultMetadata };
             };
-            // 会话里的工具卡跟着这一对事件走：没执行就失败的调用（参数不合法、执行前的钩子出错）同样发一对，
-            // 结束带回给模型的错误，否则那张卡一直停在生成中
+            /** 这次调用已经发的都送达了的时刻 */
+            let announced = Promise.resolve();
+            // 会话里的工具卡跟着开始与结束走：没执行就失败的调用（参数不合法、执行前的钩子出错）同样发一对，
+            // 结束带回给模型的错误，否则那张卡一直停在生成中。前一条送达了才发后一条，监听的一方按先后收到
             const announce = (
-              phase: 'start' | 'end',
+              phase: ToolExecuteMessage['phase'],
               toolName: string,
               toolArgs: Record<string, unknown>,
               result?: string,
-            ) =>
-              this.caps.events.use.emit('tool:execute', {
-                sessionId,
-                turnId,
-                callId,
-                platform,
-                toolName,
-                args: toolArgs,
-                phase,
-                result,
-              });
+            ) => {
+              announced = announced.then(() =>
+                this.caps.events.use.emit('tool:execute', {
+                  sessionId,
+                  turnId,
+                  callId,
+                  platform,
+                  toolName,
+                  args: toolArgs,
+                  phase,
+                  result,
+                }),
+              );
+              return announced;
+            };
             if ('error' in parsed) {
               // 参数不是合法 JSON 对象：跳过本次执行，把错误当工具结果回给模型重新生成 arguments。
               // 不能按空参数执行：「无必填参数」的工具会真的空参跑一遍（副作用已发生，模型却不知情）。
@@ -1477,18 +1484,24 @@ class DefaultAgent implements AgentService {
             try {
               await this.caps.hooks.use.run('agent:tool:before', toolBeforeData);
 
-              // 通知平台：工具开始执行
-              await announce('start', toolBeforeData.name, toolBeforeData.args);
-              // 紧随 start 赋值：catch 据此判断 start 已发出
-              toolT0 = Date.now();
-
-              this.logger.debug(`工具执行: ${toolBeforeData.name} 参数=${formatToolArgsForLog(toolBeforeData.args)}`);
+              /** 轮到了：通知平台工具开始执行。catch 据 toolT0 判断开始发过没有 */
+              const onStart = () => {
+                toolT0 = Date.now();
+                this.logger.debug(`工具执行: ${toolBeforeData.name} 参数=${formatToolArgsForLog(toolBeforeData.args)}`);
+                return announce('start', toolBeforeData.name, toolBeforeData.args);
+              };
               await earlier;
               const running: Promise<ToolExecutionResult> = this.caps.tools.present
-                ? this.caps.tools.use.execute(toolBeforeData.name, toolBeforeData.args, callCtx)
-                : Promise.resolve({ content: JSON.stringify({ error: '没有工具服务，请启用 @aalis/plugin-tools' }) });
+                ? this.caps.tools.use.execute(toolBeforeData.name, toolBeforeData.args, { ...callCtx, onStart })
+                : onStart().then(() => ({
+                    content: JSON.stringify({ error: '没有工具服务，请启用 @aalis/plugin-tools' }),
+                  }));
               handOver();
+              // 没当场开始的，排在同一步里前面几次的后面
+              if (toolT0 === undefined) void announce('queued', toolBeforeData.name, toolBeforeData.args);
               const executed = await running;
+              // 没轮到就收掉的（这一轮停下、工具服务停用）：补上开始，与结束配成一对
+              if (toolT0 === undefined) await onStart();
               executeDone = true;
               // 工具交给主模型看的图：主模型能看图时才随本回合的 tool 消息走（出口由 prepareLLMMessages 编码），
               // 不能看时工具硬塞的也不交，模型只读文字结果；不进钩子/事件/时间线（那些面都是文本），
@@ -1506,7 +1519,7 @@ class DefaultAgent implements AgentService {
               const result = limitResult(toolAfterData.result, toolBeforeData.name);
               const toolEndTime = Date.now();
 
-              this.logger.debug(`工具完成: ${toolBeforeData.name} (${toolEndTime - toolT0}ms) 结果=${result}`);
+              this.logger.debug(`工具完成: ${toolBeforeData.name} (${toolEndTime - toolT0!}ms) 结果=${result}`);
 
               // 通知平台：工具执行完成
               await announce('end', toolBeforeData.name, toolBeforeData.args, result);

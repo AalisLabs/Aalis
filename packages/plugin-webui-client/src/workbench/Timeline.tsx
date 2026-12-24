@@ -17,7 +17,7 @@ import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import { SessionsFetchError } from '../shell/SessionGate';
 import { t } from '../texts';
 import { Attachments } from './Attachments';
-import { awaitingApproval, groupSummary, hidden, rowsOf } from './fold';
+import { awaitingApproval, groupSummary, hidden, rowsOf, unfinished } from './fold';
 import type { Item, RewindItem, TimelineItem } from './live-session';
 import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
 import { rawJsonOpen } from './raw-json';
@@ -472,8 +472,7 @@ function TurnEntries({
       (item.kind === 'reasoning' ||
         (item.kind === 'tool-call' &&
           !awaitingApproval(item) &&
-          item.status !== 'generating' &&
-          item.status !== 'running' &&
+          !unfinished(item) &&
           !(item.taskId && taskVisible(item.taskId))))
     ) {
       run.push(item);

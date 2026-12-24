@@ -100,6 +100,7 @@ describe('终端工具调用的一行：状态', () => {
 
   it.each([
     ['正在生成', call({ status: 'generating' }), [], { text: '正在生成' }],
+    ['排队中', call({ status: 'queued' }), [], { text: '排队中' }],
     ['运行中', call({ status: 'running' }), [], { text: '运行中' }],
     ['等你批准：醒目', call({ status: 'running', approvalId: 'ap-1' }), [], { text: '等你批准', tone: 'attention' }],
     [

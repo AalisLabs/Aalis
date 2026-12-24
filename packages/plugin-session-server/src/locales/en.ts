@@ -23,8 +23,7 @@ export default defineLocale<Source>()({
   noTaskRegistry: 'No background task registry',
   noHoldings: 'No contribution points service, so what would be stopped along with it cannot be listed',
   noTask: 'Background task {id} does not exist',
-  noForegroundCall:
-    'This call cannot move to the background now: it cannot run there, it has already returned or moved, or its turn has not come yet (it waits behind other calls of the same step until they return or move)',
+  noForegroundCall: 'This session has no such tool call running in the foreground that can move to the background',
   haltedAgents: '{count, plural, one {# child session} other {# child sessions}} ({names, list})',
   haltedTasks: '{count, plural, one {# background tool} other {# background tools}} ({names, list})',
   haltedTask: '{tool}: {command}',

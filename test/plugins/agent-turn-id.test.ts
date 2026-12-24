@@ -28,6 +28,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 回合 id 与工具调用 id：agent 在回合开始时生成 turnId，回合开始的钩子、流式片段、工具开始与结束、用量、
 // 回合结束都带同一个 turnId；每次工具调用另有 callId，开始与结束靠它配对，跨回合、跨会话也不重复。
+// 同一步里还没轮到的先发排着，轮到了才发开始。
 // 停止键可以只停某一轮：abort 带 turnId 时只停那一轮，对不上就什么都不停并返回 false。
 // ════════════════════════════════════════════════════════════
 
@@ -168,6 +169,78 @@ describe('回合 id 贯穿一轮的各个事件', () => {
     }
     // 交错确实发生：第二次开始出现在第一次结束之前
     expect(seen.toolEvents.map(e => e.phase)).toEqual(['start', 'start', 'end', 'end']);
+  });
+});
+
+describe('同一步里叫的两次：后一次排着，轮到了才算开始', () => {
+  const callTwice: ChatResponse = {
+    content: null,
+    toolCalls: ['甲', '乙'].map((q, i) => ({
+      id: `call-${i}`,
+      type: 'function' as const,
+      function: { name: PROBE, arguments: JSON.stringify({ q }) },
+    })),
+  };
+  const phasesOf = (seen: { toolEvents: ToolExecuteMessage[] }) =>
+    seen.toolEvents.map(({ args, phase }) => `${args.q} ${phase}`);
+
+  it('交出去时发排着，前一次返回之后才发开始；开始的时刻随时间线落库', async () => {
+    const gates = [deferred(), deferred()];
+    let ran = 0;
+    const { agent, seen } = await startAgent([callTwice, { content: '好了' }], async () => {
+      await gates[ran++].promise;
+      return 'ok';
+    });
+    const turn = agent.handleMessage(message('test:queued'));
+    await expect.poll(() => phasesOf(seen)).toEqual(['甲 start', '乙 queued']);
+    const released = Date.now();
+    gates[0].resolve();
+    await expect.poll(() => phasesOf(seen).slice(2).sort()).toEqual(['乙 start', '甲 end']);
+    gates[1].resolve();
+    await turn;
+    expect(phasesOf(seen).slice(4)).toEqual(['乙 end']);
+    const stored = await (apps.at(-1) as App).bind({ memory }).memory.use.getHistory('test:queued', 50);
+    const calls = stored.flatMap(m => m.segments ?? []).filter(segment => segment.type === 'tool_call');
+    expect(calls[1]?.startTime).toBeGreaterThanOrEqual(released);
+  });
+
+  it('排着时这一轮停下：没轮到的同样有开始与结束，挨着发，结束写明没有执行', async () => {
+    const { agent, seen } = await startAgent(
+      [callTwice],
+      ctx => new Promise(resolve => ctx.signal?.addEventListener('abort', () => resolve('停了'), { once: true })),
+    );
+    const turn = agent.handleMessage(message('test:queued-stopped'));
+    await expect.poll(() => phasesOf(seen)).toEqual(['甲 start', '乙 queued']);
+    agent.abort('test:queued-stopped');
+    await turn;
+    expect(phasesOf(seen).filter(line => line.startsWith('乙'))).toEqual(['乙 queued', '乙 start', '乙 end']);
+    expect(seen.toolEvents.findLast(event => event.args.q === '乙')?.result).toContain('未执行');
+  });
+
+  it('前面有个慢的监听者：排着的没送到之前不发开始，后面的监听者按先后收到', async () => {
+    const { agent, seen } = await startAgent(
+      [callTwice, { content: '好了' }],
+      async () => 'ok',
+      async app => {
+        app.bind({ events }).events.use.on('tool:execute', async ({ phase }) => {
+          if (phase === 'queued') await new Promise(resolve => setTimeout(resolve, 20));
+        });
+      },
+    );
+    await agent.handleMessage(message('test:queued-slow-listener'));
+    expect(phasesOf(seen).filter(line => line.startsWith('乙'))).toEqual(['乙 queued', '乙 start', '乙 end']);
+  });
+
+  it('调之前工具服务停用了：当场回没有工具服务，不发排着', async () => {
+    const { agent, seen } = await startAgent([callProbe, { content: '好了' }], async () => 'ok');
+    const app = apps.at(-1) as App;
+    app.bind({ hooks }).hooks.use.middleware('agent:tool:before', async (_data, next) => {
+      await app.plugins.disable('@aalis/plugin-tools');
+      await next();
+    });
+    await agent.handleMessage(message('test:no-tools'));
+    expect(seen.toolEvents.map(event => event.phase)).toEqual(['start', 'end']);
+    expect(seen.toolEvents[1]?.result).toContain('没有工具服务');
   });
 });
 

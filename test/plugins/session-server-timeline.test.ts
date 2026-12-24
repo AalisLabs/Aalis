@@ -316,7 +316,7 @@ async function setup({
         host.events.use.emit('outbound:stream', { sessionId, turnId, platform: message.platform, ...chunk }),
       );
     const tool = (
-      phase: 'start' | 'end',
+      phase: 'queued' | 'start' | 'end',
       callId: string,
       name: string,
       args: Record<string, unknown>,
@@ -348,6 +348,9 @@ async function setup({
       /** 模型正在生成第 index 个工具调用的参数，已生成 chars 个字 */
       generating: (callId: string, name: string, index = 0, chars = 0) =>
         stream({ toolCallProgress: { index, name, charsAccumulated: chars, callId } }),
+      /** 交给了工具服务、还排在同一步里前面几次的后面 */
+      toolQueued: (callId: string, name: string, args: Record<string, unknown> = {}) =>
+        tool('queued', callId, name, args),
       toolStart: (callId: string, name: string, args: Record<string, unknown> = {}) =>
         tool('start', callId, name, args),
       toolEnd: (callId: string, name: string, result: string, args: Record<string, unknown> = {}) =>
@@ -2240,7 +2243,7 @@ describe('条目', () => {
     expect(lookupOf(history.items)).toEqual(expected);
   });
 
-  it('可转后台的工具开始执行时工具卡带 canBackground（快照里同样），返回、没批准与停止时还没结束的不再带；生成参数时与不可转后台的没有', async () => {
+  it('可转后台的工具轮到时工具卡带 canBackground（快照里同样），返回、没批准与停止时还没结束的不再带；生成参数时、排着时与不可转后台的没有', async () => {
     const { app, server, sm, openTurn } = await setup();
     await app.plugins.register(sessionSettingsPlugin, {});
     await app.plugins.register(toolsPlugin, {});
@@ -2262,6 +2265,8 @@ describe('条目', () => {
     const t = openTurn(s.id);
     await t.generating('c1', 'zz_bg');
     expect(cards(c.timeline(s.id, sub))).toEqual([['c1', 'generating', undefined]]);
+    await t.toolQueued('c1', 'zz_bg');
+    expect(cards(c.timeline(s.id, sub))).toEqual([['c1', 'queued', undefined]]);
     await t.toolStart('c1', 'zz_bg');
     await t.toolStart('c2', 'probe');
     await t.toolStart('c3', 'zz_bg');
@@ -6907,6 +6912,71 @@ describe('接 agent 与网关', () => {
     const history = (await fresh.subscribe(s.id)).snapshot.items;
     expect(batches(history)).toEqual([expect.any(String), expect.any(String), expect.any(String)]);
     expect(grouping(history)).toEqual([true, false]);
+  });
+
+  /** 模型一次回复里叫两次 PROBE */
+  const twice: ChatResponse = {
+    content: '',
+    toolCalls: [1, 2].map(q => ({
+      id: `m${q}`,
+      type: 'function' as const,
+      function: { name: PROBE, arguments: JSON.stringify({ q }) },
+    })),
+  };
+  type Card = Extract<SessionItem, { kind: 'tool-call' }>;
+  const cardsIn = (items: SessionItem[]) => items.filter((i): i is Card => i.kind === 'tool-call');
+
+  it('同一步里叫的两次：后一次的卡先是 queued（带参数与同一批，途中订阅的同样），轮到了转为 running；用时从轮到算起，刷新后一样', async () => {
+    const gate = deferred<string>();
+    let ran = 0;
+    const { host, s, c, sub, turnItems } = await startAgent([twice, { content: '好了' }], async () =>
+      ran++ === 0 ? gate.promise : 'ok',
+    );
+    await c.call('turn/send', { sessionId: s.id, content: '跑两次' });
+    const connected = async () => {
+      const other = client(host.sessionProtocol.use);
+      await other.init();
+      return cardsIn((await other.subscribe(s.id)).snapshot.items);
+    };
+    const stateOf = (cards: Card[]) => cards.map(card => [card.status, card.args]);
+    const waiting = [
+      ['running', { q: 1 }],
+      ['queued', { q: 2 }],
+    ];
+    await vi.waitFor(() => expect(stateOf(cardsIn(c.timeline(s.id, sub)))).toEqual(waiting));
+    const seen = await connected();
+    expect(stateOf(seen)).toEqual(waiting);
+    expect(seen[1].batch).toBe(seen[0].batch);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    gate.resolve('ok');
+    await vi.waitFor(() => expect(turnItems().at(-1)).toMatchObject({ outcome: 'replied' }));
+    for (const cards of [cardsIn(c.timeline(s.id, sub)), await connected()]) {
+      expect(cards.map(card => card.status)).toEqual(['completed', 'completed']);
+      expect(cards[0].durationMs).toBeGreaterThanOrEqual(190);
+      expect(cards[1].durationMs).toBeLessThan(150);
+      expect(cards[1].at - cards[0].at).toBeGreaterThanOrEqual(190);
+    }
+  });
+
+  it.each([
+    ['这一轮停下', 'aborted', '回合已中止，未执行'],
+    ['工具服务停用', 'failed', '工具注册表正在停用，未执行'],
+  ])('排着时%s：卡收成 %s，结果写明没有执行，不留在排队中；刷新后一样', async (what, status, said) => {
+    const { app, host, s, c, sub, turnItems } = await startAgent(
+      [twice, { content: '好了' }],
+      ctx => new Promise(resolve => ctx.signal?.addEventListener('abort', () => resolve('停了'), { once: true })),
+    );
+    await c.call('turn/send', { sessionId: s.id, content: '跑两次' });
+    await vi.waitFor(() => expect(cardsIn(c.timeline(s.id, sub))[1]?.status).toBe('queued'));
+    if (what === '这一轮停下') host.agent.use.abort(s.id);
+    else await app.plugins.disable(toolsPlugin.name);
+    await vi.waitFor(() => expect(turnItems().at(-1)?.outcome).toEqual(expect.any(String)));
+    const live = cardsIn(c.timeline(s.id, sub))[1];
+    const other = client(host.sessionProtocol.use);
+    await other.init();
+    const refreshed = cardsIn((await other.subscribe(s.id)).snapshot.items)[1];
+    for (const card of [live, refreshed])
+      expect(card).toMatchObject({ itemId: live.itemId, status, result: JSON.stringify({ error: said }) });
   });
 
   it('turn/send 进 agent：回合 id 贯通各条目，tool-call 的 itemId 就是工具上下文的 callId；结束后新快照的历史与实时条目一致，回复带的模型与这一轮的 token 也一致', async () => {

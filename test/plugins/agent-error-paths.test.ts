@@ -761,8 +761,8 @@ describe('agent 错误路径：并行工具批次里单点异常不连坐', () =
     expect(
       r.guardedEvents.map(e => e.phase),
       '已发出 start 的失败工具要补发配对的 end',
-    ).toEqual(['start', 'end']);
-    expect(r.guardedEvents[1]?.result).toBe(r.guardedResult);
+    ).toEqual(['queued', 'start', 'end']);
+    expect(r.guardedEvents[2]?.result).toBe(r.guardedResult);
   });
 
   it('守卫返回拒绝文案（不抛错）：本来就只影响该工具', async () => {
