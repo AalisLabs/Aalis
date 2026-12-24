@@ -97,6 +97,49 @@ const BARS = new RegExp(PIECES.join('|'), 'g');
 /** 遮住公式里的竖线，它们不是列线 */
 export const unbarred = (line: string) =>
   line.replace(BARS, piece => (/^\\[([]/.test(piece) ? 'x'.repeat(piece.length) : piece));
+const DOLLARS = new RegExp([...PIECES, String.raw`\$`].join('|'), 'g');
+/** 左边不紧跟字母或数字，里面不只是列线与键盘上的标点 */
+const PAIR = new RegExp(String.raw`(?<!\w)(?!\$[\s!-#%-/:-@[-\x60{-~]*\$)${SINGLE}`, 'uy');
+/**
+ * 表身的一行比表头多出几格时，遮住单美元的公式里的竖线。`$` 也用来写金额，每个 `$` 是落单的还是与后一个配成公式，挑算下来最小的一种：
+ * - 落单的算 2，右边紧跟数字、左边紧跟数字或大写字母的是金额（`$5`、`5$`、`US$`），不算；
+ * - 配成公式的不算，开头右边紧跟数字的（`$2|x|$`）算 1。左边紧跟字母或数字的不开头，两个之间只有列线与键盘上的标点的、是正文的
+ *   （{@link isProse}）不配；
+ * - 遮完与表头不一样多格的算 3
+ */
+export function undollared(line: string, cols: number): string {
+  const at = [...line.matchAll(DOLLARS)].flatMap(({ 0: piece, index }) => (piece === '$' ? index : []));
+  at.push(line.length);
+  /** 正好与表头一样多格时剩下几根竖线 */
+  const goal = countBars(line) - countCols(line) + cols;
+  /** 到第 n 个 $ 为止的几种配法：剩下几根竖线的（比 goal 多的都当一样多），最小的一种 */
+  const best = at.map(() => new Map<number, { cost: number; text: string }>());
+  const add = (n: number, bars: number, cost: number, text: string, next: string) => {
+    const left = Math.min(bars + countBars(next), goal + 1);
+    const was = best[n].get(left);
+    if (!was || cost < was.cost) best[n].set(left, { cost, text: text + next });
+  };
+  add(0, 0, 0, '', line.slice(0, at[0]));
+  for (const [n, start] of at.slice(0, -1).entries()) {
+    const end = reach(PAIR, line, start);
+    const formula = line.slice(start, end);
+    /** 占满一格 */
+    const fills = () => /(?:^[ \t>]*|\|\s*)$/.test(line.slice(0, start)) && /^\s*(?:\||$)/.test(line.slice(end));
+    const isPair = end === at[n + 1] + 1 && (!isProse(formula) || fills());
+    const opensNumber = /^\$[-+.]?\d/.test(line.slice(start, start + 3));
+    const alone = opensNumber || /[\dA-Z]/.test(line.charAt(start - 1)) ? 0 : 2;
+    for (const [bars, { cost, text }] of best[n]) {
+      add(n + 1, bars, cost + alone, text, line.slice(start, at[n + 1]));
+      if (isPair)
+        add(n + 2, bars, cost + Number(opensNumber), text + formula.replaceAll('|', 'x'), line.slice(end, at[n + 2]));
+    }
+  }
+  const [{ text }] = [...best.at(-1)!]
+    .map(([bars, { cost, text }]) => ({ cost: bars === goal ? cost : cost + 3, text }))
+    .sort((p, q) => p.cost - q.cost);
+  return text;
+}
+const countBars = (text: string) => text.replace(/\\[\\|]/g, 'x').split('|').length - 1;
 /** 一行有几格，与渲染器同一个数法：首尾的竖线不分格，`\|` 与 `\\` 是转义，行内代码里没转义的竖线照样分格，空白只有空格与制表符 */
 export const countCols = (text: string) => {
   const bare = text.replace(INDENT, '').replace(/\\[\\|]/g, 'x');

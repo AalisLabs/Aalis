@@ -15,6 +15,7 @@ import {
   quoteNext,
   SEPARATOR,
   unbarred,
+  undollared,
 } from './formula.js';
 
 /** 分隔行里写对了的各格 */
@@ -118,6 +119,8 @@ export const wrongIn = (rows: Row[], streaming: boolean): number[] => {
 export function tables(page: Page): Disguise {
   /** 正读的这一张，没修的没有 */
   let table: Row[] | undefined;
+  /** 正读的这一张，表头有几格 */
+  let cols = 0;
   /** 正读的一行从第几格写起 */
   let inside = 0;
 
@@ -148,14 +151,17 @@ export function tables(page: Page): Disguise {
         const isAfter = !isRow(page, this, at, inside) && nextDisplay(page, at, inside, inside);
         // 到了列表项、引用外面的一行解析器也不当表身
         if (isAfter || this.parser.lazy[this.now().line]) return undefined;
-        table?.push(row);
-        return line;
+        // 比表头多的格子不显示：`$` 公式里的竖线不算、正好与表头一样多的，多出来的是公式里的
+        const shown = row.cols > cols ? undollared(line, cols) : line;
+        table?.push(rowOf(at, shown));
+        return shown;
       }
       const separator = lineAt(page.source, row.under);
       if (!SEPARATOR.test(separator)) return undefined;
       // 正在输出，跨行公式的开头后面没写完的一行归公式（见 nextDisplay）
       if (hide(page, at, inside, inside).length > line.length) return undefined;
       table = undefined;
+      cols = countCols(line);
       page.barred = line.startsWith('|');
       // 不修的分隔行不是下一行的表头
       if (page.refused.has(at - leadOf(page.source, at).length)) page.refused.add(row.under);
