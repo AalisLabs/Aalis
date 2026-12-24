@@ -137,6 +137,10 @@ describe('图自带的东西不进页面', () => {
   });
 });
 
+/** 图里各处的字 */
+const words = (svg: Element) =>
+  [...svg.querySelectorAll('text, foreignObject')].map(label => label.textContent.trim()).filter(Boolean);
+
 describe('画好的图片', () => {
   it.each<[string, string, string[]]>([
     ['流程图', 'flowchart TD\n  A[开始<br>第二行] --> B{继续吗}\n  B -->|是| C((好))', ['开始', '第二行', '是', '好']],
@@ -175,5 +179,25 @@ describe('画好的图片', () => {
     fireEvent.error(screen.getByRole('img', { name: /^flowchart TD\s+A\[甲\]$/ }));
     expect(screen.getByText('图没能画出来：浏览器显示不了画好的图')).toBeTruthy();
     expect(screen.getByText(/A\[甲\]/).tagName).toBe('CODE');
+  });
+});
+
+// 排在最后：没拦住的话，这个文件里后面的图都画不出
+describe('图里的字带着浏览器一直不去取的图片：后面的图照样画得出', () => {
+  const image = "img loading='lazy' style='display:none' src='/x.png'";
+  it.each([
+    ['直接写的', `flowchart TD\n  A["<${image}>甲"]`],
+    ['去掉夹着的指令之后才成标签的', `flowchart TD\n  A["<%%{wrap}%%${image}>甲"]`],
+    [
+      '图自己把净化的规矩改掉的',
+      `%%{init: {"secure": [], "dompurifyConfig": {"FORBID_TAGS": []}}}%%\nflowchart TD\n  A["<%%{wrap}%%${image}>甲"]`,
+    ],
+    [
+      '同上，写在前言里的',
+      `---\nconfig:\n  secure: []\n  dompurifyConfig:\n    FORBID_TAGS: []\n---\nflowchart TD\n  A["<%%{wrap}%%${image}>甲"]`,
+    ],
+  ])('%s', async (_what, chart) => {
+    expect(words(picture(await draw(chart)))).toEqual([expect.stringContaining('甲')]);
+    expect(words(picture(await draw('flowchart TD\n  A[乙]')))).toEqual(['乙']);
   });
 });

@@ -85,6 +85,11 @@ async function draw(chart: string): Promise<string> {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
+    // 图里的字不带图片：Mermaid 等它们各自取到或出错，没有时限，而懒加载又不排版的浏览器一直不去取；图是排着队一张一张画的，
+    // 后面的都画不出
+    dompurifyConfig: { FORBID_TAGS: ['style', 'img'] },
+    // 图自己写的配置改不了的，加在 Mermaid 原有的几项上
+    secure: ['dompurifyConfig'],
     // 标签是装在量好的框里的 HTML：图片里排字的倍率与框架里不同，字宽差一点时不裁掉
     themeCSS: 'foreignObject { overflow: visible }',
     theme: 'base',

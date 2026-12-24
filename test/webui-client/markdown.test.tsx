@@ -167,7 +167,13 @@ describe('Markdown', () => {
     show('```mermaid\ngraph TD; A-->B\n```');
     expect(await screen.findByRole('img', { name: 'graph TD; A-->B' })).toBeTruthy();
     const [config] = mermaid.initialize.mock.calls.at(-1) as [Record<string, unknown>];
-    expect(config).toMatchObject({ securityLevel: 'strict', theme: 'base' });
+    const dompurifyConfig = { FORBID_TAGS: ['style', 'img'] };
+    expect(config).toMatchObject({
+      securityLevel: 'strict',
+      dompurifyConfig,
+      secure: ['dompurifyConfig'],
+      theme: 'base',
+    });
     expect(config.themeVariables).toBeTypeOf('object');
     cleanup();
 

@@ -170,6 +170,7 @@
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
 - @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
+- @aalis/plugin-webui-client：Mermaid 图的字里写了图片（`<img>`）的，图片不画，别的照画。原先浏览器一直不去取的图片（懒加载又不显示的）让画图停在那里等：这个页面里之后的每张图都停在源码、不写原因，要整页刷新。群里一段图就能这样。
 - @aalis/plugin-webui-client：表身的一格里写了带竖线的 `$` 公式（如 `| $P(A|B)$ | 2 |`、`| $|x|$ | 2 |`）、这一行因此比表头多出几格时，照公式显示，后面的格子也在。原先公式拆成两三格，后面的格子不见。`$` 也用来写金额，所以只在竖线不算就正好与表头一样多格时才这样；表头里的照旧是列线，写成 `\mid` 或 `\vert`。
 - @aalis/plugin-webui-client：正在输出时，价格区间（「$10-$20」「$5/$8」「$1,000~$2,000」）写到第二个 `$`、一行里第二个同一档的价位写到 `$$` 时，不再闪成公式、下一个字到了又变回。`$x$` 与 `$$x$$` 因此在后面写到下一个字时才画，最后一个公式在输出完时画；`\(x\)` 照旧当场画。
 - @aalis/plugin-tool-system、@aalis/plugin-skills：`file_list` 与 `list_skills` 的一页放不进单条工具结果的上限（缺省是模型窗口的 15%）时少给几条，结果里的 `next_offset` 写明下一页从哪起。原先照要的条数给，尾部被截掉，她照「上次 offset + limit」往下翻，截掉的几条就漏了：32K 的窗口里列 50 个中文长文件名、128K 的窗口里一次要 200 个都会超。
