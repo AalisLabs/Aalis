@@ -477,6 +477,8 @@
 - @aalis/plugin-agent、@aalis/api-agent、@aalis/api-memory、@aalis/plugin-memory-summary：整份请求放得进窗口时，历史一条不丢，放不放得下按模型服务实报的用量算。原先按字估算，历史又只许占可用空间的四分之三：中文的实报常不到估算的一半，窗口才用了两三成，早先的对话没进摘要就从她眼前没了，界面上还离压缩线很远；代码、JSON 多的会话实报的比估算多，快满时每句话都被模型服务以太长拒绝，不清空就回不了话。现在请求被拒、一个字都没回时，丢掉早先的一段再发，至多两次。自动压缩线至多取裁剪预算的十六分之十五（原先可以等于裁剪预算），算上这一轮最后的回复；到线的那一轮还放得下，回合结束后先压成摘要。历史已经在丢的，可压的够线的四分之一就压（原先要一半）。缺省的八成在一百万的窗口里照样是八成，在 32768 的窗口（Ollama 的缺省）里由七成三提前到六成九。
 - @aalis/plugin-agent：会话该用的模型所在的插件正在重载（改了它的配置、换了代码）时来的话，先等它起来（至多 30 秒）再答。原先回一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答。
 - @aalis/api-llm、@aalis/plugin-media、@aalis/plugin-agent、@aalis/plugin-webui-client：选识图模型、后台识图模型时，没登记看图能力的模型在下拉里标「没登记看图能力」，选上之后写明这一项用不上它、去哪加（提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 `vision`）；照样选得上。原先只有登记了的标「能看图」，选错了要等来了图才在日志里报。看不了图的原因里也写到这一栏，原先只说「在模型服务里标上看图」。声明模型字段的插件用新的 `modelCapability` 写明要哪种能力。
+- @aalis/plugin-image-generation：新插件「图像生成」。工具 `generate_image` 给了会话里的图就照要求改（换背景、换画风、加减东西），没给就从零画，走 OpenAI 的图像接口（`images/edits` 与 `images/generations`）。要填 `apiKey`，没填时插件不启用、她看不到这个工具；模型缺省 `gpt-image-2.6-flare`，画质缺省 `low`。改图要装 ffmpeg，从零画不用。能用哪些图与 `draw_image` 同一个判据。一次调用只发一次请求，没成时写明是没有生成、可以再试，还是可能已经收费、不要自己再试。花的 token 进用量统计，也算进会话与子代理的 token 数。
+- create-aalis：`full` 档的离线表加上图像生成插件，配置骨架与结尾的「下一步」点名填它的 `apiKey`。
 - @aalis/api-media：新增 `readImages`（连同 `MAX_IMAGES` 与 `SourceImage`）：拿会话里的图做事的工具用它把参数里引用的图判过、读齐、核对过才交回，有一张不行就抛错、点名第几张。@aalis/plugin-draw 换用它，行为不变。
 - @aalis/api-network：新增 `neverSent`：两道 fetch 的报错是不是出在请求发出之前。@aalis/util-openai-compat：新增 `errorIn`、`quotaExhausted`：从应答体里取出 `error`，判它写明的是不是额度用完。
 - @aalis/plugin-gateway：模型插件、agent 或它靠的别的服务正在重载（改了配置、换了代码）时，以及宿主刚启动、agent 还没起来时说的话，等它回来由它答：宿主里还有插件在关或在起就等，至多 30 秒。原先只装了一家模型插件的，改完它的配置紧接着说一句，立刻得到「没有 agent 服务，请检查插件配置」，那句话也没有人答。插件都落定了还没有 agent 的，照旧当场回这一句。
@@ -488,6 +490,7 @@
 - @aalis/api-media：新增 `takeAttachments`：工具取会话附件时认参数里的引用、按附件判据判、把取用判定合起来交一次 `approveFor`、交回规整后的地址；新增 `attachmentArg` 取出参数里写的引用。@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-file-reader 与 @aalis/plugin-tool-system 的 `file_take` 换用它们：发附件、读文件与取文件也认整段照抄的 `[文件: … | ref:…]`，看图与转写也认带 `ref:` 前缀的，原先各认各的写法。
 - @aalis/util-chromium：`renderPng`、`renderFrames` 的结果多一项 `requested`，是页面要过的网址。
 - @aalis/util-file-signature：新增 `displayedImageSize`，按显示出来的方向的宽高：JPEG 与 PNG 的 EXIF 写着转 90 度的，宽高对调。`completeImageSize` 与浏览器画出来的一致：JPEG 有几个帧头时取第一个（原先取最后一个），GIF 的第一帧超出逻辑屏幕时取到装得下它（原先只取逻辑屏幕）。
+- @aalis/util-file-signature：新增 `displayedImageSize`，按显示出来的方向的宽高：JPEG 与 PNG 的 EXIF 写着转 90 度的，宽高对调；新增 `displayedOrientation`，显示时照着转的方向。`completeImageSize` 与浏览器画出来的一致：JPEG 有几个帧头时取第一个（原先取最后一个），GIF 的第一帧超出逻辑屏幕时取到装得下它（原先只取逻辑屏幕）。
 - @aalis/plugin-memory-summary：新增按会话可设的「闲时压缩（分钟）」（`compressAfterIdle`，缺省 0，不压）：没到压缩线的一轮结束后，过这么久没有新的一轮就在后台压一次，省得模型服务的提示缓存过期后，下一句把整份历史按原价重读一遍。要比缓存留的时间短，如缓存留 5 分钟就填 4。可压的不到压缩线的四分之一、子会话都不压。
 - @aalis/plugin-agent：会话该用的模型所在的插件正在重载（改了它的配置、换了代码）时，来的话先等它起来（至多 30 秒）再答，一轮做到一半（如在跑工具）的也等它起来接着做完；等的时候换了会话的模型或偏好的，当场由新的答。原先来的话得一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答，这时建的子会话记下的也是别的模型；做到一半的得一句「服务 "llm" 不可用」这样的内部报错，前面做的都白做。
 - @aalis/api-llm、@aalis/plugin-media、@aalis/plugin-agent、@aalis/plugin-webui-client：选识图模型、后台识图模型时，没登记看图能力的模型在下拉里标「没登记看图能力」，选上之后写明这一项用不上它、去哪加（提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 `vision`；那里没有这一栏的换一个）；照样选得上。原先只有登记了的标「能看图」，选错了要等来了图才在日志里报。看不了图的原因里也写到这一栏，原先只说「在模型服务里标上看图」。声明模型字段的插件用新的 `modelCapability` 写明要哪种能力。

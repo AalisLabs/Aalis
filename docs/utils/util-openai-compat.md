@@ -6,7 +6,7 @@
 
 `@aalis/util-openai-compat` 是走 OpenAI Chat Completions 写法的模型插件共用的那一份客户端：`/chat/completions` 的请求体、非流式应答与 SSE 流式解析（思考的拆分、工具调用按位次缓冲与进度、usage 与结束原因）、停顿超时、报错（状态码提示、上游说明、超时、连不上、读应答途中断开、插件已停用或重载）、消息里网址形式的图片取回内联，以及 `/models` 的模型发现、并上 `customModels`、每个模型登记一个 `llm` 条目（套上 `metered` 与 `retrying`）与 `refresh`。服务之间的写法差异由使用方经 `Dialect` 给出，同一类缺陷只修这一处。
 
-源码 `packages/util-openai-compat/src/`（`client.ts` 是请求、解析与报错，`index.ts` 是模型发现与登记）。给人看的报错在本包的字典里，服务的叫法（`Dialect.provider`）作参数。消费者：[plugin-llm-openai](../plugins/plugin-llm-openai.md)、[plugin-llm-deepseek](../plugins/plugin-llm-deepseek.md)；[plugin-llm-ollama](../plugins/plugin-llm-ollama.md) 只用 `withCustomModels` 与 `modelListKeeper`，[plugin-llm-openai-account](../plugins/plugin-llm-openai-account.md) 只用 `modelListKeeper`。
+源码 `packages/util-openai-compat/src/`（`client.ts` 是请求、解析与报错，`index.ts` 是模型发现与登记）。给人看的报错在本包的字典里，服务的叫法（`Dialect.provider`）作参数。消费者：[plugin-llm-openai](../plugins/plugin-llm-openai.md)、[plugin-llm-deepseek](../plugins/plugin-llm-deepseek.md)；[plugin-llm-ollama](../plugins/plugin-llm-ollama.md) 只用 `withCustomModels` 与 `modelListKeeper`，[plugin-llm-openai-account](../plugins/plugin-llm-openai-account.md) 只用 `modelListKeeper`，[plugin-image-generation](../plugins/plugin-image-generation.md) 只用 `errorIn` 与 `quotaExhausted`。
 
 流式请求收到 `Content-Type: application/json` 时，客户端读完整份应答后按非流式规则解析。错误体保留上游说明，完整回复用一个带 `done` 的块交出。
 

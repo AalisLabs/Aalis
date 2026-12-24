@@ -5,6 +5,7 @@ import { deflateRawSync } from 'node:zlib';
 // ════════════════════════════════════════════════════════════
 
 export const ascii = (s: string) => [...s].map(c => c.charCodeAt(0));
+export const le16 = (n: number) => [n & 0xff, n >> 8];
 export const le32 = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff];
 export const be32 = (n: number) => [n >>> 24, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
 export const bytes = (...parts: Array<number[] | string>) =>
@@ -65,6 +66,22 @@ export const segment = (marker: number, data: number[]) => [
   (data.length + 2) & 0xff,
   ...data,
 ];
+/** EXIF：TIFF 头与一个目录，目录里一条宽度（0x0100）、一条方向（0x0112）；little 为真时小端 */
+export function tiff(orientation: number, little = false): number[] {
+  const u16 = (n: number) => (little ? le16(n) : le16(n).reverse());
+  const u32 = (n: number) => (little ? le32(n) : be32(n));
+  const entry = (tag: number, value: number) => [...u16(tag), ...u16(3), ...u32(1), ...u16(value), 0, 0];
+  // 目录不紧跟在头后面：位置要照头里写的取
+  return [...(little ? [0x49, 0x49] : [0x4d, 0x4d]), ...u16(42), ...u32(12), 0, 0, 0, 0].concat(
+    u16(2),
+    entry(0x0100, 7),
+    entry(0x0112, orientation),
+    [0, 0, 0, 0],
+  );
+}
+/** JPEG 装 EXIF 的 APP1 段 */
+export const exifSegment = (orientation: number, little = false) =>
+  segment(0xe1, [...ascii('Exif'), 0, 0, ...tiff(orientation, little)]);
 /** JPEG 的基线帧头（SOF0）：8 位精度、width×height、一个分量 */
 export const sof0 = (width: number, height: number) =>
   segment(0xc0, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0]);

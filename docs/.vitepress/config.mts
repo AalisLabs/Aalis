@@ -56,7 +56,7 @@ const SUBGROUPS: Record<string, { text: string; files: string[] }[]> = {
     { text: '记忆与向量存储', files: ['plugin-memory-sqlite', 'plugin-memory-mongodb', 'plugin-memory-files', 'plugin-memory-inmemory', 'plugin-memory-vector', 'plugin-memory-summary', 'plugin-vectorstore-lancedb', 'plugin-vectorstore-flat', 'plugin-memory-history', 'plugin-message-archive'] },
     { text: '智能体与人设', files: ['plugin-agent', 'plugin-persona', 'plugin-session-manager', 'plugin-session-settings', 'plugin-session-server', 'plugin-subagent', 'plugin-skills', 'plugin-custom-skills', 'plugin-todo-list', 'plugin-prompt-budget', 'plugin-trigger-policy', 'plugin-user-profile', 'user-relation', 'user-relation-graph'] },
     { text: '工具与 MCP', files: ['plugin-tools', 'plugin-tool-system', 'plugin-custom-tools', 'plugin-tool-browser', 'plugin-tool-search', 'plugin-websearch-serper', 'plugin-sandbox-os', 'plugin-tool-math', 'plugin-tool-onebot', 'plugin-tool-session', 'plugin-file-reader', 'plugin-office', 'plugin-okx-trading', 'mcp', 'plugin-mcp-client', 'plugin-mcp-server', 'plugin-maimai'] },
-    { text: '存储与媒体', files: ['plugin-storage-local', 'plugin-checkpoint', 'plugin-media', 'plugin-draw'] },
+    { text: '存储与媒体', files: ['plugin-storage-local', 'plugin-checkpoint', 'plugin-media', 'plugin-draw', 'plugin-image-generation'] },
     { text: '权限与确认', files: ['plugin-authority', 'plugin-reach', 'plugin-chat-approval'] },
     { text: '调度、网关与运维', files: ['plugin-scheduler', 'plugin-gateway', 'plugin-flow-control', 'plugin-commands'] },
     { text: '作品发布', files: ['plugin-publish-review', 'plugin-publish-cloudflare'] },

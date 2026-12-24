@@ -62,6 +62,14 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['reach', 'process'],
     why: 'read_uploaded_file 读别的会话收到的文件按读别的会话交判定；取 PDF 文字的 node 子进程是插件自己定的命令与参数，PDF 的字节经标准输入交，不收模型给的命令或本机路径',
   },
+  'plugin-image-generation/src/index.ts': {
+    kinds: ['reach'],
+    why: 'generate_image 引用别的会话的图按读别的会话交判定，不碰本机',
+  },
+  'plugin-image-generation/src/prepare.ts': {
+    kinds: ['process'],
+    why: '交给图像服务之前重编码的 ffmpeg 是插件自己定的命令与参数，输入输出在它自己建的临时目录里，不收模型给的命令或本机路径',
+  },
   'plugin-image-sender/src/index.ts': {
     kinds: ['reach'],
     why: 'send_attachment 的 path 与回复里写本机路径的媒体标记按读交判定；会话里的媒体按读别的会话交判定',

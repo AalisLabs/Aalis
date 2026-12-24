@@ -218,12 +218,13 @@ export interface LLMBalance {
 
 /**
  * 一次模型调用的用量，`llm:usage` 事件的内容；用量列出了各次尝试时（{@link ChatResponse.usage} 的 attempts）是其中一次的。
+ * 对话模型由 {@link metered} 发，不经 llm 服务、自己调模型接口的插件（如图像模型的）照样自己发一条。
  * cachedTokens 是 inputTokens 里前缀缓存命中的部分，服务商不报时没有（与 0 不同）；caller、sessionId、purpose 取请求里的同名字段
  */
 export interface LLMUsageEvent {
-  /** 服务商：模型所属 provider 的实例 id（{@link LLMModel.providerId}） */
+  /** 服务商：模型所属 provider 的实例 id（{@link LLMModel.providerId}），自己调接口的插件写它自己的实例 id */
   provider: string;
-  /** 登记的模型 id（{@link LLMModel.id}）；是其中一次尝试的用量时，是那次实际跑的模型 */
+  /** 登记的模型 id（{@link LLMModel.id}），自己调接口的是发给接口的模型名；是其中一次尝试的用量时，是那次实际跑的模型 */
   model: string;
   caller?: string;
   sessionId?: string;
@@ -235,7 +236,7 @@ export interface LLMUsageEvent {
 
 declare module '@aalis/api-events' {
   interface EventMap {
-    /** 一次模型调用结束、服务商报了用量：发射方是服务商登记的 {@link metered} 模型，消费方如记账插件 */
+    /** 一次模型调用结束、服务商报了用量：发射方是服务商登记的 {@link metered} 模型与自己调模型接口的插件，消费方如记账插件 */
     'llm:usage': [usage: LLMUsageEvent];
   }
 }

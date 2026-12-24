@@ -213,6 +213,7 @@ const KNOWN_CONFIG: Record<string, string[]> = {
   '@aalis/plugin-llm-anthropic': ['apiKey'],
   [OPENAI_EMBEDDING]: ['apiKey'],
   '@aalis/plugin-websearch-serper': ['apiKey'],
+  '@aalis/plugin-image-generation': ['apiKey'],
 };
 
 /** minimal 与 standard 档里选的插件 */
@@ -436,6 +437,7 @@ const STATIC_OTHERS = [
   'asr-openai',
   'asr-whisper-cpp',
   'draw',
+  'image-generation',
   'image-sender',
   'llm-openai-account',
   'maimai',

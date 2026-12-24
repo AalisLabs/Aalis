@@ -299,6 +299,7 @@ function registerDraw(caps: Caps): void {
           '<b style="position:absolute;bottom:5%;width:100%;text-align:center;font-size:48px;color:#fff;text-shadow:0 0 6px #000">字</b></div>。' +
           '竖着的长图把 width 写小些（如 600），免得超高被裁。' +
           '位置写百分比就不必先知道图多大；结果的 images 写着每张的宽高。动图只画它开头的样子。\n' +
+          '要照片、插画那样的图，或要改图里的内容（换背景、换画风），有 generate_image 时用它。\n' +
           '**硬约束**：渲染页禁用脚本且拦截全部网络请求——<script> 不会执行，外链图片/字体/CSS 一律加载失败，' +
           '资源只能内联（data: URI）或经 images 给；中文与 emoji 直接可用（回落到系统字体栈）。' +
           '画布定界：SVG 按 viewBox/width 精确定界；HTML 按 width 参数定宽、内容自动量高，比画布宽、高过上限的部分裁掉，结果的 warnings 里写明。',

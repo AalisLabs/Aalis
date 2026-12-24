@@ -5,6 +5,7 @@ import customSkillsPlugin from '../../packages/plugin-custom-skills/src/index.js
 import customToolsPlugin from '../../packages/plugin-custom-tools/src/index.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
+import imageGenerationPlugin from '../../packages/plugin-image-generation/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import mcpClientPlugin from '../../packages/plugin-mcp-client/src/index.js';
@@ -62,6 +63,7 @@ const CASES: [string, PluginDefinition, string[], Record<string, unknown>?, Arou
   ['memory-history', memoryHistoryPlugin, ['session-history'], {}, memoryAndModel],
   ['memory-vector', memoryVectorPlugin, ['memory'], {}, vectorBackends],
   ['draw', drawPlugin, ['draw']],
+  ['image-generation', imageGenerationPlugin, ['image-generation'], { apiKey: 'zz-key' }],
   ['office', officePlugin, ['office']],
   ['websearch-serper', websearchPlugin, ['search'], { apiKey: 'zz-key' }],
   ['okx-trading', okxPlugin, ['okx'], OKX],

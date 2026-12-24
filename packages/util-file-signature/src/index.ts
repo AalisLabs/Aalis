@@ -247,13 +247,21 @@ export function completeImageSize(bytes: Uint8Array): ImageSize | null {
 }
 
 /**
- * 按显示出来的方向的宽高：同 {@link completeImageSize}，JPEG 的 EXIF 或 PNG 的 eXIf 写着转 90 度的方向（5 到 8）的，宽高对调，
- * 浏览器照它转过来显示。手机竖着拍的照片多半横着存。WebP 的 EXIF 浏览器不理，不看
+ * 按显示出来的方向的宽高：同 {@link completeImageSize}，显示时要转 90 度的（{@link displayedOrientation} 是 5 到 8），宽高对调
  */
 export function displayedImageSize(bytes: Uint8Array): ImageSize | null {
   const size = completeImageSize(bytes);
-  const orientation = size ? exifOrientation(exifOf(bytes)) : 0;
-  return size && orientation >= 5 && orientation <= 8 ? { width: size.height, height: size.width } : size;
+  return size && displayedOrientation(bytes) >= 5 ? { width: size.height, height: size.width } : size;
+}
+
+/**
+ * 显示时照着转的方向，用 EXIF 的写法：1 原样，2 左右翻，3 转 180 度，4 上下翻，5 沿左上到右下的对角线翻，6 顺时针转 90 度，
+ * 7 沿右上到左下的对角线翻，8 逆时针转 90 度。取 JPEG 的 EXIF 或 PNG 的 eXIf 里写的，浏览器照它转过来显示；没写或写得不对的
+ * 是 1。手机竖着拍的照片多半横着存。WebP 的 EXIF 浏览器不理，不看，是 1
+ */
+export function displayedOrientation(bytes: Uint8Array): number {
+  const orientation = exifOrientation(exifOf(bytes));
+  return orientation >= 1 && orientation <= 8 ? orientation : 1;
 }
 
 /** 图像数据之前的 EXIF（JPEG 的 APP1 段、PNG 的 eXIf 块），从 TIFF 头起；没有的是空的。在图像数据之后的浏览器不看 */

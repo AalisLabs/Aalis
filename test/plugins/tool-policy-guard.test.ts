@@ -11,6 +11,7 @@ import customSkills from '../../packages/plugin-custom-skills/src/index.js';
 import customTools from '../../packages/plugin-custom-tools/src/index.js';
 import draw from '../../packages/plugin-draw/src/index.js';
 import fileReader from '../../packages/plugin-file-reader/src/index.js';
+import imageGeneration from '../../packages/plugin-image-generation/src/index.js';
 import imageSender from '../../packages/plugin-image-sender/src/index.js';
 import maimai from '../../packages/plugin-maimai/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
@@ -626,6 +627,7 @@ describe('声明了 touches 的工具', () => {
       [promptBudget],
       [browser],
       [draw],
+      [imageGeneration, { apiKey: 'zz-key' }],
       [maimai, { developerToken: 'zz-token' }],
       [math],
       [okx, { apiKey: 'zz-key', secretKey: 'zz-secret', passphrase: 'zz-pass', enableTrading: true }],

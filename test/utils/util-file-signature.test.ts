@@ -6,6 +6,7 @@ import {
   detectDocumentFormat,
   detectMediaFormat,
   displayedImageSize,
+  displayedOrientation,
   isAnimatedImage,
   type MediaKind,
 } from '../../packages/util-file-signature/src/index.js';
@@ -14,11 +15,13 @@ import {
   be32,
   bytes,
   chunk,
+  exifSegment as exif,
   FAKE_SQLITE,
   FAKE_TOKEN,
   FAKE_YAML,
   gif,
   jpeg,
+  le16,
   le32,
   minimalDocx,
   png,
@@ -27,6 +30,7 @@ import {
   sizedPng,
   sof0,
   storedZip,
+  tiff,
   webp,
 } from '../fixtures/file-heads.js';
 
@@ -291,7 +295,6 @@ describe('isAnimatedImage：多帧的 GIF、APNG 与动态 WebP', () => {
 });
 
 /** 小端 16 位与 24 位 */
-const le16 = (n: number) => [n & 0xff, n >> 8];
 const le24 = (n: number) => [n & 0xff, (n >> 8) & 0xff, n >> 16];
 /** EXIF 的 APP1：里面带一张 160×120 的缩略图，缩略图自己有帧头与结束标记 */
 const EXIF = segment(0xe1, [...ascii('Exif'), 0, 0, ...jpeg(160, 120)]);
@@ -431,23 +434,6 @@ describe('completeImageSize：完整的 PNG、JPEG、GIF、WebP 的宽高', () =
   });
 });
 
-/** TIFF 头与一个目录，目录里一条宽度（0x0100）、一条方向（0x0112）；little 为真时小端 */
-function tiff(orientation: number, little: boolean): number[] {
-  const u16 = (n: number) => (little ? le16(n) : le16(n).reverse());
-  const u32 = (n: number) => (little ? le32(n) : be32(n));
-  const entry = (tag: number, value: number) => [...u16(tag), ...u16(3), ...u32(1), ...u16(value), 0, 0];
-  // 目录不紧跟在头后面：位置要照头里写的取
-  return [...(little ? [0x49, 0x49] : [0x4d, 0x4d]), ...u16(42), ...u32(12), 0, 0, 0, 0].concat(
-    u16(2),
-    entry(0x0100, 7),
-    entry(0x0112, orientation),
-    [0, 0, 0, 0],
-  );
-}
-/** JPEG 的 APP1：EXIF */
-const exif = (orientation: number, little = false) =>
-  segment(0xe1, [...ascii('Exif'), 0, 0, ...tiff(orientation, little)]);
-
 describe('displayedImageSize：按显示出来的方向的宽高', () => {
   const upright = { width: 640, height: 360 };
   const turned = { width: 360, height: 640 };
@@ -478,9 +464,9 @@ describe('displayedImageSize：按显示出来的方向的宽高', () => {
       bytes([0xff, 0xd8], sof0(640, 360), [0xff, 0xd9, 0, 2], exif(6)),
       upright,
     ],
-    ['eXIf 块写着转 90 度的 PNG', sizedPng(640, 360, chunk('eXIf', tiff(6, false)), chunk('IDAT', [0])), turned],
+    ['eXIf 块写着转 90 度的 PNG', sizedPng(640, 360, chunk('eXIf', tiff(6)), chunk('IDAT', [0])), turned],
     ['没有 eXIf 块的 PNG', sizedPng(640, 360, chunk('IDAT', [0])), upright],
-    ['eXIf 块在 IDAT 之后的 PNG', sizedPng(640, 360, chunk('IDAT', [0]), chunk('eXIf', tiff(6, false))), upright],
+    ['eXIf 块在 IDAT 之后的 PNG', sizedPng(640, 360, chunk('IDAT', [0]), chunk('eXIf', tiff(6))), upright],
     ['GIF', sizedGif(640, 360), upright],
   ])('%s', (_label, data, size) => {
     expect(displayedImageSize(data)).toEqual(size);
@@ -488,5 +474,23 @@ describe('displayedImageSize：按显示出来的方向的宽高', () => {
 
   it('不完整的：null', () => {
     expect(displayedImageSize(jpeg(640, 360, exif(6)).subarray(0, -2))).toBeNull();
+  });
+});
+
+describe('displayedOrientation：显示时照着转的方向', () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('JPEG、PNG 里写的 %i 照样交出，WebP 里写的浏览器不理，是 1', orientation => {
+    expect(displayedOrientation(jpeg(640, 360, exif(orientation)))).toBe(orientation);
+    expect(displayedOrientation(sizedPng(640, 360, chunk('eXIf', tiff(orientation)), chunk('IDAT', [0])))).toBe(
+      orientation,
+    );
+    expect(displayedOrientation(webp(riffChunk('VP8L', [0x2f, 0, 0]), riffChunk('EXIF', tiff(orientation))))).toBe(1);
+  });
+
+  it.each([
+    ['没写方向的', jpeg(640, 360)],
+    ['写 0 的', jpeg(640, 360, exif(0))],
+    ['写 9 的', jpeg(640, 360, exif(9))],
+  ])('%s：1，原样', (_label, data) => {
+    expect(displayedOrientation(data)).toBe(1);
   });
 });
