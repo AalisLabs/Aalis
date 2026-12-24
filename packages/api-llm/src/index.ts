@@ -360,6 +360,19 @@ export function isTransient(error: unknown): boolean {
   return error instanceof Error && error.name === 'TransientError';
 }
 
+/**
+ * 服务商明说不给用的模型请求失败：密钥不对、没登录或没有权限，余额或额度用完，没有这个模型。原样重发、改短了再发都一样，调用方见到它
+ * 当场报给人。说不清是不是请求太长的不报成它（多半是 400）：调用方会裁短了重发
+ */
+export class DeniedError extends TextError {
+  override name = 'DeniedError';
+}
+
+/** 是不是 {@link DeniedError}：同 {@link isTransient} 按 name 认 */
+export function isDenied(error: unknown): boolean {
+  return error instanceof Error && error.name === 'DeniedError';
+}
+
 /** 瞬时失败之后重发之前等的毫秒数：第 n 次重发之前等第 n 项，用完不再重发 */
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000] as const;
 
@@ -436,13 +449,7 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?
         for await (const chunk of chatStream!.call(model, asked)) {
           if (chunk.usage) current.usage = chunk.usage;
           request.signal?.throwIfAborted();
-          yielded ||= Boolean(
-            chunk.done ||
-              chunk.contentDelta ||
-              chunk.reasoningDelta ||
-              chunk.toolCallProgress ||
-              chunk.toolCalls?.length,
-          );
+          yielded ||= deliversReply(chunk);
           // 用量是累计值。首次交付前只暂存本次的最新用量，重发时随本次尝试一起丢弃。
           if (!yielded && chunk.usage) {
             pending = chunk;
@@ -886,25 +893,31 @@ export function chatModelPicker(
 
 // ----- Token 估算 -----
 //
-// 大多数 BPE tokenizer (GPT / DeepSeek / Qwen) 经验值：
-//   - ASCII 字符 ~ 3.5 字符 / token
-//   - CJK 字符 ~ 1.5 token / 字符
-// 保守取高，避免超限。
+// 各家的 BPE 分词疏密不一，取下面的经验值：
+//   - 英文字母与空白约 3.5 个字符 1 token
+//   - 中日韩文字每个约 1.5 token
+//   - 其余约 2 个字符 1 token：数字至多三位合一个（有的一位一个），标点一两个合一个，别的文字也比英文密
+// 多半估得比实际多（中文多一倍以上），日志、行情这类数字密的可能少两三成。
 
 const CJK_REGEX = /[\u2E80-\u9FFF\uA000-\uA4FF\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
+/** 先比码位，长的英文不必逐字跑正则 */
+const isCjk = (text: string, i: number) => text.charCodeAt(i) >= 0x2e80 && CJK_REGEX.test(text[i]);
+/** 英文字母与空白 */
+const isLight = (code: number) => ((code | 32) >= 97 && (code | 32) <= 122) || code === 32 || (code >= 9 && code <= 13);
 
-/** 估算文本的 token 数（区分中文与 ASCII） */
+/** 估算文本的 token 数（按中日韩文字、英文、其余三类字符算） */
 export function estimateTextTokens(text: string): number {
   let tokens = 0;
   let i = 0;
   while (i < text.length) {
-    if (CJK_REGEX.test(text[i])) {
+    if (isCjk(text, i)) {
       tokens += 1.5;
       i++;
     } else {
-      const start = i++;
-      while (i < text.length && !CJK_REGEX.test(text[i])) i++;
-      tokens += Math.ceil((i - start) / 3.5);
+      /** 这一段有几个十四分之一 token：3.5 个字符与 2 个字符 1 token 的公倍数，免得累加出小数的误差 */
+      let run = 0;
+      for (; i < text.length && !isCjk(text, i); i++) run += isLight(text.charCodeAt(i)) ? 4 : 7;
+      tokens += Math.ceil(run / 14);
     }
   }
   return Math.ceil(tokens);

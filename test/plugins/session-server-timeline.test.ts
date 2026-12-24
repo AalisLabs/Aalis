@@ -2967,6 +2967,7 @@ describe('条目', () => {
       usageRatio: 0.25,
       trimmed: false,
       untrimmedHistory: 100,
+      reply: 0,
       historyMessages: 0,
       historyLimit: 0,
       breakdown: {
@@ -3025,8 +3026,8 @@ describe('条目', () => {
     await host.events.use.emit('token:usage', { ...usage, sessionId: other.id, platform: 'cli' });
     expect(c2.timeline(other.id, otherSub).find(i => i.kind === 'usage')).toMatchObject({ compressAt: 0.3 });
     expect(new Set(asked.map(pair => pair.join()))).toEqual(new Set([`${s.id},webui`, `${other.id},cli`]));
-    // 裁剪预算占窗口的比例低于压缩线时，到裁剪预算就压缩：条目给两者中较小的那个
-    await host.events.use.emit('token:usage', { ...usage, used: 300, tokenBudget: 600 });
+    // 裁剪预算放不下这条压缩线时，不到裁剪预算就压缩（见 compressionLine）：条目给实际的那条线
+    await host.events.use.emit('token:usage', { ...usage, used: 300, tokenBudget: 640 });
     expect(c2.timeline(s.id, sub).find(i => i.kind === 'usage')).toMatchObject({ compressAt: 0.6 });
     // 不知道窗口（contextWindow 为 0）时裁剪预算占窗口的比例算不出：给压缩线本身
     await host.events.use.emit('token:usage', { ...usage, contextWindow: 0, usageRatio: 0 });
@@ -3076,6 +3077,7 @@ describe('条目', () => {
       usageRatio: 0.2,
       trimmed: false,
       untrimmedHistory: 100,
+      reply: 0,
       historyMessages: 0,
       historyLimit: 0,
       breakdown: {} as never,
@@ -3133,6 +3135,7 @@ describe('条目', () => {
         usageRatio: 0.2,
         trimmed: false,
         untrimmedHistory: 100,
+        reply: 0,
         historyMessages: 0,
         historyLimit: 0,
         breakdown: {} as never,

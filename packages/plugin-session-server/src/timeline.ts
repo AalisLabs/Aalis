@@ -507,8 +507,8 @@ export function createTimeline(deps: TimelineDeps) {
     ]);
 
   /**
-   * 压缩线：会话的自动压缩线与裁剪预算占窗口的比例中较小的那个，压缩实际在这里发生（见 api-memory 的 compressionLine）；
-   * 不知道窗口（为 0）时这个比例算不出，给压缩线本身
+   * 压缩线：压缩实际发生在用量占窗口的这个比例，由会话的自动压缩线与裁剪预算算出（见 api-memory 的 compressionLine）；
+   * 不知道窗口（为 0）时算不出，给自动压缩线本身
    */
   const withCompressAt = (sessionId: string, { item, platform }: { item: Item<'usage'>; platform: string }) => {
     const compressAt = deps.compressAt(sessionId, platform);

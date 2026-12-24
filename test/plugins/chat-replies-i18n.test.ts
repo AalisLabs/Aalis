@@ -230,7 +230,13 @@ describe('agent 发到会话里的「[系统]」「[错误]」按会话的语言
   });
 
   it('模型调用抛出带文字对象的错：en 会话里整句是英文', async () => {
-    const s = await setup({ llm: createMockLLMPlugin({ throwOnce: new TextError(t('boom')) }) });
+    const s = await setup({
+      llm: createMockLLMPlugin({
+        responses: () => {
+          throw new TextError(t('boom'));
+        },
+      }),
+    });
     expect(await s.ask((await s.session(['en'])).id, '在吗')).toEqual(['[Error] The model blew up']);
   });
 });

@@ -464,11 +464,12 @@ it.each([
     }),
   ],
   [openai, toolFinish],
-] as const)('续问收到工具调用或相应结束原因时拒绝前言并保留原文 %#', async (plugin, wire) => {
+] as const)('续问收到工具调用或相应结束原因时拒绝前言，不带工具再压一次；照样不成的保留原文 %#', async (plugin, wire) => {
   const { model, sent } = await setup(plugin, () => sse(wire));
   const env = await compressionWithAgent(model, true);
-  await expect(env.compression.compress('s', { reason: 'manual' })).rejects.toThrow('工具调用');
-  expect(sent[0].tools).toHaveLength(1);
+  await expect(env.compression.compress('s', { reason: 'manual' })).rejects.toThrow('摘要模型');
+  expect(sent).toMatchObject([{ tools: [{}] }, {}]);
+  expect(sent[1]).not.toHaveProperty('tools');
   expect(await env.memory.getMetadata('summary', 's')).toBeUndefined();
   expect((await env.memory.getHistory('s')).map(m => m.content)).toEqual([original.content]);
 });

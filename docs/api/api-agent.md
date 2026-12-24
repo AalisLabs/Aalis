@@ -25,7 +25,10 @@ interface AgentService {
 }
 
 interface FollowUpAsk {
-  compose(context: { history: readonly Message[]; model: LLMModel; room: number }): { prompt: string; maxTokens: number };
+  compose(context: { history: readonly Message[]; model: LLMModel; room: number; density: number }): {
+    prompt: string;
+    maxTokens: number;
+  };
   purpose: string;               // 用途，记账用（如「摘要」）
   signal?: AbortSignal;
   think?: string;                // 思考档：缺省用模型的后台调用档位
@@ -45,7 +48,7 @@ interface FollowUpReply {
 
 `assignModel` 把一个会话本会话层的对话模型设成 `model`（写进会话设置）：子代理插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。实现者必须提供它。
 
-`followUp` 接着这个会话的上下文问一句：用这个会话最近一次发给模型的请求（模型、消息、工具定义原样，工具结果的图片除外）接上那次的回复，末尾接一条用户消息，带着工具定义、这一次不许调用（api-llm 的 `toolChoice: 'none'`），返回模型的回复。最近一次请求用不上时（还没发过、重启过、之后会话的历史结构变了、会话的模型换了）按下一轮的组法现组一份（同 `token:request` 的快照），这时只有开头能命中缓存。末尾那条用户消息由 `compose` 按这次请求写出：`history` 是这次请求里出自会话存档的消息（带时间戳，含那次的回复，按出现次序），`model` 是这次用的模型，`room` 是末尾这条消息至多能占的 token（模型窗口减去这次请求其余部分即消息与工具定义的估算，再减去输出上限的上限：模型的 `maxOutputTokens`，没有时 4096，不超过窗口的四分之一）；`compose` 交回的 `maxTokens` 超过这个上限、或 `compose` 抛错时，`followUp` 拒绝、不调模型。不发 `token:usage`。回复含工具调用或结束原因为 `tool_calls` 时 `followUp` 以错误拒绝，不把调用前言当回答交回。模型失败时以它的错误拒绝，在输出上限处停下照实交回 `finishReason`，由调用方判。参考实现交给 `compose` 的宿主通知只有归档正文，不含临时附加段。追问复用上一次请求时，模型会再次收到其中的临时附加段。组装期间会话上下文失效或代理停用时，参考实现以 `AbortError` 拒绝，不调模型。摘要插件的「用会话的模型压缩」经它压缩（[plugin-memory-summary](../plugins/plugin-memory-summary.md#用会话的模型压缩)）。实现者必须提供它。
+`followUp` 接着这个会话的上下文问一句：用这个会话最近一次发给模型的请求（模型、消息、工具定义原样，工具结果的图片除外）接上那次的回复，末尾接一条用户消息，带着工具定义、这一次不许调用（api-llm 的 `toolChoice: 'none'`），返回模型的回复。最近一次请求用不上时（还没发过、重启过、之后会话的历史结构变了、会话的模型换了）按下一轮的组法现组一份（同 `token:request` 的快照），这时只有开头能命中缓存。末尾那条用户消息由 `compose` 按这次请求写出：`history` 是这次请求里出自会话存档的消息（带时间戳，含那次的回复，按出现次序），`model` 是这次用的模型，`room` 是末尾这条消息与输出上限合计至多能占的 token（模型窗口减去这次请求其余部分：消息与工具定义），`density` 是没量过的内容每个估算的 token 按几个算（1 到 1.5），末尾这条按 `estimateTextTokens` 乘它算；`compose` 交回的 `maxTokens` 超过输出上限的上限（模型的 `maxOutputTokens`，没有时 4096，不超过窗口的四分之一）、或 `compose` 抛错时，`followUp` 拒绝、不调模型。不发 `token:usage`。回复含工具调用或结束原因为 `tool_calls` 时 `followUp` 以错误拒绝，不把调用前言当回答交回。模型失败时以它的错误拒绝，在输出上限处停下照实交回 `finishReason`，由调用方判。参考实现交给 `compose` 的宿主通知只有归档正文，不含临时附加段。追问复用上一次请求时，模型会再次收到其中的临时附加段。组装期间会话上下文失效或代理停用时，参考实现以 `AbortError` 拒绝，不调模型。摘要插件的「用会话的模型压缩」经它压缩（[plugin-memory-summary](../plugins/plugin-memory-summary.md#用会话的模型压缩)）。实现者必须提供它。
 
 会话删除时实现者停掉这个会话在跑的一轮、放掉排着的输入并等它收尾：经贡献点 `session:holdings` 登记一份（见 [api-session-manager](./api-session-manager.md) 的「会话名下的事」），会话管理在发 `session:deleted`、清数据之前调它的 `stop`，不停的话删掉的会话里这一轮照样执行完毕、落库。还没交给通道的按代号分：`handleMessage` 入口记下这个会话的代号（[api-session-manager](./api-session-manager.md) 的 `generationOf`），交给通道之前（按住期间等着的放开之后）判之后删没删过（`deletedSince`），删过的是删除开始之前已收录的旧一代，放掉、不归档。
 
@@ -74,13 +77,15 @@ interface FollowUpReply {
 
 `token:usage`（`TokenUsageEvent`）是一次模型调用的输入用量。实现者在每次调用模型之后发一次：首次调用、工具循环里的每次调用、格式重试的每次调用，调用抛错的那次不发。回应 `token:request` 时按会话现组一份消息列表发快照，不调用模型，快照不带 `turnId`；按用量触发动作的消费方（如摘要插件的自动压缩）据此排除快照。
 
-- `used` 与 `usageRatio`：`used` 取模型服务返回的这次调用的输入 token（`ChatResponse.usage.promptTokens`），没有返回或为 0 时（以及快照）按发出的消息与工具定义估算；`usageRatio` 是 `used / contextWindow`。
-- `trimmed`：本回合到这次调用为止经过了硬裁剪，即这次或之前某次调用组装后的估算超过了 `tokenBudget`（不一定真裁掉了内容），或历史超过它的可用量、丢了一段（参考实现按 token 成段丢历史，整份请求放得下时也丢）。之后的调用在首次调用裁剪过的列表上追加，所以有过一次，本回合之后各次都算。
-- `untrimmedHistory`：按没经过硬裁剪的消息列表估算的历史与工具结果 token；`breakdown` 的 `history`、`toolResults` 两项按发出的列表算。裁掉的部分仍在会话历史里，全量压缩能把它们一并压掉，摘要插件以它为可压缩部分。
+- `used` 与 `usageRatio`：`used` 取模型服务返回的这次调用的输入 token（`ChatResponse.usage.promptTokens`），没有返回、为 0 或小得明显不实时（以及快照）是按发出的消息与工具定义算出的估计；`usageRatio` 是 `used / contextWindow`。
+- `tokenBudget`：裁剪预算，照模型的 `contextLength` 算的整份，摘要插件的压缩线据它算。裁短了重发才收下的也报整份的，裁没裁过看 `trimmed`。
+- `trimmed`：这次调用经过了硬裁剪，即组装后的整份放不进 `tokenBudget`（不一定真裁掉了内容），或模型没有收下、裁短了重发。
+- `untrimmedHistory`：没经过硬裁剪的消息列表里，历史与工具结果占的 token，与 `used` 同一口径：模型服务实报的输入与估算差几倍，它照样折算。裁掉的部分仍在会话历史里，全量压缩能把它们一并压掉，摘要插件以它为可压缩部分。
+- `reply`：这次的回复（连同思考与工具调用）占的 token，按 `used` 对估算的比例折算，每个估算的 token 至多算 1.5（再高的多半是服务端给每次请求加的固定开销，不随回复长）；快照里是 0。摘要插件把它算进下一轮的输入。
 - `historyMessages`：会话历史的条数，即这一轮开头会话的活跃历史条数（含这一轮开轮的输入，也含条数线之外、没发给模型的部分），加本回合到这次调用为止追加的工具调用与结果（插进来的输入、随它们带上的夹在中间的话与它们一样按追加计，这一轮开头已在历史里的不重复计：群里一到就记的话读上文时可能已经记下）。只数对话消息，事件标记（schema-message 的 `CONTROL_KINDS`）不算，与 api-memory 的 `countHistory` 同一口径。与硬裁剪无关；快照只有活跃历史条数。
 - `historyLimit`：这一轮的历史条数上限（会话设置「历史条数上限」，0 为不按条数），由 agent 填：摘要插件按它判定按条数压缩，第三方 agent 不填时摘要的条数线静默失效。
 
-`breakdown` 与 `parts` 是同一份输入按来源估算的拆分，各项之和不必等于 `used`。`breakdown` 是按固定桶的数，供 AI 自检（plugin-prompt-budget）判断，这些桶是 `TokenUsageBreakdown` 的契约字段；`parts` 是同一份数按显示的次序排好、带显示名的拆分表，不含为回复预留的 `maxTokens`，供界面照画：
+`breakdown` 与 `parts` 是同一份输入按来源的拆分：各项按估算分，再折算到 `used`，合起来与 `used` 只差取整。`breakdown` 是按固定桶的数，供 AI 自检（plugin-prompt-budget）判断，这些桶是 `TokenUsageBreakdown` 的契约字段；`parts` 是同一份数按显示的次序排好、带显示名的拆分表，不含为回复预留的 `maxTokens`，供界面照画：
 
 ```ts
 interface TokenUsagePart {

@@ -225,7 +225,13 @@ describe('模型请求瞬时失败的一轮记成被打断', () => {
   });
 
   it('别的错误照旧是 error，发「[错误] 原因」，不落标记', async () => {
-    const { host, ended, said, history } = await boot(createMockLLMPlugin({ throwOnce: new Error('别的错误') }));
+    const { host, ended, said, history } = await boot(
+      createMockLLMPlugin({
+        responses: () => {
+          throw new Error('别的错误');
+        },
+      }),
+    );
     const sessionId = 'zz:error';
     await host.agent.use.handleMessage(ask(sessionId));
 
@@ -248,7 +254,14 @@ describe('模型请求瞬时失败的一轮记成被打断', () => {
         error: log('error'),
         child: () => logger,
       };
-      const { host } = await boot(createMockLLMPlugin({ throwOnce: thrown }), logger);
+      const { host } = await boot(
+        createMockLLMPlugin({
+          responses: () => {
+            throw thrown;
+          },
+        }),
+        logger,
+      );
       await host.agent.use.handleMessage(ask(`zz:log-${level}`));
       expect(lines.filter(([, message]) => message === line)).toEqual([[level, line]]);
     }

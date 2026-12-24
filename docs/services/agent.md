@@ -40,7 +40,7 @@ export interface AgentService {
 - `idle(sessionId)`：这个会话某一刻空闲时落定：调用之前交来的输入都落定了，没有在跑的一轮、排着与待插入的，也没有按住期间交来、还没交进通道的。网关让排队的指令等它，子代理插件的空闲通知也等它。
 - `assignModel(sessionId, model)`：把这个会话本会话层的对话模型设成 `model`（写进会话设置）。子代理插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。
 - `followUp(sessionId, ask)`：接着这个会话的上下文问一句：用最近一次发给模型的请求接上那次的回复，末尾接 `ask.compose` 写出的用户消息，这一次不许调工具，返回模型的回复。摘要插件的「用会话的模型压缩」经它压缩，细则见 [api-agent](../api/api-agent.md)。
-- `TokenUsageEvent` / `TokenUsageBreakdown` / `TokenUsagePart`：每次 LLM 调用之后通过 `token:usage` 事件 emit 的输入用量：`used` 取模型服务返回的输入 token（没有时取估算），11 桶拆分与按显示次序排好、带显示名的拆分表 `parts`（界面照画）是估算的拆分，另带本回合到这次调用为止是否经过了硬裁剪（`trimmed`）、按没经过硬裁剪的列表估算的历史与工具结果（`untrimmedHistory`）、会话历史的条数（`historyMessages`，只数对话消息，含条数线之外、没发给模型的部分）与所在回合的 `turnId`（回应 `token:request` 的快照不带）。
+- `TokenUsageEvent` / `TokenUsageBreakdown` / `TokenUsagePart`：每次 LLM 调用之后通过 `token:usage` 事件 emit 的输入用量：`used` 取模型服务返回的输入 token（没有时取估算），11 桶拆分与按显示次序排好、带显示名的拆分表 `parts`（界面照画）按估算分、折算到 `used`，另带这次的回复占的 token（`reply`）、这次调用是否经过了硬裁剪（`trimmed`）、没经过硬裁剪的列表里历史与工具结果占的 token（`untrimmedHistory`）、会话历史的条数（`historyMessages`，只数对话消息，含条数线之外、没发给模型的部分）与所在回合的 `turnId`（回应 `token:request` 的快照不带）。
 - **回合 id**：实现者在一轮开始时生成 `turnId`，这一轮的 `agent:turn:before`、`agent:turn:after`、输入的归档（`archiveIncoming` 的回合参数，存档给没一到就记过的记成 `TurnId` 与进入方式 `TurnEntry`）、`outbound:stream`、`ToolCallContext` 与 `tool:execute`、`token:usage` 都带同一个。每次工具调用另生成全局唯一的 `callId`（不取模型给的 tool call id，模型给的不保证唯一），工具开始与结束事件按它配对。
 
 `agent:*` 钩子（declaration merging 注入 `@aalis/api-hooks` 的 `HookContextMap`）——这是 agent 服务最重要的扩展面：

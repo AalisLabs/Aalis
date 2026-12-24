@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent, type FollowUpAsk, type FollowUpReply } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { estimateMsgTokens, estimateTextTokens, llm } from '../../packages/api-llm/src/index.js';
+import {
+  DeniedError,
+  estimateMsgTokens,
+  estimateTextTokens,
+  llm,
+  TransientError,
+} from '../../packages/api-llm/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive as archive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -90,6 +96,7 @@ async function setup({
     /** 请求里有的存档消息 */
     inRequest: (history: Message[]): Message[] | Promise<Message[]> => history.slice(-4),
     room: 1_000_000,
+    density: 1,
     reply: async (): Promise<FollowUpReply> => ({ content: '【保留原文】无\n【目标】ZZ 摘要', finishReason: 'stop' }),
   };
   if (withAgent) {
@@ -97,7 +104,7 @@ async function setup({
       async followUp(sessionId: string, ask: FollowUpAsk) {
         asks.push(ask);
         const history = await stub.inRequest(await host.memory.use.getHistory(sessionId, Infinity));
-        composed.push(ask.compose({ history, model: sessionLLM.model, room: stub.room }));
+        composed.push(ask.compose({ history, model: sessionLLM.model, room: stub.room, density: stub.density }));
         return stub.reply();
       },
     } as never);
@@ -165,7 +172,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
   it('开关开着：接着问；在上文里的列成目录、不贴全文，更早的写成文字稿，挑中的编号原样留下，压成后归档、写分隔标记', async () => {
     const s = await setup({ config: { compressWithSessionModel: true } });
     const history = await s.conversation(6);
-    s.stub.reply = async () => ({ content: '【保留原文】#5\n【目标】ZZ 摘要', finishReason: 'stop' });
+    s.stub.reply = async () => ({ content: '【保留原文】#2 #5\n【目标】ZZ 摘要', finishReason: 'stop' });
 
     await s.compress();
 
@@ -193,7 +200,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(prompt).not.toContain('之前的摘要');
 
     expect(await s.summaryOf()).toBe('【目标】ZZ 摘要');
-    expect((await s.active()).map(shape)).toEqual([shape(history[4]), MARKER]);
+    expect((await s.active()).map(shape)).toEqual([shape(history[1]), shape(history[4]), MARKER]);
     expect(s.statuses).toEqual(['start', 'done']);
   });
 
@@ -205,6 +212,72 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     const [{ prompt }] = s.composed;
     expect(prompt).toContain('以下是之前的对话摘要：\n<旧摘要的全文>');
     expect(prompt).toContain('在之前摘要的同名小节上合并更新，旧内容里仍然成立的不要丢');
+  });
+
+  describe('末尾这条消息与输出至多能占的不够时', () => {
+    /** 六条都在上文里。先不限地组一次，量出整条消息与目录各行多大 */
+    const measured = async () => {
+      const s = await setup({ config: { compressWithSessionModel: true } });
+      s.stub.inRequest = history => history;
+      await s.conversation(6);
+      s.stub.reply = async () => {
+        throw new TransientError({ i18n: 'test', key: 'k', source: '先不压' });
+      };
+      await s.compress().catch(() => {});
+      const { prompt } = s.composed.pop()!;
+      const lines = prompt.split('\n');
+      const toc = lines.slice(lines.indexOf('目录：') + 1).filter(line => line.startsWith('#'));
+      expect(toc).toHaveLength(6);
+      const cost = (rows: string[]) => rows.reduce((sum, row) => sum + estimateTextTokens(row) + 1, 0);
+      const sizeOf = (rest: string[]) => estimateMsgTokens({ role: 'user', content: rest.join('\n') });
+      const others = lines.filter(line => line !== '目录：' && !toc.includes(line));
+      /** 不列目录的整条消息，与只有目录标题的 */
+      const [bare, titled] = [sizeOf(others), sizeOf([...others, '目录：', ''])];
+      s.stub.reply = async () => ({ content: '【保留原文】#2 #5 #6\n【目标】ZZ 摘要', finishReason: 'stop' });
+      const budget = Number(prompt.match(/摘要与保留的原文合计约 (\d+) tokens/)?.[1]);
+      return { s, bare, titled, toc, cost, budget };
+    };
+
+    it.each([
+      ['正好装得下两条', 0, 2],
+      ['差一个 token，目录标题也占地方：少列一条', 1, 1],
+    ])('目录只列装得下的最近几条，没列的不能保留：%s', async (_name, less, listed) => {
+      const { s, titled, toc, cost } = await measured();
+      s.stub.room = titled + 2000 + cost(toc.slice(-2)) - less;
+      await s.compress();
+      const [{ prompt, maxTokens }] = s.composed;
+      expect(maxTokens).toBe(2000);
+      expect(toc.filter(line => prompt.includes(line))).toEqual(toc.slice(-listed));
+      expect((await s.active()).filter(m => m.role !== 'system')).toHaveLength(listed);
+    });
+
+    it('实占比估算多的，末尾这条照代理给的倍数算：同样的余量列得少', async () => {
+      const { s, titled, toc, cost } = await measured();
+      s.stub.room = titled * 2 + 2000 + cost(toc);
+      s.stub.density = 2;
+      await s.compress();
+      const [{ prompt, maxTokens }] = s.composed;
+      const listed = toc.filter(line => prompt.includes(line));
+      expect(listed.length).toBeGreaterThan(0);
+      expect((titled + cost(listed)) * 2 + maxTokens).toBeLessThanOrEqual(s.stub.room + 2);
+    });
+
+    it('再不够时一条不列，输出上限取余下的；余下的装不下摘要预算的一倍半才照原来的做法压', async () => {
+      const { s, bare, budget } = await measured();
+      const least = Math.ceil(budget * 1.5);
+      s.stub.room = bare + least;
+      await s.compress();
+      const [{ prompt, maxTokens }] = s.composed;
+      expect(maxTokens).toBe(least);
+      expect(prompt).not.toContain('目录：');
+      expect(s.sessionLLM.requests).toEqual([]);
+
+      const short = await measured();
+      short.s.stub.room = bare + least - 1;
+      await short.s.compress();
+      expect(short.s.composed).toEqual([]);
+      expect(short.s.sessionLLM.requests).toHaveLength(1);
+    });
   });
 
   it('目录里的「谁」：工具调用写工具名、正文是参数，通知写通知；正文的空白并成一个空格', async () => {
@@ -439,7 +512,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(String(s.sessionLLM.requests[0].messages[0].content)).toMatch(/^你是对话摘要助手/);
     expect(await s.summaryOf()).toBe('SUMMARY-TEXT');
     expect((await s.active()).map(shape)).toEqual([MARKER]);
-    expect(s.infos.filter(line => line.includes('接着会话的上下文压不了'))).toEqual([
+    expect(s.infos.filter(line => line.includes('接着会话的上下文没压成'))).toEqual([
       expect.stringContaining(`（${reason}）`),
     ]);
   });
@@ -504,13 +577,30 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(s.statuses).toEqual(['start', 'error']);
   });
 
-  it('followUp 拒绝（模型失败）：没压成，什么都不动，报 error', async () => {
+  it('接着问的请求模型服务没收下（如比算的长）：这一次照原来的做法用会话的模型压', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.conversation(4);
+    s.stub.reply = async () => {
+      throw new Error('ZZ-TOO-LONG');
+    };
+    await s.compress();
+    expect(await s.summaryOf()).toBeDefined();
+    expect(s.sessionLLM.requests).toHaveLength(1);
+    expect(s.summaryLLM.requests).toEqual([]);
+    expect(s.statuses).toEqual(['start', 'done']);
+  });
+
+  it.each([
+    ['一时的失败（限速、断开）', TransientError],
+    ['服务商明说不给用（密钥不对、欠费）', DeniedError],
+  ])('接着问时%s：没压成，什么都不动，报 error，不另发请求', async (_name, Failure) => {
     const s = await setup({ config: { compressWithSessionModel: true } });
     const history = await s.conversation(4);
     s.stub.reply = async () => {
-      throw new Error('ZZ-DOWN');
+      throw new Failure({ i18n: 'test', key: 'k', source: 'ZZ-DOWN' });
     };
     await expect(s.compress()).rejects.toThrow('摘要模型调用失败：ZZ-DOWN');
+    expect(s.sessionLLM.requests).toEqual([]);
     expect(await s.summaryOf()).toBeUndefined();
     expect(await s.active()).toEqual(history);
     expect(s.statuses).toEqual(['start', 'error']);

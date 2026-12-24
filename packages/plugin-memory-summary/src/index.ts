@@ -8,10 +8,14 @@ import { hooks } from '@aalis/api-hooks';
 import type { ChatResponse, LLMModel } from '@aalis/api-llm';
 import {
   chatModelPicker,
+  deliversReply,
   estimateMsgTokens,
   estimateTextTokens,
   incompleteStream,
+  isDenied,
+  isTransient,
   LLMCapabilities,
+  largestFitting,
   llm,
 } from '@aalis/api-llm';
 import type { MemoryService } from '@aalis/api-memory';
@@ -345,6 +349,9 @@ class NoChatModel extends TextError {
     super(t('noChatModel'));
   }
 }
+
+/** 模型服务没接受请求，一段都没交出：说不清是不是太长 */
+class Refused extends TextError {}
 
 /** 接着问用不上（compose 里判出）：本插件接住后这一次照原来的做法压，模型用 compose 收到的、会话的模型 */
 class CannotFollowUp extends Error {
@@ -691,12 +698,14 @@ async function run(caps: Caps): Promise<void> {
       signal,
     };
     let response: ChatResponse;
+    let answering = false;
     try {
       const stream = model.capabilities.includes(LLMCapabilities.Streaming) ? model.chatStream?.(request) : undefined;
       if (stream) {
         response = { content: '' };
         let complete = false;
         for await (const chunk of stream) {
+          answering ||= deliversReply(chunk) || !!chunk.hiddenReasoning;
           response.content += chunk.contentDelta ?? '';
           if (chunk.toolCalls?.length) response.toolCalls = chunk.toolCalls;
           if (chunk.done) {
@@ -711,7 +720,8 @@ async function run(caps: Caps): Promise<void> {
     } catch (err) {
       // 半截流式输出一并丢弃：provider 超时或断流可能发生在吐出部分内容之后，截断的文本入库会成为之后所有增量摘要的基底
       signal.throwIfAborted();
-      modelFailure(err);
+      if (answering || isTransient(err) || isDenied(err)) modelFailure(err);
+      throw new Refused(t('modelFailed', { error: textOf(err) }), { cause: err });
     }
     signal.throwIfAborted();
     return summaryOf(response);
@@ -788,11 +798,12 @@ async function run(caps: Caps): Promise<void> {
    * min(预算, ⌊比例 × 这次新压的对话⌋)，不算已有摘要：新压的少时留得很少。它按 token 算，落定时另限条数（见 commitCompression）。
    * 请求的输出上限是物理上限，不随预算变：会思考的模型把思考也算在输出上限里，思考多长由模型定，按预算算的上限会被思考用光、
    * 正文为空。预算不超过物理上限的三分之二：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密。请求的输入加
-   * 输出上限要装进摘要模型的窗口：已有摘要按长度的两倍预留 token，至少留出物理上限。输出另留一份物理上限。
-   * 系统提示、请求里的固定文字与对话按每字至多 2 token 保守折算，余下的折成放对话的字数（容量）。容量按全部单位的提示词算：压进去
-   * 的只是其中一部分时预算与保留上限只会更小，提示词不会更长。待办那一段排在最后，先给它留出地方（至多容量的一半）；单位按带编号
-   * 标注算（编不上号的只会更短），从最早的起装到装不下为止；第一个就装不下（一条很长的消息）时截到装得下、不编号。会话在请求期间
-   * 被清空过的，作废
+   * 输出上限要装进摘要模型的窗口，输入按估算算，实际分词可能比估算密，只用窗口余下的四分之三；去掉系统提示、已有摘要与请求里的固定
+   * 文字，余下的是放对话的 token（容量）。
+   * 容量按全部单位的提示词算：压进去的只是其中一部分时预算与保留上限只会更小，提示词不会更长。待办那一段排在最后，先给它留出地方
+   * （至多容量的一半）；单位按带编号标注算（编不上号的只会更短），从最早的起装到装不下为止；第一个就装不下（一条很长的消息）时
+   * 截到装得下、不编号。模型服务没接受、说不清是不是太长的，原样再发一次，还不收的照这次实际要压的少压一些再发（见 sendFitting）。
+   * 会话在请求期间被清空过的，作废
    */
   async function summarize(
     model: LLMModel,
@@ -811,51 +822,87 @@ async function run(caps: Caps): Promise<void> {
       const { budget, keepCap } = allowance(sessionId, physical, previous, tokens);
       return { budget, keepCap, system: instructions(template, budget, keepCap) };
     };
-    // 请求里的固定文字按带已有摘要的那一种（较长）算；已有摘要按实际长度每字两 token 预留，至少留出本次输出上限
-    const fullPlan = planOf(transcriptTokens(units, todo));
-    const prompt = fullPlan.system.length + summaryRequest('', '').length;
-    const capacity =
-      Math.floor((model.contextLength - physical - Math.max(physical, 2 * (previous?.length ?? 0))) / 2) - prompt;
-    // 一个单位截下来至少要能放下一个代理对
-    if (capacity < 4) {
+    const total = transcriptTokens(units, todo);
+    const fullPlan = planOf(total);
+    const room =
+      Math.floor((model.contextLength - physical) * 0.75) -
+      estimateTextTokens(fullPlan.system) -
+      estimateTextTokens(summaryRequest(previous, ''));
+    if (room < MIN_ROOM) {
       throw new TextError(t('windowTooSmall', { contextLength: model.contextLength, maxTokens: physical }));
     }
-    const tail = todo && truncateChars(todo, Math.floor(capacity / 2) - 1);
-    let room = capacity - (tail ? tail.length + 1 : 0);
-    const taken: Unit[] = [];
-    for (const unit of units) {
-      const size = label(taken.length + 1, unit).length + unit.text.length + 1;
-      if (size > room) break;
-      room -= size;
-      taken.push(unit);
+    const cutTo = (text: string, maxTokens: number) =>
+      largestFitting(0, text.length, chars => truncateChars(text, chars), maxTokens);
+    const press = async (capacity: number): Promise<Compressed> => {
+      const tail = todo && cutTo(todo, Math.floor(capacity / 2) - 1);
+      let left = capacity - (tail ? estimateTextTokens(tail) + 1 : 0);
+      const taken: Unit[] = [];
+      for (const unit of units) {
+        const size = estimateTextTokens(label(taken.length + 1, unit) + unit.text) + 1;
+        if (size > left) break;
+        left -= size;
+        taken.push(unit);
+      }
+      let clipped: Clipped | undefined;
+      if (taken.length === 0) {
+        const { at, text } = units[0];
+        const opening = cutTo(text, left - 1);
+        taken.push({ ...units[0], text: opening, whole: false });
+        clipped = clippedOf(span[at[0]], text, opening.length);
+      }
+      const rest = units.slice(taken.length);
+      const count = rest.length === 0 ? span.length : taken.reduce((last, unit) => Math.max(last, ...unit.at), 0) + 1;
+      const { budget, keepCap, system } =
+        rest.length === 0 && taken[0] === units[0] ? fullPlan : planOf(transcriptTokens(taken, todo));
+      const offered = numberUnits(taken, keepCap);
+      const lines = offered.map(unit => unit.text);
+      if (tail) lines.push(tail);
+      const conversation = lines.join('\n');
+      const reply = await askSummaryModel(model, sessionId, system, physical, previous, conversation, pending.signal);
+      const kept = keptOf(reply, offered, budget, keepCap, sessionId);
+      return {
+        summary: reply.summary,
+        kept,
+        count,
+        stay: rest.flatMap(unit => unit.at).filter(i => i < count),
+        clipped,
+      };
+    };
+    return sendFitting(sessionId, room, Math.min(room, total), press);
+  }
+
+  /**
+   * send 照给它的地方（放内容的，估算的 token）装好一次请求送去。没接受、说不清是不是太长的（Refused）原样再送一次，还不收的只放
+   * amount 的四分之三、三分之一，至多送四次；别的错与最后一次的照抛
+   */
+  async function sendFitting<T>(
+    sessionId: string,
+    room: number,
+    amount: number,
+    send: (room: number) => Promise<T>,
+  ): Promise<T> {
+    const fewer = [(amount * 3) / 4, amount / 3].map(Math.floor).filter(each => each >= MIN_ROOM);
+    const rooms = [room, room, ...fewer];
+    const last = rooms.pop()!;
+    for (const each of rooms) {
+      try {
+        return await send(each);
+      } catch (err) {
+        if (!(err instanceof Refused)) throw err;
+        logger.use.warn(`摘要模型没有接受请求，再发一次: session=${sessionId}`, err);
+      }
     }
-    let clipped: Clipped | undefined;
-    if (taken.length === 0) {
-      const { at, text } = units[0];
-      const opening = truncateChars(text, room - 1);
-      taken.push({ ...units[0], text: opening, whole: false });
-      clipped = clippedOf(span[at[0]], text, opening.length);
-    }
-    const rest = units.slice(taken.length);
-    const count = rest.length === 0 ? span.length : taken.reduce((last, unit) => Math.max(last, ...unit.at), 0) + 1;
-    const { budget, keepCap, system } =
-      rest.length === 0 && taken[0] === units[0] ? fullPlan : planOf(transcriptTokens(taken, todo));
-    const offered = numberUnits(taken, keepCap);
-    const lines = offered.map(unit => unit.text);
-    if (tail) lines.push(tail);
-    const conversation = lines.join('\n');
-    const reply = await askSummaryModel(model, sessionId, system, physical, previous, conversation, pending.signal);
-    const kept = keptOf(reply, offered, budget, keepCap, sessionId);
-    return { summary: reply.summary, kept, count, stay: rest.flatMap(unit => unit.at).filter(i => i < count), clipped };
+    return send(last);
   }
 
   /**
    * 接着会话的上下文压（compressWithSessionModel 开着、agent 在场时）：请 agent 接着这个会话最近一次请求问一句（followUp），末尾
    * 那条用户消息由 compose 按这次请求写（followUpRequest）。单位里每条的时间戳与正文都和请求一致的是「在上文里的」，其余是「更早的」：
    * 更早的都排在在上文里的之前、在上文里的至少有一个，才接着问，否则这一次照原来的做法压（summarize），模型用 compose 收到的、
-   * 会话的模型；末尾这条消息的估算超过 room（装不下）时同样。物理上限、预算与保留上限同 summarize，按会话的模型与全部单位算，
-   * 编号同 numberUnits。一次压缩一次请求，压进整个归档段；回复的拆法、挑中的单位同 summarize。续问现组上文也会等待，
-   * 在 compose 交出请求前再检查一次中止信号
+   * 会话的模型。物理上限、预算与保留上限同 summarize，按会话的模型与全部单位算，编号同 numberUnits。room 余下的不到物理上限时
+   * 输出上限降到余下的，不到预算的一倍半（写不完）时同样照原来的做法压，问了没成、又不是等一会儿再试就能好的也是；目录列不完时只列最近的，
+   * 没列出的不能挑。接着问的只有一次请求，压进整个归档段；回复的拆法、挑中的单位同 summarize。续问现组上文也会等待，在 compose
+   * 交出请求前再检查一次中止信号
    */
   async function followUpSummary(
     service: AgentService,
@@ -887,8 +934,8 @@ async function run(caps: Caps): Promise<void> {
       pending.signal.throwIfAborted();
     }
     /** compose 定下的这次请求能挑的单位、预算与保留上限 */
-    let offer: { offered: Unit[]; budget: number; keepCap: number } | undefined;
-    const compose: FollowUpAsk['compose'] = ({ history, model, room }) => {
+    let offer: { offered: Unit[]; budget: number; keepCap: number; model: LLMModel } | undefined;
+    const compose: FollowUpAsk['compose'] = ({ history, model, room, density }) => {
       pending.signal.throwIfAborted();
       const sent = new Map<number, Map<Message['content'], number>>();
       for (const m of history) {
@@ -925,26 +972,41 @@ async function run(caps: Caps): Promise<void> {
       const physical = physicalOf(model);
       const limits = allowance(sessionId, physical, previous, transcriptTokens(units, todo));
       const numbered = numberUnits(units, limits.keepCap);
-      const prompt = followUpRequest(
-        template,
-        limits,
-        previous,
-        numbered.slice(first).flatMap(unit => (unit.id === undefined ? [] : [tocLine(unit, span, now)])),
-        numbered.slice(0, first).map(unit => unit.text),
-        todo,
+      const earlier = numbered.slice(0, first);
+      const texts = earlier.map(unit => unit.text);
+      const write = (toc: string[]) => followUpRequest(template, limits, previous, toc, texts, todo);
+      const sizeOf = (toc: string[]) => estimateMsgTokens({ role: 'user', content: write(toc) }) * density;
+      const left = Math.floor(room - sizeOf([]));
+      const maxTokens = Math.min(physical, left);
+      if (maxTokens < 1.5 * limits.budget) throw new CannotFollowUp(model, '请求里装不下压缩的要求');
+      const lineOf = (unit: Unit) => tocLine(unit, span, now);
+      const listed = fitting(
+        numbered.slice(first).filter(unit => unit.id !== undefined),
+        room - sizeOf(['']) - maxTokens,
+        unit => (estimateTextTokens(lineOf(unit)) + 1) * density,
       );
-      if (estimateTextTokens(prompt) > room) throw new CannotFollowUp(model, '请求里装不下压缩的要求');
-      offer = { offered: numbered, ...limits };
-      return { prompt, maxTokens: physical };
+      const shown = new Set([...earlier, ...listed]);
+      offer = {
+        offered: numbered.map(unit => (shown.has(unit) ? unit : { ...unit, id: undefined })),
+        ...limits,
+        model,
+      };
+      return { prompt: write(listed.map(lineOf)), maxTokens };
     };
     let reply: FollowUpReply;
     try {
       reply = await service.followUp(sessionId, { purpose: '摘要', signal: pending.signal, compose });
     } catch (err) {
       pending.signal.throwIfAborted();
-      if (!(err instanceof CannotFollowUp)) modelFailure(err);
-      logger.use.info(`接着会话的上下文压不了（${err.message}），这次照原来的做法用会话的模型压: session=${sessionId}`);
-      return summarize(err.model, sessionId, span, units, previous, pending);
+      // 不是一时的失败、也没说不给用（如实际比算的长、模型不听限制要调用工具）：再接着问还是一样，照原来的做法不带工具，能分批、能少
+      // 压一些重发
+      const model =
+        err instanceof CannotFollowUp ? err.model : isTransient(err) || isDenied(err) ? undefined : offer?.model;
+      if (!model) modelFailure(err);
+      logger.use.info(
+        `接着会话的上下文没压成（${toSource(textOf(err))}），这次照原来的做法用会话的模型压: session=${sessionId}`,
+      );
+      return summarize(model, sessionId, span, units, previous, pending);
     }
     pending.signal.throwIfAborted();
     const parsed = summaryOf(reply);
@@ -1181,11 +1243,13 @@ async function run(caps: Caps): Promise<void> {
     if (busy(sessionId) || isClearing(sessionId)) return;
     const failure = failures.get(sessionId);
     if (failure && ++failure.turns < Math.min(2 ** failure.count, MAX_RETRY_INTERVAL_TURNS)) return;
+    // 没出声的不落库，不在下一轮的输入里
+    const reply = data.outcome === 'replied' ? usage.reply : 0;
     const amounts = {
-      used: usage.used,
+      used: usage.used + reply,
       contextWindow: usage.contextWindow,
       tokenBudget: usage.tokenBudget,
-      compressible: usage.untrimmedHistory,
+      compressible: usage.untrimmedHistory + reply,
       trimmed: usage.trimmed,
       historyMessages: usage.historyMessages + (data.outcome === 'replied' ? 1 : 0),
     };

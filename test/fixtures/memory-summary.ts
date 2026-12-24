@@ -5,6 +5,7 @@ import {
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
+  estimateTextTokens,
   LLMCapabilities,
   type LLMModel,
   llm,
@@ -92,9 +93,10 @@ export const conversationOf = (request: ChatModelRequest) => {
   return content.slice(at + marker.length);
 };
 
-/** 一次请求按每字 2 token 折算的输入，加上它的输出上限 */
+/** 一次请求的输入按比估算多三分之一算，加上它的输出上限 */
 export const requestTokens = (request: ChatModelRequest) =>
-  2 * request.messages.reduce((sum, m) => sum + String(m.content ?? '').length, 0) + (request.maxTokens ?? 0);
+  (4 / 3) * request.messages.reduce((sum, m) => sum + estimateTextTokens(String(m.content ?? '')), 0) +
+  (request.maxTokens ?? 0);
 
 /**
  * 装好 memory-inmemory、message-archive 与 memory-summary、挂上桩 LLM，返回这次 App 的 memory、memory-summary 提供的
@@ -127,6 +129,8 @@ export async function setupSummary(
 interface TurnAmounts {
   used: number;
   compressible: number;
+  /** 这次调用的回复，缺省 0 */
+  reply?: number;
   contextWindow?: number;
   tokenBudget?: number;
   historyMessages?: number;
@@ -137,7 +141,15 @@ interface TurnAmounts {
 /** 一条用量事件：没被硬裁剪，可压缩部分全记在历史一项；不给 turnId 即 token:request 的快照 */
 export function usageEvent(
   sessionId: string,
-  { used, compressible, contextWindow = 1000, tokenBudget = 1000, historyMessages = 0, historyLimit = 0 }: TurnAmounts,
+  {
+    used,
+    compressible,
+    reply = 0,
+    contextWindow = 1000,
+    tokenBudget = 1000,
+    historyMessages = 0,
+    historyLimit = 0,
+  }: TurnAmounts,
   extra: { turnId?: string; platform?: string } = {},
 ): TokenUsageEvent {
   return {
@@ -151,6 +163,7 @@ export function usageEvent(
     usageRatio: used / contextWindow,
     trimmed: false,
     untrimmedHistory: compressible,
+    reply,
     historyMessages,
     historyLimit,
     breakdown: {
@@ -191,7 +204,7 @@ export function startTurn(host: Host, sessionId: string, options: TurnOptions = 
     if (amounts) await host.events.use.emit('token:usage', usageEvent(sessionId, amounts, { turnId, platform }));
     await host.hooks.use.run('agent:turn:after', {
       inputs,
-      reply: 'ok',
+      reply: '',
       outcome: options.outcome ?? 'replied',
       sessionId,
       turnId,

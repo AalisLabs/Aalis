@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
-import { IDLE_TIMEOUT_MAX_MS, isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
+import { IDLE_TIMEOUT_MAX_MS, isDenied, isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -1331,7 +1331,7 @@ describe('出错', () => {
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
-    expect(isTransient(error)).toBe(false);
+    expect(isDenied(error)).toBe(true);
     expect(String(error)).toContain(USAGE_PAGE);
     expect(responsesOf(sent)).toHaveLength(1);
   });
@@ -1348,8 +1348,21 @@ describe('出错', () => {
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
-    expect(isTransient(error)).toBe(false);
+    expect(isDenied(error)).toBe(true);
     expect(String(error)).toContain(USAGE_PAGE);
+  });
+
+  it('流里报账号不能用订阅额度（response.failed）：与 403 报的同一句', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    const error = { code: 'subscription_sharing_user_not_eligible', message: 'x' };
+    const thrown = async (reply: Response) => {
+      state.reply = () => reply;
+      return (await outcome(collect(first(handles()), ASK))).error;
+    };
+    const inStream = await thrown(sse([{ type: 'response.failed', response: { status: 'failed', error } }]));
+
+    expect(isDenied(inStream)).toBe(true);
+    expect(String(inStream)).toBe(String(await thrown(Response.json({ error }, { status: 403 }))));
   });
 
   it('403：报给人看的错，写明可能是出口不在支持的地区、去网络插件的 instanceEgress 指代理出口', async () => {
@@ -1358,7 +1371,7 @@ describe('出错', () => {
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
-    expect(isTransient(error)).toBe(false);
+    expect(isDenied(error)).toBe(true);
     expect(String(error)).toContain('instanceEgress');
   });
 
@@ -1368,7 +1381,7 @@ describe('出错', () => {
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
-    expect(isTransient(error)).toBe(false);
+    expect(isDenied(error)).toBe(true);
     expect(String(error)).toContain('重新登录');
     expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
     expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-1', 'Bearer at-2']);
@@ -1423,6 +1436,20 @@ describe('出错', () => {
     }
   });
 
+  it.each([
+    [400, false],
+    [404, true],
+  ])('%d：不重发，明说不给用的报 DeniedError', async (status, denied) => {
+    const { handles, state, sent } = await start({ credentials: signedIn() });
+    state.reply = () => Response.json({ error: { message: 'no' } }, { status });
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(isTransient(error)).toBe(false);
+    expect(isDenied(error)).toBe(denied);
+    expect(responsesOf(sent)).toHaveLength(1);
+  });
+
   it('账号或工作区不能用订阅额度（403 not_eligible）：报给人看的错，不重发', async () => {
     const { handles, state, sent } = await start({ credentials: signedIn() });
     state.reply = () => Response.json({ error: { code: 'subscription_sharing_user_not_eligible' } }, { status: 403 });
@@ -1430,7 +1457,7 @@ describe('出错', () => {
     const { error } = await outcome(collect(first(handles()), ASK));
 
     expect(String(error)).toContain('不能用订阅额度');
-    expect(isTransient(error)).toBe(false);
+    expect(isDenied(error)).toBe(true);
     expect(responsesOf(sent)).toHaveLength(1);
   });
 
@@ -2011,6 +2038,7 @@ describe('令牌', () => {
     const signOut = pages.act(PAGE, 'openaiSignOut');
     const ended = await Promise.race([request, sleep(1000, undefined)]);
     expect(String(ended?.error)).toContain('还没登录');
+    expect(isDenied(ended?.error)).toBe(true);
     expect((await statusOf(pages)).状态).toBe('还没登录');
     await letOtherSideRun(() => sent.some(s => s.url === 'https://auth.openai.com/oauth/revoke'));
     release();
@@ -2144,7 +2172,7 @@ describe('令牌', () => {
     const { error } = await outcome(refreshOf(handle));
 
     expect(String(error)).toContain('invalid_request');
-    expect(isTransient(error)).toBe(false);
+    expect(isDenied(error)).toBe(true);
     expect(stored()).toEqual(credentials);
     expect((await statusOf(pages)).状态).toBe('已登录');
   });
@@ -2418,7 +2446,10 @@ describe('令牌', () => {
     const both = await Promise.all([outcome(collect(handle, ASK)), outcome(collect(handle, ASK))]);
     const later = await outcome(collect(handle, ASK));
 
-    for (const { error } of [...both, later]) expect(String(error)).toContain('重新登录');
+    for (const { error } of [...both, later]) {
+      expect(String(error)).toContain('重新登录');
+      expect(isDenied(error)).toBe(true);
+    }
     expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
   });
 

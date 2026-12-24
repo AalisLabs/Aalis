@@ -200,7 +200,7 @@ describe('followUp：接着最近一次请求', () => {
     expect(reply).toEqual({ content: 'ZZ-SUMMARY', finishReason: 'length' });
   });
 
-  it.each(['复用', '现组'])('%s请求时 compose 收到存档消息、当前模型和扣除消息、工具与输出后的余量', async mode => {
+  it.each(['复用', '现组'])('%s请求时 compose 收到存档消息、当前模型和扣除消息与工具后的余量', async mode => {
     const s = await boot();
     await s.say('ZZ-TOOL 查一下');
     if (mode === '现组') await s.host.events.use.emit('history:changed', { sessionId: SESSION });
@@ -219,7 +219,7 @@ describe('followUp：接着最近一次请求', () => {
     const sentBefore = s.sent.at(-1)!.messages.slice(0, -1);
     const tools = s.sent.at(-1)!.request.tools ?? [];
     const estimate = sentBefore.reduce((sum, m) => sum + estimateMsgTokens(m), 0);
-    expect(context.room).toBe(100_000 - estimate - estimateTextTokens(JSON.stringify(tools)) - 1024);
+    expect(context.room).toBe(100_000 - estimate - estimateTextTokens(JSON.stringify(tools)));
   });
 
   /** 记忆服务的提供者本身（存档写进的那一份）：替换它的方法模拟存储写入出错 */
@@ -453,6 +453,7 @@ describe('followUp：记下的用不上时现组', () => {
       s =>
         s.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: SESSION, types: ['summary'], results: [] }),
     ],
+    ['清理期间又说了一轮', s => s.clearMemory(async () => void (await s.say('清理期间')))],
     ['history:changed', s => s.host.events.use.emit('history:changed', { sessionId: SESSION })],
     [
       '压缩做完',

@@ -63,7 +63,7 @@ function sse(delta: Record<string, unknown>): Response {
   return new Response(frames.join('\n\n'), { status: 200, headers: { 'content-type': 'text/event-stream' } });
 }
 
-/** 摘要请求怎么回：reply 没给时回 400；hold 给了时先等它放行 */
+/** 摘要请求怎么回：reply 没给时回 401（当场报，不重发）；hold 给了时先等它放行 */
 interface Summarizer {
   reply?: () => string;
   hold?: Promise<void>;
@@ -89,7 +89,7 @@ async function boot(summaryConfig: Record<string, unknown> = {}) {
       summaryTurns.push(turn);
       await summarizer.hold;
       if (summarizer.reply) return sse({ content: summarizer.reply() });
-      return new Response(JSON.stringify({ error: { message: 'zz-summary-down' } }), { status: 400 });
+      return new Response(JSON.stringify({ error: { message: 'zz-summary-down' } }), { status: 401 });
     }
     conversation.push({ turn, body });
     if (!toolPending) return sse({ content: `回答 ${turn}` });
@@ -268,7 +268,7 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
   apps.push(app);
   await registerHubs(app);
   await registerNetwork(app);
-  // 摘要请求一律回 400（模型层不重试）：没压成的压缩不改历史，不用等它落定
+  // 摘要请求一律回 401（当场报，不重发）：没压成的压缩不改历史，不用等它落定
   const conversation: Sent[] = [];
   let summaries = 0;
   let turn = 0;
@@ -276,7 +276,7 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
     const body = JSON.parse(String(init?.body)) as ChatBody;
     if (String(body.messages[0]?.content).startsWith('你是对话摘要助手')) {
       summaries++;
-      return new Response(JSON.stringify({ error: { message: 'zz-summary-down' } }), { status: 400 });
+      return new Response(JSON.stringify({ error: { message: 'zz-summary-down' } }), { status: 401 });
     }
     conversation.push({ turn, body });
     return sse({ content: `回答 ${turn} ${'y'.repeat(200)}` });

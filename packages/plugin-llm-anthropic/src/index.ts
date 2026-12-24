@@ -5,6 +5,7 @@ import {
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
+  DeniedError,
   fetchImageAsDataUrl,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
@@ -25,6 +26,7 @@ import {
   requestSignal,
   responseErrors,
   retrying,
+  statusFailure,
   statusHint,
   type ThinkingLevels,
   TransientError,
@@ -112,6 +114,8 @@ const EARLIER_CONTEXT = '[系统提示]\n更早的对话不在上下文里';
 
 /** 流里报这几种错误时可以原样重发：过载、服务端内部错误、处理超时、限速 */
 const TRANSIENT_STREAM_ERRORS = new Set(['overloaded_error', 'api_error', 'timeout_error', 'rate_limit_error']);
+/** 流里报这几种错误时是明说不给用：密钥不对、欠费、没有权限、没有这个模型（对应 401 至 404 的错误类型） */
+const DENIED_STREAM_ERRORS = new Set(['authentication_error', 'billing_error', 'permission_error', 'not_found_error']);
 /** 每月花费到顶时 details.error_code 写的：状态码与错误类型同限速（429、rate_limit_error），到下个月才恢复，重发没用 */
 const SPEND_LIMIT = 'enforced_spend_limit_reached';
 
@@ -343,17 +347,19 @@ class AnthropicClient {
       });
       return reportOf(info);
     } catch (err) {
-      this.activation.throwIfAborted();
-      this.logger.warn(`取不到模型 ${id} 的信息，按配置登记:`, err);
-      return {};
+      const again =
+        limit.aborted ||
+        err instanceof APIConnectionError ||
+        (err instanceof APIError && failureIn(err) === TransientError);
+      return { err, again };
     }
   }
 
   /**
    * 请求没拿到完整回复时抛出的错误。调用方中止的抛它的中止原因、本插件停用或重载的报中途停下，都不记日志；其余原始错误记 warn：
-   * 停顿超时、连不上、读流途中连接断开、429、5xx 与流里的过载、处理超时、限速报成可以重发的 TransientError，别的 API 错误（含每月花费到
-   * 顶）报给人看的错误（状态码、提示与上游说明；400 且这次写了思考档位时末尾写明模型、档位与怎么改），再别的原样抛出。SDK 在信号
-   * 中止时报的是它自己的中止错误，这里按信号判是谁中止的
+   * 停顿超时、连不上、读流途中连接断开报成可以重发的 TransientError，API 错误报成哪种见 failureIn（写状态码、提示与上游说明；400 且
+   * 这次写了思考档位时末尾接一句有条件的：模型、档位与怎么改），再别的原样抛出。SDK 在信号中止时报的是它自己的中止错误，这里按信号判
+   * 是谁中止的
    */
   private failure(
     err: unknown,
@@ -375,11 +381,7 @@ class AnthropicClient {
     if (err instanceof SyntaxError) return incompleteStream();
     if (!(err instanceof APIError)) return err;
     const upstream = err.apiMessage ? t('upstreamMessage', { message: bodyExcerpt(err.apiMessage) }) : t('seeLogs');
-    const transient =
-      err.status === undefined
-        ? err.type !== null && TRANSIENT_STREAM_ERRORS.has(err.type)
-        : err.status === 429 || err.status >= 500;
-    const Failure = transient && err.errorCode !== SPEND_LIMIT ? TransientError : TextError;
+    const Failure = failureIn(err);
     if (err.status === undefined)
       return new Failure(textClauses([t('streamError', { type: err.type ?? '?' }), upstream]));
     const key = statusHint(err.status);

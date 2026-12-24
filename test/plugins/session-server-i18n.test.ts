@@ -163,6 +163,7 @@ const usage = (label: TextRef): TokenUsageEvent => ({
   usageRatio: 0.01,
   trimmed: false,
   untrimmedHistory: 10,
+  reply: 0,
   historyMessages: 1,
   historyLimit: 0,
   breakdown: {

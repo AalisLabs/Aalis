@@ -39,7 +39,7 @@ const TITLE = '季度周报';
 const LONG_TASK = 'zz_long';
 const LAST_LINE = '整理到第 3 节';
 const PLAN: TodoItem[] = [{ id: 1, title: '核对替身的计划', status: 'in-progress' }];
-const AUTO_COMPRESS = 0.8;
+const AUTO_COMPRESS = 0.6;
 
 /** 排版用的回复：长到要折行的一段、代码块后面紧跟引用、手机上放不下的表格 */
 const LAYOUT = '排版';

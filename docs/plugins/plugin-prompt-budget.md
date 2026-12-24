@@ -56,13 +56,13 @@ export default definePlugin({
   "ageMs": 1234,
   "observedAt": "5/18 16:32",
   "tag": "OK | INFO | WARN | CRITICAL",
-  "used": 12345,
+  "used": 11857,
   "contextWindow": 32000,
-  "usageRatio": 0.3859,
+  "usageRatio": 0.3705,
   "maxTokens": 4096,
-  "tokenBudget": 27904,
+  "tokenBudget": 27392,
   "breakdown": {
-    "system": 567, "persona": 234, "memorySummary": 0,
+    "system": 567, "persona": 387, "memorySummary": 0,
     "memoryVector": 0, "skills": 123, "platform": 12,
     "systemOther": 45, "history": 8901,
     "toolResults": 2300, "toolDefs": 89, "reservedForReply": 4096

@@ -5,6 +5,7 @@ import {
   ChatFailureWithUsage,
   compatUsage,
   copyToolCall,
+  DeniedError,
   describeError,
   fetchImageAsDataUrl,
   firstChoice,
@@ -27,6 +28,7 @@ import {
   responseLines,
   responseText,
   splitReasoning,
+  statusFailure,
   TransientError,
 } from '@aalis/api-llm';
 import type { Network } from '@aalis/api-network';
@@ -122,6 +124,9 @@ const QUOTA_NAMES: ReadonlySet<unknown> = new Set([
   'billing_not_active',
 ]);
 
+/** 密钥不对、没有这个模型，见于 error 的 code：应答头已是 200、之后才报的没有状态码可看，按它认 */
+const DENIED_CODES: ReadonlySet<unknown> = new Set(['invalid_api_key', 'model_not_found']);
+
 /** 限速与服务端出错写成字符串的几种，见于 error 的 code 或 type */
 const TRANSIENT_NAMES: ReadonlySet<unknown> = new Set([
   'rate_limit_exceeded',
@@ -133,15 +138,14 @@ const TRANSIENT_NAMES: ReadonlySet<unknown> = new Set([
 ]);
 
 /**
- * 上游报的错能不能原样重发：限速（429）与服务端出错（5xx）的能，error 里写明额度用完的不能。应答头已是 200、错误写在应答里的
- * 不给 status，看 error 里写的：code 是数字的当状态码（600 起的是服务商自己的编号），code 或 type 是名字的认 TRANSIENT_NAMES
+ * 上游报的错报成哪种：按状态码（statusFailure），error 里写明额度用完的是明说不给用。应答头已是 200、错误写在应答里的不给 status，看
+ * error 里写的：code 是数字的当状态码（600 起的是服务商自己的编号），是名字的认 DENIED_CODES 与 TRANSIENT_NAMES（后一种也见于 type）
  */
-function canResend(error: unknown, status?: number): boolean {
+function failureIn(error: unknown, status?: number) {
   const { code, type } = Object(error);
-  if (QUOTA_NAMES.has(code) || QUOTA_NAMES.has(type)) return false;
-  if (status === undefined && (TRANSIENT_NAMES.has(code) || TRANSIENT_NAMES.has(type))) return true;
-  const effective = status ?? Number(code);
-  return effective === 429 || (effective >= 500 && effective < 600);
+  if (quotaExhausted(error) || (status === undefined && DENIED_CODES.has(code))) return DeniedError;
+  if (status === undefined && (TRANSIENT_NAMES.has(code) || TRANSIENT_NAMES.has(type))) return TransientError;
+  return statusFailure(status ?? Number(code));
 }
 
 /** 应答体里的 error；不是 JSON 时没有 */
@@ -260,21 +264,21 @@ export class CompatClient {
   }
 
   /**
-   * 对话请求的非 2xx 应答：截断后的响应体记 warn，抛出的错误见 httpErrorMessage，429（写明额度用完的除外）与 5xx 报成可以重发的
-   * TransientError。level 是这次写进请求的思考档位，不能调的模型没有、没写思考字段
+   * 对话请求的非 2xx 应答：截断后的响应体记 warn，抛出的错误见 httpErrorMessage，报成哪种见 failureIn。level 是这次写进请求的思考
+   * 档位，不能调的模型没有、没写思考字段
    */
   private apiError(status: number, body: string, model: string, level: string | undefined): Error {
     const { provider } = this.dialect;
     this.logger.warn(`${provider} API 错误 (${status}): ${bodyExcerpt(body)}`);
-    const Failure = canResend(errorIn(body), status) ? TransientError : TextError;
+    const Failure = failureIn(errorIn(body), status);
     const rejected = level === undefined ? undefined : this.dialect.thinkingRejected({ model, level });
     return new Failure(httpErrorMessage(provider, status, body, rejected));
   }
 
   /**
    * 应答头已是 200、上游在应答里报的错（failed 见 failedLayer），stream 为真时报在应答流的一帧里：整段应答或整帧的摘录记 warn，
-   * 抛出带上游说明的一行，没有说明时写详情见日志；没有 error、只写了半路断开的写明是怎么断的，报成可以重发的 TransientError，限速与
-   * 服务端出错也报成它
+   * 抛出带上游说明的一行，没有说明时写详情见日志，报成哪种见 failureIn；没有 error、只写了半路断开的写明是怎么断的，报成可以重发的
+   * TransientError
    */
   private upstreamError(body: string, failed: Reporting, stream: boolean): Error {
     const { provider } = this.dialect;
@@ -282,7 +286,7 @@ export class CompatClient {
     const broken = hasResponseError(failed.error) ? undefined : BROKEN_OFF.get(failed.finish_reason);
     if (broken) return new TransientError(t(broken, { provider }));
     const message = upstreamMessage(failed);
-    const Failure = canResend(failed.error) ? TransientError : TextError;
+    const Failure = failureIn(failed.error);
     return new Failure(
       textClauses([
         t(stream ? 'streamError' : 'responseError', { provider }),

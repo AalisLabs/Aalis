@@ -59,9 +59,17 @@ describe('estimateTextTokens', () => {
     expect(t).toBe(12);
   });
 
-  it('混合：ASCII + CJK 加和', () => {
-    const t = estimateTextTokens('hello 你好');
-    expect(t).toBeGreaterThan(3);
+  it('数字、标点与别的文字：2 字符 / token', () => {
+    expect(estimateTextTokens('1234567890')).toBe(5);
+    expect(estimateTextTokens('{"":[],}')).toBe(4);
+    expect(estimateTextTokens('Привет')).toBe(3);
+  });
+
+  it('混着的加起来，不足一个的一段进一', () => {
+    // hello 与空格 6 个轻的、三个数字：(6 × 4 + 3 × 7) / 14 = 3.2
+    expect(estimateTextTokens('hello 123')).toBe(4);
+    // 前一段 2，两个字 3
+    expect(estimateTextTokens('hello 你好')).toBe(5);
   });
 
   it('空字符串返回 0', () => {
@@ -300,9 +308,9 @@ describe('思考内容的拆分', () => {
 });
 
 it('largestFitting：文字照原文估、别的按 JSON 估，取放得下的最大一份；都放不下取最小的，不写上限取最大的', () => {
-  // 每份七个引号：照原文两个 token，写成 JSON 要转义，多一倍
-  expect(largestFitting(0, 9, n => '"'.repeat(7 * n), 10)).toHaveLength(35);
-  expect(largestFitting(0, 9, n => ({ n, text: '字'.repeat(n) }), 14).n).toBe(5);
+  // 每份四个引号：照原文两个 token，写成 JSON 要转义，多一倍
+  expect(largestFitting(0, 9, n => '"'.repeat(4 * n), 10)).toHaveLength(20);
+  expect(largestFitting(0, 9, n => ({ n, text: '字'.repeat(n) }), 16).n).toBe(5);
   expect(largestFitting(2, 9, n => '字'.repeat(n), 1)).toHaveLength(2);
   expect(largestFitting(0, 9, n => '字'.repeat(n))).toHaveLength(9);
 });

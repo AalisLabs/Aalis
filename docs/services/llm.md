@@ -171,7 +171,7 @@ export default definePlugin({
 - 不要传 `priority`，默认 `0` 即可；用户通过 preference 选默认 model（见 §5）。同名多 provider 并存时，消费方选中哪一家按本插件偏好 > 全局偏好 > priority > 位次（[服务模型](../concepts/service-model.md)）。
 - `capabilities` 要**如实**反映该 model 实际能力——它驱动 media 的多模态处理器注册与前端过滤（§6）。
 - `provide.use` 返回 dispose 函数；实现 `refresh()` 时缓存它以便增删 entry（`packages/plugin-llm-ollama/src/index.ts`）。
-- 登记时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`：拿到用量的调用发 `llm:usage`，自己的 `chat` 与 `chatStream` 不用管记账（[api-llm 的记账](../api/api-llm.md#记账)）；连不上、超时、读应答途中断开、429 与 5xx 报成 `TransientError`，由 `retrying` 退避重试（[api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)）。
+- 登记时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`：拿到用量的调用发 `llm:usage`，自己的 `chat` 与 `chatStream` 不用管记账（[api-llm 的记账](../api/api-llm.md#记账)）；连不上、超时、读应答途中断开、429 与 5xx 报成 `TransientError`，由 `retrying` 退避重试；密钥不对、欠费、没有这个模型报成 `DeniedError`，调用方当场报（[api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)）。
 - 模型取自远端列表的，启动时可能临时取不到：照常激活，用 `modelListKeeper` 在后台再取并告诉人原因（[util-openai-compat 的取不到模型列表时](../utils/util-openai-compat.md#取不到模型列表时)）。
 
 ## 5. 消费方标准用法

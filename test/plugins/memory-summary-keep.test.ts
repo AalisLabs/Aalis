@@ -82,11 +82,15 @@ const cost = (...messages: Message[]) => messages.reduce((sum, m) => sum + estim
 /** 有编号的单位在摘要输入里的写法 */
 const labeled = (id: number, text: string, ...messages: Message[]) => `#${id}〔约 ${cost(...messages)} token〕${text}`;
 /**
- * 此处已有摘要的长度乘二不超过物理上限，续写预留等于物理上限。扣掉这份预留、输出上限与固定提示后得到对话容量。
+ * 一次装得下多少对话：窗口扣掉输出上限后的四分之三，再扣掉固定的提示
  */
-function capacityOf(request: ChatModelRequest, previous: string, contextLength: number, physical: number): number {
-  const fixed = String(request.messages[1].content).length - previous.length - conversationOf(request).length;
-  return Math.floor((contextLength - physical - (request.maxTokens ?? 0)) / 2) - systemOf(request).length - fixed;
+function capacityOf(request: ChatModelRequest, contextLength: number): number {
+  const fixed = String(request.messages[1].content).replace(conversationOf(request), '');
+  return (
+    Math.floor((contextLength - (request.maxTokens ?? 0)) * 0.75) -
+    estimateTextTokens(systemOf(request)) -
+    estimateTextTokens(fixed)
+  );
 }
 
 /** 活跃历史的形状：角色加正文，工具组首写调用的 id，工具结果写对应的 id */
@@ -268,7 +272,7 @@ describe('plugin-memory-summary: 单位与编号', () => {
     ]);
   });
 
-  it('输出上限是物理上限、不随预算变，容量按请求里的输出上限算：装不下的长消息截下的恰是容量减一（每个单位另算一个换行）', async () => {
+  it('输出上限是物理上限、不随预算变，容量按请求里的输出上限算：装不下的长消息截到装得下的最长（每个单位另算一个换行）', async () => {
     const { host, memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
       contextLength: 6000,
       maxOutputTokens: 1024,
@@ -286,22 +290,26 @@ describe('plugin-memory-summary: 单位与编号', () => {
     expect(llm.requests).toHaveLength(1);
     expect(budgetOf(llm.requests[0])).toBe(400);
     expect(llm.requests[0].maxTokens).toBe(1024);
-    const capacity = capacityOf(llm.requests[0], SUMMARY, 6000, 1024);
-    expect(conversationOf(llm.requests[0])).toHaveLength(capacity - 1);
+    const capacity = capacityOf(llm.requests[0], 6000);
+    const conversation = conversationOf(llm.requests[0]);
+    expect(estimateTextTokens(conversation)).toBeLessThanOrEqual(capacity - 1);
+    expect(estimateTextTokens(`${conversation}甲`)).toBeGreaterThan(capacity - 1);
   });
 
   it('容量恰为 4 时照常压成：装不下的长消息截到 3 个码元以内，代理对不拆开；容量为 3 时以「装不下」拒绝', async () => {
     const content = '😀'.repeat(20);
     const boot = async (contextLength: number) => {
       const env = await setup(() => `【保留原文】无\n${SUMMARY}`, { contextLength, maxOutputTokens: 512 });
-      await env.memory.saveMetadata('summary', 's', { summary: SUMMARY });
+      // 已有摘要写长些，容量只剩几个 token 时窗口还不小于 2048
+      await env.memory.saveMetadata('summary', 's', { summary: '旧'.repeat(400) });
       await seed(env.memory, [user(content)]);
       return env;
     };
     const wide = await boot(8192);
     await wide.compression.compress('s', { reason: 'manual' });
-    // 窗口不小于 2048 时物理上限是 512、预算是 341：窗口每少 2，容量少 1
-    const windowAt = (capacity: number) => 8192 - 2 * (capacityOf(wide.llm.requests[0], SUMMARY, 8192, 512) - capacity);
+    // 窗口不小于 2048 时物理上限是 512、预算是 341：窗口每少 4，容量少 3
+    const spare = capacityOf(wide.llm.requests[0], 8192);
+    const windowAt = (capacity: number) => 8192 - Math.floor(((spare - capacity) * 4) / 3);
     expect(windowAt(3)).toBeGreaterThanOrEqual(2048);
 
     const four = await boot(windowAt(4));
@@ -336,7 +344,7 @@ describe('plugin-memory-summary: 单位与编号', () => {
     const conversation = conversationOf(llm.requests[0]);
     expect(conversation).toContain('当前任务列表状态');
     expect(conversation).not.toContain('第 39 条');
-    expect(conversation.length).toBeLessThanOrEqual(capacityOf(llm.requests[0], SUMMARY, 6000, 1024) - 1);
+    expect(estimateTextTokens(conversation)).toBeLessThanOrEqual(capacityOf(llm.requests[0], 6000) - 1);
   });
 
   it('只装下工具组时，夹在组里的入站保留原文和已有判定，组后的消息与标记留在活跃历史里', async () => {
@@ -344,7 +352,7 @@ describe('plugin-memory-summary: 单位与编号', () => {
       contextLength: 6000,
       maxOutputTokens: 1024,
     });
-    const big = user(`夹进来的长消息${'x'.repeat(3000)}`);
+    const big = user(`夹进来的长消息${'长'.repeat(3000)}`);
     big.metadata = { arrived: true };
     const turnRecord = { from: BASE_TIMESTAMP + 1, outcome: 'replied' };
     await memory.saveMetadata('summary', 's', { summary: '前文', turnRecord });
@@ -368,7 +376,7 @@ describe('plugin-memory-summary: 单位与编号', () => {
     });
     // 条数线 4：压完的活跃条数不超过 2
     await host.events.use.emit('token:usage', usageEvent('s', { used: 1, compressible: 0, historyLimit: 4 }));
-    const big = user(`夹进来的长消息${'x'.repeat(3000)}`);
+    const big = user(`夹进来的长消息${'长'.repeat(3000)}`);
     await seed(memory, [user('甲问'), user('乙问'), assistant(TAIL), calling('a'), big, result('a')]);
 
     await compression.compress('s', { reason: 'manual' });

@@ -210,6 +210,7 @@ it('格式重试追加的反馈在用量里算进其他系统消息，不算进�
   await ask('问');
   const [first, retry] = usage.map(u => u.breakdown);
   expect(retry.persona).toBe(first.persona);
+  expect(retry.injectors).toEqual(first.injectors);
   expect(retry.systemOther).toBeGreaterThan(first.systemOther);
 });
 

@@ -139,7 +139,15 @@ describe('模型写到输出上限、没有正文时的提示照着做有用', (
 describe('agent 错误路径：流结束标记与坏工具参数', () => {
   it('普通异常分支先发 outbound:stream done 再发 [错误] 消息', async () => {
     const app = new App({ logger: silentLogger() });
-    await bootAgentStack(app, createMockLLMPlugin({ throwOnce: new Error('模型炸了') }), false);
+    await bootAgentStack(
+      app,
+      createMockLLMPlugin({
+        responses: () => {
+          throw new Error('模型炸了');
+        },
+      }),
+      false,
+    );
     const host = app.bind({ events, agent });
 
     const timeline: string[] = [];
@@ -583,7 +591,15 @@ describe('agent 错误路径：回合结束带出错原因', () => {
 
   it('模型自己以 AbortError 中止时按停止结算，不外发错误', async () => {
     const app = new App({ logger: silentLogger() });
-    await bootAgentStack(app, createMockLLMPlugin({ throwOnce: new DOMException('请求已取消', 'AbortError') }), false);
+    await bootAgentStack(
+      app,
+      createMockLLMPlugin({
+        responses: () => {
+          throw new DOMException('请求已取消', 'AbortError');
+        },
+      }),
+      false,
+    );
     const { ends, sent, send } = observe(app);
     await send('test:aborted');
     await app.stop();
@@ -593,7 +609,13 @@ describe('agent 错误路径：回合结束带出错原因', () => {
 
   it('模型调用抛错：结局 error，外发时给原因加 [错误] 前缀并带这一轮的 turnId；正常回复的一轮不带原因', async () => {
     const app = new App({ logger: silentLogger() });
-    await bootAgentStack(app, createMockLLMPlugin({ throwOnce: new Error('<模型炸了>') }), false);
+    // 说不清原因的至多发四次
+    let left = 4;
+    const responses = () => {
+      if (left-- > 0) throw new Error('<模型炸了>');
+      return { content: '好了' };
+    };
+    await bootAgentStack(app, createMockLLMPlugin({ responses }), false);
     const { ends, sent, turns, send } = observe(app);
 
     await send('test:turn-error');

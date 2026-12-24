@@ -144,7 +144,7 @@ it('没有工具、压缩线乘窗口高于裁剪预算：入口估算超过裁�
   const last = usages.at(-1);
   expect(last).toMatchObject({ trimmed: true, tokenBudget: 2560, turnId: expect.any(String) });
   expect(last?.used, '裁剪之后的用量到不了裁剪预算').toBeLessThan(2560);
-  expect(last?.untrimmedHistory, '可压缩部分够线的一半').toBeGreaterThanOrEqual(1280);
+  expect(last?.untrimmedHistory, '可压缩部分够线的四分之一').toBeGreaterThanOrEqual(600);
   await expect.poll(() => statuses).toEqual(['start', 'done']);
   expectEarliestArchived(await active(SESSION));
 });
@@ -164,8 +164,8 @@ it('首次调用被硬裁剪、之后调了一次工具：最后一次调用照�
   expectEarliestArchived(await active(SESSION));
 });
 
-it('压不掉的部分超过裁剪预算：每轮都被硬裁剪，按裁剪之前的历史判可压缩部分，没装下的接着压，压到不够线的一半就不再触发', async () => {
-  // 人设约 2860 token，单它就超过裁剪预算：裁剪之后发出的历史只剩当前这条消息
+it('压不掉的部分超过裁剪预算：每轮都被硬裁剪，按裁剪之前的历史判可压缩部分，没装下的接着压，压到不够线的四分之一就不再触发', async () => {
+  // 人设约 2860 token，单它就超过裁剪预算：裁剪之后发出的历史只剩当前这条消息；线是裁剪预算 2560 的十六分之十五
   const { statuses, usages, ask, summaries, seedLong } = await boot(4096, { systemPrompt: 'p'.repeat(10_000) });
   const SESSION = 'zz-ctx-heavy-system';
   await seedLong(SESSION);
@@ -173,19 +173,19 @@ it('压不掉的部分超过裁剪预算：每轮都被硬裁剪，按裁剪之�
   await ask(SESSION, '在吗');
   const first = usages.at(-1);
   expect(first?.trimmed).toBe(true);
-  expect(first && first.breakdown.history + first.breakdown.toolResults, '发出的历史不到线的一半').toBeLessThan(1280);
-  expect(first?.untrimmedHistory, '裁剪之前的历史够线的一半').toBeGreaterThanOrEqual(1280);
+  expect(first && first.breakdown.history + first.breakdown.toolResults, '发出的历史不够').toBeLessThan(600);
+  expect(first?.untrimmedHistory, '裁剪之前的历史够').toBeGreaterThanOrEqual(600);
   await expect.poll(() => statuses).toEqual(['start', 'done']);
 
-  // 一次请求装不下的留在活跃历史里：之后每轮结束时裁剪之前的历史还够线的一半就接着压，不够了就不再触发
+  // 一次请求装不下的留在活跃历史里：之后每轮结束时裁剪之前的历史还够线的四分之一就接着压，不够了就不再触发
   const done = () => statuses.filter(status => status === 'done').length;
   for (let round = 1; ; round++) {
-    expect(round, '有限几轮之内压到不够线的一半').toBeLessThan(10);
+    expect(round, '有限几轮之内压到不够').toBeLessThan(20);
     const compressed = summaries();
     await ask(SESSION, `第${round}问`);
     const usage = usages.at(-1);
     expect(usage?.trimmed).toBe(true);
-    if ((usage?.untrimmedHistory ?? 0) >= 1280) {
+    if ((usage?.untrimmedHistory ?? 0) >= 600) {
       await expect.poll(done).toBe(compressed + 1);
       continue;
     }

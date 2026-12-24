@@ -112,9 +112,10 @@ describe('plugin-memory-summary: 条数线', () => {
     await expect.poll(() => statuses).toEqual([`${owner.id}:start`, `${owner.id}:error`]);
 
     fail = false;
+    const failed = summaryLLM.requests.length;
     await endTurn(host, owner.id, counted(6, 5));
     await settle();
-    expect(summaryLLM.requests).toHaveLength(1);
+    expect(summaryLLM.requests).toHaveLength(failed);
 
     await endTurn(host, owner.id, counted(7, 5));
     await expect.poll(() => statuses.slice(2)).toEqual([`${owner.id}:start`, `${owner.id}:done`]);

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LLMModel } from '../../packages/api-llm/src/index.js';
+import {
+  type ChatModelRequest,
+  DeniedError,
+  estimateTextTokens,
+  type LLMModel,
+  TransientError,
+} from '../../packages/api-llm/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import { todoList } from '../../packages/api-todo-list/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
@@ -512,15 +518,29 @@ describe('plugin-memory-summary: 后台触发', () => {
     await expect.poll(() => statuses).toEqual(['s:start', 's:done', 's:start', 's:done']);
   });
 
-  it('有效阈值：压缩线 × 窗口高于裁剪预算时按裁剪预算判', async () => {
+  it('有效阈值：压缩线 × 窗口高于裁剪预算的十六分之十五时按后者判', async () => {
     const llm = fakeSummaryLLM();
     const { host, memory, statuses } = await setup({}, llm.model);
     await seed(memory, 6);
-    await endTurn(host, 's', { used: 499, compressible: 400, tokenBudget: 500 });
+    await endTurn(host, 's', { used: 449, compressible: 400, tokenBudget: 480 });
     await settle();
     expect(statuses).toEqual([]);
 
-    await endTurn(host, 's', { used: 500, compressible: 250, tokenBudget: 500 });
+    await endTurn(host, 's', { used: 450, compressible: 225, tokenBudget: 480 });
+    await expect.poll(() => statuses).toEqual(['s:start', 's:done']);
+  });
+
+  it('用量与可压缩部分都算上这一轮最后的回复：它进了下一轮的上文；没出声的不落库，不算', async () => {
+    const llm = fakeSummaryLLM();
+    const { host, memory, statuses } = await setup({}, llm.model);
+    await seed(memory, 6);
+    await endTurn(host, 's', { used: 769, compressible: 370, reply: 30 });
+    await endTurn(host, 's', { used: 780, compressible: 369, reply: 30 });
+    await endTurn(host, 's', { used: 770, compressible: 370, reply: 30 }, { outcome: 'silent' });
+    await settle();
+    expect(statuses).toEqual([]);
+
+    await endTurn(host, 's', { used: 770, compressible: 370, reply: 30 });
     await expect.poll(() => statuses).toEqual(['s:start', 's:done']);
   });
 
@@ -545,9 +565,10 @@ describe('plugin-memory-summary: 后台触发', () => {
     expect(await summaryOf(memory, 's')).toBe('OLD-SUMMARY');
 
     fail = false;
+    const failed = llm.requests.length;
     await endTurn(host, 's', trimmed(800));
     await settle();
-    expect(llm.requests).toHaveLength(1);
+    expect(llm.requests).toHaveLength(failed);
 
     await endTurn(host, 's', trimmed(800));
     await expect.poll(() => statuses).toEqual(['s:start', 's:error', 's:start', 's:done']);
@@ -730,6 +751,119 @@ describe('plugin-memory-summary: 一次装不下', () => {
 
     expect(llm.requests).toHaveLength(1);
     expect(requestTokens(llm.requests[0])).toBeLessThanOrEqual(8192);
+  });
+
+  it('容量按估算的 token 算，英文与代码一次装得下的多：窗口 32768，六万字符一次压完', async () => {
+    const llm = fakeSummaryLLM({ contextLength: 32_768, maxOutputTokens: 4096 });
+    const { memory, compression } = await setup({}, llm.model);
+    for (let i = 0; i < 20; i++)
+      await memory.saveMessage('s', { role: i % 2 ? 'assistant' : 'user', content: `<${i}> ${'word '.repeat(600)}` });
+
+    await compression.compress('s', { reason: 'manual' });
+
+    expect(llm.requests).toHaveLength(1);
+    expect(requestTokens(llm.requests[0])).toBeLessThanOrEqual(32_768);
+    expect(await active(memory, 's')).toHaveLength(1);
+  });
+
+  describe('摘要模型没有接受请求', () => {
+    const tooLong = () => new Error('输入太长');
+    const boot = async (reply: (request: ChatModelRequest) => string, count = 40, stream = false) => {
+      const llm = fakeSummaryLLM({ contextLength: 8192, maxOutputTokens: 1024, reply, stream });
+      const env = await setup({}, llm.model);
+      for (let i = 0; i < count; i++)
+        await env.memory.saveMessage('s', { role: 'user', content: `第 ${i} 条${'。'.repeat(200)}` });
+      return { ...env, llm };
+    };
+    const sizeOf = (request: ChatModelRequest) => estimateTextTokens(conversationOf(request));
+
+    // 每条估算约 310；容量约 4600，40 条装不下，10 条占七成、5 条占三成
+    it.each([
+      40, 10, 5,
+    ])('说不清是不是太长，要压 %i 条：原样再发一次，再依次只压这次装进去的四分之三、三分之一，压成的归档，别的留在活跃历史里', async count => {
+      let limit = Infinity;
+      const { llm, memory, compression, statuses } = await boot(request => {
+        // 头一次多大，就只收得下它的一半
+        if (limit === Infinity) limit = sizeOf(request) / 2;
+        if (sizeOf(request) > limit) throw tooLong();
+        return '摘要';
+      }, count);
+      await compression.compress('s', { reason: 'manual' });
+
+      const [first, again, second, third] = llm.requests.map(sizeOf);
+      expect(llm.requests).toHaveLength(4);
+      expect(again).toBe(first);
+      expect(second).toBeLessThanOrEqual(first * 0.8);
+      expect(second, '压得尽量多').toBeGreaterThan(first * 0.5);
+      expect(third).toBeLessThanOrEqual(first * 0.4);
+      expect(third).toBeGreaterThan(first * 0.15);
+      const taken = conversationOf(llm.requests[3]).match(/第 \d+ 条/g)!.length;
+      expect((await active(memory, 's')).filter(m => m.role === 'user')).toHaveLength(count - taken);
+      expect(statuses).toEqual(['s:start', 's:done']);
+    });
+
+    it.each([
+      ['一直不收：至多发四次', tooLong, 40, 4],
+      [
+        '过一会儿就好的错与长短无关：不重发',
+        () => new TransientError({ i18n: 'test', key: 'k', source: '限速' }),
+        40,
+        1,
+      ],
+      ['要压的很少，一直不收：也至多发四次', tooLong, 6, 4],
+      [
+        '服务商明说不给用（密钥不对、欠费、没有这个模型）：不重发',
+        () => new DeniedError({ i18n: 'test', key: 'k', source: '密钥无效' }),
+        40,
+        1,
+      ],
+    ])('%s', async (_name, error, count, sent) => {
+      const { llm, memory, compression } = await boot(() => {
+        throw error();
+      }, count);
+      await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow();
+      expect(llm.requests).toHaveLength(sent);
+      expect(await active(memory, 's')).toHaveLength(count);
+    });
+
+    it('要压的只有一句极短的、一直不收：再截就放不下一个代理对的那一次不发', async () => {
+      const { llm, memory, compression } = await boot(() => {
+        throw tooLong();
+      }, 0);
+      await memory.saveMessage('s', { role: 'assistant', content: '好' });
+      await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow();
+      expect(llm.requests.map(conversationOf)).toEqual(['助手: 好', '助手: 好', '助手']);
+    });
+
+    it('不收之前只流出一段用量：不算交出，照样重发', async () => {
+      const { llm, compression, statuses } = await boot(() => '摘要', 40, true);
+      const answer = llm.model.chatStream!;
+      llm.model.chatStream = async function* (request) {
+        yield { usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } };
+        if (sizeOf(request) > 4000) {
+          llm.requests.push(request);
+          throw tooLong();
+        }
+        yield* answer(request);
+      };
+      await compression.compress('s', { reason: 'manual' });
+      expect(llm.requests).toHaveLength(3);
+      expect(statuses).toEqual(['s:start', 's:done']);
+    });
+
+    it.each([
+      ['一段正文', { contentDelta: '写到一半' }],
+      ['在思考、内容看不见的一段', { hiddenReasoning: 'start' as const }],
+    ])('已经交出过%s的不重发', async (_name, chunk) => {
+      const { llm, compression } = await boot(() => '写到一半', 40, true);
+      llm.model.chatStream = async function* (request) {
+        llm.requests.push(request);
+        yield chunk;
+        throw tooLong();
+      };
+      await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('输入太长');
+      expect(llm.requests).toHaveLength(1);
+    });
   });
 
   it('摘要模型的窗口装不下输出上限：拒绝并说明（输出上限是物理上限 min(512, 512 / 4) = 128），不调模型', async () => {

@@ -106,11 +106,13 @@ export interface AgentService {
 export interface FollowUpAsk {
   /**
    * 写出末尾那条用户消息与这次请求的输出上限。history 是这次请求里出自会话存档的消息（带时间戳，含那次的回复，按出现次序）；
-   * model 是这次用的模型；room 是末尾这条消息至多能占的 token：模型窗口减去这次请求其余部分（消息与工具定义）的估算，再减去输出
-   * 上限的上限（模型的 maxOutputTokens，没有时 4096，不超过窗口的四分之一）。返回的 maxTokens 不得超过这个上限，超过时 followUp
-   * 拒绝、不调模型。抛错时 followUp 以它拒绝、不调模型
+   * model 是这次用的模型；room 是末尾这条消息与输出上限合计至多能占的 token：模型窗口减去这次请求其余部分（消息与工具定义）。
+   * density 是没量过的内容每个估算的 token 按几个算（1 到 1.5）：末尾这条占多少按 api-llm 的 estimateTextTokens 乘它算。合计
+   * 超过 room 的，模型服务会拒绝。
+   * 返回的 maxTokens 不得超过模型的 maxOutputTokens（没有时 4096）与窗口四分之一中较小的，超过时 followUp 拒绝、不调模型。抛错时
+   * followUp 以它拒绝、不调模型
    */
-  compose(context: { history: readonly Message[]; model: LLMModel; room: number }): {
+  compose(context: { history: readonly Message[]; model: LLMModel; room: number; density: number }): {
     prompt: string;
     maxTokens: number;
   };
@@ -391,9 +393,10 @@ export interface TokenUsagePart {
  * 一次模型调用的输入用量：agent 在每次调用模型之后发一次（首次调用、工具循环里的每次调用、格式重试），调用抛错的那次不发；
  * 回应 token:request 时按会话现组一份消息列表发快照，不调用模型。
  *
- * used 是这次调用的输入 token：取模型服务返回的 promptTokens，没有返回或为 0 时（以及快照）按发出的消息与工具定义估算。
- * breakdown 与 parts 是同一份输入按来源估算的拆分，各项之和不必等于 used。breakdown 是按固定桶的数，供程序判断；
- * parts 是同一份数按显示的次序排好、带显示名的拆分表（不含为回复预留的 maxTokens），供界面照画。
+ * used 是这次调用的输入 token：取模型服务返回的 promptTokens，没有返回、为 0 或小得明显不实时（以及快照）是按发出的消息与工具定义
+ * 算出的估计。
+ * breakdown 与 parts 是同一份输入按来源的拆分：各来源占多少按估算，再折算到 used，各项之和与 used 只差取整的零头。breakdown 是按
+ * 固定桶的数，供程序判断；parts 是同一份数按显示的次序排好、带显示名的拆分表（不含为回复预留的 maxTokens），供界面照画。
  *
  * 消费方拿它做会话的用量条目、回合结束时判定自动压缩、AI 自检工具。
  */
@@ -404,20 +407,19 @@ export interface TokenUsageEvent {
   platform: string;
   contextWindow: number;
   maxTokens: number;
+  /** 裁剪预算，照 contextWindow 算的整份：裁短了重发才收下的也报它，裁没裁过看 trimmed */
   tokenBudget: number;
   used: number;
   usageRatio: number;
-  /**
-   * 本回合到这次调用为止经过了硬裁剪：这次或之前某次调用组装后的估算超过了 tokenBudget（不一定真裁掉了内容），或历史超过
-   * 它的可用量、丢了一段（参考实现按 token 成段丢历史，整份请求放得下时也丢）。之后的调用在首次调用裁剪过的列表上追加，所以
-   * 有过一次，本回合之后各次都算
-   */
+  /** 这次调用经过了硬裁剪：组装后的整份放不进 tokenBudget（不一定真裁掉了内容），或模型没有收下、裁短了重发 */
   trimmed: boolean;
   /**
-   * 按没经过硬裁剪的消息列表估算的历史与工具结果 token（breakdown 的 history、toolResults 两项按发出的列表算）：
+   * 没经过硬裁剪的消息列表里，历史与工具结果占的 token，与 used 同一口径（breakdown 的 history、toolResults 两项按发出的列表算）：
    * 裁掉的部分仍在会话历史里，全量压缩能把它们一并压掉
    */
   untrimmedHistory: number;
+  /** 这次调用的回复（正文、思考与工具调用）放进之后的输入里占的 token：按 used 对估算的比例折算，每个估算的 token 至多算 1.5；快照为 0 */
+  reply: number;
   /**
    * 会话历史的条数：这一轮开头会话的活跃历史条数（含这一轮开轮的输入，也含条数线之外、没发给模型的部分），加本回合到这次
    * 调用为止追加的工具调用与结果（插进来的输入、随它们带上的夹在中间的话与它们一样按追加计，这一轮读历史时已在其中的不重复计）。只数对话消息，事件标记（schema-message 的 CONTROL_KINDS）

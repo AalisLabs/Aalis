@@ -38,6 +38,7 @@ const usage: TokenUsageEvent = {
   usageRatio: 0.9,
   trimmed: false,
   untrimmedHistory: 23_000,
+  reply: 0,
   historyMessages: 0,
   historyLimit: 0,
   breakdown: {

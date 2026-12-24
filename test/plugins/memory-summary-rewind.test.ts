@@ -100,7 +100,7 @@ describe('写回较早的摘要', () => {
     await say('a', 'b', 'c');
     await compress();
     expect(await active()).toEqual(['a']);
-    const long = 'x'.repeat(5000);
+    const long = '长'.repeat(5000);
     await say(long);
     await compress();
     expect(await active()).toEqual([long]);

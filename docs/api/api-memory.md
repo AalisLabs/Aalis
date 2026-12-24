@@ -157,7 +157,7 @@ interface CompressionService {
 服务名 `compression`。压缩把切分点之前的活跃历史压成一份摘要（参考实现一次只压从最早起、摘要模型一次装得下的那些，其余等下一次），摘要模型挑出的原文原样留在活跃历史里、接在摘要之后，切分点之后到达的消息再接在它们后面，提供方是 [plugin-memory-summary](../plugins/plugin-memory-summary.md)。
 
 - **`compress`**：`manual` 是 owner 手动，短对话也完整压一次。压成才落定；没压成时以原因拒绝（这个会话正在压缩、记忆或摘要模型不在、模型失败、期间被清空或历史被改动）。没有可压的对话（历史为空、只剩分隔标记）时什么都不做，照常落定。用量或会话条数到线的自动压缩由提供方在后台自己发起，不经这个方法。
-- **`compressAt`**：与 api-agent 的 `token:usage` 里 `usageRatio` 同一口径，按会话取。实际在它与裁剪预算占窗口的比例（`tokenBudget / contextWindow`）中较小的那个上压缩（见下文「触发判定」的 `compressionLine`），界面的压缩线取这个较小值。`platform` 是入口平台：没有出生平台的会话按它选平台档。
+- **`compressAt`**：与 api-agent 的 `token:usage` 里 `usageRatio` 同一口径，按会话取。实际的线还受裁剪预算（`tokenBudget`）限制（见下文「触发判定」的 `compressionLine`），界面的压缩线取实际的那条。`platform` 是入口平台：没有出生平台的会话按它选平台档。
 - **进度**：经 schema-message 的事件 `session:step` 报，`kind` 为 `compress`，`status` 为 `start`、`done`、`error`，`text` 是给人看的那句。只在真的开始压时报：`start` 之后压成报 `done`、没压成报 `error`；什么都不做的与开始之前就失败的（记忆不在、读不出历史）不报。
 - **使用方**：[plugin-session-server](../plugins/plugin-session-server.md) 的 `session/compress` 调它，功能位的「压缩」与用量条目的 `compressAt` 看它在不在。
 
@@ -165,10 +165,10 @@ interface CompressionService {
 
 ```ts
 interface CompressionUsage {
-  used: number;            // 这次调用的输入量（token）
+  used: number;            // 这次调用的输入量，加上它的回复（token）
   contextWindow: number;   // 所用模型的上下文窗口（token）
-  tokenBudget: number;     // 硬裁剪的上限（token）
-  compressible: number;    // 历史与工具结果占的 token，按硬裁剪之前的列表算：全量压缩能压掉的部分
+  tokenBudget: number;     // 裁剪预算（token），照窗口算的整份
+  compressible: number;    // 历史、工具结果与这次的回复占的 token，按硬裁剪之前的列表算：全量压缩能压掉的部分
   trimmed: boolean;        // 经过了硬裁剪：到了丢内容的地步
   historyMessages: number; // 会话历史的条数，只数对话消息（同 countHistory）
 }
@@ -184,11 +184,11 @@ function compressionLine(
 function compressionDue(usage: CompressionUsage, lines: CompressionLines): boolean;
 ```
 
-`compressionLine` 是用量一维的压缩线（token）：`compressAt` 为正时是 `min(compressAt × contextWindow, tokenBudget)`，压缩线写得比裁剪预算还高时以裁剪预算为准，压缩先于硬裁剪；`compressAt` 缺省或为 0 时取 `tokenBudget`，这时它只是上限、不是触发线（`compressionDue` 不按用量判）。
+`compressionLine` 是用量一维的压缩线（token）：`compressAt` 为正时是 `min(compressAt × contextWindow, tokenBudget × 15 / 16)`：压缩在回合结束后做，留出的十六分之一让到线的那一轮放得下，压缩先于硬裁剪；`compressAt` 缺省或为 0 时取 `tokenBudget`，这时它只是上限、不是触发线（`compressionDue` 不按用量判）。
 
 `compressionDue` 是判定是否该压缩的纯函数，两维任一到线即该压缩。
 
-- **用量一维**：`compressAt` 为正时，用量到 `compressionLine` 或经过了硬裁剪（`trimmed`：到了丢内容的地步），且 `compressible` 至少是线的一半时该压缩。后一个条件就是回差：压完 `compressible` 只剩挑中的原文（token 默认不超过这次新压的对话的一成）、这次没压进摘要的（一次只压最早一段时没装下的）与切分点之后的几条。都压进了时一般到不了线的一半，不会接着再触发（留下得多、很快又到线时，下一次压缩的输入大半就是它们，留下的随之变少）；没压进的还够线的一半时，之后的回合结束时接着触发，从最早的接着压，压到不够为止。人设、工具定义这些压不掉的部分再大也不会让它空转。`compressAt` 缺省或为 0 时这一维不判，经过了硬裁剪也一样。
+- **用量一维**：`compressAt` 为正时，用量到 `compressionLine` 且 `compressible` 至少是线的一半，或经过了硬裁剪（`trimmed`：到了丢内容的地步）且 `compressible` 至少是线的四分之一时该压缩；裁过之后用量没到线的（窗口填得比服务端实际的大），改为至少是用量的四分之一。对 `compressible` 的要求就是回差：压完 `compressible` 只剩挑中的原文（token 默认不超过这次新压的对话的一成）、这次没压进摘要的（一次只压最早一段时没装下的）与切分点之后的几条。都压进了时一般到不了四分之一，不会接着再触发（留下得多、很快又到线时，下一次压缩的输入大半就是它们，留下的随之变少）；没压进的还够触发时，之后的回合结束时接着触发，从最早的接着压，压到不够为止。人设、工具定义这些压不掉的部分再大也不会让它空转。`compressAt` 缺省或为 0 时这一维不判，经过了硬裁剪也一样。
 - **条数一维**：`historyMessages`（只数对话消息）到 `historyLimit` 时该压缩。压完只剩挑中的原文、这次没压进的、切分点之后的几条与分隔标记，挑中的原文只留到它与其余对话消息合计不超过条数线的一半（向下取整）为止；都压进了时一般要再积累条数线的一半左右才会再到线。
 
 没压成之后多久再试由调用方决定，不在这个函数里。

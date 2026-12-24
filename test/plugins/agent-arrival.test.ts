@@ -1162,8 +1162,8 @@ describe('交给她的先后照到的先后', () => {
     const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
     const [tool] = holdTool(s);
     const waiting = waitingOf(s);
-    // 模型窗口 32768、输出上限 1024：约 24300 个 token 的一条，连别的一起仍在预算 31232 内，只超过留给历史的那一份（四分之三）
-    const long = `<长篇>${'x'.repeat(85_000)}`;
+    // 模型窗口 32768、输出上限 1024：约 31400 个 token 的一条，自己就超过预算 31232
+    const long = `<长篇>${'x'.repeat(110_000)}`;
     judgeSilent(s, long);
     await s.say(ROOM, '<甲>');
     await tool.entered;

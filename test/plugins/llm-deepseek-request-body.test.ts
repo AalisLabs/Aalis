@@ -123,6 +123,8 @@ it('没填上下文长度与最大 Token：条目报一百万的窗口，请求�
 
 it('只把上下文长度填小：请求没带上限时至多发窗口的四分之一', async () => {
   for (const body of await bodiesOf({ contextLength: 65_536 })) expect(body.max_tokens).toBe(16_384);
+  for (const body of await bodiesOf({ contextLength: 65_536 }, { maxTokens: 20_000 }))
+    expect(body.max_tokens, '带了的照发').toBe(20_000);
 });
 
 it('流式不发 stream_options', async () => {

@@ -223,7 +223,7 @@ describe('plugin-memory-summary: 摘要预算', () => {
 
   it.each([
     ['压缩线 × 窗口', 2000, 2000, 400],
-    ['裁剪预算更小时按裁剪预算', 10_000, 2400, 600],
+    ['裁剪预算更小时按它的十六分之十五', 10_000, 2560, 600],
   ])('不超过这个会话最近一次用量（快照也算）的压缩线的四分之一，压过下限：%s', async (_label, contextWindow, tokenBudget, budget) => {
     const llm = fakeSummaryLLM({ contextLength: 64_000, maxOutputTokens: 8000 });
     const { host, memory, compression } = await setup({}, llm.model);

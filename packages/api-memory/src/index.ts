@@ -583,7 +583,8 @@ export async function readSince(
 //
 // 动了已落库的消息、或把消息按原来的时间写进历史的一方发通知：删除由动手的检查点发（回滚），改写由改写的一方发（消息存档给发出的附件补上
 // 识图描述、改写图片描述的工具写回描述），插入由检查点（撤销范围回滚放回消息）与消息存档（补记漏掉的入站）发。消费方：向量记忆
-// （按会话与时间戳删掉、重收录或补收派生的向量）、会话服务（history:changed 时通知订阅的客户端重新取快照）。
+// （按会话与时间戳删掉、重收录或补收派生的向量）、会话服务（history:changed 时通知订阅的客户端重新取快照）、agent（删掉了量过的话，
+// 之后不照那时量出的用量折算）。
 declare module '@aalis/api-events' {
   interface EventMap {
     /** 某会话的若干消息被按时间戳删除（回滚等场景），下游存储应同步清理 */
@@ -619,20 +620,20 @@ export interface CompressionService {
   compress(sessionId: string, request: { reason: 'manual' }): Promise<void>;
   /**
    * 这个会话的自动压缩线（占窗口比例，与 api-agent 的 token:usage 里 usageRatio 同一口径）；设为 0 时为 undefined。
-   * 实际在它与裁剪预算占窗口的比例中较小的那个上压缩（见 compressionLine）。platform 是入口平台：没有出生平台的会话按它选平台档
+   * 实际的线还受裁剪预算限制（见 compressionLine）。platform 是入口平台：没有出生平台的会话按它选平台档
    */
   compressAt(sessionId: string, platform?: string): number | undefined;
 }
 
 /** 一次压缩判定用的量，取自真实回合的一次模型调用 */
 export interface CompressionUsage {
-  /** 这次调用的输入量（token） */
+  /** 这次调用的输入量，加上它的回复（token）：回复下一轮就在输入里 */
   used: number;
   /** 这次调用所用模型的上下文窗口（token） */
   contextWindow: number;
-  /** 硬裁剪的上限（token） */
+  /** 裁剪预算（token），照窗口算的整份：裁短了重发才收下的也是它 */
   tokenBudget: number;
-  /** 历史与工具结果占的 token，按硬裁剪之前的列表算：全量压缩能压掉的部分 */
+  /** 历史、工具结果与这次的回复占的 token，按硬裁剪之前的列表算：全量压缩能压掉的部分 */
   compressible: number;
   /** 经过了硬裁剪：到了丢内容的地步 */
   trimmed: boolean;
@@ -649,24 +650,25 @@ export interface CompressionLines {
 }
 
 /**
- * 用量一维的压缩线（token）。compressAt 为正时是 min(compressAt × 窗口, 裁剪预算)：压缩线写得比裁剪预算还高时以裁剪预算
- * 为准，压缩先于硬裁剪。compressAt 缺省或为 0 时取裁剪预算，这时它只是上限、不是触发线：compressionDue 不按用量判
+ * 用量一维的压缩线（token）。compressAt 为正时是 min(compressAt × 窗口, 裁剪预算 × 15 / 16)：压缩在回合结束后做，留出的十六
+ * 分之一让到线的那一轮放得下，压缩先于硬裁剪。compressAt 缺省或为 0 时取裁剪预算，这时它只是上限、不是触发线：compressionDue
+ * 不按用量判
  */
 export function compressionLine(
   usage: Pick<CompressionUsage, 'contextWindow' | 'tokenBudget'>,
   compressAt: number | undefined,
 ): number {
-  return compressAt ? Math.min(compressAt * usage.contextWindow, usage.tokenBudget) : usage.tokenBudget;
+  return compressAt ? Math.min(compressAt * usage.contextWindow, (usage.tokenBudget * 15) / 16) : usage.tokenBudget;
 }
 
 /**
  * 是否该压缩：任一维到线即该压缩。
  *
- * 用量一维：compressAt 为正时，用量到 compressionLine 或这次被硬裁剪过（到了丢内容的地步），且能压掉的部分至少是线的一半时
- * 该压缩：压完能压掉的部分只剩挑中的原文（token 默认不超过这次新压的对话的一成）、这次没压进摘要的（一次只压最早一段时没装下的）
- * 与切分点之后的几条。都压进了时一般到不了线的一半，不会接着再触发（留下得多、很快又到线时，下一次压缩的输入大半就是它们，留下
- * 的随之变少）；没压进的还够线的一半时，之后的回合结束时接着触发，从最早的接着压，压到不够为止。压不掉的部分（人设、工具定义等）
- * 再大也不会让它空转。
+ * 用量一维：compressAt 为正时，用量到 compressionLine 且能压掉的部分至少是线的一半，或被硬裁剪过（到了丢内容的地步）且能压掉的
+ * 部分至少是线的四分之一时该压缩；裁过之后用量没到线的（窗口填得比服务端实际的大），改为至少是用量的四分之一。压完能压掉的部分只剩
+ * 挑中的原文（token 默认不超过这次新压的对话的一成）、这次没压进摘要的（一次只压最早一段时没装下的）与切分点之后的几条。都压进了
+ * 时一般到不了四分之一，不会接着再触发（留下得多、很快又到线时，下一次压缩的输入大半就是它们，留下的随之变少）；没压进的还够触发
+ * 时，之后的回合结束时接着触发，从最早的接着压，压到不够为止。压不掉的部分（人设、工具定义等）再大也不会让它空转。
  * compressAt 缺省或为 0 时这一维不判，被硬裁剪过也一样。
  *
  * 条数一维：会话历史的条数（只数对话消息）到条数线时该压缩；压完只剩挑中的原文、这次没压进的、切分点之后的几条与分隔标记，挑中的
@@ -676,7 +678,9 @@ export function compressionDue(usage: CompressionUsage, lines: CompressionLines)
   if (lines.historyLimit && usage.historyMessages >= lines.historyLimit) return true;
   if (!lines.compressAt) return false;
   const line = compressionLine(usage, lines.compressAt);
-  return (usage.used >= line || usage.trimmed) && usage.compressible >= line / 2;
+  return usage.trimmed
+    ? usage.compressible >= Math.min(line, usage.used) / 4
+    : usage.used >= line && usage.compressible >= line / 2;
 }
 
 export const compression = defineService<CompressionService>('compression');

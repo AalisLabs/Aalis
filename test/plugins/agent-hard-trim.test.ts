@@ -32,9 +32,10 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 硬裁剪（按 token 的那一维）：发出的列表分头部（历史之前的系统消息，如人设、技能、摘要）、历史与
-// 本轮三段。历史超过可用量就按单位成段丢，切点落在工具调用组中间时整组丢。消息仍放不下时只动本轮追加的
+// 本轮三段。整份请求放得下就一条不丢；放不下时历史按单位成段丢，切点落在工具调用组中间时整组丢。消息仍放不下时只动本轮追加的
 // （截短较早的过长工具结果、缩推理、压成摘要，最后一组不动）。仍超时历史接着按单位丢。历史
-// 丢完仍超才缩、删注入的 system 块（会改开头）；最后手段截短最后一组里过长的结果、缩它的推理，请求不超窗。本轮的输入一条不删。
+// 丢完仍超才缩、删注入的 system 块（会改开头）；头部大到剩下的不到一个单位时先缩它们，再丢历史。最后手段截短最后一组里过长的结果、
+// 缩它的推理，请求不超窗。本轮的输入一条不删。
 // 跨轮的缓存前缀（真的服务商插件）的用例在 agent-history-cache-prefix。
 // 模型窗口 4096、输出上限 1024。消息预算未触及下限时，消息和工具共用 2560。没有工具时单位 640。
 // 注入块的额度按 memoryTokenBudget 0.25 算得 1024，单条工具结果的上限按 toolResultMaxRatio 缺省的 0.15 算得 614。
@@ -213,14 +214,15 @@ describe('用量事件的总预算包含工具定义', () => {
   it('工具定义占用较多时，总用量没到压缩线就不触发自动压缩', async () => {
     const s = await boot();
     s.tool(async () => '结果', 'x'.repeat(2100));
-    await s.say(asciiBody(1350));
+    await s.say(asciiBody(1210));
     const [event] = s.usages;
     expect(event.trimmed).toBe(false);
-    expect(event.untrimmedHistory).toBeGreaterThanOrEqual(BUDGET / 2);
-    expect(event.used).toBeGreaterThanOrEqual(BUDGET - event.breakdown.toolDefs);
-    expect(event.used).toBeLessThan(BUDGET);
+    const line = compressionLine(event, 0.8);
+    expect(line).toBe((BUDGET * 15) / 16);
+    expect(event.untrimmedHistory).toBeGreaterThanOrEqual(line / 2);
+    expect(event.used).toBeGreaterThanOrEqual(line - event.breakdown.toolDefs);
+    expect(event.used).toBeLessThan(line);
     expect(compressionDue({ ...event, compressible: event.untrimmedHistory }, { compressAt: 0.8 })).toBe(false);
-    expect(compressionLine(event, 0.8)).toBe(BUDGET);
   });
 
   it('消息预算未触及下限时，相同输入下工具定义大小影响历史切点，事件总预算不变', async () => {
@@ -233,7 +235,7 @@ describe('用量事件的总预算包含工具定义', () => {
       s.tool(async () => '结果', 'x'.repeat(size));
       // 工具说明较长时只需丢一个单位。第一条历史的估算量大于消息预算的四分之一，小于总预算的四分之一。
       await s.seed([user('<问1>', 1780), reply('<答1>', 2850)]);
-      await s.say('<问>');
+      await s.say(body('<问>', 1400));
       expect(turnShape(s.model.requests[0])[0]).toBe(first);
       usages.push(s.usages[0]);
     }
@@ -242,7 +244,7 @@ describe('用量事件的总预算包含工具定义', () => {
   });
 });
 
-describe('先丢历史，头部的注入块不缩', () => {
+describe('先丢历史，头部的注入块不缩；头部大到剩下的不到一个单位时先缩它', () => {
   it.each([
     [9400, 4100],
     [12200, 1000],
@@ -386,18 +388,87 @@ describe('先丢历史，头部的注入块不缩', () => {
     expect(turnShape(request)).toEqual(['<问末>']);
   });
 
-  it('头部本身就快占满预算：历史全部丢掉，仍超时才缩注入块', async () => {
+  it.each([
+    ['按估算', 1, 1300, 1200, 500],
+    ['实报是估算的一半：额度按实报的，留下的多一倍', 0.5, 3000, 3400, 1100],
+  ])('头部大到剩下的不到一个单位：先按额度缩注入块再丢历史，上一句还在。%s', async (_name, ratio, size, pad, kept) => {
+    const s = await boot();
+    s.headBlock('摘'.repeat(size));
+    await s.seed(
+      TEN.with(-1, { ...TEN.at(-1)!, metadata: { promptMeasure: { estimate: 1_000_000, actual: 1_000_000 * ratio } } }),
+    );
+    await s.say(body('<问末>', pad));
+
+    // 注入块按额度 1024 缩：头部块缩到一半左右，不是每条最少的 200 字；空出来的地方留给历史
+    const [request] = s.model.requests;
+    expect(turnShape(request).slice(-2)).toEqual(['<答5>', '<问末>']);
+    const block = request.messages.find(m => typeof m.content === 'string' && m.content.startsWith('摘'));
+    expect(block?.content).toContain('[内容已缩减]');
+    const length = String(block?.content).indexOf('\n');
+    expect(length).toBeGreaterThan(kept);
+    expect(length).toBeLessThan(kept * 1.4);
+  });
+
+  it('头部大到剩下的不到一个单位，缩完注入块就放得下：历史一条不丢，上一轮丢掉过的也带回来', async () => {
+    const s = await boot();
+    s.headBlock('摘'.repeat(1300));
+    await s.seed(TEN.slice(-4));
+    s.host.hooks.use.middleware('agent:llm:before', async ({ messages }, next) => {
+      if (!s.model.requests.length) messages.at(-1)!.content = asciiBody(1000);
+      await next();
+    });
+    await s.say('<问6>');
+    await s.say('<问末>');
+
+    const [long, short] = s.model.requests;
+    expect(turnShape(long)).not.toContain('<问4>');
+    expect(turnShape(short)).toEqual([...TEN.slice(-4).map(mark), '<问6>', '<答1>', '<问末>']);
+    expect(s.usages.map(u => u.trimmed)).toEqual([true, true]);
+  });
+
+  it('先缩过注入块、历史丢完还放不下：接着从最靠前的删起，留下的不再缩一遍', async () => {
     const s = await boot();
     s.headBlock('摘'.repeat(1300));
     await s.seed(TEN);
-    await s.say(body('<问末>', 1200));
+    // 四块各约 290，不到 200 字的不缩：缩过之后注入块合计仍超出额度 1024
+    s.host.hooks.use.middleware('agent:llm:before', async ({ messages }, next) => {
+      const short: Message = { role: 'system', content: '短'.repeat(190), metadata: { injector: 'zz/short' } };
+      messages.splice(1, 0, short, short, short, short);
+      await next();
+    });
+    await s.say(asciiBody(1200));
 
-    // 头部约 2380，历史可用为负，十条全丢；本轮约 350，仍超预算，注入块按额度 1024 缩：头部块缩到一半左右，不是每条最少的 200 字
-    const [request] = s.model.requests;
-    expect(turnShape(request)).toEqual(['<问末>']);
-    const block = request.messages.find(m => typeof m.content === 'string' && m.content.startsWith('摘'));
-    expect(block?.content).toContain('[内容已缩减]');
-    expect(String(block?.content).indexOf('\n')).toBeGreaterThan(400);
+    const { messages } = s.model.requests[0];
+    expect(messages.filter(m => m.content?.startsWith('短')).length).toBeLessThan(4);
+    // 按额度与缩之前合计的比，留约 430 字；再缩一遍剩约 240 字
+    const block = messages.find(m => m.content?.startsWith('摘'));
+    expect(block?.content?.length).toBeGreaterThan(400);
+  });
+
+  it('头部同样大、还没有历史：照旧先截短这一轮较早的工具结果，头部块原样发出', async () => {
+    const s = await boot((_r, n) => (n <= 2 ? callTool(PROBE, {}, `call-${n}`) : { content: '<答>' }));
+    let runs = 0;
+    s.tool(async () => body('<结果>', runs++ ? 500 : 1650));
+    const head = '摘'.repeat(1010);
+    s.headBlock(head);
+    await s.say('<问>');
+
+    // 头部约 1950，剩下约 610。第三次调用带着约 500 与约 170 的两组，截短前一组就放得下
+    expect(s.model.requests).toHaveLength(3);
+    const { messages } = s.model.requests[2];
+    expect(messages.filter(m => m.content === head)).toHaveLength(1);
+    expect(messages.find(m => m.role === 'tool')?.content).toContain('[工具输出已截断]');
+  });
+
+  it('历史全丢了还放不下这句话：不发请求，写明原因', async () => {
+    const s = await boot();
+    const sent: string[] = [];
+    s.host.events.use.on('outbound:message', msg => void sent.push(msg.content));
+    await s.seed(TEN);
+    await s.say(asciiBody(4200));
+    expect(s.model.requests).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('4096');
   });
 });
 
@@ -419,24 +490,53 @@ it('切点落在工具调用组中间：组首连同组里剩下的结果一起�
 
 it('本轮较早的过长工具结果照旧截短，最后一组与历史里的工具结果不动', async () => {
   const s = await boot((_r, n) => (n <= 3 ? callTool(PROBE, {}, `call-${n}`) : { content: '<答>' }));
-  s.tool(async () => body('<结果>', 2100));
-  const old = body('<旧结果>', 1650);
+  s.tool(async () => body('<结果>', 2000));
+  const old = body('<旧结果>', 1500);
   await s.seed([user('<问1>'), ...group('h', [old]), reply('<答1>')]);
   await s.say('<问2>');
 
-  // 历史约 530，没超出历史可用；第四次调用带着三组各约 640 的工具调用，超过预算，截短本轮第一组的结果即回到预算内
+  // 历史约 490，没超出历史可用；第四次调用带着三组各约 610 的工具调用，超过预算，截短本轮第一组的结果即回到预算内
   expect(s.model.requests).toHaveLength(4);
   const results = s.model.requests[3].messages.filter(m => m.role === 'tool').map(m => m.content);
   expect(results).toHaveLength(4);
   expect(results[0]).toBe(old);
   expect(results[1]).toContain('[工具输出已截断]');
-  expect(results.slice(2)).toEqual([body('<结果>', 2100), body('<结果>', 2100)]);
+  expect(results.slice(2)).toEqual([body('<结果>', 2000), body('<结果>', 2000)]);
 });
 
-describe('切点只由头部与历史定', () => {
+it('整份请求放得下时历史一条不丢：历史占到预算的四分之三以上也一样', async () => {
+  const s = await boot();
+  await s.seed([...TEN, user('<问6>', 500), reply('<答6>', 500)]);
+  await s.say('<问末>');
+
+  // 头部约 430，十二条历史约 1840，本轮约 10，合计约 2280
+  expect(turnShape(s.model.requests[0])[0]).toBe('<问1>');
+  expect(s.usages[0].trimmed).toBe(false);
+  expect(s.usages[0].breakdown.history).toBeGreaterThan((BUDGET * 3) / 4 - 430);
+});
+
+it('整份请求恰好占满预算时不丢，多一个 token 才丢', async () => {
+  const s = await boot();
+  await s.seed(TEN);
+  let over = 0;
+  s.host.hooks.use.middleware('agent:llm:before', async ({ messages }, next) => {
+    const rest = messages.slice(0, -1).reduce((sum, m) => sum + estimateMsgTokens(m), 0);
+    messages.at(-1)!.content = asciiBody(BUDGET - rest + over);
+    await next();
+  });
+  await s.say('<问>');
+  over = 1;
+  await s.say('<问>');
+  expect(s.usages.map(u => u.trimmed)).toEqual([false, true]);
+  expect(estimated(s.model.requests[0])).toBe(BUDGET);
+  expect(turnShape(s.model.requests[0])[0]).toBe('<问1>');
+  expect(turnShape(s.model.requests[1])[0]).not.toBe('<问1>');
+});
+
+describe('放不下时，切点只由头部与历史定', () => {
   it.each([
-    [12, 630, 4100],
-    [11000, 240, 700],
+    [12, 610, 4100],
+    [10_800, 240, 700],
   ])('工具说明占 %i 字符时，按预算四分之一向上取整，首条历史的 %i 个 token 不够一个单位', async (size, tokens, pad) => {
     const s = await boot();
     s.tool(async () => '结果', 'x'.repeat(size));
@@ -446,14 +546,14 @@ describe('切点只由头部与历史定', () => {
       data.messages[1].content = asciiBody(tokens);
       await next();
     });
-    await s.say('<问>');
+    await s.say(body('<问>', 1400));
     expect(turnShape(s.model.requests[0])).toEqual(['<问>']);
   });
 
-  it('历史超出可用量时不看本轮多大：本轮材料一轮大一轮小，三轮都从同一条起，用量都报经过了硬裁剪', async () => {
+  it('不看本轮多大：本轮材料一轮大一轮小，三轮都从同一条起，用量都报经过了硬裁剪', async () => {
     const s = await boot();
-    // 本轮材料落在历史之后：第二轮约 690，其余两轮约 10
-    s.turnBlock(view => 'x'.repeat(view.inputs[0]?.message.content === '<问末2>' ? 2400 : 10));
+    // 本轮材料落在历史之后：第二轮约 690，其余两轮约 400
+    s.turnBlock(view => 'x'.repeat(view.inputs[0]?.message.content === '<问末2>' ? 2400 : 1400));
     await s.seed([...TEN, user('<问6>', 500), reply('<答6>', 500)]);
     for (const k of [1, 2, 3]) await s.say(`<问末${k}>`);
 
@@ -464,12 +564,12 @@ describe('切点只由头部与历史定', () => {
 
   it.each([
     [4100, false],
-    [5700, true],
-  ] as const)('历史只有停下标记时，第一步只扣稳定头部（填充 %i 字符），不扣本轮材料', async (pad, trimmed) => {
+    [4400, true],
+  ] as const)('历史只有停下标记、头部填充 %i 字符时：带着本轮材料放得下就留着，放不下才丢', async (pad, trimmed) => {
     const s = await boot();
     await s.seed([stoppedNote(undefined, 'previous-turn')]);
     s.headBlock(body('<摘要>', pad));
-    s.turnBlock(view => (view.dryRun ? '' : body('<材料>', 1800)));
+    s.turnBlock(view => (view.dryRun ? '' : body('<材料>', 2500)));
     await s.host.events.use.emit('token:request', { sessionId: SESSION });
     await s.say('问');
     const [request] = s.model.requests;
@@ -479,38 +579,39 @@ describe('切点只由头部与历史定', () => {
     const stop = request.messages.findIndex(m => m.kind === WellKnownKinds.TurnStopped);
     if (trimmed) expect(stop).toBe(-1);
     else expect(stop).toBeGreaterThan(marks.indexOf('<摘要>'));
-    expect(s.usages.map(u => u.trimmed)).toEqual([trimmed, trimmed]);
+    // 快照不带本轮材料，两种都放得下
+    expect(s.usages.map(u => u.trimmed)).toEqual([false, trimmed]);
   });
 
   it('调用前的钩子把对话放在历史之前时，头部也在对话处结束', async () => {
     const s = await boot();
-    await s.seed([stoppedNote(undefined, 'previous-turn')]);
-    s.headBlock(body('<摘要>', 4100));
+    await s.seed(TEN);
     s.host.hooks.use.middleware('agent:llm:before', async ({ messages }, next) => {
-      const at = messages.findIndex(m => m.kind === WellKnownKinds.TurnStopped);
-      messages.splice(at, 0, user('<示例>', 1800));
+      messages.splice(messages.map(mark).indexOf('<问1>'), 0, user('<示例>', 2400));
       await next();
     });
-    await s.say('问');
-    expect(s.model.requests[0].messages.some(m => m.kind === WellKnownKinds.TurnStopped)).toBe(true);
+    await s.say('<问末>');
+
+    // 头部约 430、示例约 690、十条历史约 1530，超出预算。历史可用 1490，超出不到一个单位；示例算进头部的话要丢两个单位
+    expect(turnShape(s.model.requests[0]).slice(0, 2)).toEqual(['<示例>', '<答3>']);
   });
 
-  it('历史开头是一条属于历史的 system 消息（投递失败的记录）：它算历史、不算头部，可用量不因它少算', async () => {
+  it.each([
+    ['投递失败的记录', WellKnownKinds.OutboundDeliveryFailed],
+    ['没有种类的', undefined],
+  ])('历史开头是一条属于历史的 system 消息（%s）：它算历史、不算头部，可用量不因它少算', async (_name, kind) => {
     const s = await boot();
-    await s.seed([
-      { role: 'system', kind: WellKnownKinds.OutboundDeliveryFailed, content: body('<没发出>', 1400) },
-      ...TEN,
-    ]);
+    await s.seed([{ role: 'system', kind, content: body('<旧记录>', 1400) }, ...TEN]);
     await s.say(body('<问末>', 1400));
 
-    // 头部只有系统提示，可用 1490；历史约 1930，超出约 440，丢一个单位：投递失败的记录、问一与答一
+    // 头部只有系统提示，可用 1490；历史约 1930，超出约 440，丢一个单位：这条记录、问一与答一
     expect(turnShape(s.model.requests[0])[0]).toBe('<问2>');
   });
 
   it('工具循环里本轮持续超过一个单位：历史接着丢也按单位丢，相邻两次调用的开头一致', async () => {
     const s = await boot((_r, n) => (n <= 2 ? parallel(2, n) : { content: '<答>' }));
     let runs = 0;
-    s.tool(async () => body('<结果>', runs++ < 2 ? 1700 : 1900));
+    s.tool(async () => body('<结果>', runs++ < 2 ? 1600 : 1800));
     await s.seed(TEN);
     await s.say('<问末>');
 
@@ -520,6 +621,44 @@ describe('切点只由头部与历史定', () => {
     const [, second, third] = s.model.requests.map(turnShape);
     expect(second[0]).toBe('<答3>');
     expect(third[0]).toBe('<答3>');
+  });
+});
+
+describe('接在末尾的 system 块', () => {
+  it.each([
+    ['zz/touched', '末尾（如刚碰到的目录里的指令）', undefined],
+    ['system-other', '中间', '<收尾>'],
+  ])('一轮中间由钩子接上的一大块 %s，在%s：照注入的块截短，这一轮照样答完', async (injector, _where, after) => {
+    const s = await boot((_r, n) => (n === 1 ? callTool(PROBE) : { content: '<答>' }));
+    s.tool(async () => 'ok');
+    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+      if (data.messages.at(-1)?.role === 'tool') {
+        data.messages.push({ role: 'system', content: '令'.repeat(3000), metadata: { injector } });
+        if (after) data.messages.push({ role: 'system', content: after, metadata: { injector: 'zz/after' } });
+      }
+      await next();
+    });
+    await s.say('<问>');
+
+    expect(s.model.requests).toHaveLength(2);
+    const block = s.model.requests[1].messages.find(m => m.content?.startsWith('令'));
+    expect(block?.content).toMatch(/^令+\n\.\.\. \[内容已缩减\]$/);
+  });
+
+  it('格式重试的反馈：头部的注入块照截，它一字不动', async () => {
+    const s = await boot();
+    s.headBlock('摘'.repeat(1300));
+    const feedback = '改'.repeat(500);
+    s.host.hooks.use.middleware('agent:reply:before', async (data, next) => {
+      if (!data.attempt) Object.assign(data, { rejection: '不合格', retryFeedback: feedback, maxRetries: 1 });
+      await next();
+    });
+    await s.say('<问>');
+
+    expect(s.model.requests).toHaveLength(2);
+    const { messages } = s.model.requests[1];
+    expect(messages.at(-1)?.content).toBe(feedback);
+    expect(messages.find(m => m.content?.startsWith('摘'))?.content).toContain('[内容已缩减]');
   });
 });
 
@@ -536,8 +675,8 @@ describe('缩推理、压成摘要与继续提示只看本轮', () => {
   });
 
   it.each([
-    [850, 1],
-    [1050, 2],
+    [750, 1],
+    [950, 2],
   ])('历史填充 %i 字符时保留历史推理和工具组，较早的调用压成 %i 组摘要，最后一组推理不动', async (pad, count) => {
     const thought = (n: number) => `<想${n}> ${'q'.repeat(1400)}`;
     const s = await boot((_r, n) =>
@@ -563,11 +702,11 @@ describe('缩推理、压成摘要与继续提示只看本轮', () => {
 
   it('删得多时的继续提示紧跟在本轮最后一条输入之后：宿主通知那一轮在通知块之后', async () => {
     const s = await boot();
-    s.headBlock('摘'.repeat(1600));
+    s.headBlock('摘'.repeat(900));
     await s.seed(TEN);
-    await s.notice('<通知>');
+    await s.notice(body('<通知>', 3000));
 
-    // 头部约 2830：十条历史全丢，仍超预算，注入块按额度缩；删了十条，加继续提示
+    // 头部约 1780、通知约 880：十条历史全丢，仍超预算，注入块按额度缩；删了十条，加继续提示
     const [request] = s.model.requests;
     const at = request.messages.findIndex(m => m.metadata?.injector === 'host-notice');
     expect(at).toBeGreaterThan(0);
@@ -576,14 +715,14 @@ describe('缩推理、压成摘要与继续提示只看本轮', () => {
 
   it('宿主通知那一轮，通知块后面还有别的 system 块（待交付提示一类）：继续提示仍紧跟在通知块之后', async () => {
     const s = await boot();
-    s.headBlock('摘'.repeat(1600));
+    s.headBlock('摘'.repeat(900));
     await s.seed(TEN);
     // 请求前追加在末尾的一块，同待交付提示在末条不是 user 消息时的放法
     s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
       data.messages.push({ role: 'system', content: '<待交付>', metadata: { injector: 'zz-tail' } });
       await next();
     });
-    await s.notice('<通知>');
+    await s.notice(body('<通知>', 3000));
 
     const [request] = s.model.requests;
     const at = request.messages.findIndex(m => m.metadata?.injector === 'host-notice');
