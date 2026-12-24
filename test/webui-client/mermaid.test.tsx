@@ -219,12 +219,14 @@ describe('画好的图片', () => {
     for (const [n, color] of charts.entries()) root.style.setProperty(`--color-chart-${n + 1}`, color);
     root.style.setProperty('--color-bg', '#00000a');
     root.style.setProperty('--color-bg-side', '#00000b');
+    root.style.setProperty('--color-text', '#00000c');
     onTestFinished(() => root.removeAttribute('style'));
 
-    const slices = Array.from({ length: 8 }, (_, n) => `  "第 ${n} 块" : 10`).join('\n');
+    const slices = Array.from({ length: 12 }, (_, n) => `  "第 ${n} 块" : 10`).join('\n');
     const pie = picture(await draw(`pie\n${slices}`));
     const fills = [...pie.querySelectorAll('path.pieCircle')].map(slice => slice.getAttribute('fill'));
-    expect(fills).toEqual([...charts, ...charts.slice(0, 2)]);
+    // 图表色六种，再与正文色对半调出六种：十二块各不相同，首尾相邻的两块也是
+    expect(fills).toEqual([...charts, ...charts.map(color => `color-mix(in srgb, ${color}, #00000c)`)]);
     const look = pie.querySelector('style')?.textContent;
     expect(look).toContain('.pieCircle{stroke:#00000a;stroke-width:2px;opacity:1;}');
     expect(look).toContain('.pieOuterCircle{stroke:#00000a;');

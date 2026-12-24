@@ -65,8 +65,8 @@ const THEME_TOKENS = {
   pieSectionTextColor: '--color-bg',
   pieStrokeColor: '--color-bg',
   pieOuterStrokeColor: '--color-bg',
-  // 饼图各块照缺省从上面几样底色推，相邻的分不清。Mermaid 十二块一轮
-  ...Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`pie${n + 1}`, `--color-chart-${(n % 6) + 1}`])),
+  // 饼图各块照缺省从上面几样底色推，相邻的分不清
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(n => [`pie${n}`, `--color-chart-${n}`])),
 };
 
 function themeVariables() {
@@ -76,6 +76,10 @@ function themeVariables() {
   for (const [name, token] of Object.entries(THEME_TOKENS)) {
     const value = style.getPropertyValue(token).trim();
     if (value) variables[name] = value;
+  }
+  // 饼图十二块一轮，图表色只有六种：后六块各与正文色对半调。离底色更远，上面的字（底色）更清楚
+  for (let n = 1; n <= 6; n++) {
+    variables[`pie${n + 6}`] = `color-mix(in srgb, ${variables[`pie${n}`]}, ${variables.textColor})`;
   }
   return variables;
 }
