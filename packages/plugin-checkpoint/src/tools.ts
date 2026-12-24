@@ -166,11 +166,17 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
     const verdict = accessTo(record, callCtx);
     if (!verdict.ok) return { session: '别的会话（判不出来历，看不了内容也恢复不了）' };
     if (!verdict.inRange) return { session: '别的会话（看内容、恢复要 owner 批）' };
-    const [at] = messages;
-    const said = at === undefined ? [] : await memory.use.getMessagesBySessionRange(sessionId, at, at);
-    const input = said.find(({ role }) => role === 'user');
+    let asked = '';
+    // 收下的几条排在前面，到第一条不是的为止；够长了就不再取
+    for (const at of messages) {
+      if (asked.length > ASKED_CHARS) break;
+      const said = await memory.use.getMessagesBySessionRange(sessionId, at, at);
+      const input = said.find(({ role }) => role === 'user');
+      if (!input) break;
+      asked = `${asked} ${visibleText(input)}`.replace(/\s+/g, ' ').trim();
+    }
     return {
-      asked: input && truncateChars(visibleText(input).replace(/\s+/g, ' ').trim(), ASKED_CHARS, '…'),
+      asked: truncateChars(asked, ASKED_CHARS, '…') || undefined,
       session: sessionId === callCtx.sessionId ? undefined : sessionId,
     };
   }

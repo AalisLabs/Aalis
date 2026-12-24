@@ -534,6 +534,36 @@ describe('列出旧版本', () => {
     expect((await versions('a')).versions[1]).not.toHaveProperty('asked');
   });
 
+  it('一轮收了几条的，几条都写，合起来截到那么长；这一轮回的话、之后又记下的不写', async () => {
+    const { app, session, history, files, at, put, versions } = await ready();
+    put('a', '一');
+    /** 一轮里收下 texts，写一次文件，回一句，再记一条带这一轮 id 的 */
+    const merged = async (turnId: string, texts: string[], content: string) => {
+      const from = Date.now();
+      const mine = { [WellKnownMetadataKeys.TurnId]: turnId };
+      history.set(session, [
+        ...texts.map((text, i) => ({ role: 'user' as const, content: text, timestamp: from + i })),
+        { role: 'assistant', content: '改好了', timestamp: from + 50, metadata: mine },
+        { role: 'user', content: '另外记下的', timestamp: from + 51, metadata: mine },
+      ]);
+      const inputs = texts.map((text, i) => ({
+        message: { content: text, sessionId: session, platform: 'webui', userId: 'console' },
+        archived: { timestamp: from + i },
+      }));
+      await app
+        .bind({ hooks })
+        .hooks.use.run('agent:turn:before', { turnId, sessionId: session, inputs } as never, async () => {
+          await files.writeFile(at('a'), content);
+        });
+      return (await versions('a')).versions[0].asked;
+    };
+    expect(await merged('m1', ['在吗', '把标题\n换成二', '谢谢'], '二')).toBe('在吗 把标题 换成二 谢谢');
+    const long = '长'.repeat(58);
+    expect(await merged('m2', [long, '把标题换成三'], '三')).toBe(`${long} 把…`);
+    const full = '长'.repeat(60);
+    expect(await merged('m3', [full, '把标题换成四'], '四')).toBe(`${full}…`);
+  });
+
   it('现在的内容读不出时照样列，不说改没改过', async () => {
     const { session, files, turn, at, put, versions } = await ready();
     put('a', '一');
