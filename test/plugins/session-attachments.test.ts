@@ -17,7 +17,7 @@ import type {} from '../../packages/api-memory/src/index.js'; // declaration mer
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, type Logger, pluginsService, provide, services } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -68,6 +68,18 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   vi.useRealTimers();
 });
+
+/** 从市场更新会话管理之后的新代码：它的模块另起一份，包外的依赖仍是同一份 */
+async function updatedPlugin() {
+  const attachments = '../../packages/plugin-session-manager/src/attachments.js';
+  vi.doMock(attachments, () => vi.importActual(`${attachments}?updated`));
+  const { default: definition } = await vi.importActual<{ default: typeof sessionManagerPlugin }>(
+    '../../packages/plugin-session-manager/src/index.js?updated',
+  );
+  vi.doUnmock(attachments);
+  expect(definition, '确是另一份').not.toBe(sessionManagerPlugin);
+  return definition;
+}
 
 async function until(cond: () => boolean, ms = 4000): Promise<void> {
   const start = Date.now();
@@ -608,7 +620,10 @@ describe('收到的消息的附件（receive）', () => {
     expect(files.has(uri)).toBe(true);
   });
 
-  it('换了一家存储、会话管理重载：还没交接完的地址照样不删（消息里的地址读的时候按当时的存储取）；不交了之后清得掉', async () => {
+  it.each([
+    ['重载', async () => sessionManagerPlugin],
+    ['换上新代码（模块另起一份）', updatedPlugin],
+  ])('换了一家存储、会话管理%s：还没交接完的地址照样不删（消息里的地址读的时候按当时的存储取）；不交了之后清得掉', async (how, code) => {
     const { app, host, attachments, clear, withdraw } = await boot();
     const receipt = attachments.receive(GROUP, { from: 'onebot' });
     const file = { kind: 'image', bytes: PNG } as const;
@@ -622,13 +637,29 @@ describe('收到的消息的附件（receive）', () => {
     await clear(request);
     expect(other.has(uri), '换了一家存储').toBe(true);
     expect(other.has(next)).toBe(true);
-    await app.plugins.reload(sessionManagerPlugin.name);
+    expect(await app.plugins.reload(sessionManagerPlugin.name, { definition: await code() })).toBe(true);
     await clear(request);
-    expect(other.has(uri), '会话管理重载之后').toBe(true);
-    expect(other.has(next), '会话管理重载之后').toBe(true);
+    expect(other.has(uri), `会话管理${how}之后`).toBe(true);
+    expect(other.has(next), `会话管理${how}之后`).toBe(true);
     receipt.dropped();
     await clear(request);
     expect([...other.keys()]).toEqual([]);
+  });
+
+  it('换上的新代码接着用的那份状态长这样：形状变了，它的符号名一起换', async () => {
+    const { app, attachments } = await boot();
+    const receipt = attachments.receive(GROUP, { from: 'onebot' });
+    const uri = await receipt.store({ kind: 'image', bytes: PNG });
+    const msg = message();
+    expect(await receipt.handOver(msg)).toBe(true);
+    const hosts = Reflect.get(globalThis, Symbol.for('@aalis/plugin-session-manager.inTransit')) as WeakMap<
+      object,
+      Set<object>
+    >;
+    const carrying = hosts.get(app.bind({ services }).services.use.get(pluginsService)!)!;
+    expect([...carrying]).toEqual([
+      { sessionId: GROUP, uris: new Set([uri]), generation: expect.any(Number), message: msg },
+    ]);
   });
 
   it('存下之后、这条消息交接完之前清理不删；交接完的、不交了的照常删', async () => {

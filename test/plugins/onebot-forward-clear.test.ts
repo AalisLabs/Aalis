@@ -114,8 +114,9 @@ describe('forward-expand: 条目记下收到它的会话', () => {
       messages: [{ type: 'node', data: { nickname: '甲', content: '在' } }],
     }),
     media?: Partial<MediaService>,
+    create = createForwardExpander,
   ) =>
-    createForwardExpander<null>({
+    create<null>({
       logger,
       memory: fixedRef(mem),
       media: fixedRef(media as MediaService | undefined),
@@ -156,11 +157,24 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     await withoutMedia.settled();
   });
 
-  it('两个实例同时登记未展开的同一转发，两处收件都写进记忆', async () => {
+  it.each([
+    ['两个实例', async () => ({ createForwardExpander })],
+    [
+      '更新适配器时一个已换上新代码（模块另起一份）、一个还在收尾，两个实例',
+      () =>
+        vi.importActual<{ createForwardExpander: typeof createForwardExpander }>(
+          '../../packages/plugin-adapter-onebot/src/forward-expand.js?updated',
+        ),
+    ],
+  ])('%s同时登记未展开的同一转发，两处收件都写进记忆', async (_how, code) => {
     const { mem } = await inMemory();
+    const { createForwardExpander: other } = await code();
     await Promise.all(
-      [P, G].map(async session => {
-        const expander = expanderOn(mem, { ...CFG, enabled: false });
+      [
+        { session: P, create: createForwardExpander },
+        { session: G, create: other },
+      ].map(async ({ session, create }) => {
+        const expander = expanderOn(mem, { ...CFG, enabled: false }, undefined, undefined, create);
         await expander.expandForwards(null, [{ type: 'forward', data: { id: 'f' } }], session, noForwardMedia);
         await expander.settled();
       }),

@@ -136,8 +136,14 @@ const FORWARD_PERSIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
  */
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 const FORWARD_METADATA_NS = 'onebot:forward';
-// 多个实例可写同一份记忆。按提供者排队，回收扫描与删除之间不能插入同一 id 的新收件。
-const forwardWrites: Tails = new Map();
+/**
+ * 多个实例可写同一份记忆。按提供者排队，回收扫描与删除之间不能插入同一 id 的新收件。进程内本模块的各份共用（经全局符号表取同一个
+ * 对象）：从市场更新本插件时换上的新代码是另起的一份模块，先换好的实例与还在收尾的照样排同一队
+ */
+const FORWARD_WRITES = Symbol.for('@aalis/plugin-adapter-onebot.forwardWrites');
+const kept = globalThis as Record<symbol, Tails | undefined>;
+kept[FORWARD_WRITES] ??= new Map();
+const forwardWrites = kept[FORWARD_WRITES];
 
 /**
  * 把一个异步函数包成"同时最多 N 路"的并发受限版本，排队的按调用先后。

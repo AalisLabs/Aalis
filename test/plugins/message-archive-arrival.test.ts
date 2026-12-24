@@ -4,7 +4,7 @@ import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.j
 import { media } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
-import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
+import { App, type Logger, pluginsService, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
@@ -28,6 +28,15 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const app of apps.splice(0)) await app.stop();
 });
+
+/** 从市场更新存档之后的新代码：模块另起一份，包外的依赖仍是同一份 */
+async function updatedPlugin() {
+  const { default: definition } = await vi.importActual<{ default: typeof messageArchivePlugin }>(
+    '../../packages/plugin-message-archive/src/index.js?updated',
+  );
+  expect(definition, '确是另一份').not.toBe(messageArchivePlugin);
+  return definition;
+}
 
 interface SetupOptions {
   /** 记忆后端：缺省用内存记忆 */
@@ -629,15 +638,35 @@ describe('一到就记的边角', () => {
     expect(stored.map(m => m.timestamp)).toEqual([old.recordedAt, fresh.recordedAt]);
   });
 
-  it('存档重载之后：之前一到就记下的照常按 recordedAt 补完那一条，不另记', async () => {
+  it.each([
+    ['重载', async () => messageArchivePlugin],
+    ['换上新代码（模块另起一份）', updatedPlugin],
+  ])('存档%s之后：之前一到就记下的照常按 recordedAt 补完那一条，不另记', async (_how, code) => {
     const s = await setup();
     const [a, b] = [say('<甲>'), say('<乙>')];
     await s.archive.recordArrival(a);
     await s.archive.recordArrival(b);
-    await s.app.plugins.reload(messageArchivePlugin.name);
+    expect(await s.app.plugins.reload(messageArchivePlugin.name, { definition: await code() })).toBe(true);
     const final = await s.archive.archiveIncoming({ ...a, triggerType: 'direct' });
     expect(final?.timestamp).toBe(a.recordedAt);
     expect((await s.history()).map(m => m.timestamp)).toEqual([a.recordedAt, b.recordedAt]);
     expect((await s.history())[0].metadata?.[WellKnownMetadataKeys.TriggerType]).toBe('direct');
+  });
+
+  it('换上的新代码接着用的那份状态长这样：哪一项的形状变了，它的符号名一起换', async () => {
+    const s = await setup();
+    await s.archive.recordArrival(say('<甲>'));
+    const { hosts } = Reflect.get(globalThis, Symbol.for('@aalis/plugin-message-archive.store')) as {
+      hosts: WeakMap<object, { clocks: Map<string, number>; pending: Map<string, object> }>;
+    };
+    const { clocks, pending, ...none } = hosts.get(s.host.services.use.get(pluginsService)!)!;
+    expect(none).toEqual({});
+    expect([...clocks.keys()]).toEqual([ROOM]);
+    const [[slot, record]] = pending;
+    expect(slot).toBe(`${ROOM}:${clocks.get(ROOM)}`);
+    expect(record).toEqual({
+      store: expect.anything(),
+      arrival: { recorded: expect.objectContaining({ content: expect.stringContaining('<甲>') }), before: undefined },
+    });
   });
 });

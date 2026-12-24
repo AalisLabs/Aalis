@@ -71,9 +71,13 @@ interface Carried {
 /**
  * 各宿主上还在路上的附件（宿主实例 → 收到的各条消息存下的附件），按宿主身份记：会话管理重载、存储重载或换一家，还没交接完的照旧
  * 在路上。消息里的附件地址在读的时候按当时的存储取，地址里带内容哈希，同一地址在哪家存储里都是这条消息要的那一份，所以不分存储。
- * 弱引用不延长宿主寿命
+ * 弱引用不延长宿主寿命。进程内本模块的各份共用一张表（经全局符号表取同一个对象）：从市场更新本插件时换上的新代码是另起的一份模块，
+ * 旧代码收下、还在路上的它照样认得。Carried 的形状变了，符号名一起换：新代码接上旧形状的会读错
  */
-const inTransit = new WeakMap<object, Set<Carried>>();
+const IN_TRANSIT = Symbol.for('@aalis/plugin-session-manager.inTransit');
+const kept = globalThis as Record<symbol, WeakMap<object, Set<Carried>> | undefined>;
+kept[IN_TRANSIT] ??= new WeakMap();
+const inTransit = kept[IN_TRANSIT];
 
 /** 保留期：天数与总字节数，0 为不按它清 */
 interface Retention {

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { checkpoint, type RollbackResult, type RollbackScope } from '../../packages/api-checkpoint/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
@@ -144,6 +144,17 @@ const writes =
 const disable: Act = ({ app }) => app.plugins.disable(CHECKPOINT);
 const enable: Act = ({ app }) => app.plugins.enable(CHECKPOINT);
 const reload: Act = ({ app }) => app.plugins.reload(CHECKPOINT);
+/** 从市场更新检查点：它的模块另起一份，换进同一个宿主 */
+const update: Act = async ({ app }) => {
+  const service = '../../packages/plugin-checkpoint/src/service.js';
+  vi.doMock(service, () => vi.importActual(`${service}?updated`));
+  const { default: definition } = await vi.importActual<{ default: typeof checkpointPlugin }>(
+    '../../packages/plugin-checkpoint/src/index.js?updated',
+  );
+  vi.doUnmock(service);
+  expect(definition, '确是另一份').not.toBe(checkpointPlugin);
+  expect(await app.plugins.reload(CHECKPOINT, { definition })).toBe(true);
+};
 const both =
   (...steps: Act[]): Act =>
   async doing => {
@@ -157,6 +168,7 @@ describe('检查点在一轮途中停下，这一轮接着改了文件：回滚�
     ['停用之后才改，这一轮结束了再启用', [writes('a'), disable, writes('b')]],
     ['重载的空档里改，启用之后没再改', [writes('a'), both(disable, writes('b'), enable)]],
     ['重载之后改', [writes('a'), reload, writes('b')]],
+    ['从市场更新、原地换上新代码之后改', [writes('a'), update, writes('b')]],
     ['停下时正在跑的工具接着改', [both(writes('a'), disable, writes('b'))]],
   ])('%s', async (_what, acts) => {
     const run = await start(home(), acts, [...acts.map((_, n) => act(n)), said]);

@@ -241,19 +241,29 @@ type Stamped = Message & { timestamp: number };
 type Snapshot = { recorded: Stamped; before?: IncomingMessage['_attachmentDescriptions'] };
 type Pending = { store: MemoryService; arrival?: Snapshot };
 
+const makeStore = () => ({
+  /**
+   * 各宿主上存档的时钟（会话 id → 这个会话上一条记下的时间戳）与没定稿、没补完的各条，按宿主身份记：插件重载不丢；新 App 各起一份。
+   * 弱引用不延长宿主寿命。同一会话里经存档写进会话历史的各条按时钟往后错开，时间戳各不相同（回滚按时间戳删，补正文按时间戳认）；
+   * 连写把它排到此刻之后时，重载之后马上写的照样排在后面。各会话各一个：契约只要同一会话里各不相同，一个会话存着的时间戳不推别的
+   * 会话。每次启动从 0 起，记忆里已存的各条由下限挡住（见 createArchiveService 的 floors）。删了会话不归零：删除之前一到就记下、之后才
+   * 补的话按时间戳改，新一代的时间戳都在它之后，改不到新一代的哪一条
+   */
+  hosts: new WeakMap<object, { clocks: Map<string, number>; pending: Map<string, Pending> }>(),
+  /** 入站可能止于判定。展开拷贝共享占位，最后一份被释放时回收没有交来定稿的占位 */
+  abandoned: new FinalizationRegistry<{ pending: Map<string, Pending>; key: string }>(({ pending, key }) =>
+    pending.delete(key),
+  ),
+});
 /**
- * 各宿主上存档的时钟（宿主实例 → 会话 id → 这个会话上一条记下的时间戳），按宿主身份记：插件重载不丢；新 App 各起一份。弱引用不延长
- * 宿主寿命。同一会话里经存档写进会话历史的各条按它往后错开，时间戳各不相同（回滚按时间戳删，补正文按时间戳认）；连写把它排到此刻
- * 之后时，重载之后马上写的照样排在后面。各会话各一个：契约只要同一会话里各不相同，一个会话存着的时间戳不推别的会话。每次启动从 0
- * 起，记忆里已存的各条由下限挡住（见 createArchiveService 的 floors）。删了会话不归零：删除之前一到就记下、之后才补的话按时间戳改，
- * 新一代的时间戳都在它之后，改不到新一代的哪一条
+ * 进程内本模块的各份共用（经全局符号表取同一个对象，消息上占位的标记同样）：从市场更新本插件时换上的新代码是另起的一份模块，旧代码
+ * 一到就记下、还没补完的由它接着补。里面哪一样的形状变了，符号名一起换：新代码接上旧形状的会读错
  */
-const hosts = new WeakMap<object, { clocks: Map<string, number>; pending: Map<string, Pending> }>();
-// 入站可能止于判定。展开拷贝共享占位，最后一份被释放时回收没有交来定稿的占位。
-const arrival = Symbol('arrival');
-const abandoned = new FinalizationRegistry<{ pending: Map<string, Pending>; key: string }>(({ pending, key }) =>
-  pending.delete(key),
-);
+const STORE = Symbol.for('@aalis/plugin-message-archive.store');
+const kept = globalThis as Record<symbol, ReturnType<typeof makeStore> | undefined>;
+kept[STORE] ??= makeStore();
+const { hosts, abandoned } = kept[STORE];
+const arrival = Symbol.for('@aalis/plugin-message-archive.arrival');
 
 function createArchiveService(
   { memory, media, sessionManager, authority, events, logger, lifecycle, services }: Caps,

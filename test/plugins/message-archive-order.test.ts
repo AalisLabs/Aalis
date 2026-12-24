@@ -1,4 +1,6 @@
-import { afterEach, expect, it } from 'vitest';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { afterEach, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
@@ -113,6 +115,55 @@ it.each(['本次激活', '重载存档后'])('%s 清掉历史再补记，仍避�
   await host.messageArchive.use.backfillIncoming!(room, [{ message: msg('补来的消息'), at: old.recordedAt! }]);
   await host.messageArchive.use.archiveIncoming(old);
   expect(await history()).toEqual(['原消息', '补来的消息']);
+});
+
+it.each([
+  ['重载', async () => archivePlugin],
+  [
+    '换上新代码（模块另起一份）',
+    async () => {
+      const updated = '../../packages/plugin-message-archive/src/index.js?updated';
+      return (await vi.importActual<{ default: typeof archivePlugin }>(updated)).default;
+    },
+  ],
+])('一到就记下的在存档%s之后定了稿：那条消息被回收时，不放掉后来占着同一个时间戳的补记', async (_how, code) => {
+  const { app, inner, host } = await setup();
+  const gate = deferred();
+  const started = deferred();
+  // 消息只在这个函数里引用着：留在用例的帧上会被当成仍可达
+  const settle = async () => {
+    const incoming = msg('实时');
+    await host.messageArchive.use.recordArrival(incoming);
+    expect(await app.plugins.reload(archivePlugin.name, { definition: await code() })).toBe(true);
+    await host.messageArchive.use.archiveIncoming(incoming);
+    return incoming.recordedAt!;
+  };
+  const at = await settle();
+  await inner.clearSession(room);
+  host.provide.use(media, {
+    processMessage: async (message: IncomingMessage) => {
+      started.resolve();
+      await gate.promise;
+      message._attachmentDescriptions = ['<图片描述>'];
+      return { total: 1, successCount: 1 };
+    },
+  } as never);
+  await host.messageArchive.use.backfillIncoming!(room, [
+    { message: { ...msg('补记'), attachments: [{ kind: 'image', data: 'data:/a.png' }] }, at },
+  ]);
+  await started.promise;
+  setFlagsFromString('--expose_gc');
+  const gc = runInNewContext('gc') as () => void;
+  for (let i = 0; i < 3; i++) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    gc();
+  }
+  await new Promise(resolve => setTimeout(resolve, 10));
+  gate.resolve();
+  await vi.waitFor(async () => {
+    const [stored] = await inner.getFullHistory(room);
+    expect(stored).toMatchObject({ timestamp: at, content: expect.stringContaining('<图片描述>') });
+  });
 });
 
 it('补记识别在途时换了记忆提供者，不能按相同时间戳改另一家的历史', async () => {
