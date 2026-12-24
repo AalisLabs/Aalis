@@ -419,10 +419,13 @@ describe('llm-ollama 关着模型发现、比 Aalis 晚启动：customModels 先
   const capabilities = (model: string) =>
     Response.json({ capabilities: model === 'viewer' ? ['completion', 'vision'] : ['completion', 'tools'] });
 
-  it.each(TRANSIENT)('$failure：记一条告警说在后台再取，只再探测还没探测到的，都探测到就停；不取列表', async ({
-    answer,
-    reason,
-  }) => {
+  const brokenBody = () =>
+    new Response(new ReadableStream({ start: body => body.error(new TypeError('terminated')) }), { status: 503 });
+
+  it.each([
+    ...TRANSIENT,
+    { failure: '503，正文已经断了', answer: brokenBody, reason: 'HTTP 503' },
+  ])('$failure：记一条告警说在后台再取，只再探测还没探测到的，都探测到就停；不取列表', async ({ answer, reason }) => {
     const world = await start(OLLAMA, refused, model => (model === 'viewer' ? answer() : capabilities(model)));
     const [plain, viewer] = world.models();
     expect(viewer.capabilities).not.toContain(LLMCapabilities.Vision);

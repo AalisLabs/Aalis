@@ -360,7 +360,7 @@ class OllamaClient {
         signal: AbortSignal.any([timeout, this.activation]),
       });
       if (!res.ok) {
-        await res.body?.cancel();
+        await res.body?.cancel().catch(() => {});
         if (res.status === 429 || res.status >= 500) throw failed(`HTTP ${res.status}`);
         return null;
       }

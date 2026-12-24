@@ -191,6 +191,18 @@ it('刷新时取不到列表：条目留着，只把原因报给点刷新的人�
   expect({ warns: w.warns, asked: w.asked(MODELS) }).toEqual({ warns: [], asked: 2 });
 });
 
+it('退出登录：吊销成了、应答的正文断在途中，照样回已退出登录', async () => {
+  const w = await start({ models: listed([MODEL]) });
+  const broken = () => new Response(new ReadableStream({ start: body => body.error(new TypeError('terminated')) }));
+  vi.stubGlobal('fetch', async (url: string | URL) =>
+    String(url).endsWith('/revoke')
+      ? broken()
+      : Response.json({ revocation_endpoint: 'https://auth.openai.com/oauth/revoke' }),
+  );
+  expect(await w.act('openaiSignOut')).toMatchObject({ status: 200 });
+  expect(w.warns).toEqual([]);
+});
+
 it('没登录时列表空是正常的：不发提示、不告警；列表里没有能用的之后退出登录，提示撤回', async () => {
   const signedOut = await start({ models: listed(UNUSABLE) }, 'none');
   expect({ notices: signedOut.notices(), warns: signedOut.warns }).toEqual({ notices: [], warns: [] });

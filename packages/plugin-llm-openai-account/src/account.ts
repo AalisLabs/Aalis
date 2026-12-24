@@ -592,7 +592,7 @@ export class Account {
       signal: this.authSignal(),
     });
     if (!config.ok) {
-      await config.body?.cancel();
+      await config.body?.cancel().catch(() => {});
       throw new Error(`OpenID 配置 ${config.status}`);
     }
     const endpoint = text(record(await config.json()).revocation_endpoint);
@@ -603,7 +603,7 @@ export class Account {
       body: new URLSearchParams({ token: refreshToken, token_type_hint: 'refresh_token', client_id: clientId }),
       signal: this.authSignal(),
     });
-    await res.body?.cancel();
+    await res.body?.cancel().catch(() => {});
     if (!res.ok) throw new Error(`吊销 ${res.status}`);
   }
 }

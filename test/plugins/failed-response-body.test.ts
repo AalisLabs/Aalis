@@ -14,6 +14,8 @@ import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
+import type { Account } from '../../packages/plugin-llm-openai-account/src/account.js';
+import { sendAs } from '../../packages/plugin-llm-openai-account/src/responses.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { registerProxyRoutes } from '../../packages/plugin-webui-server/src/routes/proxy.js';
@@ -24,7 +26,7 @@ import { captureRoutes } from '../fixtures/webui-routes.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 不用应答正文的几条路（请求失败、正文超限、跟随跳转）：正文要么读完、要么取消，否则正文大的那条连接一直占着，到超时或回收时才放开。
+// 不用应答正文的几条路（请求失败、换令牌重发、正文超限、跟随跳转）：正文要么读完、要么取消，否则正文大的那条连接一直占着，到超时或回收时才放开。
 // 网络服务是替身（跟随跳转的用真的网络服务，替身是 fetch），每次都回 respond 给的应答，正文一直不结束，记下有没有取消；取消
 // 本身报错，各处报的仍是请求失败那一条，跳转照跟。
 // ════════════════════════════════════════════════════════════
@@ -177,6 +179,19 @@ describe('请求失败时取消应答正文', () => {
     expect(JSON.stringify(res.body)).toContain(said);
     expectReleased();
   });
+});
+
+it('账号线路的请求回 401：取消应答的正文，换一枚令牌重发', async () => {
+  const account = { token: async (_signal: AbortSignal, rejected?: string) => ({ token: rejected ? 'at-2' : 'at-1' }) };
+  const sent: string[] = [];
+  respond = failing(401);
+  const { res } = await sendAs(account as unknown as Account, new AbortController().signal, async ({ token }) => {
+    sent.push(token);
+    return token === 'at-1' ? answer() : new Response('好');
+  });
+  expect(sent).toEqual(['at-1', 'at-2']);
+  expect(await res.text()).toBe('好');
+  expectReleased();
 });
 
 it('取不可信网址跟随跳转：取消跳转应答的正文，照去下一跳', async () => {

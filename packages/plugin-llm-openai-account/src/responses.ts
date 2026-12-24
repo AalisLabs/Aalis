@@ -98,7 +98,7 @@ export async function sendAs(
   let grant = await account.token(signal);
   let res = await send(grant);
   if (res.status === 401) {
-    await res.body?.cancel();
+    await res.body?.cancel().catch(() => {});
     grant = await account.token(signal, grant.token);
     res = await send(grant);
   }
