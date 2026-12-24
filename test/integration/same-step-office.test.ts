@@ -75,6 +75,21 @@ it('PowerPoint：加一页，再往这一页放图片与文字', async () => {
   expect(order(slides[0], { 图片: '<p:pic>', 文字: '说明' })).toEqual(['图片', '文字']);
 });
 
+it('PowerPoint：存下之后接着放图片，报文档已经不在', async () => {
+  const { results } = await playSteps(
+    dirs,
+    [
+      [['ppt_create', { filename: 'a.pptx' }]],
+      [
+        ['ppt_save', ([{ docId }]) => ({ docId })],
+        ['ppt_add_image', ([{ docId }]) => ({ docId, source: 'a.png' })],
+      ],
+    ],
+    { plugins: [officePlugin], seed: work => writeFileSync(join(work, 'a.png'), png()) },
+  );
+  expect(errorsIn(results)).toEqual([expect.stringContaining('文档不存在或已过期')]);
+});
+
 it('PDF：文字、新的一页、文字', async () => {
   const { results } = await edited('pdf', 'a.pdf', [
     ['add_text', { text: 'one' }],

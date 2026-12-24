@@ -592,7 +592,8 @@ export function registerPptTools(
 
       const bounds = clampBounds(state, position, { x: 0.5, y: 0.5, w: 5, h: 3.75 });
 
-      const slide = present ?? getSlide(state, slideNumber);
+      // 等的期间文档可能存下、释放了：先看文档还在不在，再找页
+      const slide = present ?? getSlide(requireState(docId), slideNumber);
       sessions.addImage(docId, 'pptx', buffer.length);
       slide.addImage({
         data: `${format.mime};base64,${buffer.toString('base64')}`,
