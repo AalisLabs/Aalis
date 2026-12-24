@@ -23,7 +23,7 @@ const SOURCE = {
   imageEmpty: '图片应答正文为空',
   imageTooLarge: '图片超过 {max} 字节的上限',
   retryWaiting: '模型请求没成，{seconds} 秒后第 {n} 次重试',
-  retryRecovered: '模型连接已恢复',
+  retryRecovered: '重试成功',
   retryFailed: '第 {n} 次重试没成',
   retryStopped: '重试已停下',
 } as const;

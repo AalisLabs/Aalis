@@ -20,7 +20,7 @@ import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
-import { TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import { resolveText, TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { SessionStepMessage } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -485,6 +485,18 @@ describe('重试的进度：带会话 id 时每次重发报一步', () => {
     ]);
     expect(steps[0].stepId).toBe(steps[1].stepId);
     expect(steps[0].text).toMatchObject({ i18n: '@aalis/api-llm', params: { seconds: 2, n: 1 } });
+  });
+
+  it('限速之后重发成功：两句都只说请求与重试，不说连接断过', async () => {
+    const { model } = scripted([{ fail: cut('限速') }, { reply: { content: '好' } }]);
+    const { events, steps } = recorder();
+    const pending = retrying(model, events).chat({ ...REQUEST, sessionId: 's1' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await pending;
+
+    const said = (language: string) => steps.map(({ text }) => resolveText(text as TextRef, [language]));
+    expect(said('zh-CN')).toEqual(['模型请求没成，2 秒后第 1 次重试', '重试成功']);
+    expect(said('en')).toEqual(['The model request failed; retry 1 in 2 s', 'Retry succeeded']);
   });
 
   it('一直失败：三步，各自开始后以 error 结束，等的秒数与次数逐步写', async () => {
