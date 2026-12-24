@@ -83,8 +83,8 @@ definePlugin({
 - `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局、结束这一轮的审批（见下文「审批」的结算）；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清掉消息历史之后通知订阅的客户端重新取快照，只清别的类型时只重报用量。
 - `plugins`：房间分组的组名取适配器实例的显示名。
 - `platform`：没有出生平台的会话按哪个入口平台取平台档。
-- `gateway`：`turn/send`、`turn/continue`、`turn/resume` 发的入站消息只有它收；缺席时这三个方法回 `unsupported`、不发消息，界面按发送失败显示。
-- `agent`、`checkpoint`、`compression`、`todoList`：停止回合（含全部停止里子会话的回合）、能回滚的回合（`rewind` 条目）、回滚与撤销回滚、改动、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`，功能位对应的一项为 false，快照不带能回滚的回合、计划与压缩线。
+- `gateway`：`turn/send`、`turn/continue`、`turn/resume` 发的入站消息只有它收；缺席时这三个方法回 `unsupported`、不发消息，界面按发送失败显示。网关在、`agent` 不在时前两个照收，网关在会话里回一句没有 agent 服务；`turn/resume` 注入的宿主通知网关会不出声地留到 agent 回来，所以当场回 `unsupported`。
+- `agent`、`checkpoint`、`compression`、`todoList`：接着做被打断的一轮、停止回合（含全部停止里子会话的回合）、能回滚的回合（`rewind` 条目）、回滚与撤销回滚、改动、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`，功能位对应的一项为 false，快照不带能回滚的回合、计划与压缩线。
 - `persona`：开轮时按这一轮的会话与开轮那条输入的平台问回复经不经结构化输出（`getReplyReader` 给不给），经的话她流式说的话在成为回复之前带 `pending`（见下文「条目」）；缺席或没实现这个方法时都不经。
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。

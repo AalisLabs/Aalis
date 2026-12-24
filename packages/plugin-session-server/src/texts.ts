@@ -35,6 +35,7 @@ const SOURCE = {
   noGateway: '没有消息网关，消息发不出去',
   noAgentForSubsessions: '没有能停止回合的 agent 服务，子会话的回合无法停止',
   noAgent: '没有能停止回合的 agent 服务',
+  noAgentToResume: '没有 agent 服务，被打断的那一轮接不上',
   turnNotRunning: '这一轮不在跑：{turnId}',
   notInterrupted: '最近一轮没有被打断',
   resumeBusy: '这个会话正在跑，或上一次接着做还没结束',

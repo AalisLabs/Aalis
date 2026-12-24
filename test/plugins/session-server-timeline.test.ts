@@ -56,6 +56,7 @@ import {
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
+import { provideAgent } from '../fixtures/agent.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideHome } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -6625,9 +6626,10 @@ describe('回合控制', () => {
 });
 
 describe('接着做被打断的一轮（turn/resume）', () => {
-  /** 网关换成记下注入的替身：ingressMessage 记下这一条，交回的 Promise 等用例落定它（续的那一轮结束，或在入站相位被挡下） */
+  /** 网关换成记下注入的替身：ingressMessage 记下这一条，交回的 Promise 等用例落定它（续的那一轮结束，或在入站相位被挡下）；agent 在场 */
   function ingressGateway(app: App, withdraw: () => void) {
     withdraw();
+    provideAgent(app.bind({ provide }).provide.use);
     const injected: Array<{ message: IncomingMessage; settle: (error?: Error) => void }> = [];
     app.bind({ provide }).provide.use(gateway, {
       dispatchOutbound: async () => {},
@@ -7564,5 +7566,25 @@ describe('接 agent 与网关', () => {
     expect(ctxs.map(ctx => [ctx.people, ctx.inbound?.fromTurn])).toEqual([[origin?.people, origin]]);
     await vi.waitFor(async () => expect(await c.summary(s.id)).toMatchObject({ interrupted: false }));
     expect(await c.summary(s.id)).not.toHaveProperty('reason');
+  });
+
+  it('agent 停用时打断的一轮：它停着时 turn/resume 当场回 unsupported，回来之后照常接着做', async () => {
+    const { app, s, c, turnItems } = await startAgent([callProbe, { content: '接着做完了' }], async ({ signal }) => {
+      await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), { once: true }));
+      return 'ok';
+    });
+    await c.call('turn/send', { sessionId: s.id, content: '帮我查' });
+    await vi.waitFor(async () => expect(await c.summary(s.id)).toMatchObject({ running: true }));
+    await app.plugins.disable(agentPlugin.name);
+    await vi.waitFor(async () => expect(await c.summary(s.id)).toMatchObject({ interrupted: true }));
+    for (let i = 0; i < 2; i++) {
+      expect(await c.fail('turn/resume', { sessionId: s.id })).toMatchObject({
+        message: '没有 agent 服务，被打断的那一轮接不上',
+        data: { code: 'unsupported' },
+      });
+    }
+    await app.plugins.enable(agentPlugin.name);
+    await c.call('turn/resume', { sessionId: s.id });
+    await vi.waitFor(() => expect(turnItems().at(-1)).toMatchObject({ outcome: 'replied' }));
   });
 });

@@ -172,7 +172,7 @@ export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandle
 
   /**
    * 接着做被打断的最近一轮：以会话记下的那一轮的事实（lastTurn.origin）注入一条宿主通知，续的那一轮的人、平台与类别都随被打断的
-   * 那一轮，不随发起请求的连接。与发消息排在同一队里，轮到时才核会话、网关与状态，核完当场登记，连点两下只有一次交出；交出就回，
+   * 那一轮，不随发起请求的连接。与发消息排在同一队里，轮到时才核会话、网关、agent 与状态，核完当场登记，连点两下只有一次交出；交出就回，
    * 不等续的那一轮跑完。交出之后网关报的错只记告警（请求已经回了）
    */
   function resume(sessionId: string) {
@@ -182,6 +182,8 @@ export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandle
       ensureNotRewinding(sessionId);
       const { lastTurn } = requireSession(sessionId);
       if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
+      // agent 不在时网关把它留到 agent 回来，会话里什么都不说：点的人当场知道接不上
+      if (!deps.agent.present) throw failure('unsupported', t('noAgentToResume'));
       const origin = lastTurn?.outcome === 'interrupted' ? lastTurn.origin : undefined;
       if (!origin) throw failure('conflict', t('notInterrupted'));
       if (deps.isRunning(sessionId) || resuming.has(sessionId)) throw failure('conflict', t('resumeBusy'));
