@@ -51,12 +51,18 @@ export default defineLocale<Source>()({
   messagesNotCaptured:
     "This turn's messages were not captured when it was committed; the conversation was not rolled back",
   alreadyRewound: "This turn's files have already been rewound; undo the last rewind first",
-  rewinding: 'This turn is already being rewound or undone',
+  rewinding: 'This session is already being rewound or undone',
   missedFiles:
     'The checkpoint plugin was disabled or reloaded during this turn; files that tools changed after that were not recorded and were not rewound',
   missedStates:
     'The checkpoint plugin was disabled or reloaded during this turn; state changed after that, such as the to-do list, was not recorded and was not rewound',
   noUndo: 'There is no rewind to undo',
+  turnSaid: 'the turn “{said}”',
+  turnAt: 'the turn at {at, datetime, short}',
+  undoFirst:
+    'Undo the rewind of {turn} first: it was rewound later and changed some of the same places. Nothing was changed this time',
+  rollbackFirst:
+    'Only one version can be kept of the places that both this and {turn} changed, and that turn’s version is there now; the one you are undoing is not lost. To switch, rewind the files of {turn} first, then undo this again. Nothing was changed this time',
   undoNotSaved: 'The files were rewound, but the undo record was not saved, so this rewind cannot be undone: {error}',
   undoNotCleared: 'The rewind was undone, but its undo record was not removed from the manifest: {error}',
   chatNotRewound: 'The checkpoint plugin is shutting down; the conversation was not rewound',

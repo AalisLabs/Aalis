@@ -672,6 +672,7 @@ export default defineLocale<Source>()({
   rewindErrors: '{count, plural, one {# change} other {# changes}} couldn’t be rewound: {items, list}',
   rewindLeftover: '{path} ({reason})',
   rewindUndo: 'Undo file rewind',
+  rewindUndoBoth: 'Undo both',
   rewindUndone: 'File rewind undone: {changes, list}',
   rewindUndoErrors: '{count, plural, one {# change} other {# changes}} couldn’t be undone: {items, list}',
   rewindLimits:

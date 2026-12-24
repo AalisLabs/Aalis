@@ -152,11 +152,11 @@ describe('检查点的目录正好在回滚、撤销途中要删，或正在删'
 
   // 一轮的与范围的：一样在做时另一样来
   it.each([
-    ['回滚一轮', '回滚到会话末尾', cases[0], cases[2], 'rewinding'],
-    ['回滚到会话末尾', '回滚一轮', cases[2], cases[0], 'rewinding'],
-    ['撤销回滚到会话末尾', '撤销一轮的回滚', cases[3], undoing, 'rewinding'],
-    ['撤销一轮的回滚', '撤销回滚到会话末尾', undoing, cases[3], 'noUndo'],
-  ] as const)('%s途中来%s：后到的回错误，什么都不动', async (_first, _second, running, later, reason) => {
+    ['回滚一轮', '回滚到会话末尾', cases[0], cases[2]],
+    ['回滚到会话末尾', '回滚一轮', cases[2], cases[0]],
+    ['撤销回滚到会话末尾', '撤销一轮的回滚', cases[3], undoing],
+    ['撤销一轮的回滚', '撤销回滚到会话末尾', undoing, cases[3]],
+  ] as const)('%s途中来%s：后到的回错误，什么都不动', async (_first, _second, running, later) => {
     const { svc, files, both } = await oneTurn();
     const act = typeof running === 'function' ? running : await running[2](svc);
     const late = typeof later === 'function' ? later : await later[2](svc);
@@ -170,8 +170,23 @@ describe('检查点的目录正好在回滚、撤销途中要删，或正在删'
       return done;
     };
     expect(await act(svc)).toMatchObject({ ok: true, errors: [] });
-    expect(refused).toMatchObject({ ok: false, restored: [], errors: [{ path: '', reason: t(reason) }] });
+    expect(refused).toMatchObject({ ok: false, restored: [], errors: [{ path: '', reason: t('rewinding') }] });
     expect(both()).toEqual(after);
+  });
+
+  it('回滚一轮途中来回滚另一轮：后到的回错误，什么都不动', async () => {
+    const { svc, disk, files } = await oneTurn();
+    await svc.runTurn('t2', 's', async () => void (await files.writeFile('/w/c.txt', 'c')));
+    const write = files.writeFile;
+    let refused: unknown;
+    files.writeFile = async (path, data) => {
+      files.writeFile = write;
+      refused = await svc.rollback('s', 't2', 'code', CREDENTIAL);
+      return write(path, data);
+    };
+    expect(await svc.rollback('s', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
+    expect(refused).toMatchObject({ ok: false, errors: [{ path: '', reason: t('rewinding') }] });
+    expect(disk.get('/w/c.txt')).toBe('c');
   });
 
   it('一个会话回滚到末尾途中，名字以它开头的另一个会话也回滚：互不挡着', async () => {

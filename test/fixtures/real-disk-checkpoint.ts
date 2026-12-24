@@ -72,6 +72,8 @@ export async function realDiskCheckpoint(tier: 'full' | 'isolated' = 'full') {
       use: {
         readEntries: readEntriesOf(history),
         getFullHistory: async () => [...history],
+        getMessagesBySessionRange: async (_: string, from: number, to: number) =>
+          history.filter(({ timestamp }) => (timestamp as number) >= from && (timestamp as number) <= to),
         saveMessage: async (_: string, message: Message) => {
           history.push(message);
           history.sort((a, b) => (a.timestamp as number) - (b.timestamp as number));
@@ -95,14 +97,16 @@ export async function realDiskCheckpoint(tier: 'full' | 'isolated' = 'full') {
   /** 工作目录里的路径报成相对的 */
   const relative = (path: string) => path.slice(work.length + 1);
 
-  /** 回滚或撤销之后的样子与报出来的 */
-  const outcome = ({ errors, conflicts, ...result }: RollbackResult) => {
+  /** 回滚或撤销之后的样子与报出来的。again 是这次范围回滚还能再撤销 */
+  const outcome = ({ errors, conflicts, blockedBy, rangeId, ...result }: RollbackResult & { rangeId?: string }) => {
     restored = result.restored.map(relative);
     reasons = errors.map(error => toSource<string | TextRef>(error.reason));
     return {
       tree: treeOf(work),
       errors: errors.map(error => relative(error.path)),
       conflicts: conflicts.map(relative),
+      ...(blockedBy && { blockedBy }),
+      ...(rangeId && { again: true }),
     };
   };
   let restored: string[] = [];
@@ -166,6 +170,8 @@ export async function realDiskCheckpoint(tier: 'full' | 'isolated' = 'full') {
       range = rangeId ?? '';
       return { complete, ...outcome(ranged), messages: history.map(message => message.content) };
     },
+    /** chat 的对话里此刻有哪几轮说的话 */
+    said: () => history.map(message => message.content),
     /** 从 turnId 这一轮回滚到会话末尾会怎样：能不能执行，要回滚几个文件 */
     async previewFrom(turnId: string, scope: RollbackScope) {
       const { complete, fileCount } = await svc.previewRange('chat', turnId, scope);

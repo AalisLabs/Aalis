@@ -13,7 +13,7 @@ import type { TimelineItem } from './live-session';
 // 命令与外部工具的效果撤不回；回滚范围内有转到后台的调用时另写明它们在各自回合结束之后写的文件不会撤回（回合提交之后的写入不进该回合的
 // 检查点）。只回对话的写明删掉的不能恢复。
 // 结果如实回报：恢复与删除了几个文件、删掉几条消息；这一轮之后又被改过、没有动的文件另起一条不自动消失的提示，点名写出；没能回滚的
-// 写原因。改了文件的成功提示上有「撤销文件回滚」，撤销的结果同样回报。
+// 写原因。改了文件的成功提示上有「撤销文件回滚」，撤销的结果同样回报；要先撤另一轮的、没做完还能再撤的，提示上有接着撤的按钮。
 // 结果带回删掉的输入里 owner 发的文字（prompt）时放回输入框，不自动发，附件不放回
 
 export interface RewindTarget {
@@ -48,6 +48,7 @@ function reportLeftovers(
   checkpoints: string | undefined,
   result: RewindResult,
   errors: 'rewindErrors' | 'rewindUndoErrors',
+  action?: { label: string; run(): void },
 ) {
   if (result.conflicts.length > 0) {
     toast({ kind: 'danger', text: tr('rewindConflicts', { count: result.conflicts.length, paths: result.conflicts }) });
@@ -55,23 +56,40 @@ function reportLeftovers(
   if (result.errors.length > 0) {
     // 不关哪个文件的（消息没删掉、撤销记录没存下）没有路径，只写原因
     const items = result.errors.map(({ path, reason }) => (path ? t('rewindLeftover', { path, reason }) : reason));
-    toast({ kind: 'danger', text: tr(errors, { count: items.length, items }), source: checkpoints });
+    toast({ kind: 'danger', text: tr(errors, { count: items.length, items }), source: checkpoints, action });
   }
 }
 
-/** 撤销某一轮上一次回滚对文件做的改动，结果照回滚的回报：成功提示上的按钮与这一轮的菜单共用 */
+/**
+ * 撤销某一轮上一次回滚对文件做的改动，给了 rangeId 的撤销那次范围回滚，结果照回滚的回报：成功提示上的按钮与这一轮的菜单共用。
+ * 要先撤另一轮的，提示上的按钮先撤那一轮，撤成了接着撤这一个（then）：那一轮的对话可能删掉了，时间线上没有它的菜单
+ */
 export function useRewindUndo(sessionId: string) {
   const client = useSessionClient();
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
   const checkpoints = useProvider(CHECKPOINT);
-  return async (turnId: string, rangeId?: string) => {
+  const undo = async (turnId: string, rangeId?: string, then?: () => Promise<void>): Promise<void> => {
+    const again = () => undo(turnId, rangeId, then);
     try {
       const result = await client.request('turn/rewind/undo', { sessionId, turnId, ...(rangeId && { rangeId }) });
+      const { blockedBy, errors } = result;
+      if (blockedBy) {
+        const [{ reason }] = errors;
+        const both = { label: tr('rewindUndoBoth'), run: () => void undo(blockedBy.turnId, undefined, again) };
+        toast({
+          kind: 'danger',
+          text: typeof reason === 'string' ? reason : text(reason),
+          ...(blockedBy.first === 'undo' && { action: both }),
+        });
+        return;
+      }
       const changes = changesOf(result);
       if (rangeId && result.ok) toast({ kind: 'success', text: tr('rangeUndone') });
       else if (changes.length > 0) toast({ kind: 'success', text: tr('rewindUndone', { changes }) });
-      reportLeftovers(toast, checkpoints, result, 'rewindUndoErrors');
+      const retry = result.rangeId === undefined ? undefined : { label: tr('rangeUndo'), run: () => void again() };
+      reportLeftovers(toast, checkpoints, result, 'rewindUndoErrors', retry);
+      if (errors.length === 0) await then?.();
     } catch (err) {
       toast({
         kind: 'danger',
@@ -80,6 +98,7 @@ export function useRewindUndo(sessionId: string) {
       });
     }
   };
+  return (turnId: string, rangeId?: string) => undo(turnId, rangeId);
 }
 
 export function RewindDialog({

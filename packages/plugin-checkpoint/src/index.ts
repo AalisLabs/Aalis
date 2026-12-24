@@ -149,7 +149,6 @@ async function run(caps: Caps): Promise<void> {
   registerVersionTools(withToolGroups(caps.tools.use, ['system']), {
     service,
     local: { reach: caps.reach.use, storage: gateway },
-    memory,
     sessionManager,
     tmpDir: cfg.tmpDir,
   });

@@ -980,7 +980,8 @@ export const TurnRewindPreviewResultSchema = z.object({
 /**
  * 回滚与撤销回滚的结果，含义同 api-checkpoint 的 RollbackResult（删掉的各条不上线）；删掉的输入里有 owner 发的提问时另有 prompt：
  * 它们的文字（同时间线上提问条目的文字），空行连起来，客户端放回输入框。范围回滚与它的撤销同 RangeRollbackResult：另带 turnIds
- * 与存下了恢复记录时的 rangeId，ok 要 errors 与 conflicts 都为空，prompt 只取目标那一轮的
+ * 与存下了恢复记录时的 rangeId（撤销没做完、能再撤销的也带），ok 要 errors 与 conflicts 都为空，prompt 只取目标那一轮的。撤销被另一轮
+ * 挡着、什么都没动的带 blockedBy：先撤销（undo）或先回滚（rollback）那一轮，再来撤销
  */
 export const TurnRewindResultSchema = z.object({
   ok: z.boolean(),
@@ -988,6 +989,7 @@ export const TurnRewindResultSchema = z.object({
   deleted: z.array(z.string()),
   errors: z.array(z.object({ path: z.string(), reason: TextSchema })),
   conflicts: z.array(z.string()),
+  blockedBy: z.object({ turnId: z.string(), first: z.enum(['undo', 'rollback']) }).optional(),
   deletedMessages: z.number().int().nonnegative(),
   prompt: z.string().optional(),
   rangeId: z.string().optional(),

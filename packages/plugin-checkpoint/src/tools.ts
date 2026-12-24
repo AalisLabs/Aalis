@@ -9,22 +9,12 @@ import { isUtf8 } from 'node:buffer';
 import { join } from 'node:path';
 import type { Judgment } from '@aalis/api-authority';
 import { fitPage, largestFitting } from '@aalis/api-llm';
-import type { MemoryService } from '@aalis/api-memory';
 import type { ReachCredential, ReachRequest } from '@aalis/api-reach';
 import { type AccessVerdict, accessOf, type SessionManagerService } from '@aalis/api-session-manager';
 import { type LocalFiles, type LocalItem, localCall } from '@aalis/api-storage';
 import type { BoundTools, ToolCallContext } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
-import {
-  type ArchivedForward,
-  buildAttachmentRefMatcher,
-  formatTimeLabel,
-  type Message,
-  parseAttachmentRefs,
-  readableMentions,
-  WellKnownMetadataKeys,
-  withForwards,
-} from '@aalis/schema-message';
+import { formatTimeLabel } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { isInside, look, type PathState } from './path-state.js';
 import type { CheckpointServiceImpl } from './service.js';
@@ -43,7 +33,6 @@ interface ToolDeps {
   service: CheckpointServiceImpl;
   /** 签发凭据与开本机文件视图的两项服务 */
   local: Parameters<typeof localCall>[0];
-  memory: Pick<ServiceSelection<MemoryService>, 'use'>;
   sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>;
   /** 数据目录的 tmp 的真实路径，各会话的临时区在它下面 */
   tmpDir: string;
@@ -84,21 +73,6 @@ const aboutOf = ({ id, at, saved, moved }: Backup) => ({
 /** 有没有能用的 */
 const hasBackup = (versions: ReturnType<typeof distinct>) => versions.some(each => 'saved' in each);
 
-/** 一条输入里发言人自己写的话：存档另记了的用那一份（引用与附件的描述不在里面），附件与转发的占位去掉，@ 写成名字 */
-function spokenIn({ content, metadata }: Message): string {
-  const { SpokenContent, Forwards } = WellKnownMetadataKeys;
-  const spoken = metadata?.[SpokenContent];
-  const forwards = metadata?.[Forwards] as readonly ArchivedForward[] | undefined;
-  const said = withForwards(
-    readableMentions(typeof spoken === 'string' ? spoken : (content ?? '')),
-    forwards?.map(({ id }) => ({ id, content: '' })),
-  );
-  return parseAttachmentRefs(said).reduce(
-    (rest, { kind, ref }) => rest.replace(buildAttachmentRefMatcher(kind, ref), ''),
-    said,
-  );
-}
-
 /** 一份旧版本的内容，从 startLine 到 endLine：整个结果不超过 maxTokens 个 token，给到放得下的最后一整行，写明从哪接着看 */
 function contentOf(
   path: string,
@@ -136,10 +110,7 @@ function contentOf(
   return largestFitting(0, first.length, head, maxTokens);
 }
 
-export function registerVersionTools(
-  tools: BoundTools,
-  { service, local, memory, sessionManager, tmpDir }: ToolDeps,
-): void {
+export function registerVersionTools(tools: BoundTools, { service, local, sessionManager, tmpDir }: ToolDeps): void {
   /** 开始一次调用：path 是给的路径 */
   async function begin(given: string, callCtx: ToolCallContext) {
     const origin: Judgment[] = [];
@@ -215,17 +186,8 @@ export function registerVersionTools(
     const verdict = accessTo(record, callCtx);
     if (!verdict.ok) return { session: '别的会话（判不出来历，看不了内容也恢复不了）' };
     if (!verdict.inRange) return { session: '别的会话（看内容、恢复要 owner 批）' };
-    let asked = '';
-    // 收下的几条排在前面，到第一条不是的为止；够长了就不再取
-    for (const at of messages) {
-      if (asked.length > ASKED_CHARS) break;
-      const said = await memory.use.getMessagesBySessionRange(sessionId, at, at);
-      const input = said.find(({ role }) => role === 'user');
-      if (!input) break;
-      asked = `${asked} ${spokenIn(input)}`.replace(/\s+/g, ' ').trim();
-    }
     return {
-      asked: truncateChars(asked, ASKED_CHARS, '…') || undefined,
+      asked: await service.asked(sessionId, messages, ASKED_CHARS),
       session: sessionId === callCtx.sessionId ? undefined : sessionId,
     };
   }

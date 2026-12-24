@@ -2,10 +2,13 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
+import type { SessionMethodResult } from '../../packages/api-session-protocol/src/index.js';
 import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
 import { IMAGE_PROXY_HEADER } from '../../packages/api-webui/src/index.js';
+import { t as checkpointText } from '../../packages/plugin-checkpoint/src/texts.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import type { SessionItem, SessionSummary } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
+import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { stubIntersection, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import {
@@ -1026,6 +1029,107 @@ describe('时间线', () => {
       .getByText(/有 1 个文件之后又被改过，没有动：\/w\/d\.ts。要拿回旧的一份/)
       .closest('.toast') as HTMLElement;
     expect(within(changed).queryByRole('link', { name: '查看日志' })).toBeNull();
+  });
+
+  describe('撤销被另一轮的回滚挡着、没做完', () => {
+    const done: SessionMethodResult<'turn/rewind/undo'> = {
+      ok: true,
+      restored: ['/w/a'],
+      deleted: [],
+      errors: [],
+      conflicts: [],
+      deletedMessages: 0,
+    };
+    const refused = (reason: string | TextRef, more: object) => ({
+      ...done,
+      ok: false,
+      restored: [],
+      errors: [{ path: '', reason }],
+      ...more,
+    });
+    const blocked = (turnId: string, first: 'undo' | 'rollback', reason: string | TextRef = `先动 ${turnId}`) =>
+      refused(reason, { blockedBy: { turnId, first } });
+    /** 时间线上只有 t2，results 是依次撤销的结果；从菜单撤销 t2 */
+    async function undoing(...results: Array<typeof done>) {
+      app = await renderApp(
+        '/s/s1',
+        {
+          'session/subscribe': () =>
+            snapshot([
+              turn('t2', { outcome: 'replied' }),
+              agentMessage('a2', '第二轮', { turnId: 't2' }),
+              rewind([{ turnId: 't2', undo: true }]),
+            ]),
+          'turn/rewind/undo': () => results.shift() as typeof done,
+        },
+        CHECKPOINTS,
+      );
+      fireEvent.click(within(await timeline()).getByRole('button', { name: '回到这一轮之前' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: '撤销文件回滚' }));
+      const toasts = within(screen.getByRole('region', { name: '通知' }));
+      return {
+        toasts,
+        undone: () => requests('turn/rewind/undo').map(params => (params as { turnId: string }).turnId),
+        /** 写着 text 的那条提示 */
+        toast: async (text: string) => within((await toasts.findByText(text)).closest('.toast') as HTMLElement),
+      };
+    }
+
+    it('要先撤别的一轮：提示写原因、带按钮，不带日志入口；点了先撤它，再接着撤原来的，隔着几轮也一样', async () => {
+      const { toasts, toast, undone } = await undoing(blocked('t1', 'undo'), blocked('t3', 'undo'), done, done, done);
+      const first = await toast('先动 t1');
+      expect(first.queryByRole('link', { name: '查看日志' })).toBeNull();
+      fireEvent.click(first.getByRole('button', { name: '连它一起撤销' }));
+      fireEvent.click((await toast('先动 t3')).getByRole('button', { name: '连它一起撤销' }));
+      await vi.waitFor(() => expect(undone()).toEqual(['t2', 't1', 't3', 't1', 't2']));
+      expect(await toasts.findAllByText('已撤销文件回滚：恢复 1 个文件')).toHaveLength(3);
+    });
+
+    it('先撤的那一轮没撤成：不接着撤原来的', async () => {
+      const { toast, undone } = await undoing(blocked('t1', 'undo'), refused('没有权限', {}));
+      fireEvent.click((await toast('先动 t1')).getByRole('button', { name: '连它一起撤销' }));
+      await toast('有 1 处没能撤销：没有权限');
+      expect(undone()).toEqual(['t2', 't1']);
+    });
+
+    it('要先回滚别的一轮：只写原因，没有按钮', async () => {
+      const reason = checkpointText('rollbackFirst', { turn: checkpointText('turnSaid', { said: '改一下' }) });
+      const { toast } = await undoing(blocked('t1', 'rollback', reason));
+      expect((await toast(reason.source)).queryByRole('button', { name: '连它一起撤销' })).toBeNull();
+    });
+  });
+
+  it('撤销范围回滚没做完、恢复记录还在：提示上能再撤销一次，做完了没有', async () => {
+    const result = { ok: false, restored: [], deleted: [], conflicts: [], deletedMessages: 0 };
+    const results = [
+      { ...result, errors: [{ path: '/w/a', reason: '没有权限' }], rangeId: 'range-1' },
+      { ...result, errors: [{ path: '', reason: '没有可以撤销的回滚' }] },
+    ];
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1', { outcome: 'replied' }), agentMessage('a1', '第一轮'), rewind([{ turnId: 't1' }])]),
+      'turn/rewind/preview': () => ({
+        revision: 'r1',
+        turnIds: ['t1'],
+        fileCount: 1,
+        messageCount: 2,
+        complete: true,
+      }),
+      'turn/rewind': () => ({ ...result, ok: true, restored: ['/w/a'], errors: [], rangeId: 'range-1' }),
+      'turn/rewind/undo': () => results.shift() as (typeof results)[number],
+    });
+    fireEvent.click(within(await timeline()).getByRole('button', { name: '回到这一轮之前' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '回滚从这里起的文件改动' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await dialog.findByText(/1 轮、2 条消息、1 个文件/);
+    fireEvent.click(dialog.getByRole('button', { name: '回滚' }));
+    fireEvent.click(await screen.findByRole('button', { name: '撤销这次回滚' }));
+    const failed = (await screen.findByText('有 1 处没能撤销：/w/a（没有权限）')).closest('.toast') as HTMLElement;
+    fireEvent.click(within(failed).getByRole('button', { name: '撤销这次回滚' }));
+    const again = (await screen.findByText('有 1 处没能撤销：没有可以撤销的回滚')).closest('.toast') as HTMLElement;
+    expect(within(again).queryByRole('button', { name: '撤销这次回滚' })).toBeNull();
+    const undo = { sessionId: 's1', turnId: 't1', rangeId: 'range-1' };
+    expect(requests('turn/rewind/undo')).toEqual([undo, undo]);
   });
 
   it('回滚什么都没变：只有之后又改过的、没能回滚的时不写「这一轮没有可以回滚的改动」，都没有时才写；没改文件的不带撤销', async () => {

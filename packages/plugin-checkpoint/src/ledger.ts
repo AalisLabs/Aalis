@@ -121,12 +121,31 @@ function movesOf(items: readonly Item[]): (path: string) => string {
   return path => moved.get(path) ?? spread(path).at(-1)!;
 }
 
-/** 一轮的记录；undo 是单独回滚过它的撤销记录，rolledAt 是回滚完的时刻，undone 是已经撤销过了 */
+/**
+ * 一轮的记录；undo 是单独回滚过它的撤销记录，rolledAt 是回滚完的时刻，undone 是已经撤销过了；rewound 是撤销过的几次各从什么时刻回滚着、到什么
+ * 时刻撤销
+ */
 interface Turn {
   startedAt: number;
   items: Item[];
   undo?: { rolledAt: number; items: Item[]; undone?: true };
+  rewound?: Array<{ from: number; to: number }>;
 }
+
+/**
+ * 文件回滚过、还没撤销的。回滚时什么都没动的（建的目录里还有之后一轮的）记录是空的，只给 {@link afterRollbacks} 看；撤销过的也是空的：都
+ * 没有可撤销的，照样能再回滚
+ */
+export const isRolledBack = <T extends Turn>(turn: T): turn is T & { undo: NonNullable<T['undo']> } =>
+  (turn.undo?.items.length ?? 0) > 0;
+
+/** turn 最近一次变的时刻：回滚着的是那次回滚，没有回滚着的是上一次撤销，都没有的是它开始 */
+export const changedAt = (turn: Turn): number =>
+  isRolledBack(turn) ? turn.undo.rolledAt : Math.max(turn.startedAt, turn.rewound?.at(-1)?.to ?? 0);
+
+/** turn 在 at 那一刻回滚着 */
+export const rolledBackAt = ({ undo, rewound = [] }: Turn, at: number): boolean =>
+  (undo !== undefined && !undo.undone && undo.rolledAt <= at) || rewound.some(({ from, to }) => from <= at && at < to);
 
 /**
  * 要回滚的一轮 turn 的记录，照比它早的几轮在它之后单独回滚过的改准。那几轮移走的目录移回了，记在里面的各处跟着换。那几轮建的目录，回滚时
@@ -138,20 +157,21 @@ export function afterRollbacks(
   earlier: readonly Turn[],
 ): { items: Item[]; after: PathStates } {
   /** 看过的几轮回滚时移动的，按回滚的先后 */
-  const undone: Array<{ rolledAt: number; moved: (path: string) => string }> = [];
-  /** startedAt 开始的一轮记下的 path 此刻在哪 */
+  const undone: Array<{ each: Turn; rolledAt: number; moved: (path: string) => string }> = [];
+  /** startedAt 开始的一轮记下的 path 此刻在哪。它开始时就回滚着的几轮，它记的已经是移回之后的 */
   const now = (path: string, startedAt: number) =>
-    undone.reduce((at, { rolledAt, moved }) => (rolledAt <= startedAt ? at : moved(at)), path);
+    undone.reduce((at, { each, moved }) => (rolledBackAt(each, startedAt) ? at : moved(at)), path);
   /** 没撤完的各处，那几轮之前有没有：几轮都动过的照最早的 */
   const left = new Map<string, { was: boolean; mode?: number }>();
-  for (const { startedAt, items, undo: record } of earlier) {
-    const undo = record?.undone ? undefined : record;
+  for (const each of earlier) {
+    const { startedAt, items } = each;
+    const undo = each.undo?.undone ? undefined : each.undo;
     const homes = items.map(({ home }) => home && now(home, startedAt));
     if (undo) {
-      undone.push({ rolledAt: undo.rolledAt, moved: movesOf(undo.items) });
+      undone.push({ each, rolledAt: undo.rolledAt, moved: movesOf(undo.items) });
       undone.sort((a, b) => a.rolledAt - b.rolledAt);
-      // 这一轮开始之前就回滚了的，这一轮看到的已经是回滚之后
-      if (undo.rolledAt <= turn.startedAt) continue;
+      // 这一轮开始时就回滚着的，这一轮看到的已经是回滚之后
+      if (rolledBackAt(each, turn.startedAt)) continue;
     }
     for (const [i, item] of items.entries()) {
       const home = homes[i];
@@ -180,6 +200,36 @@ export function afterRollbacks(
     );
   }
   return { items, after };
+}
+
+/** 一轮改过的各处：记录里的与回滚时动的 */
+const touchedBy = ({ items, undo }: Turn): string[] =>
+  [...items, ...(undo?.items ?? [])].flatMap(({ home, at }) => (home === undefined ? [at] : [home, at]));
+
+/**
+ * turns 里回滚着、与 turn 动过同一处的：是同一处，或一处在另一处里面。从最近变的一轮往前看，它回滚时与它自己移动过的，turn 动过的各处连同
+ * 移动之前在哪再往前找：更早的几轮，记的是那时的写法
+ */
+export function sharing<T extends Turn>(turn: Turn, turns: readonly T[]): T[] {
+  const places = new Set(touchedBy(turn));
+  const found: T[] = [];
+  for (const each of [...turns].sort((a, b) => changedAt(b) - changedAt(a))) {
+    if (isRolledBack(each)) {
+      const its = new PathTree<string>();
+      for (const path of touchedBy(each)) its.add(folded(path), path);
+      if ([...places].map(folded).some(path => its.over(path).length > 0 || its.under(path).length > 0))
+        found.push(each);
+    }
+    for (const items of [each.undo?.items ?? [], each.items]) {
+      const back = items.flatMap(({ home, at, ...item }) =>
+        home === undefined || home === at ? [] : [{ ...item, home: at, at: home }],
+      );
+      if (back.length === 0) continue;
+      const before = movesOf(back);
+      for (const path of [...places]) places.add(before(path));
+    }
+  }
+  return found;
 }
 
 const keys = new Map<string, string>();

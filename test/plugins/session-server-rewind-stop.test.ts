@@ -141,13 +141,13 @@ it('会话自己设了完全放行，改的文件在项目外：回滚做到一�
 it('会话设成了只读（缺省的写得了项目）：回滚读清单时停机，一个文件都不写，没写成的进日志', async () => {
   const { app, c, without, code, lines, paths } = await changedTurn({ tier: 'readonly' });
   const begun = deferred();
-  const { getManifest } = CheckpointServiceImpl.prototype;
-  vi.spyOn(CheckpointServiceImpl.prototype, 'getManifest').mockImplementation(function (
+  const { rollback } = CheckpointServiceImpl.prototype;
+  vi.spyOn(CheckpointServiceImpl.prototype, 'rollback').mockImplementation(function (
     this: CheckpointServiceImpl,
     ...args
   ) {
     begun.resolve();
-    return getManifest.apply(this, args);
+    return rollback.apply(this, args);
   });
   void send(c, 'turn/rewind', code);
   await begun.promise;

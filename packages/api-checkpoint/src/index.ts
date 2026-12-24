@@ -53,8 +53,8 @@ export interface CheckpointService {
   /**
    * 回滚预览的那一段：scope 同 {@link rollback}，文件按回合从新到旧回滚（比与写回同 {@link rollback}），对话先把各项会话状态
    * （{@link CheckpointState}）写回目标回合开始时的值，再删掉这一段的全部消息：压缩过的那部分原文随摘要退回而重新活跃。
-   * 此刻的预览不完整或 revision 不等于 expectedRevision、回滚文件而牵涉的回合有文件回滚过还没撤销时什么都不做，结果里只有一条
-   * 整轮的错误。动手之前先存下恢复记录（结果的 rangeId）；文件回滚有错误或冲突、期间历史变了、有状态写不回时不删对话。这个会话
+   * 此刻的预览不完整或 revision 不等于 expectedRevision、回滚文件而牵涉的回合有只回滚了一部分的时什么都不做，结果里只有一条
+   * 整轮的错误；文件整个回滚过、还没撤销的回合不再动它的文件。动手之前先存下恢复记录（结果的 rangeId）；文件回滚有错误或冲突、期间历史变了、有状态写不回时不删对话。这个会话
    * 的别的回滚与撤销（一轮的与范围的）正在跑时回错误
    */
   rollbackRange(
@@ -66,9 +66,10 @@ export interface CheckpointService {
   ): Promise<RangeRollbackResult>;
   /**
    * 撤销一次范围回滚，rangeId 是 {@link rollbackRange} 交回的：先把删掉的消息照原样（时间戳与内容）放回，把会话状态写回回滚之前的值，再把
-   * 这次回滚了文件的回合按 {@link undoRollback} 撤销，做到这里就删掉恢复记录，文件没做成的按那一轮再撤销。消息、状态放不回的不动文件，恢复
-   * 记录留着，可以再撤销。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、恢复记录不在（撤销过、会话清掉了、它牵涉的回合被淘汰）、
-   * 记下的会话状态有一项此刻没有登记（登记回来之后可以再撤销）时什么都不做，结果里只有一条整轮的错误
+   * 这次回滚了文件的回合按 {@link undoRollback} 撤销，从最晚回滚的一轮撤起，都做完就删掉恢复记录。有一轮没做成、能再撤销的就停在那里；消息、
+   * 状态放不回的不动文件。这两种恢复记录都留着，结果带 rangeId，再撤销时接着做。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、
+   * 恢复记录不在（撤销过、会话清掉了、它牵涉的回合被淘汰）、记下的会话状态有一项此刻没有登记（登记回来之后可以再撤销）、文件被这一段以外的
+   * 一轮挡着（blockedBy，先动了那一轮之后可以再撤销）时什么都不做，结果里只有一条整轮的错误
    */
   undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult>;
   /**
@@ -89,7 +90,7 @@ export interface CheckpointService {
    * 回滚某回合；回合 id 与 agent 的回合 id 相同。回滚文件（恢复、删除、移回）时，要动的路径里这一轮结束之后又被改过的（不分是谁
    * 改的）不动、列进 conflicts，目录或文件因此没回去的计入 errors，别的路径照样撤；只是跟着移走的目录搬过去的、之后放进它或新建的
    * 目录里的，内容不动，不列；经这张凭据开的本机文件视图比与写回，按凭据此刻的判定：写不了、读不出的如实报进 errors。没给凭据、
-   * 或存储没有本机文件视图时，每一条都报进 errors，文件不动。回滚过文件、还没撤销的一轮不能再回滚文件；同一轮的回滚与撤销同一
+   * 或存储没有本机文件视图时，每一条都报进 errors，文件不动。回滚过文件、还没撤销的一轮不能再回滚文件；一个会话的回滚与撤销同一
    * 时刻只跑一个。这两种情形结果里只有一条整轮的错误，什么都不做
    */
   rollback(
@@ -100,7 +101,9 @@ export interface CheckpointService {
   ): Promise<RollbackResult>;
   /**
    * 撤销这一轮上一次回滚对文件做的改动；一时写不成、读不出的（进 errors）留着，可以再撤销一次。上一次回滚之后又被改过的路径不动、列进
-   * conflicts，放回去的地方有了别的东西的进 errors，这两种不留着。凭据同 {@link rollback}。删掉的消息不恢复
+   * conflicts，放回去的地方有了别的东西的进 errors，这两种不留着。凭据同 {@link rollback}。删掉的消息不恢复。
+   * 它回滚之前就有、又与它动过同一处的各轮，回滚没回滚要都与它刚回滚完时一样，不一样的什么都不动，写明先动哪一轮（blockedBy）；没动过同一处
+   * 的几轮先撤哪一轮都行
    */
   undoRollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
   /**
@@ -137,7 +140,10 @@ export interface RangePreview {
 export interface RangeRollbackResult extends RollbackResult {
   /** errors 与 conflicts 都为空：这一段整个回滚（或撤销）完了。冲突也算没做完：范围回滚的文件有冲突时不删对话 */
   ok: boolean;
-  /** 恢复记录的 id，交给 {@link CheckpointService.undoRange}；没存下恢复记录（动手之前就停下了）的没有 */
+  /**
+   * 恢复记录的 id，交给 {@link CheckpointService.undoRange}；没存下恢复记录（动手之前就停下了）的没有。撤销没做完、恢复记录还留着的也带，
+   * 可以再撤销
+   */
   rangeId?: string;
   /** 牵涉的回合 */
   turnIds: string[];
@@ -183,6 +189,11 @@ export interface RollbackResult {
   errors: Array<{ path: string; reason: string | TextRef }>;
   /** 这一轮（撤销时：上一次回滚）之后又被改过、所以没有动的路径。不算错误 */
   conflicts: string[];
+  /**
+   * 撤销被另一轮挡着、什么都没动：先撤销它的回滚（undo），或先回滚它的文件（rollback），再来撤销。原因同时在 errors 里。turnId 那一轮的对话
+   * 可能已经删了
+   */
+  blockedBy?: { turnId: string; first: 'undo' | 'rollback' };
   /** 从记忆里删掉的消息条数；不删对话时为 0 */
   deletedMessages: number;
   /**

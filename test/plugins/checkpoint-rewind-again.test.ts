@@ -327,6 +327,19 @@ describe('单独回滚过的一轮，再从更早的一轮回滚到会话末尾'
     expect(await complete()).toBe(true);
   });
 
+  it('那一轮分两次撤销完、有一处之后又被改过没撤成的：能执行', async () => {
+    await three();
+    await disk.chat('t4', () => disk.files.write('d/x', 'x4').then(() => disk.files.write('b', 'b4')));
+    await disk.rollbackTurn('t4');
+    disk.put('b', '手改的');
+    mkdirSync(disk.at('d'));
+    chmodSync(disk.at('d'), 0o555);
+    expect(await disk.undoTurn('t4')).toMatchObject({ errors: ['d/x'], conflicts: ['b'] });
+    chmodSync(disk.at('d'), 0o755);
+    expect((await disk.undoTurn('t4')).errors).toEqual([]);
+    expect((await disk.previewFrom('t1', 'code')).complete).toBe(true);
+  });
+
   it('那一轮只回去了一部分的：预览就说不能执行，什么都不动', async () => {
     await three();
     await disk.chat('t4', () => disk.files.write('b', 'b4').then(() => disk.files.write('d', 'd4')));
@@ -441,6 +454,16 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
     rmSync(disk.at('d/e/x'));
     expect(await disk.rollbackTurn('t1')).toEqual({ tree: start, ...none });
     expect(await undoable()).toEqual(['t1']);
+  });
+
+  it('给目录改名的一轮回滚、撤销过，那之后新跑的一轮改里面的文件；再先后回滚这两轮：同第一轮之前一样', async () => {
+    disk.put('d/x', 'x0');
+    await disk.chat('t1', () => disk.files.move('d', 'k'));
+    await disk.rollbackTurn('t1');
+    await disk.undoTurn('t1');
+    await disk.chat('t2', () => disk.files.write('k/x', 'x2'));
+    await disk.rollbackTurn('t1');
+    expect(await disk.rollbackTurn('t2')).toEqual({ tree: { 'd/': null, 'd/x': 'x0' }, ...none });
   });
 
   it('撤销时有一处之后又被改过、没撤成的一轮算撤销过：再回滚后面一轮，它建的目录留着', async () => {

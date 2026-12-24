@@ -654,6 +654,7 @@ const SOURCE = {
   rewindErrors: '有 {count, number} 处没能回滚：{items, list}',
   rewindLeftover: '{path}（{reason}）',
   rewindUndo: '撤销文件回滚',
+  rewindUndoBoth: '连它一起撤销',
   rewindUndone: '已撤销文件回滚：{changes, list}',
   rewindUndoErrors: '有 {count, number} 处没能撤销：{items, list}',
   rewindLimits: '回滚只撤回经存储的文件改动，命令与外部工具的效果撤不回。',
