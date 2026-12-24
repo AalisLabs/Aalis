@@ -24,7 +24,7 @@ const { start } = providerFixture();
 const CASES: Array<[string | undefined, ChatResponse['finishReason']]> = [
   ['length', 'length'],
   ['stop', 'stop'],
-  ['insufficient_system_resource', 'other'],
+  ['load', 'other'],
   [undefined, undefined],
 ];
 

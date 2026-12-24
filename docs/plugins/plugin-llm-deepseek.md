@@ -20,7 +20,7 @@ definePlugin({
 })
 ```
 
-出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个模型 ``provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), { entryId: `${lifecycle.use.id}/${modelId}`, label })``：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；连不上、超时、读应答途中断开、429 与 5xx（[写在 200 的应答里](../utils/util-openai-compat.md#概述)的也算）报成 `TransientError`，等 2、4、8 秒各重发一次，流式请求只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），别的 4xx 与[写明额度用完的 429](../utils/util-openai-compat.md#概述) 不重发。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个模型 ``provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), { entryId: `${lifecycle.use.id}/${modelId}`, label })``：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；连不上、超时、读应答途中断开、429 与 5xx（[写在 200 的应答里](../utils/util-openai-compat.md#概述)的也算），与结束原因写明生成被打断的（`insufficient_system_resource`、`aborted`）报成 `TransientError`，等 2、4、8 秒各重发一次，流式请求只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），别的 4xx 与[写明额度用完的 429](../utils/util-openai-compat.md#概述) 不重发。
 
 ## 配置
 

@@ -10,7 +10,7 @@
 
 流式请求收到 `Content-Type: application/json` 时，客户端读完整份应答后按非流式规则解析。错误体保留上游说明，完整回复用一个带 `done` 的块交出。
 
-应答头已是 200、错误写在应答流的一帧或正文里的（中转站常这样报），当上游报错，不当说完了：`error` 写在最外层或 `choices[0]` 里都认，`choices[0].finish_reason` 是 `error` 而哪里都没有 `error` 的也算（报「详情见日志」，不重发）。流里已经交出的内容不收回。其中限速与服务端出错和按状态码报的一样报成 [`TransientError`](../api/api-llm.md#瞬时失败的重试)，还没交出内容就等着重发。认的是 `error.code` 写成的 429 与 5xx，以及 `error.code` 或 `error.type` 里的 `rate_limit_exceeded`、`rate_limit_error`、`slow_down`、`server_error`、`service_unavailable_error`、`server_is_overloaded`；别的当场报错。
+应答头已是 200、错误写在应答流的一帧或正文里的（中转站常这样报），当上游报错，不当说完了：`error` 写在最外层或 `choices[0]` 里都认；哪里都没有 `error`、`choices[0].finish_reason` 写明生成半路断开的也算：`error`，以及 [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion) 的 `insufficient_system_resource`（推理资源不足）与 `aborted`（生成被打断），报「详情见日志」。流里已经交出的内容不收回。其中限速、服务端出错与只写了半路断开的，和按状态码报的一样报成 [`TransientError`](../api/api-llm.md#瞬时失败的重试)，还没交出内容就等着重发。认的是 `error.code` 写成的 429 与 5xx，以及 `error.code` 或 `error.type` 里的 `rate_limit_exceeded`、`rate_limit_error`、`slow_down`、`server_error`、`service_unavailable_error`、`server_is_overloaded`；别的当场报错。
 
 额度用完（余额、花费或用量到顶）与限速都回 429，应答里写明是前者的当场报错，不等不重发：`error.code` 或 `error.type` 是 `insufficient_quota`、`credit_balance_exhausted`、`project_spend_limit_exceeded`、`api_key_spend_limit_exceeded`、`organization_spend_limit_exceeded` 或 `organization_usage_limit_exceeded`（[OpenAI 的错误码](https://developers.openai.com/api/docs/guides/error-codes)）。没写明的照限速等着重发。
 

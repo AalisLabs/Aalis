@@ -875,12 +875,12 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
           calls: 1,
           says: '上游说明：没额度了',
         },
-        {
-          kind: '只有结束原因 error、没有 error 对象',
-          choice: { finish_reason: 'error' },
-          calls: 1,
+        ...['error', 'insufficient_system_resource', 'aborted'].map(finish_reason => ({
+          kind: `没有 error 对象，结束原因写 ${finish_reason}`,
+          choice: { error: null, finish_reason },
+          calls: 4,
           says: '详情见日志',
-        },
+        })),
       ].map(reply => ({ ...c, ...reply })),
     ),
   )('$name / $via / 应答头已是 200、错误写在第一个候选里 / $kind：报错，共发 $calls 次', async c => {

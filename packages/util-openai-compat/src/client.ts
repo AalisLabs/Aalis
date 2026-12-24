@@ -151,6 +151,9 @@ function errorIn(body: string): unknown {
   }
 }
 
+/** 候选的结束原因里说明生成半路断开、内容没说完的几种：中转站的 error，DeepSeek 的推理资源不足与生成被打断 */
+const BROKEN_OFF: ReadonlySet<unknown> = new Set(['error', 'insufficient_system_resource', 'aborted']);
+
 /** 应答里能写错误的一层 */
 interface Reporting {
   error?: unknown;
@@ -158,13 +161,13 @@ interface Reporting {
 }
 
 /**
- * 应答头已是 200 时，应答或流里的一帧报了错的那一层：最外层，或第一个候选（中转站交出一部分内容之后会这样报）。候选的结束原因写
- * error 的，没有 error 也算：内容没说完。没报错时没有
+ * 应答头已是 200 时，应答或流里的一帧报了错的那一层：最外层，或第一个候选（中转站交出一部分内容之后会这样报）。候选没有 error、
+ * 结束原因是 BROKEN_OFF 里的也算。没报错时没有
  */
 function failedLayer(data: Reporting & { choices?: Reporting[] }): Reporting | undefined {
   if (hasResponseError(data?.error)) return data;
   const choice = firstChoice(data?.choices);
-  return hasResponseError(choice?.error) || choice?.finish_reason === 'error' ? choice : undefined;
+  return hasResponseError(choice?.error) || BROKEN_OFF.has(choice?.finish_reason) ? choice : undefined;
 }
 
 // ===== 线上格式 =====
@@ -260,13 +263,13 @@ export class CompatClient {
 
   /**
    * 应答头已是 200、上游在应答里报的错（failed 见 failedLayer），stream 为真时报在应答流的一帧里：整段应答或整帧的摘录记 warn，
-   * 抛出带上游说明的一行，没有说明时写详情见日志；限速与服务端出错报成可以重发的 TransientError
+   * 抛出带上游说明的一行，没有说明时写详情见日志；限速、服务端出错与没有 error、只写了半路断开的报成可以重发的 TransientError
    */
   private upstreamError(body: string, failed: Reporting, stream: boolean): Error {
     const { provider } = this.dialect;
     this.logger.warn(`${provider} 应答里报错: ${bodyExcerpt(body)}`);
     const message = upstreamMessage(failed);
-    const Failure = canResend(failed.error) ? TransientError : TextError;
+    const Failure = !hasResponseError(failed.error) || canResend(failed.error) ? TransientError : TextError;
     return new Failure(
       textClauses([
         t(stream ? 'streamError' : 'responseError', { provider }),
