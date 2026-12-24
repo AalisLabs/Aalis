@@ -20,6 +20,7 @@
 import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型
 import type { OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
+import { fitEntries } from '@aalis/api-llm';
 import { memory, type RecentMessageRecord, visibleText } from '@aalis/api-memory';
 import {
   accessOf,
@@ -36,6 +37,7 @@ import { config, definePlugin, logger, optional, ownHostConfig } from '@aalis/co
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
 import { archivedLine, DIRECTIVE_KINDS, formatTimeLabel, getSenderLabel, isDialogue } from '@aalis/schema-message';
+import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
 // ===== 配置 schema =====
@@ -111,9 +113,14 @@ interface QueryOptions {
 
 /**
  * 一行一条。会话 id、群号与说话人的账号写全：她要对那个会话、那个群、那个人做什么，靠的是它们。在哪儿说的取会话记录上的平台
- * 与多方的聊天窗口，不看消息自己记着的：owner 从 WebUI 往群里说的、定时任务叫她说的没有群号，从群里发起的私聊反倒带着群号
+ * 与多方的聊天窗口，不看消息自己记着的：owner 从 WebUI 往群里说的、定时任务叫她说的没有群号，从群里发起的私聊反倒带着群号。正文多于
+ * maxChars 个字的截短，写明从哪接着看：at 与 from 是 session_read_message 的那两项，所以按可见正文数，先截再去前缀、排成一行
  */
-function formatRecords(records: RecentMessageRecord[], sessions: SessionManagerService | undefined): string {
+function formatRecords(
+  records: readonly RecentMessageRecord[],
+  sessions: SessionManagerService | undefined,
+  maxChars = Infinity,
+): string {
   const now = Date.now();
   const lookup = (id: string) => sessions?.getSession(id);
   /** 群改了名，场所记录跟着改，会话自己的名字不改。没有群名的，场所记录上写的是键 */
@@ -128,13 +135,17 @@ function formatRecords(records: RecentMessageRecord[], sessions: SessionManagerS
       const platform = root?.originPlatform ?? root?.createdFrom ?? 'unknown';
       const chat = session?.originChat;
       const group = chat?.multiParty ? `@${getSenderLabel(groupName(sessionId), chat.targetId)}` : '';
-      const { speaker, line } = archivedLine(message.metadata, visibleText(message));
+      const text = visibleText(message);
+      const shown = truncateChars(text, maxChars);
+      const { speaker, line } = archivedLine(message.metadata, shown);
+      const left = text.length - shown.length;
+      const rest = left > 0 ? `…[还剩 ${left} 个字，at=${message.timestamp}，from=${shown.length}]` : '';
       // notice 作为独立角色渲染为 [Notice]，后面不跟 sender（由 content 本身描述事件）
       const notice = message.role === 'notice';
       const role = notice ? 'Notice' : message.role === 'assistant' ? 'Assistant' : 'User';
       const sender = !notice && speaker ? `/${speaker}` : '';
       const at = message.timestamp ? formatTimeLabel(message.timestamp, now) : '时间不明';
-      return `[${at}][${platform}/${sessionId}${group}][${role}${sender}] ${line}`;
+      return `[${at}][${platform}/${sessionId}${group}][${role}${sender}] ${line}${rest}`;
     })
     .join('\n');
 }
@@ -167,8 +178,8 @@ export default definePlugin({
     const { memory, config, logger, contributions, tools, sessionManager } = caps;
     const cfg = parseConfig(configSchema, config.use, logger.use);
     const fields = caps.sessionFields.use.fields(configSchema, caps);
-    const format = (records: RecentMessageRecord[]) =>
-      formatRecords(records, sessionManager.present ? sessionManager.use : undefined);
+    const format = (records: readonly RecentMessageRecord[], maxChars?: number) =>
+      formatRecords(records, sessionManager.present ? sessionManager.use : undefined, maxChars);
 
     logger.use.info(`跨会话历史上下文插件已启动（limit=${cfg.limit} maxAge=${cfg.maxAgeMinutes}min）`);
 
@@ -274,7 +285,8 @@ export default definePlugin({
         function: {
           name: TOOL_NAME,
           description:
-            '查询别的会话的近期消息，可用于了解最近的对话动态。返回按时间升序排列的消息片段，每条格式为 [time][platform/session@群名(群号)][role/昵称(账号)] content，不是群的没有 @ 那一段。',
+            '查询别的会话的近期消息，可用于了解最近的对话动态。返回按时间升序排列的消息片段，每条格式为 [time][platform/session@群名(群号)][role/昵称(账号)] content，不是群的没有 @ 那一段。' +
+            '整个结果放不下时长的几条截短，末尾写「…[还剩 N 个字，at=…，from=…]」，有 session_read_message 时用它带上 sessionId 与这两项接着看；还放不下就少给更早的几条，开头写明。',
           parameters: {
             type: 'object',
             properties: {
@@ -308,7 +320,13 @@ export default definePlugin({
           ...opts,
           withCurrent: sessions?.includes('current'),
         });
-        return records.length === 0 ? '（搜的这些会话最近没有消息）' : format(records);
+        if (records.length === 0) return '（搜的这些会话最近没有消息）';
+        const write = (given: readonly RecentMessageRecord[], maxChars: number) => {
+          const missing = records.length - given.length;
+          return `${missing > 0 ? `（放不下，更早的 ${missing} 条没给）\n` : ''}${format(given, maxChars)}`;
+        };
+        const lengthOf = ({ message }: RecentMessageRecord) => visibleText(message).length;
+        return fitEntries(records, 'latest', lengthOf, write, callCtx.resultMaxTokens);
       },
     });
   },

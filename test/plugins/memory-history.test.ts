@@ -3,6 +3,7 @@ import type { ApprovalRequest } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { windowKey } from '../../packages/api-gateway/src/index.js';
+import { estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory as memoryService } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -14,6 +15,7 @@ import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
+import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { type ConfigSchema, isSessionField } from '../../packages/schema-config/src/index.js';
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
@@ -22,8 +24,8 @@ import { approvingPlugin } from '../fixtures/approvals.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
-import { SAME_PLATFORM_CONFIG, sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { toolRequest } from '../fixtures/tool-call.js';
+import { SAME_PLATFORM_CONFIG, sessionValuesPlugin, toolRecorder } from '../fixtures/session-settings.js';
+import { toolContext, toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -558,6 +560,75 @@ describe('plugin-memory-history', () => {
     const spamCount = (block.match(/spam-/g) ?? []).length;
     expect(spamCount).toBe(3);
     expect(block).toContain('quiet-only');
+  });
+});
+
+describe('recent_messages 整个结果放不进上限时', () => {
+  async function bootTools(sessionValues: Record<string, Record<string, unknown>> = {}) {
+    const { app, host, memory } = await boot({}, sessionValues);
+    const handlers = new Map<string, (args: Record<string, unknown>, ctx: unknown) => Promise<string>>();
+    await app.plugins.register(toolRecorder(handlers as never));
+    await app.plugins.register(memoryHistory, {});
+    await app.plugins.register(sessionTools, {});
+    const call = (name: string, args: Record<string, unknown>, resultMaxTokens?: number) =>
+      handlers.get(name)!(args, toolContext({ sessionId: 'current', platform: 'onebot', resultMaxTokens }));
+    return { app, host, memory, call };
+  }
+  const said = (text: string, timestamp: number): Message => ({
+    role: 'user',
+    content: `[甲(10001)]: ${text}`,
+    timestamp,
+    metadata: { [WellKnownMetadataKeys.SenderLabel]: '甲(10001)' },
+  });
+
+  it('长的几条先截短，一条不少，最近的一句看得到；截短的写着从哪接着看', async () => {
+    const { app, memory, call } = await bootTools();
+    const now = Date.now();
+    const long = `第一行\n${'长文。'.repeat(1500)}`;
+    for (let i = 0; i < 3; i++) await memory.saveMessage('other', said(long, now - 60_000 + i));
+    await memory.saveMessage('s-a', said('服务器又挂了', now - 1000));
+    const recent = await call('recent_messages', {}, 4800);
+    const size = estimateTextTokens(recent);
+    expect(size).toBeLessThanOrEqual(4800);
+    expect(size, '放得下的都给了').toBeGreaterThan(4700);
+    const lines = recent.split('\n');
+    expect(lines).toHaveLength(4);
+    expect(lines[3]).toMatch(/\[User\/甲\(10001\)\] 服务器又挂了$/);
+    const [, shown, left, at, from] = /\] (第一行 .*)…\[还剩 (\d+) 个字，at=(\d+)，from=(\d+)\]$/.exec(lines[0]) ?? [];
+    expect(Number(at)).toBe(now - 60_000);
+    const rest = JSON.parse(
+      await call('session_read_message', { sessionId: 'other', at: Number(at), from: Number(from), length: 10_000 }),
+    );
+    expect(rest.content).toHaveLength(Number(left));
+    expect(`${shown}${rest.content}`).toBe(long.replace('\n', ' '));
+    // 没写上限的不截
+    expect((await call('recent_messages', {})).split('\n')[0]).toContain('长文。'.repeat(1500));
+    await app.stop();
+  });
+
+  it('都截到 240 个字还放不下就从最早的去掉，写明少了几条；一条也放不下时给最近的一条', async () => {
+    const { app, memory, call } = await bootTools();
+    const now = Date.now();
+    for (let i = 0; i < 30; i++)
+      await memory.saveMessage('other', said(`第 ${i} 句 ${'字'.repeat(300)}`, now - 1000 + i));
+    const ask = { limit: 30, perSessionLimit: 0 };
+    const [note, ...lines] = (await call('recent_messages', ask, 4800)).split('\n');
+    expect(lines.length).toBeGreaterThan(5);
+    expect(note).toBe(`（放不下，更早的 ${30 - lines.length} 条没给）`);
+    expect(lines.map(line => /第 (\d+) 句/.exec(line)?.[1])).toEqual(
+      Array.from({ length: lines.length }, (_, i) => String(30 - lines.length + i)),
+    );
+    const [, only, ...none] = (await call('recent_messages', ask, 1)).split('\n');
+    expect(only).toContain('第 29 句');
+    expect(none).toEqual([]);
+    await app.stop();
+  });
+
+  it('自动带进来的那一段不归工具结果的上限管，不截', async () => {
+    const { app, host, memory } = await bootTools();
+    await memory.saveMessage('other', said('长'.repeat(5000), Date.now() - 1000));
+    expect((await assembleHistory(host))[0].content).toContain('长'.repeat(5000));
+    await app.stop();
   });
 });
 
