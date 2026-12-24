@@ -119,6 +119,45 @@ describe('配置校验', () => {
     ]);
   });
 
+  it('出口的密码中间夹着换行：记一条 error、不用这个出口，指着它的出站一律拒绝，别的出口照用', async () => {
+    const { app, logs } = recordingApp();
+    await registerNetwork(app, {
+      egresses: [
+        { name: 'broken', url: 'http://10.0.0.1:1', username: 'who', password: 'hun\nter2' },
+        { name: 'p', url: 'http://10.0.0.2:2', username: 'who', password: 'hunter2\n' },
+      ],
+      instanceEgress: [
+        { instance: 'one', egress: 'broken' },
+        { instance: 'two', egress: 'p' },
+      ],
+    });
+    const broken = await networkFor(app, 'one');
+    expect(() => broken.routeFor('192.0.2.1')).toThrow(/插件实例 one 的出口 broken 没有定义/);
+    expect((await networkFor(app, 'two')).routeFor('192.0.2.1')).toMatchObject({
+      host: '10.0.0.2',
+      password: 'hunter2',
+    });
+    expect(logs.filter(log => log.level === 'error').map(log => log.message)).toEqual([
+      '出口 broken 的密码有误，不用这个出口：夹着换行或别的控制字符。',
+      '插件实例 one 的出口 broken 没有定义，它的出站连接一律拒绝。',
+    ]);
+    expect(logs.map(log => log.message).join()).not.toContain('ter2');
+  });
+
+  it('出口列表写成了映射：网络服务照常起，记一条警告、按没有出口处理，指着出口的出站拒绝', async () => {
+    const { app, logs } = recordingApp();
+    await registerNetwork(app, {
+      egresses: { name: 'p', url: 'http://10.0.0.2:2' },
+      instanceEgress: [{ instance: 'one', egress: 'p' }],
+    });
+    expect(app.plugins.getPlugin('@aalis/plugin-network')?.state).toBe('active');
+    expect(logs.filter(log => log.level === 'warn').map(log => log.message)).toEqual([
+      expect.stringMatching(/^配置项 egresses /),
+    ]);
+    const one = await networkFor(app, 'one');
+    expect(() => one.routeFor('192.0.2.1')).toThrow(/插件实例 one 的出口 p 没有定义/);
+  });
+
   it('对不上的默认出口与实例出口，激活时各记一条 error', async () => {
     const { app, logs } = recordingApp();
     await registerNetwork(app, { defaultEgress: 'gone', instanceEgress: [{ instance: 'typo', egress: 'nope' }] });
