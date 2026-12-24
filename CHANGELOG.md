@@ -170,6 +170,7 @@
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
 - @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
+- @aalis/plugin-okx-trading：`okx_place_algo_order` 的计划委托（`trigger`）带了止盈止损时不下单，说明先不带它们下单、成交之后再用 `conditional` 或 `oco` 挂。原先放在请求的外层照发，而 OKX 计划委托的止盈止损要放在 `attachAlgoOrds` 里：回执里看不出没附上，触发后开出的仓位可能没有止损。
 - @aalis/plugin-okx-trading：`baseUrl` 末尾带斜杠时，请求的地址里不再多一个斜杠。原先拼成 `//api/v5/…`，与签名用的路径对不上，查询与下单全都发到错的地址。
 - @aalis/util-openai-compat、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic、@aalis/api-llm：对话请求碰上限速（429，Anthropic 流里报的 `rate_limit_error` 也算）时，等 2、4、8 秒各重发一次，与 5xx 一样。原先当场报错，隔一两秒就好的一次限速让她这一轮的回复没了。OpenAI 兼容与 DeepSeek 都经 util-openai-compat。额度用完也回 429 的服务商，多等 14 秒再报同一句。
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。

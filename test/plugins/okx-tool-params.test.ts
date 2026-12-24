@@ -206,6 +206,15 @@ describe('接口要的参数', () => {
 
 describe('只减仓', () => {
   const stop = { tdMode: 'cross', side: 'sell', sz: '1', slTriggerPx: '90000', slOrdPx: '-1' };
+  const trigger = {
+    instId: 'BTC-USDT-SWAP',
+    tdMode: 'cross',
+    side: 'buy',
+    sz: '1',
+    ordType: 'trigger',
+    triggerPx: '90000',
+    orderPx: '-1',
+  };
   /** 下一张策略委托，交回发出的请求体 */
   const place = async (args: Record<string, unknown>) => {
     await call('okx_place_algo_order', { ...stop, ...args });
@@ -230,11 +239,15 @@ describe('只减仓', () => {
   it.each([
     ['双向持仓的多仓', { instId: 'BTC-USDT-SWAP', ordType: 'conditional', posSide: 'long' }],
     ['双向持仓的空仓', { instId: 'BTC-USDT-SWAP', ordType: 'oco', posSide: 'short' }],
-    ['计划委托', { instId: 'BTC-USDT-SWAP', ordType: 'trigger', triggerPx: '90000', orderPx: '-1' }],
     ['现货与杠杆', { instId: 'BTC-USDT', ordType: 'conditional' }],
     ['期权', { instId: 'BTC-USD-250926-100000-C', ordType: 'conditional' }],
   ])('%s：没写时不带', async (_label, args) => {
     expect(await place(args)).toEqual({ ...stop, ...args });
+  });
+
+  it('计划委托：没写时不带', async () => {
+    await call('okx_place_algo_order', trigger);
+    expect(requests[0].body).toEqual(trigger);
   });
 
   it('写明的 reduceOnly 与 cxlOnClosePos 照带', async () => {
@@ -265,11 +278,27 @@ describe('只减仓', () => {
   });
 
   it.each(['reduceOnly', 'cxlOnClosePos'])('计划委托不收 %s：写了 true 就不下单，说明改用哪种', async key => {
-    const args = { instId: 'BTC-USDT-SWAP', ordType: 'trigger', triggerPx: '90000', orderPx: '-1', [key]: true };
-    const reply = await call('okx_place_algo_order', { ...stop, ...args });
+    const reply = await call('okx_place_algo_order', { ...trigger, [key]: true });
 
     expect(reply.error).toMatch(/trigger.*没有下单.*conditional/);
     expect(requests).toEqual([]);
+  });
+
+  // OKX 计划委托附带的止盈止损放在 attachAlgoOrds 里，写在外层的附不上
+  it.each([
+    { tpTriggerPx: '95000' },
+    { tpOrdPx: '-1' },
+    { slTriggerPx: '85000' },
+    { slOrdPx: '-1' },
+  ])('计划委托带着止盈止损（%o）：不下单，说明成交之后另挂', async given => {
+    const reply = await call('okx_place_algo_order', { ...trigger, ...given });
+
+    expect(reply.error).toMatch(/trigger.*止盈止损.*没有下单.*成交.*conditional.*oco/);
+    expect(requests).toEqual([]);
+  });
+
+  it('参数表写明计划委托不能附带止盈止损', () => {
+    expect(propertiesOf('okx_place_algo_order').ordType.description).toMatch(/trigger.*不能附带止盈止损/);
   });
 
   it('普通下单与批量下单：写了就带，不写就不带', async () => {

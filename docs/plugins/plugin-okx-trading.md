@@ -94,7 +94,7 @@ okx_place_algo_order   okx_cancel_algo_order   okx_transfer
 - `okx_get_index_tickers`：`instId` 与 `quoteCcy` 给一个；`okx_get_algo_order_history`：`state` 与 `algoId` 给一个；
 - `okx_get_order_detail`、`okx_cancel_order`、`okx_amend_order` 与批量撤单的每一笔：`ordId` 与 `clOrdId` 给一个；改单的 `newSz` 与 `newPx` 至少给一个；
 - `okx_place_order` 与批量下单的每一笔：`ordType` 为 `limit`、`post_only`、`fok`、`ioc` 时要给 `px`；
-- `okx_place_algo_order`：`trigger` 要给 `triggerPx` 与 `orderPx`；`conditional` 与 `oco` 要给止盈或止损，触发价与委托价一起给；`conditional` 只能给一边（两边都给时 OKX 只执行止损、忽略止盈，不报错），两边都要用 `oco`；`cxlOnClosePos: true` 要同时是只减仓。
+- `okx_place_algo_order`：`trigger` 要给 `triggerPx` 与 `orderPx`，不能附带止盈止损（四项里给了哪一项都不下单）：OKX 计划委托附带的止盈止损放在 `attachAlgoOrds` 数组里（[更新日志](https://www.okx.com/docs-v5/log_en/) 2023-09-20 一条），本工具不收它，要止损的在成交之后用 `conditional` 或 `oco` 另挂；`conditional` 与 `oco` 要给止盈或止损，触发价与委托价一起给；`conditional` 只能给一边（两边都给时 OKX 只执行止损、忽略止盈，不报错），两边都要用 `oco`；`cxlOnClosePos: true` 要同时是只减仓。
 
 批量的有一笔缺，整批都不发，写明是第几笔。要看账户设置才知道的（如双向持仓时的 `posSide`，`okx_get_max_size` 与 `okx_get_max_avail_size` 查杠杆时的保证金币种 `ccy`）照发，由接口报。
 

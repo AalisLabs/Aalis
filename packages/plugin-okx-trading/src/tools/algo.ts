@@ -32,7 +32,7 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
             ordType: {
               type: 'string',
               description:
-                '策略类型：conditional（只止盈或只止损）/ oco（止盈与止损一起挂，一边触发另一边撤掉）/ trigger',
+                '策略类型：conditional（只止盈或只止损）/ oco（止盈与止损一起挂，一边触发另一边撤掉）/ trigger（到 triggerPx 时按 orderPx 下单，不能附带止盈止损，成交之后另挂）',
             },
             sz: { type: 'string', description: SZ_DESCRIPTION },
             posSide: { type: 'string', description: '持仓方向' },
@@ -68,6 +68,11 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
       try {
         if (args.ordType === 'trigger') {
           need(args.triggerPx && args.orderPx, 'ordType 为 trigger 时必须给 triggerPx 与 orderPx');
+          // OKX 计划委托附带的止盈止损要放在 attachAlgoOrds 里，写在外层的附不上：照发的话开出的仓位没有止损
+          need(
+            !(args.tpTriggerPx || args.tpOrdPx || args.slTriggerPx || args.slOrdPx),
+            '计划委托(trigger)不能附带止盈止损，这次没有下单；先不带止盈止损下这张单，成交之后再用 conditional 或 oco 给仓位挂',
+          );
         } else if (args.ordType === 'conditional' || args.ordType === 'oco') {
           need(!args.tpTriggerPx === !args.tpOrdPx, 'tpTriggerPx 与 tpOrdPx 必须一起给');
           need(!args.slTriggerPx === !args.slOrdPx, 'slTriggerPx 与 slOrdPx 必须一起给');
