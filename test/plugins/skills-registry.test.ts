@@ -18,6 +18,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { readPages } from '../fixtures/paging.js';
@@ -123,7 +124,7 @@ async function boot(opts: BootOptions = {}) {
     placeOf: (id: string) => ({ kind: 'workspace', key: opts.places?.[id] ?? 'workspace:default' }),
   } as never);
   host.provide.use(reach, opts.reach ?? passingReach);
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   pages = pageHost();
   host.provide.use(webuiServer, pages.service);
   await app.plugins.register(commandsPlugin, {});

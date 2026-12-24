@@ -9,6 +9,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -30,7 +31,7 @@ describe('/tools', () => {
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService });
-    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    host.provide.use(gateway, idleGateway);
     host.provide.use(tools, makeToolRegistry(app.logger));
     host.provide.use(storage, memoryStorage().service as never);
     // tool-system 的必需依赖，只为让它激活

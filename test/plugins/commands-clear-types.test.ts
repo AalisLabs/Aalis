@@ -10,6 +10,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -56,7 +57,7 @@ async function world(opts: { probes?: ReturnType<typeof probe>[]; noContribution
   const host = app.bind({ provide, commands: commandsService });
   const clearSession = vi.fn(async (_sessionId: string) => {});
   host.provide.use(memory, { clearSession, clearAll: async () => {} } as unknown as MemoryService);
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   // /help 按权限服务列出调用者能用的指令；这里测的是类型说明，给一个放行的替身
   host.provide.use(authority, { authorize: () => null } as unknown as AuthorityService);
   for (const definition of opts.probes ?? []) await app.plugins.register(definition);

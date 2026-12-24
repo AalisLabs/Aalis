@@ -8,6 +8,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -81,7 +82,7 @@ describe('maimai 查询随中止停下', () => {
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService });
-    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    host.provide.use(gateway, idleGateway);
     await app.plugins.register(commandsPlugin, {});
     await registerNetwork(app);
     await app.plugins.register(maimaiPlugin, { developerToken: 'tok', enableTools: false });

@@ -1031,6 +1031,19 @@ describe('清空会话的消息历史：之前派出的不再为它开一轮', (
   });
 });
 
+it('agent 停着时两个会话先后给同一个子代理传话：它回来后各开一轮，结果各交回各的', async () => {
+  const h = await setup({ holds: [] });
+  const nested = (await h.hub.sm.createChildSession(h.child, { name: '<下一级>' })).id;
+  await h.hub.app.plugins.disable(agentPlugin.name);
+  await h.send(h.child, nested, '<不用回的活>');
+  await h.send(ROOM, nested, '<短活>');
+  await h.quiet();
+  await h.hub.app.plugins.enable(agentPlugin.name);
+  await vi.waitFor(() => expect(h.textsOf(ROOM)).toContainEqual(expect.stringMatching(/<下一级>.*这一轮回复了/s)));
+  await vi.waitFor(() => expect(h.textsOf(h.child)).toEqual([expect.stringMatching(/<下一级>.*这一轮没有回复/s)]));
+  expect(h.textsOf(ROOM).join('\n')).not.toContain('没有开这一轮');
+});
+
 describe('本插件停用、重载', () => {
   const ctx = { sessionId: ROOM, platform: 'webui', inbound: {}, turnId: 'tx' };
   /** 本插件的告警；记忆替身不收正文，存不下的不算 */

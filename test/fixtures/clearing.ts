@@ -7,6 +7,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { idleGateway } from './gateway.js';
 
 // ════════════════════════════════════════════════════════════
 // 清消息历史与删会话的测试件：装上 /clear、在 WebUI 会话里敲一条指令、在删除或清理的一段里阻塞一家。
@@ -14,7 +15,7 @@ import { deferred } from '../helpers/deferred.js';
 
 /** 装上 plugin-commands（网关是替身），清消息历史由它的 /clear 发起 */
 export async function withCommands(app: App): Promise<void> {
-  app.bind({ provide }).provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  app.bind({ provide }).provide.use(gateway, idleGateway);
   await app.plugins.register(commandsPlugin, {});
 }
 

@@ -7,7 +7,7 @@ import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE, type InboundPhaseData } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
-import { type ClearTypeContribution, copyMemory, memory } from '@aalis/api-memory';
+import { type ClearTypeContribution, copyMemory, historyCleared, memory } from '@aalis/api-memory';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
@@ -454,10 +454,15 @@ function registerCommands({
         // 附件、向量、人设、用户档案等子系统的清理由各自的 memory:clear 中间件处理（附件归写入它的插件）。
         // runClear 仅负责调度 hook 与处理 memory 主体。
       });
-    // 清消息历史时经 agent 先停下这些会话在跑的一轮、按住它们，再跑整条清理链：停下与按住在各家清理之外，不看它们在清理链上的位置
-    await (clearsMessages && agent.present
-      ? agent.use.clearing(isGlobal ? undefined : [cmdCtx.sessionId], run)
-      : run());
+    // 清消息历史时先经网关留住这些会话的注入、清成了放掉之前到的，再经 agent 停下在跑的一轮、按住它们，里面跑整条清理链：这两样都在
+    // 各家清理之外，不看它们在清理链上的位置
+    if (clearsMessages) {
+      const sessionId = isGlobal ? undefined : cmdCtx.sessionId;
+      await gateway.use.clearing(sessionId, async () => {
+        await (agent.present ? agent.use.clearing(sessionId === undefined ? undefined : [sessionId], run) : run());
+        return historyCleared(clearData);
+      });
+    } else await run();
 
     // 每行就是各家的说明，成败已写在说明里
     const lines: (string | TextRef)[] = clearData.results.map(r => r.message);

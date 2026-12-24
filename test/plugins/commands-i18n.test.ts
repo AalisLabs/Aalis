@@ -27,6 +27,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import { defineTexts, type Localized } from '../../packages/schema-i18n/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -131,6 +132,7 @@ async function setup({
   } as never);
   if (stubGateway) {
     host.provide.use(gateway, {
+      ...idleGateway,
       ingressMessage: async message => {
         await host.hooks.use.run(INBOUND_PHASE.COMMAND, {
           message,

@@ -7,6 +7,7 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -29,7 +30,7 @@ async function world(withMemory = true, prefix = '/') {
   const clearSession = vi.fn(async (_sessionId: string) => {});
   const clearAll = vi.fn(async () => {});
   if (withMemory) host.provide.use(memory, { clearSession, clearAll } as unknown as MemoryService);
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   // 登记 vector 类型，记下每次 memory:clear 中间件被调用时的 scope：代表其它插件的清理是否已经发生
   const middlewareRuns: string[] = [];
   await app.plugins.register(

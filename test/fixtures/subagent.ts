@@ -23,6 +23,7 @@ import subagent from '../../packages/plugin-subagent/src/index.js';
 import { defineConfig } from '../../packages/schema-config/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { idleGateway } from './gateway.js';
 import { memoryStorage } from './memory-files.js';
 import { passingReach } from './reach.js';
 import { ALL, SCHEMA, startSettings } from './session-settings.js';
@@ -235,6 +236,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(gateway, {
+        ...idleGateway,
         async ingressMessage(message: IncomingMessage) {
           if (message.hostNotice) return void notices.push(message);
           order.push(`deliver ${message.sessionId}`);
@@ -246,7 +248,6 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
           ingressed.push({ message, settle: next.resolve });
           await (await next.promise)();
         },
-        dispatchOutbound: async () => {},
       });
     },
   });

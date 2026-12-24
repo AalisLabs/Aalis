@@ -100,8 +100,11 @@ function windowDirSegments(window: { platform: string; type: string; targetId: s
 interface GatewayService {
   ingressMessage(message: IncomingMessage): Promise<void>;     // 主动注入入站，这条输入落定时返回；带 source 的在 agent 不在时留到它回来再交，gateway 在这期间停下过的等它也回来，期间都不返回
   dispatchOutbound(message: OutgoingMessage): Promise<void>;   // 出站派发
+  clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;   // 清消息历史时留住带 source 的注入
 }
 ```
+
+`clearing` 由发起清理的一方在清消息历史时调（第一方是 plugin-commands 的 `/clear`），包着整条清理；`sessionId` 不给即全部会话，`clear` 交回消息历史清成了没有（[api-memory](./api-memory.md) 的 `historyCleared`），它抛的错照样交给调用方、算没清成。清完之前，这些会话带 `source` 的注入都先留着、不交给 agent；清成了的，比发起清空的那条入站早到的放掉、不再交，其余的与没清成的按到达的先后照常交。在处理入站时调的按那条入站认早晚，不在的把调用时已经到了的都算早到。清空途中网关重载过也一样。它只管注入，人说的话与在跑的一轮由 agent 的 `clearing`（[api-agent](./api-agent.md)）按住、停下，两样都要调。删会话不用经它：删掉的会话按代号认。
 
 ## 事件（EventMap）
 

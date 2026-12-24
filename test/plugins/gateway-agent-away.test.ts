@@ -1,8 +1,9 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
-import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, pluginsService, provide, services } from '../../packages/core/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -77,19 +78,17 @@ async function setup() {
   };
 }
 
-/** 清这个会话的消息历史：/clear 与删会话都经这个钩子 */
+/** 清一个会话（undefined 即全部会话）的消息历史，与 /clear 一样包在网关的 clearing 里 */
 const clear = (
   s: Awaited<ReturnType<typeof setup>>,
-  data: Partial<HookContextMap['memory:clear']>,
+  sessionId: string | undefined,
   { success = true, during = () => {} }: { success?: boolean; during?(): unknown } = {},
-) => {
-  const results: HookContextMap['memory:clear']['results'] = [];
-  return s.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: ROOM, results, ...data }, async () => {
+) =>
+  s.host.gateway.use.clearing(sessionId, async () => {
     await during();
     await tick();
-    results.push({ source: 'memory', type: 'context', success, message: '' });
+    return success;
   });
-};
 
 describe('宿主注入的话到时 agent 不在', () => {
   it('留着，不往会话里发「没有 agent 服务」；它回来时按到达的先后交，交出的各自落定', async () => {
@@ -101,6 +100,34 @@ describe('宿主注入的话到时 agent 不在', () => {
     await vi.waitFor(() => expect(states.map(({ settled }) => settled)).toEqual([true, true]));
     expect(s.calls).toEqual(['她:<提醒一>', '她:<提醒二>']);
     expect(s.replies).toEqual([]);
+  });
+
+  it('它回来时，等它登记服务的那一段走完才交：接着的初始化先做完', async () => {
+    const s = await setup();
+    s.inject('<提醒>');
+    await tick();
+    s.agentUp();
+    expect(s.calls).toEqual([]);
+    await vi.waitFor(() => expect(s.calls).toEqual(['她:<提醒>']));
+  });
+
+  it.each<[string, (s: Awaited<ReturnType<typeof setup>>, up: () => void) => unknown]>([
+    ['留到 agent 回来', (_s, up) => up()],
+    ['留到清完', (s, up) => clear(s, ROOM, { success: false, during: up })],
+  ])('%s才交的，在交来它的那次调用的异步上下文里交：按它认是谁送的', async (_when, release) => {
+    const s = await setup();
+    const sender = new AsyncLocalStorage<string>();
+    const seen: unknown[] = [];
+    sender.run('甲', () => s.inject('<甲的>'));
+    sender.run('乙', () => s.inject('<乙的>'));
+    await tick();
+    const up = () => void s.agentUp('她', async content => void seen.push([content, sender.getStore()]));
+    await sender.run('放行的一方', () => release(s, up));
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen).toEqual([
+      ['<甲的>', '甲'],
+      ['<乙的>', '乙'],
+    ]);
   });
 
   it('留着的不挡后到的：人接着说的话当场回「没有 agent 服务」', async () => {
@@ -134,14 +161,14 @@ describe('宿主注入的话到时 agent 不在', () => {
     expect(s.calls).toEqual(['她:<提醒>']);
   });
 
-  it.each<[string, Partial<HookContextMap['memory:clear']>]>([
-    ['清了这个会话', {}],
-    ['清了全部会话', { scope: 'all', sessionId: undefined }],
-  ])('期间%s的消息历史：随之放掉，当场落定，回来也不交', async (_name, data) => {
+  it.each<[string, string | undefined]>([
+    ['清了这个会话', ROOM],
+    ['清了全部会话', undefined],
+  ])('期间%s的消息历史：随之放掉，当场落定，回来也不交', async (_name, sessionId) => {
     const s = await setup();
     const state = s.inject('<提醒>');
     await tick();
-    await clear(s, data);
+    await clear(s, sessionId);
     await tick();
     expect(state.settled).toBe(true);
     s.agentUp();
@@ -150,9 +177,8 @@ describe('宿主注入的话到时 agent 不在', () => {
   });
 
   it.each<[string, (s: Awaited<ReturnType<typeof setup>>) => Promise<unknown>]>([
-    ['清的是别的会话', s => clear(s, { sessionId: 'onebot:10000:group:20002' })],
-    ['没清消息历史', s => clear(s, { types: ['summary'] })],
-    ['消息历史没清成', s => clear(s, {}, { success: false })],
+    ['清的是别的会话', s => clear(s, 'onebot:10000:group:20002')],
+    ['消息历史没清成', s => clear(s, ROOM, { success: false })],
   ])('期间%s：回来照样交', async (_name, act) => {
     const s = await setup();
     s.inject('<提醒>');
@@ -162,35 +188,48 @@ describe('宿主注入的话到时 agent 不在', () => {
     await vi.waitFor(() => expect(s.calls).toEqual(['她:<提醒>']));
   });
 
+  it('清空之前到、还在判定的：清成了也不交', async () => {
+    const s = await setup();
+    const judging = deferred();
+    s.host.hooks.use.middleware('inbound:trigger', async (_data, next) => {
+      await judging.promise;
+      await next();
+    });
+    s.agentUp();
+    const state = s.inject('<提醒>');
+    await tick();
+    await clear(s, ROOM);
+    judging.resolve();
+    await vi.waitFor(() => expect(state.settled).toBe(true));
+    expect(s.calls).toEqual([]);
+  });
+
   it('正在清时才到的：回来照样交，与 agent 在时清空期间到的一样', async () => {
     const s = await setup();
     s.inject('<清之前的>');
     await tick();
-    await clear(s, {}, { during: () => void s.inject('<正在清时的>') });
+    await clear(s, ROOM, { during: () => void s.inject('<正在清时的>') });
     s.agentUp();
     await vi.waitFor(() => expect(s.calls).toEqual(['她:<正在清时的>']));
   });
 
-  it('别的会话里敲指令清全部，排在网关前面的一家还在清时才到的：回来照样交', async () => {
+  it('别的会话里敲指令清全部，指令之后才到的：回来照样交', async () => {
     const s = await setup();
     const slow = deferred();
-    s.host.hooks.use.middleware('memory:clear', async (_data, next) => {
-      await slow.promise;
-      await next();
-    });
     s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
-      if (message.content === '/clear all') await clear(s, { scope: 'all', sessionId: undefined });
-      else await next();
+      if (message.content !== '/clear all') return next();
+      await slow.promise;
+      await clear(s, undefined);
     });
     s.inject('<清之前的>');
     const cleared = s.say('/clear all', 'onebot:10000:group:20002');
     await tick();
-    s.inject('<正在清时的>');
+    s.inject('<指令之后的>');
     await tick();
     slow.resolve();
     await cleared;
     s.agentUp();
-    await vi.waitFor(() => expect(s.calls).toEqual(['她:<正在清时的>']));
+    await vi.waitFor(() => expect(s.calls).toEqual(['她:<指令之后的>']));
   });
 
   it('别的会话里清全部的指令还等着执行时网关重载过：指令之后才到的照样留着', async () => {
@@ -199,7 +238,7 @@ describe('宿主注入的话到时 agent 不在', () => {
     s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
       if (message.content !== '/clear all') return next();
       await gate.promise;
-      await clear(s, { scope: 'all', sessionId: undefined });
+      await clear(s, undefined);
     });
     const cleared = s.say('/clear all', 'onebot:10000:group:20002');
     await tick();
@@ -213,26 +252,35 @@ describe('宿主注入的话到时 agent 不在', () => {
   });
 
   it.each([
-    [true, []],
-    [false, ['她:<提醒一>', '她:<提醒二>']],
-  ])('正在清时 agent 回来：清完才定交不交（清成了为 %s）', async (success, calls) => {
+    [true, ['她:<正在清时的>']],
+    [false, ['她:<提醒一>', '她:<提醒二>', '她:<正在清时的>']],
+  ])('正在清时 agent 回来：清完再按到达的先后交（清成了为 %s）', async (success, calls) => {
     const s = await setup();
     const states = [s.inject('<提醒一>'), s.inject('<提醒二>')];
     await tick();
-    await clear(
-      s,
-      {},
-      {
-        success,
-        during: async () => {
-          s.agentUp();
-          await tick();
-          expect(s.calls).toEqual([]);
-        },
+    await clear(s, ROOM, {
+      success,
+      during: async () => {
+        s.agentUp();
+        states.push(s.inject('<正在清时的>'));
+        await tick();
+        expect(s.calls).toEqual([]);
       },
-    );
-    await vi.waitFor(() => expect(states.map(({ settled }) => settled)).toEqual([true, true]));
+    });
+    await vi.waitFor(() => expect(states.map(({ settled }) => settled)).toEqual([true, true, true]));
     expect(s.calls).toEqual(calls);
+  });
+
+  it('正在清别的会话：这个会话的当场交', async () => {
+    const s = await setup();
+    s.agentUp();
+    await clear(s, 'onebot:10000:group:20002', {
+      during: async () => {
+        s.inject('<提醒>');
+        await tick();
+        expect(s.calls).toEqual(['她:<提醒>']);
+      },
+    });
   });
 
   it.each([
@@ -243,8 +291,8 @@ describe('宿主注入的话到时 agent 不在', () => {
     const state = s.inject('<提醒>');
     await tick();
     const last = deferred();
-    const both = clear(s, {}, { ...second, during: () => last.promise });
-    await clear(s, { scope: 'all', sessionId: undefined }, { ...first, during: () => void s.agentUp() });
+    const both = clear(s, ROOM, { ...second, during: () => last.promise });
+    await clear(s, undefined, { ...first, during: () => void s.agentUp() });
     await tick();
     expect(s.calls).toEqual([]);
     last.resolve();
@@ -257,7 +305,7 @@ describe('宿主注入的话到时 agent 不在', () => {
     const s = await setup();
     s.inject('<提醒>');
     await tick();
-    const failed = clear(s, {}, { during: () => Promise.reject(new Error('<清不了>')) });
+    const failed = clear(s, ROOM, { during: () => Promise.reject(new Error('<清不了>')) });
     await expect(failed).rejects.toThrow('<清不了>');
     s.agentUp();
     await vi.waitFor(() => expect(s.calls).toEqual(['她:<提醒>']));
@@ -267,18 +315,31 @@ describe('宿主注入的话到时 agent 不在', () => {
     const s = await setup();
     const state = s.inject('<提醒>');
     await tick();
-    await clear(
-      s,
-      {},
-      {
-        during: async () => {
-          await s.app.plugins.reload(gatewayPlugin.name);
-          s.agentUp();
-        },
+    await clear(s, ROOM, {
+      during: async () => {
+        await s.app.plugins.reload(gatewayPlugin.name);
+        s.agentUp();
       },
-    );
+    });
     await vi.waitFor(() => expect(state.settled).toBe(true));
     expect(s.calls).toEqual([]);
+  });
+
+  it('正在清时网关停用、agent 回来：没清成的留着，网关启用之后才交', async () => {
+    const s = await setup();
+    s.inject('<提醒>');
+    await tick();
+    await clear(s, ROOM, {
+      success: false,
+      during: async () => {
+        await s.app.plugins.disable(gatewayPlugin.name);
+        s.agentUp();
+      },
+    });
+    await tick();
+    expect(s.calls).toEqual([]);
+    await s.app.plugins.enable(gatewayPlugin.name);
+    await vi.waitFor(() => expect(s.calls).toEqual(['她:<提醒>']));
   });
 
   it.each(['在等的时候', '之后才到派发的'])('网关停用，%s：照样留着，它与 agent 都回来时交', async when => {
@@ -333,15 +394,32 @@ describe('宿主注入的话到时 agent 不在', () => {
   });
 });
 
+/** 网关按宿主记的那份状态 */
+const kept = (app: App) =>
+  (
+    Reflect.get(globalThis, Symbol.for('@aalis/plugin-gateway.hosts')) as WeakMap<object, { injections: Set<unknown> }>
+  ).get(app.bind({ services }).services.use.get(pluginsService)!)!;
+
+it('落定了的注入不再记着', async () => {
+  const { app, agentUp, inject } = await setup();
+  const state = inject('<提醒>');
+  await tick();
+  expect(kept(app).injections.size).toBe(1);
+  agentUp();
+  await vi.waitFor(() => expect(state.settled).toBe(true));
+  expect(kept(app).injections.size).toBe(0);
+});
+
 it('换上的新代码接着用的那份状态长这样：哪一项的形状变了，表的符号名一起换', async () => {
-  const { app } = await setup();
-  const hosts = Reflect.get(globalThis, Symbol.for('@aalis/plugin-gateway.hosts')) as WeakMap<object, object>;
-  const inbound = hosts.get(app.bind({ services }).services.use.get(pluginsService)!)!;
-  expect(Object.entries(inbound).map(([key, value]) => `${key}: ${value.constructor.name}`)).toEqual([
+  const { app, agentUp } = await setup();
+  agentUp();
+  expect(Object.entries(kept(app)).map(([key, value]) => `${key}: ${value.constructor.name}`)).toEqual([
     'lines: Map',
-    'handing: Set',
+    'injections: Set',
+    'clears: Set',
     'arrivals: Number',
     'processing: AsyncLocalStorage',
+    'deliver: Function',
   ]);
 });
 
@@ -379,7 +457,7 @@ describe('agent 停下时把还没进一轮的注入交回来', () => {
     const state = s.inject('<提醒>');
     await tick();
     down();
-    for (const success of outcomes) await clear(s, {}, { success });
+    for (const success of outcomes) await clear(s, ROOM, { success });
     stopped.resolve();
     await tick();
     s.agentUp('重载后的她');

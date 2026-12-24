@@ -10,6 +10,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
@@ -37,7 +38,7 @@ async function setup(sessionId = 'onebot:10000:group:20001', sessions?: SessionI
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService });
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   if (sessions) {
     const table = new Map(sessions.map(s => [s.id, s]));
     host.provide.use(sessionManager, { getSession: (id: string) => table.get(id) } as never);
@@ -227,7 +228,7 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService, tools });
-    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    host.provide.use(gateway, idleGateway);
     if (boundCode !== undefined) {
       host.provide.use(memory, { getMetadata: async () => ({ friend_code: boundCode }) } as never);
     }

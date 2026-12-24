@@ -20,6 +20,7 @@ import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -82,7 +83,7 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
   host.provide.use(vectorstore, store);
   host.provide.use(embedding, { modelId: 'test:A', embed: async () => [0.1, 0.2] });
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat: async () => ({ content: '{}' }) } as never);
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   // memory-vector 的必需依赖：会话设置的替身，各会话没有自己的值
   host.provide.use(sessionFields, { register: () => () => {}, chain: () => ({ parts: [] }) } as never);
   // storage / process 与会话管理的替身只为让 onebot 过激活闸：附件缓存的清理因此报失败，不在本测范围

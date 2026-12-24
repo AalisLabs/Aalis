@@ -10,6 +10,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 
@@ -38,7 +39,7 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands, authority });
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   const users = {
     version: 5,
     users: { [`onebot:${MEMBER.userId}`]: { groups: ['helpers'] }, 'onebot:30001': { level: 1 } },

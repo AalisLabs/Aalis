@@ -11,6 +11,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -34,7 +35,7 @@ async function boot() {
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService, authority });
   // plugin-commands 把 gateway 声明为 required；本测直接调 run，给一份只满足「在场」的桩
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   host.provide.use(storage, memoryStorage().service as never);
   await app.plugins.register(commandsPlugin, {});
   await app.plugins.register(authorityPlugin, {});

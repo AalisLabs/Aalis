@@ -36,6 +36,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { command, hanging, withCommands } from '../fixtures/clearing.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -1218,7 +1219,7 @@ describe('能停下一轮的', () => {
       after: async app => {
         const { provide: host } = app.bind({ provide });
         host.use(storage, memoryStorage(new Map()));
-        host.use(gateway, { ingressMessage: () => held.promise, dispatchOutbound: async () => {} });
+        host.use(gateway, { ...idleGateway, ingressMessage: () => held.promise });
         await app.plugins.register(cronEnginePlugin, {});
         await app.plugins.register(subagentPlugin, {});
       },

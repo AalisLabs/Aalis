@@ -15,6 +15,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -600,7 +601,7 @@ describe('plugin-skills: /skills 指令', () => {
   async function withCommands(opts: SetupOptions = {}) {
     const s = await setup({}, { skills: [ALPHA, BETA], ...opts });
     const host = s.app.bind({ provide, commands });
-    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    host.provide.use(gateway, idleGateway);
     await s.app.plugins.register(commandsPlugin, {});
     const registry = host.commands.use as unknown as CommandRegistry;
     const run = skillCommand(registry);

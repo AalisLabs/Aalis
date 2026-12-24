@@ -8,6 +8,7 @@ import type { CommandRegistry, ExecutionInput } from '../../packages/plugin-comm
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 
@@ -31,7 +32,7 @@ async function makeApp(doc: Record<string, unknown> = {}) {
   const host = app.bind({ provide, commands: commandsService });
   // plugin-commands 把 gateway 声明为 required（指令结果经它出站）。本测直接调 run，
   // 不走出站管道，给一份只满足「在场」的桩即可让它过激活闸。
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   host.provide.use(storage, memoryStorage().service as never);
   await app.plugins.register(commandsPlugin, {});
   await app.plugins.register(authorityPlugin, {});

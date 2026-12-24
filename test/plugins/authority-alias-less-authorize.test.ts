@@ -11,6 +11,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { mkConfig, noFileStorage } from '../fixtures/authority.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
@@ -130,7 +131,7 @@ describe('装上真插件：这个名字登记着的 alias 向工具服务与指
     onTestFinished(() => app.stop());
     await registerHubs(app);
     const host = app.bind({ provide, services, authority, commands });
-    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    host.provide.use(gateway, idleGateway);
     host.provide.use(storage, memoryStorage().service as never);
     // 工具服务直接给注册表（插件之外构造），省掉它要的会话设置与会话管理
     const registry = makeToolRegistry(silentLogger());

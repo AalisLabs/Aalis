@@ -6,6 +6,7 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -44,7 +45,7 @@ async function world(memA: ReturnType<typeof makeBackend>) {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService });
-  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(gateway, idleGateway);
   await app.plugins.register(memoryProvider('mem-a', memA, 0));
 
   let reached!: () => void;

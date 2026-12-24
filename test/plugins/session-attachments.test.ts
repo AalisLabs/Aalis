@@ -31,6 +31,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
 import { minimalDocx, storedZip } from '../fixtures/file-heads.js';
+import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
@@ -220,7 +221,7 @@ async function boot({
   });
   const withdraw = host.provide.use(storage, store ?? memoryStorage(files));
   if (withCommands) {
-    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    host.provide.use(gateway, idleGateway);
     await app.plugins.register(commandsPlugin, {});
   }
   await app.plugins.register(memoryInMemory);

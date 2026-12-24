@@ -309,4 +309,56 @@ describe('会话清空了消息历史（/clear）：之前到的注入不再来'
     expect(h.turns).toEqual([]);
     expect(await h.history()).toEqual([]);
   });
+
+  it('agent 停着时清，清理链上排在前面的一家还在清时网关重载：清完它回来，提醒不再来', async () => {
+    const h = await setup();
+    h.held.release();
+    const type = await typing(h);
+    const first = hanging('memory:clear', h.sessionId);
+    await first.install(h.app);
+    await h.app.plugins.disable(agentPlugin.name);
+    const injected = h.send({ content: REMINDER, source: 'scheduler' });
+    await quiet();
+    const clearing = type('/clear');
+    await first.entered;
+    const reloading = h.app.plugins.reload(gatewayPlugin.name);
+    await quiet();
+    first.release();
+    await Promise.all([clearing, reloading, injected]);
+    await h.app.plugins.enable(agentPlugin.name);
+    await quiet();
+    expect(h.turns).toEqual([]);
+    expect(await h.history()).toEqual([]);
+  });
+
+  it('agent 停着时清，消息历史没清成：它回来，提醒照样开一轮', async () => {
+    const h = await setup();
+    h.held.release();
+    const type = await typing(h);
+    vi.spyOn(h.host.services.use.get(memory)!, 'clearSession').mockRejectedValue(new Error('<清不成>'));
+    await h.app.plugins.disable(agentPlugin.name);
+    void h.send({ content: REMINDER, source: 'scheduler' });
+    await quiet();
+    await type('/clear');
+    await h.app.plugins.enable(agentPlugin.name);
+    await vi.waitFor(() => expect(h.turns).toEqual([`${REMINDER} replied`]));
+  });
+
+  it('只清图片、不清消息历史：不压着提醒，清到一半 agent 回来当场开轮', async () => {
+    const h = await setup();
+    h.held.release();
+    const type = await typing(h);
+    const { id: other } = await h.host.sessionManager.use.createSession({ name: '<别的会话>' });
+    const images = hanging('memory:clear', undefined, 'zz-hanging-memory-clear');
+    await images.install(h.app);
+    await h.app.plugins.disable(agentPlugin.name);
+    void h.send({ content: REMINDER, source: 'scheduler' });
+    await quiet();
+    const clearing = type('/clear all -t image', other);
+    await images.entered;
+    await h.app.plugins.enable(agentPlugin.name);
+    await vi.waitFor(() => expect(h.turns).toEqual([`${REMINDER} replied`]));
+    images.release();
+    await clearing;
+  });
 });
