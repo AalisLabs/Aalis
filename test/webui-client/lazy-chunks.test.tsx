@@ -20,6 +20,7 @@ vi.mock('../../packages/plugin-webui-client/src/pages/IconByName', () => {
 let served = true;
 serveMermaid(frame => {
   const mermaid = {
+    mix: () => '',
     initialize: () => {},
     parse: async () => true,
     render: async () => ({ svg: '<svg><text>图</text></svg>' }),

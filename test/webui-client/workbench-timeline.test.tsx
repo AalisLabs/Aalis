@@ -52,6 +52,7 @@ import { serveMermaid } from './mermaid-frame.js';
 // ════════════════════════════════════════════════════════════
 
 const mermaid = {
+  mix: () => '',
   initialize: vi.fn(),
   parse: vi.fn(async () => true),
   render: vi.fn(async () => ({ svg: '<svg></svg>' })),

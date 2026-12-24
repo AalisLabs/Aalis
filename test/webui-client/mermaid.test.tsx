@@ -53,17 +53,27 @@ serveMermaid(frame => {
     getBBox: () => ({ x: 0, y: 0, width: 40, height: 20 }),
     getComputedTextLength: () => 40,
   });
+  // 架构图量字用
+  view.HTMLCanvasElement.prototype.getContext = (() =>
+    new Proxy({}, { get: () => () => ({ width: 40 }) })) as unknown as HTMLCanvasElement['getContext'];
   const script = view.document.createElement('script');
   script.textContent = FRAME_SCRIPT;
   view.document.body.append(script);
 });
 
 const FONT = '"占位黑体", sans-serif';
+/** 页面自己的样式里的主题，没有另换时用它 */
+const page = document.createElement('style');
+page.textContent = `:root { ${Object.entries(BUILTIN_THEMES['calm-light'].colors)
+  .map(token => token.join(':'))
+  .join(';')} }`;
 beforeAll(() => {
   document.body.style.fontFamily = FONT;
+  document.head.append(page);
 });
 afterAll(() => {
   document.body.removeAttribute('style');
+  page.remove();
 });
 afterEach(() => {
   cleanup();
@@ -159,14 +169,15 @@ describe('图自带的东西不进页面', () => {
 const words = (svg: Element) =>
   [...svg.querySelectorAll('text, foreignObject')].map(label => label.textContent.trim()).filter(Boolean);
 
-/** 生成的样式里，选择器列着它的头一条规则填什么颜色 */
-const filled = (css: string, selector: string) =>
-  new RegExp(`${selector.replaceAll('.', '\\.')}[^{}]*\\{[^}]*?fill:([^;!}]+)`).exec(css)?.[1].trim() ?? '';
-/** `#rrggbb` 或 `rgba(...)` 的四项 */
-const channels = (color: string) =>
-  color.startsWith('#')
-    ? [1, 3, 5].map(at => Number.parseInt(color.slice(at, at + 2), 16)).concat(1)
-    : (color.match(/[\d.]+/g) ?? []).map(Number);
+/** 生成的样式里，选择器列着它的头一条规则填什么颜色；另给了 property 的取那一项 */
+const filled = (css: string, selector: string, property = 'fill') =>
+  new RegExp(`${selector.replaceAll('.', '\\.')}[^{}]*\\{[^}]*?${property}:([^;!}]+)`).exec(css)?.[1].trim() ?? '';
+/** 红、绿、蓝与不透明度 */
+function channels(color: string): number[] {
+  const { style } = new Option();
+  style.color = color;
+  return [...(style.color.match(/[\d.]+/g) ?? []).map(Number), 1].slice(0, 4);
+}
 /** 半透明的 top 叠在不透明的 under 上 */
 function over(top: string, under: string): string {
   const [front, back] = [channels(top), channels(under)];
@@ -184,6 +195,14 @@ function contrast(a: string, b: string): number {
     })
     .sort((p, q) => q - p);
   return (light + 0.05) / (dark + 0.05);
+}
+
+/** 页面换上一套内置主题，用例完了撤掉 */
+function wear({ kind, colors }: (typeof BUILTIN_THEMES)[keyof typeof BUILTIN_THEMES]) {
+  const root = document.documentElement;
+  root.style.setProperty('color-scheme', kind);
+  for (const [token, color] of Object.entries(colors)) root.style.setProperty(token, color);
+  onTestFinished(() => root.removeAttribute('style'));
 }
 
 describe('画好的图片', () => {
@@ -226,20 +245,21 @@ describe('画好的图片', () => {
     const pie = picture(await draw(`pie\n${slices}`));
     const fills = [...pie.querySelectorAll('path.pieCircle')].map(slice => slice.getAttribute('fill'));
     // 图表色六种，再与正文色对半调出六种：十二块各不相同，首尾相邻的两块也是
-    expect(fills).toEqual([...charts, ...charts.map(color => `color-mix(in srgb, ${color}, #00000c)`)]);
+    expect(fills.map(fill => String(channels(fill as string)))).toEqual(
+      [...charts, ...charts.map((_, n) => `rgb(0, 0, ${(n + 1 + 12) / 2})`)].map(color => String(channels(color))),
+    );
     const look = pie.querySelector('style')?.textContent;
-    expect(look).toContain('.pieCircle{stroke:#00000a;stroke-width:2px;opacity:1;}');
-    expect(look).toContain('.pieOuterCircle{stroke:#00000a;');
-    expect(look).toMatch(/\.slice\{[^}]*fill:#00000a;/);
+    expect(look).toContain('.pieCircle{stroke:rgb(0, 0, 10);stroke-width:2px;opacity:1;}');
+    expect(look).toContain('.pieOuterCircle{stroke:rgb(0, 0, 10);');
+    expect(look).toMatch(/\.slice\{[^}]*fill:rgb\(0, 0, 10\);/);
 
     const gantt = picture(await draw('gantt\n  section 一\n  画图 :done, a1, 2026-01-01, 3d'));
-    expect(gantt.querySelector('style')?.textContent).toMatch(/\.done3\{[^}]*fill:#00000b;/);
+    expect(gantt.querySelector('style')?.textContent).toMatch(/\.done3\{[^}]*fill:rgb\(0, 0, 11\);/);
   });
 
-  it.each(Object.entries(BUILTIN_THEMES))('甘特图各处的字在内置主题下都看得清：%s', async (_id, { colors }) => {
-    const root = document.documentElement;
-    for (const [token, color] of Object.entries(colors)) root.style.setProperty(token, color);
-    onTestFinished(() => root.removeAttribute('style'));
+  it.each(Object.entries(BUILTIN_THEMES))('甘特图各处的字在内置主题下都看得清：%s', async (_id, theme) => {
+    wear(theme);
+    const { colors } = theme;
     const css = picture(
       await draw(
         'gantt\n  excludes weekends\n  section 一\n  稿子 :crit, a1, 2026-01-01, 6d\n  截止 :vert, v1, 2026-01-06, 0d',
@@ -261,7 +281,84 @@ describe('画好的图片', () => {
     contrasts.push(['竖线标记', contrast(fill('.vertText', bg), bg)]);
     expect(contrasts.filter(([, value]) => !(Number(value) >= 4.5))).toEqual([]);
     // 关键任务的条是出错的浅底与边
-    expect(css).toContain(`.crit3{stroke:${colors['--color-danger-text']};fill:${colors['--color-danger-subtle']};`);
+    expect(channels(filled(css, '.crit3', 'stroke'))).toEqual(channels(colors['--color-danger-text']));
+    expect(channels(filled(css, '.crit3'))).toEqual(channels(colors['--color-danger-subtle']));
+  });
+
+  it('主题里的颜色不带百分号、带正号也画得出', async () => {
+    const root = document.documentElement;
+    root.style.setProperty('--color-bg', 'hsl(210 50 40)');
+    root.style.setProperty('--color-chart-1', 'rgb(+1, 2, 3)');
+    onTestFinished(() => root.removeAttribute('style'));
+    const pie = picture(await draw('pie\n  "甲" : 1'));
+    expect(channels(pie.querySelector('path.pieCircle')?.getAttribute('fill') ?? '')).toEqual([1, 2, 3, 1]);
+  });
+
+  // 色阶十二种一轮，思维导图、时间线、看板、树图、雷达图用的是同一组。jsdom 里只有这样排得了思维导图
+  const MINDMAP = '---\nconfig:\n  layout: dagre\n---\nmindmap\n  root((根))\n    甲';
+  /** 思维导图的根与各支上，字对底的对比度 */
+  const onBranches = (css: string) =>
+    ['root', ...Array.from({ length: 12 }, (_, n) => n - 1)].map(branch => [
+      `分支 ${branch}`,
+      contrast(filled(css, `.section-${branch} text`), filled(css, `.section-${branch} rect`)),
+    ]);
+
+  it.each(['default', 'dark', 'forest', 'neutral'])('图自己选了 Mermaid 的主题 %s，分支上的字照样看得清', async own => {
+    for (const theme of [BUILTIN_THEMES['aalis-dark'], BUILTIN_THEMES['aalis-light']]) {
+      wear(theme);
+      const svg = picture(await draw(MINDMAP.replace('config:', `config:\n  theme: ${own}`)));
+      const css = svg.querySelector('style')?.textContent as string;
+      expect(onBranches(css).filter(([, value]) => !(Number(value) >= 4.5))).toEqual([]);
+    }
+  });
+
+  it.each(Object.entries(BUILTIN_THEMES))('分支、分组与圈在内置主题下都看得清：%s', async (_id, theme) => {
+    wear(theme);
+    const { colors } = theme;
+    const bg = colors['--color-bg'];
+    const look = async (chart: string) => {
+      const svg = picture(await draw(chart));
+      return { svg, css: svg.querySelector('style')?.textContent as string };
+    };
+
+    const mindmap = await look(MINDMAP);
+    const branches = Array.from({ length: 12 }, (_, n) => `.section-${n - 1}`);
+    const texts = onBranches(mindmap.css);
+    const fills = branches.map(branch => String(channels(filled(mindmap.css, `${branch} rect`))));
+    const shapes = branches.map(branch => [branch, contrast(filled(mindmap.css, `${branch} rect`), bg)]);
+    // 相邻的两支不同色
+    expect(fills.filter((fill, n) => fill === fills[(n + 1) % 12])).toEqual([]);
+    expect(channels(filled(mindmap.css, '.section-0 line', 'stroke'))).toEqual(channels(colors['--color-chart-2']));
+
+    const git = await look('gitGraph\n  commit');
+    expect(channels(filled(git.css, '.commit-highlight0'))).toEqual(channels(colors['--color-chart-1']));
+    for (let n = 0; n < 8; n++) {
+      texts.push([`提交图的分支 ${n}`, contrast(filled(git.css, `.branch-label${n}`), filled(git.css, `.label${n}`))]);
+    }
+
+    const venn = await look(`venn-beta\n${Array.from({ length: 8 }, (_, n) => `  set S${n}`).join('\n')}`);
+    const circles = venn.svg.querySelectorAll('.venn-circle');
+    expect(circles).toHaveLength(8);
+    for (const circle of circles) {
+      const [line, word] = [circle.querySelector('path'), circle.querySelector('text')].map(part =>
+        part?.getAttribute('style'),
+      );
+      const color = /stroke: ([^;]+)/.exec(line ?? '')?.[1] ?? '';
+      const under = over(`rgba(${channels(color).slice(0, 3)},.1)`, bg);
+      texts.push([`维恩图的 ${circle.textContent}`, contrast(/fill: ([^;]+)/.exec(word ?? '')?.[1] ?? '', under)]);
+      shapes.push([`维恩图的 ${circle.textContent}`, contrast(color, bg)]);
+    }
+
+    const architecture = await look('architecture-beta\n  group a(cloud)[A]\n  service b(server)[B] in a');
+    shapes.push(['架构图的分组', contrast(filled(architecture.css, '.node-bkg', 'stroke'), bg)]);
+
+    // 深色主题下子图的边比图底亮，浅色主题下比图底暗
+    const flowchart = await look('flowchart TD\n  subgraph S\n    A\n  end');
+    const edge = filled(flowchart.css, '.cluster rect', 'stroke');
+    expect(contrast(edge, '#000000') > contrast(bg, '#000000')).toBe(theme.kind === 'dark');
+
+    expect(texts.filter(([, value]) => !(Number(value) >= 4.5))).toEqual([]);
+    expect(shapes.filter(([, value]) => !(Number(value) >= 1.5))).toEqual([]);
   });
 
   it.each([

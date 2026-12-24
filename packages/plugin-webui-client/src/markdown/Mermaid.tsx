@@ -14,6 +14,8 @@ import frameScript from './mermaid-frame?worker&url';
 export const Streaming = createContext(false);
 
 interface MermaidApi {
+  /** 两种颜色混成一种，percent 是头一种占多少 */
+  mix(color: string, other: string, percent: number): string;
   initialize(config: Record<string, unknown>): void;
   parse(source: string): Promise<unknown>;
   render(id: string, source: string): Promise<{ svg: string }>;
@@ -65,23 +67,36 @@ const THEME_TOKENS = {
   pieSectionTextColor: '--color-bg',
   pieStrokeColor: '--color-bg',
   pieOuterStrokeColor: '--color-bg',
+  // 架构图的分组框：缺省是黑色
+  archGroupBorderColor: '--color-border-control',
   // 饼图各块照缺省从上面几样底色推，相邻的分不清
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(n => [`pie${n}`, `--color-chart-${n}`])),
 };
 
-function themeVariables() {
+function themeVariables({ mix }: MermaidApi) {
   const style = getComputedStyle(document.documentElement);
   // 扇区缺省是半透明的，混进底色之后上面的字看不清
-  const variables: Record<string, string | boolean> = { darkMode: style.colorScheme === 'dark', pieOpacity: '1' };
+  const variables: Record<string, string> = { pieOpacity: '1' };
   for (const [name, token] of Object.entries(THEME_TOKENS)) {
-    const value = style.getPropertyValue(token).trim();
-    if (value) variables[name] = value;
+    // 主题收的写法比 Mermaid 认的多（如不带百分号的 hsl），由浏览器写成 rgb
+    const { color } = Object.assign(new Option().style, { color: style.getPropertyValue(token) });
+    if (color) variables[name] = color;
   }
-  // 饼图十二块一轮，图表色只有六种：后六块各与正文色对半调。离底色更远，上面的字（底色）更清楚
-  for (let n = 1; n <= 6; n++) {
-    variables[`pie${n + 6}`] = `color-mix(in srgb, ${variables[`pie${n}`]}, ${variables.textColor})`;
+  // 各图的颜色十二种一轮（维恩图与提交图八种），图表色只有六种
+  for (let n = 0; n < 12; n++) {
+    const color = variables[`pie${(n % 6) + 1}`];
+    // 饼图的后六块各与正文色对半调。离底色更远，上面的字（底色）更清楚
+    if (n >= 6) variables[`pie${n + 1}`] = mix(color, variables.textColor, 50);
+    // 维恩图的圈，圈里的字由它推
+    variables[`venn${n + 1}`] = color;
+    // 色阶（思维导图、时间线、看板、树图、雷达图）与提交图的分支，既当线又当字的底：往图底调淡，线与上面的正文色都看得清。
+    // 缺省的在深色主题下是黑底或黑字
+    variables[`cScale${n}`] = variables[`git${n}`] = mix(color, variables.background, 40);
+    variables[`cScaleLabel${n}`] = variables[`gitBranchLabel${n}`] = variables.textColor;
+    // 时间线各块的底边、提交图里突出的提交：缺省的是上面这几种的反色
+    variables[`cScaleInv${n}`] = variables[`gitInv${n}`] = color;
   }
-  return variables;
+  return { ...variables, darkMode: style.colorScheme === 'dark' };
 }
 
 /** 当前主题：<html data-theme> 或写在它内联样式上的令牌（导入与插件提供的主题）变了就重画 */
@@ -110,7 +125,7 @@ async function draw(chart: string): Promise<string> {
     // 标签是装在量好的框里的 HTML：图片里排字的倍率与框架里不同，字宽差一点时不裁掉
     themeCSS: 'foreignObject { overflow: visible }',
     theme: 'base',
-    themeVariables: themeVariables(),
+    themeVariables: themeVariables(mermaid),
     fontFamily: getComputedStyle(document.body).fontFamily,
   });
   await mermaid.parse(chart);
