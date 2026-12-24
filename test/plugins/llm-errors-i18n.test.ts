@@ -15,7 +15,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 三个对话模型服务的报错按读者的语言：对话请求非 2xx 与超时抛带文字对象的错误（经 agent 的「[错误] …」进聊天），上游的
-// 说明原样在句子里；模型发现失败、没有可注册的模型时的插件失败原因同样，里层「响应不是 JSON」也按读者的语言。
+// 说明原样在句子里，写了思考字段的请求被 400 拒时末尾那一句是有条件的，条件在最前，上游没给说明时同样；模型发现失败、没有可注册的模型时的插件失败原因同样，里层「响应不是 JSON」也按读者的语言。
 // fetch 用替身，不发真实请求；超时会重试，重试之间的等待经 skipRetryWaits 用假时钟推过。
 // ════════════════════════════════════════════════════════════
 
@@ -127,6 +127,26 @@ describe('对话请求的报错：带文字对象，en 是英文、zh-CN 是中�
     if (!isTextError(err)) throw new Error(`报错没有文字对象：${String(err)}`);
     expect(resolveText(err.text, ['en'])).toBe(en);
     expect(err.message).toBe(zh);
+  });
+});
+
+describe('写了思考字段的请求被 400 拒、上游没给说明：末尾那一句先写条件', () => {
+  it.each([
+    { ...cases[0], level: 'high', zhMore: '', enMore: '' },
+    { ...cases[1], level: 'on', zhMore: '', enMore: '' },
+    { ...cases[2], level: 'medium', zhMore: '，或换思考档位的写法', enMore: ', or switch the thinking level format' },
+  ])('$name', async ({ plugin, config, provider, level, zhMore, enMore }) => {
+    stubFetch('ok', () => new Response(HTML, { status: 400 }));
+    const app = await start(plugin, { ...config, modelCapabilities: 'm: chat,thinking' });
+    const handle = app.bind({ services }).services.use.all(llm)[0].instance;
+    const err: unknown = await handle.chat({ messages: [{ role: 'user', content: '在吗' }] }).catch(e => e);
+    if (!isTextError(err)) throw new Error(`报错没有文字对象：${String(err)}`);
+    expect(err.message).toBe(
+      `${provider} API 错误 (400)；详情见日志；如果是因为思考字段被拒（这次按档位「${level}」发了）：模型 m 不收这个字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位${zhMore}`,
+    );
+    expect(resolveText(err.text, ['en'])).toBe(
+      `${provider} API error (400); see the logs for details; if the thinking fields were what got rejected (this request sent them for level “${level}”): when model m does not take them, give it capabilities without thinking in the per-model capability overrides; when it only rejects this value, edit the thinking levels${enMore}`,
+    );
   });
 });
 

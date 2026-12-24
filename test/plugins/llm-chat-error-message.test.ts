@@ -21,7 +21,7 @@ import { skipRetryWaits } from '../helpers/retries.js';
 // - 超时、连不上与读应答途中连接断开各一句，原始错误连同原因（可能带内网地址）只进 warn。调用方中止时原样抛出、
 //   不记 warn，agent 按中止收尾；其它错误同样原样抛出，不冒充连不上。
 // - 应答是 200 但不是 JSON 时写明，响应体同样只进 warn。
-// - 这次请求写了思考字段、端点回 400 或 422 时，末尾再写明模型、档位与怎么改；没写思考字段的请求与别的状态码不加。
+// - 这次请求写了思考字段、端点回 400 或 422 时，末尾再写一句有条件的：模型、档位与怎么改；没写思考字段的请求与别的状态码不加。
 //   上面几组的模型都不写思考字段（DeepSeek 与 OpenAI 的实例把思考档位配空，Ollama 的模型没报思考能力）。
 // 三家同一口径，覆盖 chat、chatStream 与 Ollama 的音频路径。fetch 用替身，不发真实请求；连接中途断开的那组连本机回环上
 // 的替身服务。超时、连不上、连接中途断开、429 与 5xx 会重试（共发 4 次，每次各记一条 warn），重试之间的等待经 skipRetryWaits 用假时钟
@@ -428,8 +428,8 @@ describe('应答是 200 但不是对象，或 choices 缺失、不是数组或�
   });
 });
 
-describe('带思考字段的请求被拒（400、422）：末尾写明模型、档位与怎么改', () => {
-  const TAIL = '：模型 m 不收思考字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位';
+describe('带思考字段的请求被拒（400、422）：末尾一句先写条件，再写模型、档位与怎么改', () => {
+  const TAIL = '：模型 m 不收这个字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位';
   /** 模型 m 能思考、用各家出厂的默认档位 */
   const thinking = [
     {
@@ -472,7 +472,7 @@ describe('带思考字段的请求被拒（400、422）：末尾写明模型、�
     const { handle } = await start(plugin, config);
 
     expect(await messageOf(() => call.run(handle))).toBe(
-      `${provider} API 错误 (${status})；上游说明：upstream says no；这次请求按思考档位「${level}」发了思考字段${tail}`,
+      `${provider} API 错误 (${status})；上游说明：upstream says no；如果是因为思考字段被拒（这次按档位「${level}」发了）${tail}`,
     );
   });
 
@@ -492,7 +492,7 @@ describe('带思考字段的请求被拒（400、422）：末尾写明模型、�
     const { handle } = await start(llmOllama, thinking[0].config);
 
     expect(await messageOf(() => handle.chat({ ...AUDIO_REQUEST, think: 'off' }))).toBe(
-      `Ollama API 错误 (400)；上游说明：upstream says no；这次请求按思考档位「off」发了思考字段${TAIL}`,
+      `Ollama API 错误 (400)；上游说明：upstream says no；如果是因为思考字段被拒（这次按档位「off」发了）${TAIL}`,
     );
     expect(await messageOf(() => handle.chat(AUDIO_REQUEST))).toBe('Ollama API 错误 (400)；上游说明：upstream says no');
   });
@@ -504,7 +504,7 @@ describe('带思考字段的请求被拒（400、422）：末尾写明模型、�
 
     const err = await errorOf(() => handle.chat(REQUEST));
     expect(isTextError(err) && resolveText(err.text, ['en'])).toBe(
-      'DeepSeek API error (400); upstream message: upstream says no; this request sent thinking fields for level “high”: if model m does not take thinking fields, give it capabilities without thinking in the per-model capability overrides; if it only rejects this value, edit the thinking levels',
+      'DeepSeek API error (400); upstream message: upstream says no; if the thinking fields were what got rejected (this request sent them for level “high”): when model m does not take them, give it capabilities without thinking in the per-model capability overrides; when it only rejects this value, edit the thinking levels',
     );
   });
 });

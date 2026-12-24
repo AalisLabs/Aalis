@@ -4,7 +4,7 @@ import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from 
 import { isDenied, isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
-import { fingerprint } from '../../packages/schema-i18n/src/index.js';
+import { fingerprint, isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -1393,7 +1393,7 @@ describe('出错与重试', () => {
     expect(message).toContain('上游说明：上游 说明');
   });
 
-  it('400 且这次写了思考档位：报错末尾写明模型、档位与怎么改', async () => {
+  it('400 且这次写了思考档位：报错末尾那一句先写条件，再写模型、档位与怎么改', async () => {
     const { state } = stubFetch();
     state.reply = () =>
       Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'bad' } }, { status: 400 });
@@ -1401,7 +1401,13 @@ describe('出错与重试', () => {
 
     const { error } = await outcome(collect(handle, { ...ASK, think: 'xhigh' }));
 
-    expect(String((error as Error).message)).toContain('思考档位「xhigh」');
+    if (!isTextError(error)) throw new Error(`报错没有文字对象：${String(error)}`);
+    expect(error.message).toMatch(
+      /；上游说明：bad；如果是因为思考字段被拒（这次按档位「xhigh」发了）：模型 \S+ 不收这个字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位$/,
+    );
+    expect(resolveText(error.text, ['en'])).toMatch(
+      /; if the thinking fields were what got rejected \(this request sent them for level “xhigh”\): when model \S+ does not take them, give it capabilities without thinking in the per-model capability overrides; when it only rejects this value, edit the thinking levels$/,
+    );
   });
 
   it('400 而这次没写思考档位（档位空着）：不加档位的说明', async () => {

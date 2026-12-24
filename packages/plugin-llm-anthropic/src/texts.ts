@@ -15,7 +15,7 @@ const SOURCE = {
   upstreamMessage: '上游说明：{message}',
   seeLogs: '详情见日志',
   thinkingRejected:
-    '这次请求按思考档位「{level}」发了思考字段：模型 {model} 不收思考字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位',
+    '如果是因为思考字段被拒（这次按档位「{level}」发了）：模型 {model} 不收这个字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位',
   apiKeyDescription: 'Anthropic API 密钥',
   baseUrlLabel: 'API 地址',
   baseUrlDescription:

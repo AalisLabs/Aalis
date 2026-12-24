@@ -4,7 +4,7 @@ import en from './locales/en.js';
 
 const SOURCE = {
   thinkingRejected:
-    '这次请求按思考档位「{level}」发了思考字段：模型 {model} 不收思考字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位',
+    '如果是因为思考字段被拒（这次按档位「{level}」发了）：模型 {model} 不收这个字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位',
   apiKeyDescription: 'DeepSeek API 密钥',
   baseUrlLabel: 'API 地址',
   baseUrlDescription: 'API 端点完整前缀（官方无版本段）；插件只在其后拼 /chat/completions 与 /models',

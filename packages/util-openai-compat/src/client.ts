@@ -103,7 +103,7 @@ export interface Dialect {
     whole(content: string, toolCalls: boolean): string;
     stream(model: string): StreamFilter;
   };
-  /** 写了思考字段、端点回 400 或 422 时接在报错末尾的一句：写明模型、档位与怎么改 */
+  /** 写了思考字段、端点回 400 或 422 时接在报错末尾的一句，写明模型、档位与怎么改：不看上游说的是不是思考字段，写成有条件的 */
   thinkingRejected(sent: { model: string; level: string }): TextRef;
   /** 开着模型发现时，模型条目带 refresh（重新发现并增删条目） */
   readonly refreshable?: boolean;

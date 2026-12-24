@@ -4,7 +4,7 @@ import en from './locales/en.js';
 
 const SOURCE = {
   thinkingRejected:
-    '这次请求按思考档位「{level}」发了思考字段：模型 {model} 不收思考字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位，或换思考档位的写法',
+    '如果是因为思考字段被拒（这次按档位「{level}」发了）：模型 {model} 不收这个字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位，或换思考档位的写法',
   apiKeyDescription: 'OpenAI API 密钥（本地服务可留空）',
   baseUrlLabel: 'API 地址',
   baseUrlDescription:
