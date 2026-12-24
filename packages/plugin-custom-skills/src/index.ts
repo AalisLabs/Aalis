@@ -4,12 +4,12 @@
 // 用户技能分两级：全局是本插件的内容目录 self:/custom-skills/（数据目录的 self/custom-skills），项目是各项目工作区里的
 // .aalis/skills。两级都经 skills:source 交给技能注册表：声明让位（与插件带的技能同名时插件的露出原名），给删除与提升（设置页用）。
 // 「技能编写」组的六个工具写这两级：会话在项目工作区里时新建落这个项目，别的落全局；改、删、提升只认这两级里的技能。写之前
-// 经 localCall 按要写的每个文件交判定（删除与提升按整个文件夹），过了经本机文件视图写。写完标记来源变动，下一回合重读。
+// 经 localCall 按要写的每个文件交判定（删除与提升按整个文件夹），过了经本机文件视图写。写下的由注册表随监听或下一回合开始时重读。
 // 激活时建全局目录，项目里的 .aalis/ 只在写技能时随之建出。
 // ============================================================
 
 import { Buffer } from 'node:buffer';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { contributions } from '@aalis/api-contributions';
 import { type ReachRequest, reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
@@ -101,12 +101,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   const levelDir = (place: string | undefined) =>
     place === undefined ? globalDir : projects().find(project => project.place === place)?.dir;
 
-  const promotionTarget = (dir: string) => join(globalDir, basename(dir));
-  let revision = 0;
   const source: SkillSource = {
-    get revision() {
-      return revision;
-    },
     id: 'custom-skills',
     dirs: () => [{ dir: globalDir }, ...projects()],
     yields: true,
@@ -125,7 +120,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const info = caps.skills.use.list().find(each => each.dir === skillDir);
       const root = info?.place === undefined ? undefined : levelDir(info.place);
       if (!info || !root) throw new Error(`${skillDir} 不是项目里的用户技能`);
-      await enqueue(() => promote(info, promotionTarget(info.dir), () => moveWithin(root, skillDir, globalDir)));
+      await enqueue(() => promote(info, () => moveWithin(root, skillDir, globalDir)));
     },
   };
   caps.contributions.use.contribute('skills:source', source);
@@ -145,54 +140,38 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   // 确认在队列外。新建、提升、删除和文件变更共用一条写链，上一笔失败不影响下一笔。
   let writes = Promise.resolve();
   function enqueue(act: () => Promise<void>) {
-    const next = async () => {
-      await act();
-      revision++;
-    };
-    writes = writes.then(next, next);
+    writes = writes.then(act, act);
     return writes;
   }
 
-  async function readSkill({ dir, name }: Pick<SkillInfo, 'dir' | 'name'>) {
+  async function currentSkill({ dir, name }: Pick<SkillInfo, 'dir' | 'name'>) {
     const text = await readWithin(dir, 'SKILL.md', caps.skills.use.maxSkillBytes);
     const { fm, body } = parseSkillMd(text);
-    return validSkillFields(fm) && fm.name.trim() === name ? { fm, body, text } : undefined;
-  }
-  async function currentSkill(info: SkillInfo) {
-    const current = await readSkill(info);
-    if (!current) throw new Error('SKILL.md 文件头无效或技能名不符');
-    return current;
+    if (!validSkillFields(fm) || fm.name.trim() !== name) throw new Error('SKILL.md 文件头无效或技能名不符');
+    return { fm, body, text };
   }
 
-  // 注册表下一回合才读到的新增项也参加查重。原名按可见范围判，别名在整张表里保留。
-  const additions = new Map<string, Pick<SkillInfo, 'name' | 'dir' | 'place' | 'alias' | 'source'>>();
-  async function checkName(name: string, dir: string, place?: string, except?: SkillInfo) {
-    const source = sourceKey();
-    const alias = skillAlias(name, source, place);
-    const listed = caps.skills.use.list();
-    for (const info of listed) additions.delete(info.alias);
-    for (const info of [...listed, ...additions.values()]) {
+  // 原名按可见范围判，别名在整张表里保留
+  async function checkName(name: string, place?: string, except?: SkillInfo) {
+    const alias = skillAlias(name, sourceKey(), place);
+    for (const info of await caps.skills.use.listFresh()) {
       if (info.dir === except?.dir) continue;
       const sameName = info.name === name && (place === undefined || info.place === undefined || info.place === place);
       if (!sameName && info.alias !== name && info.name !== alias && info.alias !== alias) continue;
-      // 只核对撞名且注册表还没收录的文件，已移走或换名的文件不占名。
-      if (additions.has(info.alias)) {
-        const current = await readSkill(info).catch((err: unknown) => {
-          if (!isNotFound(err)) throw err;
-        });
-        if (!current) continue;
-      }
       const from = info.place ? `${info.source}，${info.place}` : info.source;
       throw new Error(`已有同名的技能 ${info.name}（来自 ${from}，位于 ${info.dir}），换一个名字`);
     }
-    return { name, dir, place, alias, source };
   }
 
-  async function promote(info: SkillInfo, to: string, move: () => Promise<unknown>) {
+  async function promote(info: SkillInfo, move: () => Promise<unknown>) {
     await currentSkill(info);
-    const entry = await checkName(info.name, to, undefined, info);
+    await checkName(info.name, undefined, info);
+    // 同一级里写着同名的另一个文件夹没有登记，挪走登记了的这个它就会生效
+    for (const dir of await listFolders(dirname(info.dir))) {
+      if (dir === info.dir || !(await currentSkill({ dir, name: info.name }).catch(() => undefined))) continue;
+      throw new Error(`已有同名的技能 ${info.name}（位于 ${dir}），换一个名字`);
+    }
     await move();
-    additions.set(entry.alias, entry);
   }
 
   /** 这个会话里按名字找自己目录里的技能；找不到或是别的来源的，交回给模型的话 */
@@ -270,9 +249,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       [{ effect: 'write', path: skillMd }, ...extra.map(({ path }) => ({ effect: 'write' as const, path }))],
       async view => {
         const current = 'alias' in target ? await currentSkill(target) : undefined;
-        const entry = current ? undefined : await checkName(name, dir, place);
         // 新建的文件夹已存在（里面没有 SKILL.md 也算，如删技能时留下的附属文件）：不写进去，原有的文件会并进新技能
-        if (entry) {
+        if (!current) {
+          await checkName(name, place);
           const taken = await view.stat(dir).then(
             () => true,
             (err: unknown) => {
@@ -306,9 +285,19 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
             if (!isNotFound(err)) throw err;
           }
         }
-        if (md !== current?.text) await view.writeFile(skillMd, md, entry && { exclusive: true });
-        if (entry) additions.set(entry.alias, entry);
-        for (const { path, content } of extra) await view.writeFile(path, content);
+        // SKILL.md 先写：新建的靠它排他地占住文件夹，同时有别人放进来的就一个附属文件都不写
+        const changed = md !== current?.text;
+        if (changed) await view.writeFile(skillMd, md, current ? undefined : { exclusive: true });
+        for (const { path, content } of extra) {
+          await view.writeFile(path, content).catch((err: unknown) => {
+            const done = changed ? 'SKILL.md 已写好，' : '';
+            const when = current ? '' : `${NEXT_TURN}后`;
+            throw new Error(
+              `${done}附属文件 ${path} 没写成，排在它后面的也没写，${when}用 skill_add_file 补上：${errorText(err)}`,
+              { cause: err },
+            );
+          });
+        }
       },
     );
   }
@@ -369,7 +358,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       if (!name || !summary) return json({ error: 'name 和 description 必填' });
       const target = targetOf(callCtx.sessionId);
       const dir = join(target.dir, folderOf(name));
-      await checkName(name, dir, target.place);
+      await checkName(name, target.place);
       await writeSkill(callCtx, { ...fields, description: summary }, { dir, name, place: target.place });
       return json({ ok: true, message: `技能「${name}」已创建在 ${dir}，${NEXT_TURN}` });
     },
@@ -529,13 +518,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       if ('stop' in found) return found.stop;
       const { info } = found;
       if (info.place === undefined) return json({ error: `技能 ${info.name} 已经在全局` });
-      const to = promotionTarget(info.dir);
+      const to = join(globalDir, basename(info.dir));
       const ends: ReachRequest[] = [
         { effect: 'write', path: info.dir, whole: true },
         { effect: 'write', path: to, whole: true },
       ];
-      await checkName(info.name, to, undefined, info);
-      await write(callCtx, ends, view => promote(info, to, () => view.move(info.dir, to)));
+      await checkName(info.name, undefined, info);
+      await write(callCtx, ends, view => promote(info, () => view.move(info.dir, to)));
       return json({ ok: true, message: `技能「${info.name}」已挪到 ${to}，${NEXT_TURN}` });
     },
   });

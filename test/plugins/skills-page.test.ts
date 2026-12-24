@@ -150,13 +150,10 @@ describe('技能的设置页', () => {
     const target = writeSkill(dir, 'demo');
     const removal = holdStep();
     const host = app.bind({ contributions, hooks });
-    let revision = 0;
+    let gone = false;
     const withdraw = host.contributions.use.contribute('skills:source', {
       id: 'zz-source',
-      dirs: () => (revision && change === '撤下目录' ? [] : [{ dir }]),
-      get revision() {
-        return revision;
-      },
+      dirs: () => (gone ? [] : [{ dir }]),
       async remove(path) {
         await removal.wait();
         rmSync(path, { recursive: true });
@@ -168,7 +165,7 @@ describe('技能的设置页', () => {
     await removal.entered;
     if (change === '撤下来源') withdraw();
     writeSkill(dir, 'another');
-    revision++;
+    gone = change === '撤下目录';
     await turn(host.hooks, 's');
     const before = await names();
     removal.release();

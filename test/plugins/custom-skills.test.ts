@@ -6,11 +6,12 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashedName, type Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
@@ -154,12 +155,19 @@ async function start(seed?: (at: { global: string; p: string; q: string }) => vo
     tier: (sessionId: string, value: string) =>
       bound.sessionSettings.use.update({ sessionId }, { plugin: reachPlugin.name, key: 'tier', value }),
     turn: (sessionId: string) => turn(bound.hooks, sessionId),
+    project,
+    /** 取消登记这个会话的项目 */
+    unlist: (sessionId: string) => sm.removeWorkspace(sm.getSession(sessionId)!.workspace!),
     /** 交给注册表的那份来源 */
     source: () =>
       bound.contributions.use.collect('skills:source').find(({ spec }) => spec.id === 'custom-skills')?.spec,
   };
 }
 
+const put = (path: string, text: string) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
 const guarded = (path: string) => `写 ${path}：改要批的位置（会被自动执行或生效的，或你列进来的）`;
 
 describe('写技能的工具', () => {
@@ -439,6 +447,8 @@ describe('提升', () => {
       writeSkill(at.p, 'zz-dup', { name: 'zz-g' });
       writeSkill(at.p, 'zz-both');
       writeSkill(at.q, 'zz-both');
+      writeSkill(at.p, 'zz-twin-a', { name: 'zz-twin' });
+      writeSkill(at.p, 'zz-twin-b', { name: 'zz-twin' });
     });
     const from = join(realpathSync(roots.p), '.aalis', 'skills', 'zz-up');
     const to = join(realpathSync(roots.global), 'zz-up');
@@ -452,6 +462,10 @@ describe('提升', () => {
     expect(dup?.exposed).toBe(dup?.alias);
     await expect(call('skill_promote', { name: dup?.alias }, sessions.p)).rejects.toThrow('zz-g');
     await expect(call('skill_promote', { name: 'zz-both' }, sessions.p)).rejects.toThrow('zz-both');
+
+    // 同一个项目里写着同名的另一个文件夹没有登记，挪走登记了的那个它就会冒出来
+    await expect(call('skill_promote', { name: 'zz-twin' }, sessions.p)).rejects.toThrow('zz-twin-b');
+    expect(existsSync(join(roots.global, 'zz-twin-a'))).toBe(false);
     expect((await call('skill_promote', { name: 'zz-g' }, sessions.plain)).error).toContain('已经在全局');
   });
 });
@@ -693,6 +707,139 @@ it('全局与项目同时新建同名技能，只有一份登记和一个成功�
   );
   expect(skills.list().filter(info => info.name === args.name)).toHaveLength(1);
 });
+
+describe('撞名按盘上此刻的技能判，不等下一回合', () => {
+  const args = { name: 'demo', description: '说明' };
+  /** 直接调处理函数，中间不跑回合开始 */
+  const between = ({ registered }: Awaited<ReturnType<typeof start>>, name: string, given: object, sessionId: string) =>
+    registered.get(name)!.handler(given as never, { ...ownerTurn(sessionId), approveFor: async () => ({ ok: true }) });
+
+  it.skipIf(process.platform === 'win32')('项目的技能目录是链接：刚建的算', async () => {
+    const s = await start(at => {
+      mkdirSync(join(at.p, '..', '..', 'shared'), { recursive: true });
+      mkdirSync(join(at.p, '..'));
+      symlinkSync(join(at.p, '..', '..', 'shared'), at.p);
+    });
+    await between(s, 'skill_create', args, s.sessions.p);
+    await expect(between(s, 'skill_create', args, s.sessions.p)).rejects.toThrow('已有同名的技能 demo');
+    expect(existsSync(join(s.roots.p, 'shared', 'demo', 'SKILL.md'))).toBe(true);
+  });
+
+  it('刚登记的项目里已有的算', async () => {
+    const s = await start();
+    const root = dir(join(dirs.base, 'proj-r'));
+    writeSkill(join(root, '.aalis', 'skills'), 'demo');
+    await s.project(root);
+    await expect(between(s, 'skill_create', args, s.sessions.plain)).rejects.toThrow('已有同名的技能 demo');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each(['skill_create', 'skill_promote'])(
+    '项目的技能目录一时读不出，会话里照样看得见的技能：%s 算',
+    async tool => {
+      const s = await start(at => {
+        writeSkill(at.q, 'demo');
+        writeSkill(at.p, tool === 'skill_promote' ? 'demo' : 'other');
+      });
+      const level = join(s.roots.q, '.aalis', 'skills');
+      chmodSync(level, 0o000);
+      try {
+        await expect(
+          between(s, tool, args, tool === 'skill_promote' ? s.sessions.p : s.sessions.plain),
+        ).rejects.toThrow('已有同名的技能 demo');
+        expect(s.skills.find('demo', s.sessions.q)?.dir).toBe(
+          join(realpathSync(s.roots.q), '.aalis', 'skills', 'demo'),
+        );
+      } finally {
+        chmodSync(level, 0o755);
+      }
+    },
+  );
+
+  it('刚建的在盘上改了名：新名字算，原来的不算', async () => {
+    const s = await start();
+    await between(s, 'skill_create', args, s.sessions.p);
+    writeSkill(join(s.roots.p, '.aalis', 'skills'), 'demo', { name: 'other' });
+    const other = { ...args, name: 'other' };
+    await expect(between(s, 'skill_create', other, s.sessions.p)).rejects.toThrow('已有同名的技能 other');
+    expect(await s.call('skill_create', args, s.sessions.plain)).toMatchObject({ ok: true });
+  });
+
+  it('刚删掉的不算', async () => {
+    const s = await start(at => writeSkill(at.global, 'demo'));
+    await between(s, 'skill_delete', { name: 'demo' }, s.sessions.plain);
+    expect(await s.call('skill_create', args, s.sessions.plain)).toMatchObject({ ok: true });
+  });
+
+  it('建过它的项目取消登记了：不算', async () => {
+    const s = await start();
+    await s.call('skill_create', args, s.sessions.p);
+    await s.unlist(s.sessions.p);
+    expect(await s.call('skill_create', args, s.sessions.plain)).toMatchObject({ ok: true });
+  });
+
+  it.each<[string, (folder: string) => void]>([
+    ['文件夹换成了文件', folder => writeFileSync(folder, 'x')],
+    ['文件夹换成了链接', folder => symlinkSync(join(folder, '..', '..'), folder, 'junction')],
+    ['SKILL.md 换成了目录', folder => mkdirSync(join(folder, 'SKILL.md'), { recursive: true })],
+    ['SKILL.md 缺了说明', folder => put(join(folder, 'SKILL.md'), '---\nname: demo\n---\n')],
+    [
+      'SKILL.md 超过了大小上限',
+      folder => put(join(folder, 'SKILL.md'), `---\nname: demo\ndescription: 说明\n---\n${'x'.repeat(200_001)}`),
+    ],
+  ])('建过之后%s，注册表不收的：不算', async (_, replace) => {
+    const s = await start();
+    await s.call('skill_create', args, s.sessions.p);
+    const folder = join(s.roots.p, '.aalis', 'skills', 'demo');
+    rmSync(folder, { recursive: true });
+    replace(folder);
+    expect(await s.call('skill_create', args, s.sessions.plain)).toMatchObject({ ok: true });
+  });
+
+  it('设置页的提升等在前面的新建之后，同名的不挪', async () => {
+    const s = await start(at => writeSkill(at.p, 'demo'));
+    const [listed, go] = [deferred(), deferred()];
+    const { listFresh } = s.skills;
+    vi.spyOn(s.skills, 'listFresh')
+      .mockImplementationOnce(listFresh)
+      .mockImplementationOnce(async () => {
+        const now = await listFresh();
+        listed.resolve();
+        await go.promise;
+        return now;
+      });
+    const created = between(s, 'skill_create', args, s.sessions.q);
+    await listed.promise;
+    const promoted = s.source()!.promote!(join(realpathSync(s.roots.p), '.aalis', 'skills', 'demo'));
+    promoted.catch(() => {});
+    await s.turn(s.sessions.p);
+    go.resolve();
+    await created;
+    await expect(promoted).rejects.toThrow('已有同名的技能 demo');
+  });
+});
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  '附属文件写不成：报错写明是哪一个没写成、SKILL.md 这次写了没有',
+  async () => {
+    const { call, sessions, roots } = await start(at => writeSkill(at.global, 'demo', {}, { 'locked/old': '旧' }));
+    const folder = join(roots.global, 'demo');
+    chmodSync(join(folder, 'locked'), 0o555);
+    try {
+      const files = ['one', 'locked/two', 'three'].map(relPath => ({ relPath, content: relPath }));
+      const updated = call('skill_update', { name: 'demo', body: '新的', files }, sessions.plain);
+      await expect(updated).rejects.toThrow(
+        /^SKILL\.md 已写好，附属文件 \S*locked\/two 没写成，排在它后面的也没写，用 skill_add_file 补上：.*EACCES/,
+      );
+      expect(readFileSync(join(folder, 'SKILL.md'), 'utf8')).toContain('新的');
+      await expect(call('skill_update', { name: 'demo', files }, sessions.plain)).rejects.toThrow(
+        /^附属文件 \S*locked\/two 没写成/,
+      );
+      expect(readdirSync(folder).sort()).toEqual(['SKILL.md', 'locked', 'one']);
+    } finally {
+      chmodSync(join(folder, 'locked'), 0o755);
+    }
+  },
+);
 
 it('新建和提升都不得用别名占用另一份技能的原名', async () => {
   const { call, sessions, skills, source } = await start(at => writeSkill(at.p, 'demo'));

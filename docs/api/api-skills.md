@@ -22,7 +22,6 @@ interface SkillDir {
 interface SkillSource {
   id: string;
   dirs(): readonly SkillDir[];
-  readonly revision?: number;
   yields?: true;
   remove?(skillDir: string): Promise<void>;
   promote?(skillDir: string): Promise<void>;
@@ -30,8 +29,7 @@ interface SkillSource {
 ```
 
 - 技能目录下每个带 `SKILL.md` 的真实子目录（不是符号链接、不以 `.` 开头）是一个技能，只看直接子目录。
-- `dirs()`：此刻的技能目录。注册表在收到这份贡献时与每回合开始时各取一次，多出来的接上、少了的撤下；项目工作区随时登记、取消时，来源在这里现算即可，不用自己改贡献。
-- `revision` 可由来源在写入完成后递增。回合开始时，注册表重读版本变化的可见目录。
+- `dirs()`：此刻的技能目录。注册表在收到这份贡献时、每回合开始时与 `listFresh` 时各取一次，多出来的接上、少了的撤下；项目工作区随时登记、取消时，来源在这里现算即可，不用自己改贡献。
 - `place`：会话的场所键（子会话取根会话的场所），见 [api-session-manager](api-session-manager.md) 的 `placeOf`。
 - `yields`：与没声明它的来源里的技能同名时让位。
 - `remove`：给了的来源里的技能可以在设置页删，注册表交技能文件夹的真实路径；删不掉时抛错。没给的只读。
@@ -74,12 +72,14 @@ interface SkillInfo {
 interface SkillsService {
   readonly maxSkillBytes: number;
   list(): readonly SkillInfo[];
+  listFresh(): Promise<readonly SkillInfo[]>;
   find(name: string, sessionId: string): SkillInfo | undefined;
 }
 ```
 
 - `maxSkillBytes`：读 `SKILL.md` 的大小上限（字节），超过的不收；写技能的一方据它先拒。
 - `list`：全部登记的技能（含露出 alias 的），按同名规则的次序。
+- `listFresh`：先把各来源的目录都比对一遍、有变动的读完，再交回同一份。写技能的一方查重名用。
 - `find`：这个会话看得见的技能（处处可见的与场所是它的）里，先按露出的名字找，再按 alias 找。
 
 服务描述符 `skills`（服务名 `skills`）。

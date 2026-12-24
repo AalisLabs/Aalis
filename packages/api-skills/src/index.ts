@@ -49,10 +49,8 @@ export interface SkillDir {
 /** 贡献点 skills:source 的一份：一个来源交的技能目录 */
 export interface SkillSource {
   id: string;
-  /** 此刻的技能目录；注册表在收到这份贡献时与每回合开始时各取一次，多出来的接上、少了的撤下 */
+  /** 此刻的技能目录；注册表在收到这份贡献时、每回合开始时与 {@link SkillsService.listFresh} 时各取一次，多出来的接上、少了的撤下 */
   dirs(): readonly SkillDir[];
-  /** 写入成功后递增，下一回合等待该来源的可见目录读到这次写入。 */
-  readonly revision?: number;
   /** 与没声明它的来源里的技能同名时让位 */
   yields?: true;
   /** 给了的来源里的技能可以删，交技能文件夹的真实路径；删不掉时抛错。没给的只读 */
@@ -90,6 +88,8 @@ export interface SkillsService {
   readonly maxSkillBytes: number;
   /** 全部登记的技能（含露出 alias 的），按同名规则的次序 */
   list(): readonly SkillInfo[];
+  /** 先把各来源的目录都比对一遍、有变动的读完，再交回 {@link list}：写技能的一方查重名用 */
+  listFresh(): Promise<readonly SkillInfo[]>;
   /** 这个会话看得见的技能里按露出的名字或 alias 找 */
   find(name: string, sessionId: string): SkillInfo | undefined;
 }
