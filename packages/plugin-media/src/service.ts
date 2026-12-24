@@ -30,7 +30,12 @@ import {
   formatAttachmentRef,
   parseAttachmentRefs,
 } from '@aalis/schema-message';
-import { completeImageSize, type MediaFormatName } from '@aalis/util-file-signature';
+import {
+  completeImageSize,
+  detectMediaFormat,
+  FILE_HEAD_BYTES,
+  type MediaFormatName,
+} from '@aalis/util-file-signature';
 
 import {
   descriptionGeneration,
@@ -44,6 +49,7 @@ import {
 } from './cache.js';
 import { buildIncomingImageContext } from './context.js';
 import {
+  dataUrl,
   extractAudioTrack,
   extractFrames,
   getFrameCount,
@@ -350,7 +356,8 @@ export class MediaServiceImpl implements MediaService {
 
   /**
    * 把核心 `asr` 服务的每个 provider（whisper-cpp / 云 ASR…）包成 cap='audio' 的 MediaProcessor，
-   * 与「audio 能力的 LLM」同池，供 pickAudioProcessor 按配置选择。transcribe 直接转调 asr 服务，交它收到的中止信号。
+   * 与「audio 能力的 LLM」同池，供 pickAudioProcessor 按配置选择。transcribe 转调 asr 服务，交它收到的中止信号；音频先由本插件读成
+   * 内联数据再交，取不到的原因由 {@link SourceUnread} 写明，与能听的模型一样
    */
   private asrProcessors(): MediaProcessor[] {
     return this.caps.asr.list().map(e => {
@@ -362,7 +369,15 @@ export class MediaServiceImpl implements MediaService {
         displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
         priority: e.priority,
         transcribe: async input => {
-          const { text } = await asr.transcribe(input);
+          let { data } = input.attachment;
+          if (!inlineBase64(data)) {
+            const bytes = await readSourceBytes(data, '音频', input.signal);
+            data = dataUrl(
+              bytes,
+              detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.mime ?? 'application/octet-stream',
+            );
+          }
+          const { text } = await asr.transcribe({ ...input, attachment: { ...input.attachment, data } });
           if (!text.trim()) throw new NoSpeech('没有转写出文字，可能没有人声');
           return text;
         },

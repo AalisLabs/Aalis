@@ -137,7 +137,7 @@ const webui = (attachments: IncomingMessage['attachments']): IncomingMessage => 
 
 const ATTACHMENTS = {
   image: (seed: string) => ({ kind: 'image' as const, data: png(seed) }),
-  audio: (seed: string) => ({ kind: 'audio' as const, data: `https://example.invalid/voice/${seed}.amr` }),
+  audio: (seed: string) => ({ kind: 'audio' as const, data: `data:audio/amr;name=${seed}.amr;base64,YQ==` }),
   video: () => ({ kind: 'video' as const, data: VIDEO }),
 };
 

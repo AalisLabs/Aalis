@@ -77,11 +77,14 @@ private asrProcessors(): MediaProcessor[] {
       capability: 'audio',
       displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
       priority: e.priority,
-      transcribe: async input => (await asr.transcribe(input)).text,
+      // data：音频先由 media 读成的 base64 data URL，已是内联的原样
+      transcribe: async input => (await asr.transcribe({ ...input, attachment: { ...input.attachment, data } })).text,
     };
   });
 }
 ```
+
+音频由 media 先读好再交（下载按 media 的网络出口，时限 15 秒、上限 20 MiB），provider 收到的 `attachment.data` 是 base64 data URL，类型按文件头写，认不出的写 `application/octet-stream`；没取到的不叫 provider，原因由 media 写进描述位与日志。别的消费方直接用 `asr` 的，来源仍由 provider 自己解析（见 §5）。
 
 桥接时交 media 收到的信号（media 的 `transcribe` 已把调用方的与本插件这次激活的合并，见 `callSignal`）：调用方中止、media 停用或停机时转写随之停下。它用 `asr.list()` 拿**全部** provider（不只是本插件选中的那一家；条目的 `use` 是那一家的业务句柄，`id` 是条目身份），让用户在 media 的 `audio.prefer` 里按 processor 名挑后端，再回退到按 priority 取最高（`service.ts`）。当 `name === 'asr'` 的 provider 注册/注销时，media 监听服务事件刷新候选（`plugin-media/src/index.ts`）。
 

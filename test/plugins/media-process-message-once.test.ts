@@ -94,7 +94,7 @@ describe('processMessage 对同一条消息只处理一次', () => {
     const { svc, calls } = makeSvc();
     const msg = message([
       { kind: 'image', data: 'data:/images/onebot_10000_group_20001/onebot/once-1.jpg' },
-      { kind: 'audio', data: 'https://example.invalid/voice/once-1.amr' },
+      { kind: 'audio', data: 'data:audio/amr;name=once-1.amr;base64,YQ==' },
     ]);
 
     const [first, concurrent] = await Promise.all([svc.processMessage(msg), svc.processMessage(msg)]);
@@ -291,7 +291,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
       kind: 'image' as const,
       data: `data:image/png;base64,${Buffer.concat([PNG_BYTES, Buffer.from('<换序>')]).toString('base64')}`,
     };
-    const voice = { kind: 'audio' as const, data: 'https://example.invalid/voice/reorder.amr' };
+    const voice = { kind: 'audio' as const, data: 'data:audio/amr;name=reorder.amr;base64,YQ==' };
     const later = stored('reorder');
     const msg = message([inline, voice, later]);
 

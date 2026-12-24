@@ -19,6 +19,11 @@ export function needsFrames(bytes: Uint8Array): boolean {
   return detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.kind === 'video' || isAnimatedImage(bytes);
 }
 
+/** 读到的字节写成内联数据 */
+export function dataUrl(bytes: Uint8Array, mime: string): string {
+  return `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')}`;
+}
+
 /** 静图只按文件头确定类型，按读到的字节转成 data URL；不是图片的抛出。 */
 export function staticImageSource(
   bytes: Uint8Array,
@@ -27,7 +32,7 @@ export function staticImageSource(
   const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
   if (format?.kind !== 'image') throw new Error('目标不是图片（文件内容不是受支持的图片格式）');
   validate?.(bytes, format.format);
-  return `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`;
+  return dataUrl(bytes, format.mime);
 }
 
 /**

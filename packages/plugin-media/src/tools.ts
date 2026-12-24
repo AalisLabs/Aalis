@@ -1,6 +1,5 @@
 // 看图与转写共用附件判据和本机读判定。更新图片描述只改调用所在会话的历史。
 
-import { Buffer } from 'node:buffer';
 import { addAbortSignal } from 'node:stream';
 import type { Events } from '@aalis/api-events';
 import { attachmentRef, attachmentScopeOf, type DescribeImageOptions } from '@aalis/api-media';
@@ -21,7 +20,7 @@ import type { ServiceSelection } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { AttachmentRefKind, buildAttachmentRefMatcher, formatAttachmentRef, type Message } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, MEDIA_FORMATS } from '@aalis/util-file-signature';
-import { extractAudioTrack, materializeBytes, readSourceBytes, staticImageSource } from './ffmpeg.js';
+import { dataUrl, extractAudioTrack, materializeBytes, readSourceBytes, staticImageSource } from './ffmpeg.js';
 import { DOWNLOAD_LIMIT } from './safe-fetch.js';
 import type { MediaServiceImpl } from './service.js';
 import { t } from './texts.js';
@@ -48,10 +47,6 @@ function toolError(err: unknown): string {
 function mediaRefOf(input: string): string {
   const refMatch = input.match(/\|\s*ref:([^\]\n]+)\]/);
   return (refMatch ? refMatch[1] : input).trim();
-}
-
-function dataUrl(bytes: Uint8Array, mime: string): string {
-  return `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')}`;
 }
 
 function normalizeImageRef(input: string): string {

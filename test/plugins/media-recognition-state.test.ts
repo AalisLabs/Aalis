@@ -294,7 +294,10 @@ const missing = async () => {
   throw new Error("ENOENT: no such file or directory, realpath '/virtual/zz-home/it's here.bin'");
 };
 
-it('入站视频与语音的描述位区分缺少来源和来源没取到：没取到的写明原因，日志与报告同样，都不带本机路径', async () => {
+it.each([
+  '能听的模型',
+  '语音识别服务',
+])('入站视频与语音的描述位区分缺少来源和来源没取到（语音交给%s）：没取到的写明原因，日志与报告同样，都不带本机路径', async ear => {
   videoFiles();
   const media = getMediaRuntime();
   media.storage.resolveLocalPath = missing;
@@ -302,7 +305,10 @@ it('入站视频与语音的描述位区分缺少来源和来源没取到：没�
   media.network = { fetchUntrusted: async () => new Response(null, { status: 404 }) } as never;
   const logger = silentLogger();
   const warn = vi.spyOn(logger, 'warn');
-  const caps = visionMediaCaps(logger, [visionLLM('p/both', () => '画面', ['vision', 'audio'])]);
+  const caps =
+    ear === '语音识别服务'
+      ? recognitionCaps(logger, { see: () => '画面', hear: () => '没有读到也照样回话' })
+      : visionMediaCaps(logger, [visionLLM('p/both', () => '画面', ['vision', 'audio'])]);
   const svc = new MediaServiceImpl(caps, { ...cfg, audio: { mode: 'enabled' } });
   const msg: IncomingMessage = {
     ...base,
@@ -958,7 +964,7 @@ it.each<[what: string, hear: (() => string) | undefined, description: string, er
   ],
 ])('语音没转写出文字时，描述位分开写：%s', async (_what, hear, description, error) => {
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { hear }), { ...cfg, audio: { mode: 'enabled' } });
-  const msg: IncomingMessage = { ...base, attachments: [{ kind: 'audio', data: 'attachments:/s/a.wav' }] };
+  const msg: IncomingMessage = { ...base, attachments: [{ kind: 'audio', data: 'data:audio/wav;base64,AAAA' }] };
   const report = await svc.processMessage(msg);
   expect(msg._attachmentDescriptions).toEqual([description]);
   expect(report.successCount).toBe(0);

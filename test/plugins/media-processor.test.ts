@@ -9,7 +9,7 @@ import {
   scanLLMProcessors,
   type TranscribeInput,
 } from '../../packages/plugin-media/src/llm-adapter.js';
-import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
+import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { defineTexts, type TextRef } from '../../packages/schema-i18n/src/index.js';
@@ -74,15 +74,34 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     expect(names).toContain(AUDIO_LLM);
   });
 
-  it('asr 桥 transcribe 转调 asr 服务', async () => {
+  it('asr 桥 transcribe 转调 asr 服务：来源先读成内联数据，类型按文件头写，认不出的写 octet-stream；已是内联的原样交', async () => {
+    const wav = Buffer.from(WAV_DATA_URL.slice(WAV_DATA_URL.indexOf(',') + 1), 'base64');
+    const { storage } = getMediaRuntime();
+    await storage.writeFile('attachments:/s/a.bin', wav);
+    await storage.writeFile('attachments:/s/b.wav', Buffer.from('zz'));
     const bridge = audioSvc()
       .listProcessors('audio')
       .find(p => p.name.startsWith('asr:'));
-    expect(await bridge?.transcribe?.({ attachment: audioAtt('X'), signal })).toBe('[whisper] X');
+    const heard = (data: string) => bridge?.transcribe?.({ attachment: audioAtt(data), signal });
+    expect(await heard('attachments:/s/a.bin')).toBe(`[whisper] ${WAV_DATA_URL}`);
+    expect(await heard('attachments:/s/b.wav')).toBe('[whisper] data:application/octet-stream;base64,eno=');
+    expect(await heard('data:audio/x-zz;base64,eno=')).toBe('[whisper] data:audio/x-zz;base64,eno=');
+  });
+
+  it('asr 桥下载音频途中中止：抛中止原因，不当成没取到', async () => {
+    getMediaRuntime().network = { fetchUntrusted: async () => new Response(null, { status: 404 }) } as never;
+    const bridge = audioSvc()
+      .listProcessors('audio')
+      .find(p => p.name.startsWith('asr:'));
+    const stopped = AbortSignal.abort(new Error('停下了'));
+    const work = bridge?.transcribe?.({ attachment: audioAtt('https://example.invalid/a.wav'), signal: stopped });
+    await expect(work).rejects.toBe(stopped.reason);
   });
 
   it('prefer 钉死 whisper → transcribe() 真用 whisper（不是 LLM）', async () => {
-    expect(await audioSvc('asr:@aalis/plugin-asr-whisper-cpp').transcribe(audioAtt('Y'))).toBe('[whisper] Y');
+    expect(await audioSvc('asr:@aalis/plugin-asr-whisper-cpp').transcribe(audioAtt(WAV_DATA_URL))).toBe(
+      `[whisper] ${WAV_DATA_URL}`,
+    );
   });
 
   it('prefer 钉死 音频 LLM → transcribe() 真用 LLM', async () => {
@@ -90,7 +109,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
   });
 
   it('无 prefer → 按 priority 确定性回落（whisper pri5 > llm pri0）', async () => {
-    expect(await audioSvc().transcribe(audioAtt('W'))).toBe('[whisper] W');
+    expect(await audioSvc().transcribe(audioAtt(WAV_DATA_URL))).toBe(`[whisper] ${WAV_DATA_URL}`);
   });
 
   it('声明 audio 能力的模型自动进入音频池，只提供转写', () => {
@@ -131,9 +150,10 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
       content: '',
       sessionId: 's1',
       platform: 'test',
-      attachments: [audioAtt('https://example.invalid/voice.amr')],
+      attachments: [{ ...audioAtt(WAV_DATA_URL), name: 'a.wav' }],
     } as IncomingMessage);
     expect(seen.map(input => input.sessionId)).toEqual(['s1']);
+    expect(seen[0].attachment).toEqual({ kind: 'audio', name: 'a.wav', data: WAV_DATA_URL });
   });
 
   it('开着识别上下文：转写带上这条消息的语境，没有可写的语境时不带 context', async () => {
@@ -154,7 +174,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
         content,
         sessionId: 's1',
         platform: 'test',
-        attachments: [audioAtt('https://example.invalid/voice.amr')],
+        attachments: [audioAtt(WAV_DATA_URL)],
       }) as IncomingMessage;
     await s.processMessage(voice('听这个'));
     await s.processMessage(voice(''));
