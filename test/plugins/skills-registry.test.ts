@@ -626,6 +626,8 @@ describe('坏的 SKILL.md', () => {
     writeFileSync(join(writeSkill(user, 'zz-nohead'), 'SKILL.md'), '只有正文\n');
     writeSkill(user, 'zz-yaml', { description: 'Use when: 冒号没加引号' });
     writeFileSync(join(writeSkill(user, 'zz-nodesc'), 'SKILL.md'), '---\nname: zz-nodesc\n---\n\n正文\n');
+    writeSkill(user, 'zz-alias', { description: '*重要* 的' });
+    writeSkill(user, 'zz-braces', { extra: 'template: {{title}}\n' });
     writeFileSync(join(outside, 'SKILL.md'), '---\nname: zz-out\ndescription: d\n---\n');
     mkdirSync(join(user, 'zz-out'));
     symlinkSync(join(outside, 'SKILL.md'), join(user, 'zz-out', 'SKILL.md'));
@@ -634,8 +636,9 @@ describe('坏的 SKILL.md', () => {
       sources: [['zz-user', { dirs: () => [{ dir: user }], remove }]],
       config: { maxSkillBytes: 200 },
     });
-    expect(s.names()).toEqual(['zz-good']);
-    const noFrontmatter = '开头没有 --- 包起来的文件头，或文件头不是 YAML 键值（值里有冒号加空格的要用引号包起来）';
+    expect(s.names()).toEqual(['zz-braces', 'zz-good']);
+    const noFrontmatter =
+      '开头没有 --- 包起来的文件头，或文件头超过 8192 个字符、不是普通的 YAML 键值（值里有冒号加空格、或以 & * ! % 开头的要用引号包起来）';
     const missingFields = '文件头里要写 name 与 description，都是非空的文字';
     const notice = (folder: string, reason: unknown) => ({
       instance: skillsPlugin.name,
@@ -648,6 +651,7 @@ describe('坏的 SKILL.md', () => {
     const listed = () =>
       notices().map(({ detail, ...rest }) => ({ ...rest, detail, reason: String(detail).split('原因：')[1] }));
     expect(listed()).toEqual([
+      notice('zz-alias', noFrontmatter),
       notice('zz-big', expect.stringContaining('超出大小上限')),
       notice('zz-nodesc', missingFields),
       notice('zz-nohead', noFrontmatter),
@@ -662,6 +666,7 @@ describe('坏的 SKILL.md', () => {
     writeSkill(user, 'zz-yaml', { description: '改好了' });
     writeFileSync(join(user, 'zz-nohead', 'SKILL.md'), '---\nname: zz-nohead\n---\n');
     rmSync(join(user, 'zz-big'), { recursive: true });
+    writeSkill(user, 'zz-alias');
     change(user);
     await vi.waitFor(() =>
       expect(listed()).toEqual([
@@ -674,13 +679,25 @@ describe('坏的 SKILL.md', () => {
       sent.mock.calls.map(([{ id }]) => id),
       '没变的重发了',
     ).toEqual([`invalid:${join(user, 'zz-nohead')}`]);
-    expect(s.names()).toEqual(['zz-good', 'zz-yaml']);
+    expect(s.names()).toEqual(['zz-alias', 'zz-braces', 'zz-good', 'zz-yaml']);
 
     writeSkill(user, 'zz-yaml', { description: 'Use when: 冒号没加引号' });
     change(user);
     await vi.waitFor(() =>
       expect(listed().at(-1), '撤回过的又写坏，没有再发').toEqual(notice('zz-yaml', noFrontmatter)),
     );
+  });
+
+  it('文件头太长的不解析、不登记，原因写明上限', async () => {
+    const user = temp();
+    const keys = Array.from({ length: 1200 }, (_, i) => `k${i}: 1`).join('\n');
+    writeFileSync(
+      join(writeSkill(user, 'zz-long'), 'SKILL.md'),
+      `---\nname: zz-long\ndescription: d\n${keys}\n---\n正文\n`,
+    );
+    const s = await boot({ sources: [['zz-user', { dirs: () => [{ dir: user }], remove }]] });
+    expect(s.names()).toEqual([]);
+    expect(notices()).toMatchObject([{ detail: expect.stringContaining('文件头超过 8192 个字符') }]);
   });
 
   it('来源没给删除（插件包里带的）：写明是哪个插件，让更新插件，不让改文件；插件停用后随下一回合撤回', async () => {

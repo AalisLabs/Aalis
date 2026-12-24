@@ -55,13 +55,14 @@ export default definePlugin({
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `maxFileBytes` | number | 200000 | 单个文件的大小上限：`tool.yaml` 超过它的不登记；写工具的工具写下的每个文件也按它先拒超大的 |
+| `maxFileBytes` | number | 200000 | 单个文件的大小上限：`tool.yaml` 超过它的不登记；写工具的工具写下的每个文件也按它先拒超大的。`tool.yaml` 另有固定的上限 8192 个字符，长的脚本写成同一文件夹里的文件 |
 | `maxOutputSize` | number | 65536 | 命令的 stdout 与 stderr 各自超过这么多字节截断，同 `exec` |
 
 ## tool.yaml 的校验
 
+- 只写映射、列表与单个值，嵌套至多 32 层：锚点（`&`）、引用（`*`）、标签（`!`）与 `%` 指令不收，值以这几个字符开头的用引号包起来。
 - `name` 合 `^[A-Za-z0-9_-]{1,64}$`；`description` 与 `command` 是非空字符串。
-- `parameters` 给了的要 `type: object`、`properties` 是对象；参数名合 `^[A-Za-z_][A-Za-z0-9_]*$`（它是环境变量名的一段），不能是 `_approval`（执行器补进参数表的出沙箱申请），两个参数名不能只差大小写（Windows 的环境变量名不分大小写，`ARG_path` 与 `ARG_Path` 是同一个；在哪个系统上读都按这一条判，提示写明是哪两个）；每个参数及其嵌套属性和数组元素的定义都要写成对象。每一层的 `enum` 如果给出必须是非空数组。`properties` 和 `items` 如果给出都必须是对象，`required` 如果给出必须是字符串数组，每个名字都要在同层的 `properties` 中声明。写了 `type` 时，它只能是 `string`、`number`、`integer`、`boolean`、`array`、`object`、`null` 中的一种，或由这些类型名组成的非空数组，数组内不能重复。整个参数表要能序列化为 JSON。参数定义含循环引用、正负无穷或 `NaN` 时，插件拒绝登记并提示原因。
+- `parameters` 给了的要 `type: object`、`properties` 是对象；参数名合 `^[A-Za-z_][A-Za-z0-9_]*$`（它是环境变量名的一段），不能是 `_approval`（执行器补进参数表的出沙箱申请），两个参数名不能只差大小写（Windows 的环境变量名不分大小写，`ARG_path` 与 `ARG_Path` 是同一个；在哪个系统上读都按这一条判，提示写明是哪两个）；每个参数及其嵌套属性和数组元素的定义都要写成对象。每一层的 `enum` 如果给出必须是非空数组。`properties` 和 `items` 如果给出都必须是对象，`required` 如果给出必须是字符串数组，每个名字都要在同层的 `properties` 中声明。写了 `type` 时，它只能是 `string`、`number`、`integer`、`boolean`、`array`、`object`、`null` 中的一种，或由这些类型名组成的非空数组，数组内不能重复。整个参数表要能序列化为 JSON。参数定义含正负无穷或 `NaN` 时，插件拒绝登记并提示原因。
 - 插件读取和查看定义时按实读字节数核对 `maxFileBytes`，超限的定义不登记也不返回。
 - 同一级两个文件夹写了同一个 `name`：文件夹名按码元序在前的登记，后一个不合法。
 

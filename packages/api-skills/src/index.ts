@@ -12,15 +12,14 @@
 import { hashedName } from '@aalis/api-authority';
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import { defineService } from '@aalis/core';
-import { splitFrontmatter } from '@aalis/util-content-dirs';
-import { parse as parseYaml } from 'yaml';
+import { parseYaml, splitFrontmatter } from '@aalis/util-content-dirs';
 
 /** 读 SKILL.md 的 frontmatter（YAML 对象）与正文；没有或解析不出 frontmatter 的 fm 为 null */
 export function parseSkillMd(text: string): { fm: Record<string, unknown> | null; body: string } {
   const split = splitFrontmatter(text);
   if (!split) return { fm: null, body: text };
   try {
-    const parsed = parseYaml(split.head) as unknown;
+    const parsed = parseYaml(split.head);
     return {
       fm: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null,
       body: split.body,

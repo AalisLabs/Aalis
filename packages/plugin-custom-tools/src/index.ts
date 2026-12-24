@@ -31,12 +31,14 @@ import {
   itemAt,
   listFiles,
   listFolders,
+  MAX_YAML_CHARS,
   moveWithin,
+  parseYaml,
   projectDirs,
   readWithin,
   removeWithin,
 } from '@aalis/util-content-dirs';
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';
 
 const TOOLS_GROUP = 'custom-tools';
@@ -123,7 +125,7 @@ function checkDef(raw: unknown): ToolDef {
   if (typeof name !== 'string' || !NAME.test(name)) throw new Error('name 要由字母、数字、_ 与 - 组成，1 到 64 个字符');
   if (typeof description !== 'string' || !description.trim()) throw new Error('description 要是非空字符串');
   if (typeof command !== 'string' || !command.trim()) throw new Error('command 要是非空字符串');
-  // JSON 会把非有限数写成 null。序列化时一并排除这类值和循环引用。
+  // JSON 会把非有限数写成 null
   try {
     JSON.stringify(parameters, (_, value) => {
       if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('数值必须有限');
@@ -212,6 +214,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     description: '用户在数据目录与项目里用 tool.yaml 写的命令工具，跑起来与 exec 同',
   });
 
+  /** 解析 tool.yaml；太长的不解析 */
+  function parseTool(text: string): unknown {
+    if (text.length > MAX_YAML_CHARS)
+      throw new Error(`${FILE} 有 ${text.length} 个字符，超过上限 ${MAX_YAML_CHARS}：长的脚本写成同一文件夹里的文件`);
+    return parseYaml(text);
+  }
+
   /** 读一个工具文件夹；没有 tool.yaml 的不是工具 */
   async function readFolder(folder: string): Promise<Found | undefined> {
     let text: string;
@@ -222,7 +231,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       return { error: errorText(err) };
     }
     try {
-      return { text, def: checkDef(parseYaml(text)) };
+      return { text, def: checkDef(parseTool(text)) };
     } catch (err) {
       return { error: errorText(err) };
     }
@@ -493,6 +502,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     checkDef(fields);
     const text = stringifyYaml(fields, { lineWidth: 0 });
     checkSize(FILE, Buffer.byteLength(text));
+    parseTool(text); // 写下的要读得回来
     return text;
   }
 
@@ -759,7 +769,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const yaml = await readLocalFileWithin(view, path, cfg.maxFileBytes);
       if (typeof yaml === 'number') throw tooLarge(FILE, yaml);
       const text = yaml.toString();
-      const current: unknown = parseYaml(text);
+      const current = parseTool(text);
       if (isRecord(current) && current.name !== entry.name) throw new Error('工具定义已变化，请重新查看');
       return JSON.stringify({ name: entry.name, path: folder, files: await listFiles(folder), yaml: text });
     }),

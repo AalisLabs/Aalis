@@ -54,7 +54,7 @@ export default definePlugin({
 });
 ```
 
-`parseSkillMd(text)` 解析技能文件，返回 `{ fm, body }`。没有有效的前置对象时 `fm` 为 `null`。`validSkillFields(fm)` 要求 `name` 与 `description` 都是含非空白字符的字符串。
+`parseSkillMd(text)` 解析技能文件，返回 `{ fm, body }`。没有有效的前置对象时 `fm` 为 `null`，前置块超过 8192 个字符、写了锚点、引用、标签或 `%` 指令、嵌套超过 32 层的也是。`validSkillFields(fm)` 要求 `name` 与 `description` 都是含非空白字符的字符串。
 
 ## 服务接口
 

@@ -29,6 +29,8 @@ import {
   checkExactRelPath,
   isNotFound,
   itemAt,
+  listFolders,
+  MAX_YAML_CHARS,
   moveWithin,
   projectDirs,
   readWithin,
@@ -277,6 +279,8 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         const md = header + rest;
         const big = tooLarge('SKILL.md', md);
         if (big) throw new Error(big);
+        // 照读的办法读一遍：读不回来的写下去也不登记
+        if (!parseSkillMd(md).fm) throw new Error(`SKILL.md 的文件头超过 ${MAX_YAML_CHARS} 个字符，或嵌套太深`);
         // 目标是目录或上级不是目录时，正文与所有附属文件都不写。
         for (const { path } of extra) {
           try {

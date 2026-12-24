@@ -80,7 +80,7 @@ export default defineLocale<Source>()({
   bundledDetail:
     'It comes with the plugin {plugin}: update that plugin, or tell its author the reason. Reason: {reason}',
   noFrontmatter:
-    'The file does not start with a header between two --- lines, or the header is not YAML key-value pairs (quote values that contain a colon followed by a space)',
+    'The file does not start with a header between two --- lines, or the header is longer than 8192 characters or not plain YAML key-value pairs (quote values that contain a colon followed by a space or start with &, *, ! or %)',
   missingFields: 'The header must have name and description, both non-empty text',
   nameTaken: 'The name {name} is the same as the name or alias of {other}; choose another name',
 });

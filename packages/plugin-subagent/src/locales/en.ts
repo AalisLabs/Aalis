@@ -30,8 +30,9 @@ export default defineLocale<Source>()({
   typeInvalidTitle: 'Subagent type {file} was not loaded',
   typeInvalidDetail: 'Fix this file; it is reread automatically once saved. Reason: {reason}',
   typeBadName: 'The name may only contain letters, digits, underscores and hyphens',
-  typeNoHead: 'There is no header between two --- lines',
-  typeBadYaml: 'The header is not YAML: {error}',
+  typeNoHead: 'There is no header between two --- lines, or it is longer than 8192 characters',
+  typeBadYaml:
+    'The header is not plain YAML key-value pairs (quote values that contain a colon followed by a space or start with &, *, ! or %): {error}',
   typeBadHead: 'The header is not a mapping',
   typeNoDescription: 'description is missing',
   typeBadGroups: 'groups must be a list of tool group names',

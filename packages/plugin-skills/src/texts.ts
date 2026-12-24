@@ -75,7 +75,8 @@ const SOURCE = {
   invalidTitle: '技能 {file} 没有登记',
   invalidDetail: '改好这个文件，下一回合重读后登记。原因：{reason}',
   bundledDetail: '它是插件 {plugin} 带的：更新这个插件，或把原因告诉它的作者。原因：{reason}',
-  noFrontmatter: '开头没有 --- 包起来的文件头，或文件头不是 YAML 键值（值里有冒号加空格的要用引号包起来）',
+  noFrontmatter:
+    '开头没有 --- 包起来的文件头，或文件头超过 8192 个字符、不是普通的 YAML 键值（值里有冒号加空格、或以 & * ! % 开头的要用引号包起来）',
   missingFields: '文件头里要写 name 与 description，都是非空的文字',
   nameTaken: '名字 {name} 与 {other} 的名字或 alias 相同，换一个名字',
 } as const;

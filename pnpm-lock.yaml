@@ -792,9 +792,6 @@ importers:
       '@aalis/util-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-content-dirs
-      yaml:
-        specifier: ^2.7.0
-        version: 2.8.3
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -4931,6 +4928,10 @@ importers:
         version: 5.9.3
 
   packages/util-content-dirs:
+    dependencies:
+      yaml:
+        specifier: ^2.7.0
+        version: 2.8.3
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

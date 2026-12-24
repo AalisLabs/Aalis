@@ -407,7 +407,8 @@ describe('不合法的 tool.yaml', () => {
   });
   it('不登记，「需要处理」写明文件与原因；改对之后清掉并登记上', async () => {
     const bad = {
-      zz_cycle: 'name: zz_cycle\ndescription: 说明\ncommand: echo\nparameters: &p {type: object, properties: {x: *p}}',
+      zz_anchor:
+        'name: zz_anchor\ndescription: 说明\ncommand: echo\nparameters: &p {type: object, properties: {x: *p}}',
       zz_nocmd: echo('zz_nocmd', { command: '' }),
       zz_badparam: echo('zz_badparam', {
         parameters: { type: 'object', properties: { 'bad-name': { type: 'string' } } },
@@ -441,7 +442,7 @@ describe('不合法的 tool.yaml', () => {
     const reasons = Object.fromEntries(notices().map(notice => [notice.title, notice.detail ?? '']));
     const of = (folder: string) =>
       reasons[Object.keys(reasons).find(title => title.includes(join(folder, 'tool.yaml'))) ?? ''];
-    expect(of('zz_cycle')).toContain('JSON');
+    expect(of('zz_anchor')).toContain('不收锚点');
     expect(of('zz_nocmd')).toContain('command');
     expect(of('zz_badparam')).toContain('bad-name');
     expect(of('zz_array')).toContain('parameters');
@@ -967,6 +968,21 @@ describe('写工具的工具', () => {
     expect(specs.get(`zz_new\u0000${placeOf(sessions.p)}`)?.definition.function.description).toBe('新的');
     expect(await call('custom_tool_create', echo('zz_g'), sessions.plain)).toMatchObject({ ok: true });
     expect(specs.has('zz_g\u0000')).toBe(true);
+  });
+
+  it('tool.yaml 太长的不解析：盘上的不登记，新建的报错不写；附件照旧只看单个文件的上限', async () => {
+    const keys = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`, { type: 'string' }]));
+    const long = { parameters: { type: 'object', properties: keys } };
+    const { call, sessions, roots, notices, specs } = await start({
+      seed: at => writeTool(at.global, 'zz_long', echo('zz_long', long)),
+    });
+    const reason = '超过上限 8192';
+    expect(specs.has('zz_long\u0000')).toBe(false);
+    expect(notices()).toMatchObject([{ detail: expect.stringContaining(reason) }]);
+    expect((await call('custom_tool_create', echo('zz_new', long), sessions.plain)).error).toContain(reason);
+    expect(existsSync(join(roots.global, 'zz_new'))).toBe(false);
+    const files = [{ relPath: 'data.txt', content: 'x'.repeat(10_000) }];
+    expect(await call('custom_tool_create', { ...echo('zz_big'), files }, sessions.plain)).toMatchObject({ ok: true });
   });
 
   it('新建的校验：不合法的定义与超过上限的文件报错不写', async () => {

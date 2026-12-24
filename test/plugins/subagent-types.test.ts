@@ -58,6 +58,7 @@ describe('类型的读法', () => {
         'types/coder.md': CODER,
         'types/bare.md': '<没有前置块>',
         'types/yaml.md': typeFile(['description: <说明>: 冒号没加引号'], '<正文>'),
+        'types/alias.md': typeFile(['description: *重要*'], '<正文>'),
         'types/list.md': typeFile(['- description'], '<正文>'),
         'types/empty.md': typeFile([''], '<正文>'),
         'types/word.md': typeFile(['<一句话>'], '<正文>'),
@@ -73,8 +74,9 @@ describe('类型的读法', () => {
     });
     expect(listed()).toEqual(['- general：通用子代理：工具与派它的会话相同', '- coder：<写代码的>']);
     for (const [file, reason] of [
-      ['bare.md', '没有 --- 包起来的前置块'],
-      ['yaml.md', '前置块不是 YAML：'],
+      ['bare.md', '没有 --- 包起来的前置块，或前置块超过 8192 个字符'],
+      ['yaml.md', '前置块不是普通的 YAML 键值'],
+      ['alias.md', '）：不收锚点、引用、标签与 % 指令'],
       ['list.md', '前置块不是映射'],
       ['empty.md', '前置块不是映射'],
       ['word.md', '前置块不是映射'],
@@ -165,7 +167,7 @@ describe('写坏的类型文件', () => {
       'types/notes.txt': '<不是类型>',
     });
     expect(notices()).toEqual([
-      notice('bare.md', '没有 --- 包起来的前置块'),
+      notice('bare.md', '没有 --- 包起来的前置块，或前置块超过 8192 个字符'),
       notice('a.b.md', '名字只能用字母、数字、下划线与连字符'),
       notice('nodesc.md', '缺少 description'),
       notice('gone.md', '前置块不是映射'),
@@ -187,7 +189,9 @@ describe('写坏的类型文件', () => {
     ).toHaveLength(1);
     hub.touch({ 'types/bare.md': '<没有前置块>' });
     await vi.waitFor(() =>
-      expect(notices(), '撤回过的又写坏，没有再发').toContainEqual(notice('bare.md', '没有 --- 包起来的前置块')),
+      expect(notices(), '撤回过的又写坏，没有再发').toContainEqual(
+        notice('bare.md', '没有 --- 包起来的前置块，或前置块超过 8192 个字符'),
+      ),
     );
     await hub.app.plugins.disable(subagent.name);
     expect(notices()).toEqual([]);

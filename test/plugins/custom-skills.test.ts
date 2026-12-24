@@ -475,6 +475,10 @@ describe('参数与文件的校验', () => {
     const { call, sessions, roots } = await start(at => writeSkill(at.global, 'zz-g'));
     const big = { name: 'zz-big', description: '大', body: 'x'.repeat(200_001) };
     await expect(call('skill_create', big, sessions.plain)).rejects.toThrow('超出大小上限');
+    const longHead = { ...big, body: '正文', frontmatter: { metadata: 'x'.repeat(8200) } };
+    await expect(call('skill_create', longHead, sessions.plain)).rejects.toThrow('文件头超过 8192 个字符');
+    const deepHead = { ...longHead, frontmatter: { metadata: JSON.parse(`${'['.repeat(33)}${']'.repeat(33)}`) } };
+    await expect(call('skill_create', deepHead, sessions.plain)).rejects.toThrow('嵌套太深');
     expect(existsSync(join(roots.global, 'zz-big'))).toBe(false);
     const md = join(roots.global, 'zz-g', 'SKILL.md');
     const before = readFileSync(md, 'utf-8');

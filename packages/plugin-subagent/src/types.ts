@@ -7,8 +7,7 @@ import { isStorageNotFound } from '@aalis/api-storage';
 import type { NoticeHandle } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import { splitFrontmatter } from '@aalis/util-content-dirs';
-import { parse as parseYaml } from 'yaml';
+import { parseYaml, splitFrontmatter } from '@aalis/util-content-dirs';
 import type { Caps } from './index.js';
 import { t } from './texts.js';
 
