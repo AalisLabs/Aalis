@@ -177,7 +177,7 @@ function registerOkxTools({ tools: baseTools, network, logger, config }: Caps): 
 
   const client = new OkxClient({
     credentials: { apiKey: cfg.apiKey, secretKey: cfg.secretKey, passphrase: cfg.passphrase },
-    baseUrl: cfg.baseUrl,
+    baseUrl: cfg.baseUrl.replace(/\/+$/, ''),
     demo: cfg.demo,
     timeoutMs: cfg.timeoutMs,
     network: network.use,

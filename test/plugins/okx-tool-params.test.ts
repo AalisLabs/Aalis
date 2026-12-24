@@ -15,6 +15,8 @@ interface Schema {
   properties: Record<string, { description?: string; items?: Schema }>;
 }
 
+const CONFIG = { apiKey: 'k', secretKey: 's', passphrase: 'p', enableAlgo: true };
+
 let app: App;
 let requests: Array<{ url: URL; body: unknown }>;
 let registered: Map<string, Omit<RegisteredTool, 'pluginName'>>;
@@ -38,7 +40,7 @@ beforeEach(async () => {
     registerGroup: () => () => {},
   } as never);
   await registerNetwork(app);
-  await app.plugins.register(okxTrading, { apiKey: 'k', secretKey: 's', passphrase: 'p', enableAlgo: true });
+  await app.plugins.register(okxTrading, CONFIG);
 });
 
 afterEach(async () => {
@@ -54,6 +56,15 @@ function toolOf(name: string) {
 const propertiesOf = (name: string) => (toolOf(name).definition.function.parameters as unknown as Schema).properties;
 const call = async (name: string, args: Record<string, unknown>) =>
   JSON.parse(String(await toolOf(name).handler(args, toolContext({ sessionId: 's' }))));
+
+it.each([
+  ['https://okx.invalid/', '/api/v5/trade/fills'],
+  ['https://okx.invalid/proxy//', '/proxy/api/v5/trade/fills'],
+])('接口地址写成 %s：请求的地址里不多一个斜杠', async (baseUrl, pathname) => {
+  await app.plugins.reload(okxTrading.name, { config: { ...CONFIG, baseUrl } });
+  await call('okx_get_fills', { instType: 'SPOT' });
+  expect(requests[0].url.pathname).toBe(pathname);
+});
 
 describe('接口要的参数', () => {
   it.each([{ state: 'canceled' }, { algoId: '42' }])('查策略委托历史：给了 %o 就带进请求', async given => {

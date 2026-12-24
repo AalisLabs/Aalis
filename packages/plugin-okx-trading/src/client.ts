@@ -12,6 +12,7 @@ interface OkxCredentials {
 
 interface OkxClientOptions {
   credentials: OkxCredentials;
+  /** 末尾不带斜杠 */
   baseUrl: string;
   /** 是否模拟盘 */
   demo: boolean;
