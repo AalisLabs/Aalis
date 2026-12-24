@@ -69,6 +69,8 @@ const SOURCE = {
   badEgressPassword: '出口 {name} 的密码有误，不用这个出口：{reason}。',
   egressPasswordMissing: '引用的键 {key} 不在密钥存储里',
   duplicateInstance: '插件实例 {instance} 指定了两次出口，只用第一条。',
+  tunnelFailed:
+    '代理出口 {egress} 没有建立到 {target} 的隧道：{reason}。检查网络出口里它的代理地址（只收 HTTP 代理），以及代理是否在运行。',
   tunnelRefused: '代理出口 {egress} 没有建立到 {target} 的隧道：代理回应 {status}。',
   publicProxyBadTarget: '本机代理只收 CONNECT（主机:端口）与绝对地址形式的 http 请求。',
   publicProxyRefused: '本机代理没有接通 {target}：{reason}',

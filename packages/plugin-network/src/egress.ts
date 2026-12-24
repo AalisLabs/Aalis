@@ -11,8 +11,8 @@ import type { Duplex } from 'node:stream';
 import { type ConnectionOptions, connect as tlsConnect } from 'node:tls';
 import type { FetchError, Route } from '@aalis/api-network';
 import { proxyVariables, withoutProxyVariables } from '@aalis/api-process';
-import { TextError } from '@aalis/schema-i18n';
-import { Agent, Pool, ProxyAgent } from 'undici';
+import { TextError, textOf } from '@aalis/schema-i18n';
+import { Agent, type Dispatcher, Pool, ProxyAgent } from 'undici';
 import { bareHost, isLoopbackHost } from './addresses.js';
 import { t } from './texts.js';
 
@@ -51,10 +51,35 @@ export function notSent<E extends Error>(err: E): E {
 /** 连接器的 connectionError 事件：连接没建成，等在它上面的请求都以这个错误失败，事件先于它们的拒绝发出 */
 export const onConnectionError = (_origin: unknown, _targets: unknown, err: Error) => void notSent(err);
 
-function proxyAgent(uri: string, options?: Agent.Options): ProxyAgent {
+/**
+ * 到代理的连接池：隧道没建成的一律以文字报错失败。undici 自己造的套接字错误（对端正常断开、应答不对）到了连接器那一层被当成
+ * 能恢复的，原样交上去会不停地重连，直到请求被停下
+ */
+class TunnelPool extends Pool {
+  constructor(
+    private readonly egress: string,
+    ...args: ConstructorParameters<typeof Pool>
+  ) {
+    super(...args);
+  }
+
+  override async connect(options: Dispatcher.ConnectOptions): Promise<Dispatcher.ConnectData> {
+    const target = options.path;
+    const tunnel = await super.connect(options).catch((err: Error & { code?: string }) => {
+      // 代理地址解析出几个、都没连上的，message 是空的
+      throw new TextError(t('tunnelFailed', { egress: this.egress, target, reason: textOf(err) || String(err.code) }));
+    });
+    if (tunnel.statusCode === 200) return tunnel;
+    tunnel.socket.on('error', () => {}).destroy();
+    throw new TextError(t('tunnelRefused', { egress: this.egress, target, status: String(tunnel.statusCode) }));
+  }
+}
+
+function proxyAgent(name: string, uri: string, options?: Agent.Options): ProxyAgent {
   return new ProxyAgent({
     ...options,
     uri,
+    clientFactory: (origin, opts) => new TunnelPool(name, origin, opts),
     // ProxyAgent 不往外转 connectionError，从它里面到目标的连接池上取
     factory: (origin, opts) => new Pool(origin, opts).on('connectionError', onConnectionError),
   });
@@ -75,8 +100,8 @@ function proxyEgress(name: string, { address, username, password }: ProxySpec): 
       ...(username ? { username } : {}),
       ...(password ? { password } : {}),
     },
-    fixed: proxyAgent(url, { headersTimeout: 0, bodyTimeout: 0 }),
-    untrusted: proxyAgent(url),
+    fixed: proxyAgent(name, url, { headersTimeout: 0, bodyTimeout: 0 }),
+    untrusted: proxyAgent(name, url),
   };
 }
 

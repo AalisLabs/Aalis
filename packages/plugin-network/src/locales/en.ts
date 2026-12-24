@@ -77,6 +77,8 @@ export default defineLocale<Source>()({
   badEgressPassword: 'The password of egress {name} is invalid, so this egress is not used: {reason}.',
   egressPasswordMissing: 'the referenced key {key} is not in the secret store',
   duplicateInstance: 'Plugin instance {instance} is assigned an egress twice; only the first entry is used.',
+  tunnelFailed:
+    'Proxy egress {egress} did not open a tunnel to {target}: {reason}. Check its proxy address in the network egress settings (HTTP proxies only) and that the proxy is running.',
   tunnelRefused: 'Proxy egress {egress} did not open a tunnel to {target}: the proxy answered {status}.',
   publicProxyBadTarget: 'The local proxy accepts only CONNECT (host:port) and http requests in absolute form.',
   publicProxyRefused: 'The local proxy did not connect {target}: {reason}',

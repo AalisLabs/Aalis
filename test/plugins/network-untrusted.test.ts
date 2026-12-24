@@ -188,9 +188,9 @@ describe('直连', () => {
     const net = await untrusted({ policy: { blockPrivate: false, denyCidrs: ['10.0.0.0/8'] } });
     // 第一次解析（判定）得到本地服务的地址，连接时那次得到被拒的地址
     answers.localhost = [['127.0.0.1'], ['10.9.9.9']];
-    const failed = await net.fetchUntrusted(`http://localhost:${local.port}/`, { signal: quick() }).catch(err => err);
-    expect(failed).toBeInstanceOf(TypeError);
-    expect(String((failed as TypeError).cause)).toMatch(/localhost 解析得到 10\.9\.9\.9，在另外拒绝的网段里/);
+    await expect(net.fetchUntrusted(`http://localhost:${local.port}/`, { signal: quick() })).rejects.toThrow(
+      /localhost 解析得到 10\.9\.9\.9，在另外拒绝的网段里/,
+    );
     expect(local.seen).toHaveLength(0);
     // 两次都是本地服务的地址时照常取到，连接用的是替身给的那次解析
     answers.localhost = [['127.0.0.1']];

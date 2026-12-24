@@ -7,7 +7,7 @@ import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { isIP, type LookupFunction } from 'node:net';
 import type { FetchError } from '@aalis/api-network';
-import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
+import { isTextError, TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { Agent, type Dispatcher } from 'undici';
 import { bareHost, type CidrLists, inCidrs, nonPublicKind } from './addresses.js';
 import { type Egress, type Egresses, notSent, onConnectionError, toward } from './egress.js';
@@ -177,11 +177,13 @@ export class Untrusted {
       }
       throw new TextError(t('tooManyRedirects', { max: String(MAX_REDIRECTS) }));
     } catch (err) {
-      // 中止原因是调用方的对象，不往上写：调用方自己知道停了
-      if (answered && !signal?.aborted) {
-        Object.assign(err as Error, { requestSent: true } satisfies Partial<FetchError>);
-      }
-      throw err;
+      // 中止原因是调用方的对象，原样抛出、不往上写：调用方自己知道停了
+      if (signal?.aborted) throw err;
+      // 连接时出的文字报错（目标判不过、隧道没建成）裹在自带 fetch 的 fetch failed 里，只读 message 的看不到，换成它抛出
+      const { cause } = err as Error;
+      const failure = isTextError(cause) ? cause : (err as Error);
+      if (answered) Object.assign(failure, { requestSent: true } satisfies Partial<FetchError>);
+      throw failure;
     }
   }
 

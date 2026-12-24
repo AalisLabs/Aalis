@@ -63,6 +63,8 @@ type NetworkProvider = {
 
 两道 fetch 都不限正文的体积，下载方用契约包导出的 `readCapped(response, maxBytes)` 读：边读边计，读完交回字节（`Buffer`），没有正文时是零字节；超过上限就断开，交回 `undefined`，断开失败（对方的流已经坏了）也一样；读的途中出错的原样抛出。它不看 `Content-Length` 与状态码：先报超限的不读、错误状态怎么报由下载方定，不读的正文要取消（`response.body?.cancel()`），不让它占着连接。
 
+经代理出口时，代理连不上、断开、对 `CONNECT` 答的不是 200 的，隧道没建成，当场失败、不再连，报错写明出口、目标与原因：`fetchUntrusted` 的就是报错的话，`fetchFixed` 的在 `cause` 里。
+
 两道 fetch 失败时，请求发没发出去用契约包导出的 `neverSent(err)` 认。连接没建成（域名解析不了、没连上、TLS 握手没完成、证书不对、代理没给建成隧道）的，请求一个字节都没发，网络服务在报错或它的 `cause` 上标 `requestSent: false`（契约的 `FetchError`；`fetchFixed` 跟随了跳转的，说的是最后那一跳），`neverSent` 照这个标答 `true`；没有标的，出口拒绝的文字报错与不带 `cause` 的 `TypeError`（参数不对，请求造不出来）也答 `true`，别的都答 `false`。它只看报错本身：先判 `init.signal` 停没停。
 
 ### 2.3 `fetchUntrusted` 的判定次序

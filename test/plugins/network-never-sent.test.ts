@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,8 @@ import { TLSSocket } from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
 import { neverSent } from '../../packages/api-network/src/index.js';
 import { App } from '../../packages/core/src/index.js';
+import { t as networkText } from '../../packages/plugin-network/src/texts.js';
+import { TextError } from '../../packages/schema-i18n/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -62,16 +65,17 @@ async function selfSigned(): Promise<number> {
 }
 
 describe.each(['fetchFixed', 'fetchUntrusted'] as const)('%s', door => {
-  /** 从 egress 出去发 POST 的函数，交回应答或报错。localhost 与 target.test 不判地址，走另一个连接器 */
+  /** 交回发 POST 的函数，给了 proxy 的经这个端口上的代理；它交回应答或报错。localhost 与 target.test 不判地址，走另一个连接器 */
   async function sender(proxy?: number) {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerNetwork(app, {
       policy: { blockPrivate: false, trustedHosts: ['localhost', 'target.test'] },
-      ...(proxy ? { egresses: [{ name: 'via', url: `http://127.0.0.1:${proxy}` }], defaultEgress: 'via' } : {}),
+      ...(proxy ? { egresses: [{ name: 'via', url: `http://localhost:${proxy}` }], defaultEgress: 'via' } : {}),
     });
     const network = await networkFor(app, 'zz-caller');
-    return (url: string) => network[door](url, { method: 'POST', body: '{}' }).catch((err: unknown) => err);
+    return (url: string, signal = AbortSignal.timeout(3000)) =>
+      network[door](url, { method: 'POST', body: '{}', signal }).catch((err: unknown) => err);
   }
 
   it.each<[string, () => Promise<{ url: string; proxy?: number }>, boolean]>([
@@ -111,6 +115,39 @@ describe.each(['fetchFixed', 'fetchUntrusted'] as const)('%s', door => {
     const err = await (await sender(proxy))(url);
     expect(err).toBeInstanceOf(Error);
     expect(neverSent(err)).toBe(expected);
+  });
+
+  /** 连不上的原因：fetchFixed 的在 cause 里（模型插件按 fetch failed 认能重发的），fetchUntrusted 的就是报错的话 */
+  const told = (err: unknown) => String(door === 'fetchFixed' ? (err as Error).cause : err);
+
+  it.each<[string, (socket: Socket) => void, string]>([
+    ['断开', s => s.end(), 'other side closed'],
+    ['重置', s => s.resetAndDestroy(), 'read ECONNRESET'],
+    ['答 100', s => s.write('HTTP/1.1 100 Continue\r\n\r\n'), 'bad response'],
+    ['答 502', s => s.write('HTTP/1.1 502 Bad Gateway\r\n\r\n'), '代理回应 502'],
+    ['答的不是 http', s => s.write('\x05\xff'), 'Response does not match the HTTP/1.1 protocol (Expected HTTP/)'],
+  ])('代理收到 CONNECT 就%s：当场失败，不再连，报错写明是哪个出口、为什么', async (_how, react, reason) => {
+    const closed: Promise<unknown>[] = [];
+    const proxy = await listen(socket => {
+      closed.push(once(socket, 'close'));
+      socket.once('data', () => react(socket));
+    });
+    const err = await (await sender(proxy))('https://target.test/');
+    expect(told(err)).toContain(`代理出口 via 没有建立到 target.test:443 的隧道：${reason}`);
+    expect(closed).toHaveLength(1);
+    await closed[0]; // 没用上的连接不留着
+  });
+
+  it('代理没有人在听：报错写明是哪个出口、为什么', async () => {
+    const err = await (await sender(await closedPort()))('https://target.test/');
+    expect(told(err)).toMatch(/代理出口 via 没有建立到 target\.test:443 的隧道：.*ECONNREFUSED/);
+  });
+
+  it('被停下的以中止原因拒绝，原因带着什么都照原样', async () => {
+    const stop = new AbortController();
+    const reason = new Error('停下', { cause: new TextError(networkText('invalidUrl', { url: 'zz' })) });
+    const port = await onData(() => stop.abort(reason));
+    expect(await (await sender())(`http://127.0.0.1:${port}/`, stop.signal)).toBe(reason);
   });
 
   it.each<[string, (socket: Socket) => void]>([
