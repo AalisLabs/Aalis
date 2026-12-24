@@ -220,7 +220,7 @@ nodes:
 | `event` | `event`, `filter?` | 订阅一个事件；`filter` 的每个键要与事件第一个参数的同名顶层字段严格相等；事件参数数组以运行变量 `args` 注入（`{{vars.args[0].字段}}`） |
 | `manual` | — | 不挂触发器，只手动运行 |
 
-启用的定义 `cron`、`interval`、`once` 写错的，定义时报错、不保存，写明原因：`cron` 的表达式交 `cron-engine` 校验；`interval` 的 `seconds` 不是大于 0、不超过 2147483 的数（超过 2^31-1 毫秒的间隔会溢出成每毫秒触发一次）；`once` 的 `runAt` 没写明年月日、没有那一天或解析不了。停用的定义不挂触发器、不校验，启用时再校验。定义目录里已有的照常载入，文件不改；启用着的、触发器写错的（含下面订阅不可作触发源的事件的）不挂触发器，记一条警告。
+启用的定义 `cron`、`interval`、`once` 写错的，定义时报错、不保存，写明原因：`cron` 的表达式交 `cron-engine` 校验；`interval` 的 `seconds` 不是大于 0、不超过 2147483 的数（超过 2^31-1 毫秒的间隔会溢出成每毫秒触发一次）；`once` 的 `runAt` 没写明年月日、没有那一天或解析不了（如 `T` 后面的小时只写一位），报错写明该怎么写。停用的定义不挂触发器、不校验，启用时再校验。定义目录里已有的照常载入，文件不改；启用着的、触发器写错的（含下面订阅不可作触发源的事件的）不挂触发器，记一条警告。
 
 `event` 触发器不接受负载带会话内容（会话 id、平台、正文等）的事件：消息与回复（`inbound:message`、`inbound:message:archived`、`assistant:message:archived`、`message-archive:written`、`outbound:message`、`outbound:delivered`、`outbound:stream`），工具调用的参数、结果与输出（`tool:execute`、`tool:output`、`background:changed`），审批（`approval:created`、`approval:settled`），附件的识别结果（`media:processed`），待办（`todo:updated`），会话档案（`session:created`、`session:updated`、`session:completed`），会话的活动（`token:usage`、`token:request`、`agent:queue`、`checkpoint:changed`、`llm:usage`、`gateway:phase:done`、`memory:messages-deleted`、`memory:messages-rewritten`、`memory:messages-inserted`、`history:changed`、`session:step`、`session:stopping`、`session:deleted`）。工作流按定义者的身份运行，事件参数插值进节点时，内容里不可信的部分就以定义者的身份下达，转发到别的会话还会造成跨会话泄露；单是会话 id 也让订阅者看出别人的私聊在活动。定义订阅这些事件的工作流时报错、不保存。这里只列第一方声明的事件；第三方插件声明的事件照常可以订阅，由定义工作流的人按插件的说明自己判断。
 

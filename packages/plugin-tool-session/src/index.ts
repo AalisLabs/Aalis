@@ -79,6 +79,9 @@ export function parseTimestamp(value: unknown, timeOfDay?: string): number | nul
   return typeof value === 'string' ? (parseTime(value, timeOfDay) ?? null) : null;
 }
 
+/** 读不成时间的报错后面写明该怎么写：没有那一天、小时只写一位的也读不成，不能只说要写明年月日 */
+const TIME_HINT = '（写成 2026-12-24、2026-12-24T08:00 这样：年月日写全、有这一天，时分各两位；也可以给毫秒时间戳）';
+
 /**
  * 根据工具入参解析出时间区间 [fromTs, toTs]（毫秒）。
  * - 给定 `since`/`until`（ISO 或毫秒）→ 绝对区间；`until` 省略时取 `now`。只写日期的，`since` 从那天零点起，`until` 到那天的最后一刻。
@@ -99,7 +102,7 @@ export function resolveTimeRange(
     if (hasSince) {
       const parsed = parseTimestamp(args.since);
       if (parsed == null) {
-        return { error: `无法解析 since 时间：${String(args.since)}（请用写明年月日的 ISO 8601 或毫秒时间戳）` };
+        return { error: `无法解析 since 时间：${String(args.since)}${TIME_HINT}` };
       }
       fromTs = parsed;
     }
@@ -107,7 +110,7 @@ export function resolveTimeRange(
     if (hasUntil) {
       const parsed = parseTimestamp(args.until, '23:59:59.999');
       if (parsed == null) {
-        return { error: `无法解析 until 时间：${String(args.until)}（请用写明年月日的 ISO 8601 或毫秒时间戳）` };
+        return { error: `无法解析 until 时间：${String(args.until)}${TIME_HINT}` };
       }
       toTs = parsed;
     }

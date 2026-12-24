@@ -376,7 +376,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   /**
    * 触发器写错的原因。启用的定义给得出原因的，定义时拒收，从定义目录载入的不注册触发器（见 TriggerManager.register）。cron 交
    * 定时引擎校验；interval 与定时任务的固定间隔同一条（大于 0、不超过定时器能排的上限，超过的溢出成每毫秒触发）；once 的 runAt
-   * 要写明年月日，没写年份的会被读成 2001 年、当成已经过了；event 不能订阅不可作触发源的事件
+   * 照 parseTime 读得成（年月日写全、有那一天）；event 不能订阅不可作触发源的事件
    */
   function triggerError(trigger: TriggerSpec): string | TextRef | null {
     switch (trigger.type) {

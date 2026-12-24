@@ -50,6 +50,8 @@ const caseInsensitive = (() => {
   }
 })();
 const badInterval = (value: string) => `间隔须大于 0 且不超过 2,147,483 秒（约 24.8 天）：${value}`;
+const badRunAt = (runAt: string) =>
+  `once 触发器的 runAt 读不成时间：${runAt}。要写成 2026-12-24T08:00 这样：年月日写全、有这一天，时分各两位`;
 
 let base: string;
 let app: App;
@@ -388,13 +390,14 @@ describe('写错的触发器当场拒收', () => {
       ['interval 写成字符串', '  type: interval\n  seconds: abc', badInterval('abc')],
       ['interval 是负数', '  type: interval\n  seconds: -5', badInterval('-5')],
       ['interval 超过上限', '  type: interval\n  seconds: 2592000', badInterval('2592000')],
-      ['once 解析不了', '  type: once\n  runAt: 明天', 'once 触发器的 runAt 不是写明年月日的时间：明天'],
-      ['once 没写年份', '  type: once\n  runAt: 12/31 18:00', 'once 触发器的 runAt 不是写明年月日的时间：12/31 18:00'],
+      ['once 解析不了', '  type: once\n  runAt: 明天', badRunAt('明天')],
+      ['once 没写年份', '  type: once\n  runAt: 12/31 18:00', badRunAt('12/31 18:00')],
       [
         'once 写了没有的那一天',
         '  type: once\n  runAt: "2027-02-30T09:00:00+08:00"',
-        'once 触发器的 runAt 不是写明年月日的时间：2027-02-30T09:00:00+08:00',
+        badRunAt('2027-02-30T09:00:00+08:00'),
       ],
+      ['once 的小时只写了一位', '  type: once\n  runAt: "2027-12-22T8:00"', badRunAt('2027-12-22T8:00')],
     ];
     for (const [label, trigger, error] of bad) {
       expect(await tool('workflow_define', { yaml: yamlOf('zz-bad', trigger) }), label).toEqual({ error });
@@ -498,7 +501,7 @@ describe('写错的触发器当场拒收', () => {
       expect.objectContaining({
         id: 'zz-new-year',
         status: {
-          text: '触发源不可用：once 触发器的 runAt 不是写明年月日的时间：12/31 18:00',
+          text: `触发源不可用：${badRunAt('12/31 18:00')}`,
           state: 'attention',
         },
       }),

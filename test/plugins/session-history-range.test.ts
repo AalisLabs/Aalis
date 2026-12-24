@@ -112,16 +112,12 @@ describe('resolveTimeRange', () => {
     expect(r).toEqual({ error: expect.stringContaining('不能晚于') });
   });
 
-  it('since 不可解析 → 错误', () => {
-    expect(resolveTimeRange({ since: 'yesterday' }, NOW)).toEqual({
-      error: expect.stringContaining('无法解析 since'),
-    });
-  });
-
-  it('until 不可解析 → 错误', () => {
-    expect(resolveTimeRange({ since: '2026-06-15T08:00:00Z', until: 'soon' }, NOW)).toEqual({
-      error: expect.stringContaining('无法解析 until'),
-    });
+  it('since、until 读不成 → 错误，写明该怎么写：没有那一天、小时只写一位的年月日都写全了，不叫人去补', () => {
+    const hint = '（写成 2026-12-24、2026-12-24T08:00 这样：年月日写全、有这一天，时分各两位；也可以给毫秒时间戳）';
+    for (const text of ['yesterday', '2026-02-30', '2026-06-15T8:00']) {
+      expect(resolveTimeRange({ since: text }, NOW)).toEqual({ error: `无法解析 since 时间：${text}${hint}` });
+      expect(resolveTimeRange({ until: text }, NOW)).toEqual({ error: `无法解析 until 时间：${text}${hint}` });
+    }
   });
 
   it('since/until 优先于 within_minutes（绝对区间覆盖相对）', () => {
