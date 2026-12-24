@@ -489,6 +489,41 @@ describe('模型下拉', () => {
     await boot('eyes', { model: { type: 'llm-ref', label: '模型' } } as unknown as ConfigSchema, {});
     await vi.waitFor(() => expect(optionsOf(control('模型'))).toEqual(['跟随默认', 'model-a', 'model-v（能看图）']));
   });
+
+  it('字段写明要哪种能力：没登记的模型照样选得上，选项上标出来，选上之后写去哪加', async () => {
+    const eyes = { type: 'llm-ref', label: '识图模型', modelCapability: 'vision' };
+    const { puts } = await boot('eyes', { eyes } as unknown as ConfigSchema, {});
+    const listed = () =>
+      vi.waitFor(() =>
+        expect(optionsOf(control('识图模型'))).toEqual(['跟随默认', 'model-a（没登记看图能力）', 'model-v（能看图）']),
+      );
+    await listed();
+    const hint =
+      'model-a 没登记看图能力，这一项用不上它。它会的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 vision；不会、或那里没有这一栏，就换一个';
+    expect(rowOf('识图模型').textContent).not.toContain('单模型能力覆盖');
+    choose(control('识图模型'), 'model-a（没登记看图能力）');
+    expect(within(rowOf('识图模型')).getByText(hint)).toBeTruthy();
+    await save(puts);
+    expect(puts).toEqual([{ eyes: { provider: 'llm-a', model: 'model-a' } }]);
+    // 保存之后换上新的表单，可选项重取
+    await listed();
+    choose(control('识图模型'), 'model-v（能看图）');
+    expect(rowOf('识图模型').textContent).not.toContain('单模型能力覆盖');
+  });
+
+  it('选着的模型不在可选项里（列表没取回来、提供它的插件停着）：只写它的名字，不说它没登记', async () => {
+    const eyes = { type: 'llm-ref', label: '识图模型', modelCapability: 'vision' };
+    await boot('eyes', { eyes } as unknown as ConfigSchema, { eyes: { provider: 'llm-gone', model: 'model-x' } });
+    expect(control('识图模型').textContent).toBe('model-x');
+    await vi.waitFor(() =>
+      expect(optionsOf(control('识图模型'))).toEqual([
+        '跟随默认',
+        'model-x',
+        'model-a（没登记看图能力）',
+        'model-v（能看图）',
+      ]),
+    );
+  });
 });
 
 describe('配置里已有的不合法值', () => {

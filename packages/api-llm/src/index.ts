@@ -794,6 +794,13 @@ declare module '@aalis/schema-config' {
      */
     'llm-ref': ModelRef;
   }
+  interface SchemaField {
+    /**
+     * llm-ref：选的模型要登记了这种能力，这一项才用得上它（如识图模型要 vision）。只给呈现方提醒用：没登记的照样选得上、存得下，
+     * 可选项里标出来，选上之后写明去哪加；运行时用不用得上由声明字段的插件自己判
+     */
+    modelCapability?: LLMCapability;
+  }
 }
 
 // ----- LLM model entry 解析助手 -----

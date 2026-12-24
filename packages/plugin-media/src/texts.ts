@@ -82,10 +82,11 @@ const SOURCE = {
   backgroundVisionUnavailable: '后台识图模型用不了：没让她回的消息里的图不生成描述',
   visionOff: '这个会话的看图方式设成了「不识别」，要看图到会话设置或「多模态媒体识别」的配置里改「看图方式」',
   mainModelBlind:
-    '看图方式是「主模型」，但这一轮的主模型没有登记看图能力：在模型服务里给它标上看图，或把「看图方式」改成「自动」或「识图模型」',
+    '看图方式是「主模型」，但这一轮的主模型没有登记看图能力：它能看图的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 vision；不能、或那里没有这一栏，就把「看图方式」改成「自动」或「识图模型」',
   visionModelUnsetReason: '没选{field}：到「多模态媒体识别」的配置或会话设置里选一个模型服务里登记了看图能力的模型',
   visionModelAbsent: '{field} {model} 不在：到「多模态媒体识别」的配置或会话设置里改选，或在模型服务里加回它',
-  visionModelBlind: '{field} {model} 没有在模型服务里登记看图能力：在模型服务里给它标上看图，或改选别的模型',
+  visionModelBlind:
+    '{field} {model} 没有登记看图能力：它能看图的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 vision；不能、或那里没有这一栏，就改选别的模型',
   unviewableNote: '[附了 {count, number} 张图，看不了：{reason}]',
   deliveredNote: '[{count, number} 张图已随这条消息交给你，不用再调 analyze_image 看]',
   undeliverableNote: '[{count, number} 张图交不出：{reasons}。不用自己去找原文件或转码，照实告诉用户就行]',

@@ -285,7 +285,9 @@ describe('看不了：不等，交给她的正文写明原因，记一条 error'
     void s.send(input('看看这个', [image('no-media-1')]));
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
     const given = userTurn(s.model.requests[0], '看看这个');
-    expect(given?.content).toContain('[附了 1 张图，看不了：这一轮的主模型没有登记看图能力，也没装识图插件');
+    expect(given?.content).toContain(
+      '[附了 1 张图，看不了：这一轮的主模型没有登记看图能力，也没装识图插件；它能看图的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 vision；不能、或那里没有这一栏，就装上「多模态媒体识别」并选一个识图模型]',
+    );
     expect(given?.images).toBeUndefined();
     expect(errors).toHaveLength(1);
   });

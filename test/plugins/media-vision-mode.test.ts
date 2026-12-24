@@ -116,7 +116,9 @@ describe('识图模型只按配置与能力标记', () => {
     const blind = eyes('p/blind', '不该被调用', ['chat']);
     const svc = service([blind]);
     const msg = message(png('blind'));
-    expect(svc.turnImages(msg, false).note).toContain('识图模型 p/blind 没有在模型服务里登记看图能力');
+    expect(svc.turnImages(msg, false).note).toContain(
+      '识图模型 p/blind 没有登记看图能力：它能看图的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 vision；不能、或那里没有这一栏，就改选别的模型',
+    );
     await svc.processMessage(msg, turn(false));
     expect(blind.calls).toHaveLength(0);
   });
@@ -168,6 +170,14 @@ describe('识图模型只按配置与能力标记', () => {
   });
 });
 
+it('两个识图模型的字段写明要看图能力：设置页据此标出没登记的', () => {
+  const { visionModel, backgroundVisionModel } = mediaPlugin.configSchema as Record<
+    string,
+    { modelCapability?: string }
+  >;
+  expect([visionModel.modelCapability, backgroundVisionModel.modelCapability]).toEqual(['vision', 'vision']);
+});
+
 describe('看图方式四档', () => {
   it('自动：主模型能看图时交原图、不等描述；看不了时等识图模型的描述', async () => {
     const a = eyes('p/a');
@@ -187,7 +197,9 @@ describe('看图方式四档', () => {
     const svc = service([a], { visionMode: 'main' }, { background: false });
     const msg = message(png('main'));
     expect(svc.turnImages(msg, true)).toEqual({});
-    expect(svc.turnImages(msg, false).note).toContain('看图方式是「主模型」，但这一轮的主模型没有登记看图能力');
+    expect(svc.turnImages(msg, false).note).toContain(
+      '看图方式是「主模型」，但这一轮的主模型没有登记看图能力：它能看图的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 vision；不能、或那里没有这一栏，就把「看图方式」改成「自动」或「识图模型」',
+    );
     await svc.processMessage(msg, turn(false));
     expect(a.calls).toHaveLength(0);
   });

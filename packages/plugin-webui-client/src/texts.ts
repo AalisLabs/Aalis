@@ -779,6 +779,9 @@ const SOURCE = {
   shapeText: '文字',
   optionDefault: '{label}（默认）',
   optionVision: '{label}（能看图）',
+  optionLacks: '{label}（没登记{capability, select, vision {看图} other {这一项要的}}能力）',
+  modelLacks:
+    '{model} 没登记{capability, select, vision {看图} other {这一项要的}}能力，这一项用不上它。它会的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 {capability}；不会、或那里没有这一栏，就换一个',
   optionMembers: '包含 {count, number} 项',
   optionMembersOf: '{option}：包含 {count, number} 项',
   switchOn: '开',

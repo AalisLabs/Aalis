@@ -74,6 +74,7 @@
 
 .field-model {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
@@ -82,6 +83,12 @@
 .field-model > .select {
   flex: 1;
   min-width: 0;
+}
+
+/* 选择框的说明在下面另起一行，刷新留在选择框旁 */
+.field-model > .field-note {
+  flex-basis: 100%;
+  order: 1;
 }
 
 .field-note,
@@ -113,6 +120,12 @@
 
 .field-problem {
   color: var(--color-danger-text);
+}
+
+/* 选上的模型没登记这一项要的能力 */
+.field-note.field-lacks,
+.setting-row-note.field-lacks {
+  color: var(--color-warning-text);
 }
 
 /* 表单里的一行：标签在控件上面，说明与问题在控件下面；插件配置宽时另排成三列（ConfigForm.css） */

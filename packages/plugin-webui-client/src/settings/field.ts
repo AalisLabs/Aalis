@@ -38,11 +38,29 @@ export interface Option {
 
 export const isModelField = (field: Field) => String(field.type) === 'llm-ref';
 
-/** 选项在列表里的写法：登记了看图能力的模型注明能看图，可选项接口标了默认的那一项注明是默认 */
-export const optionLabel = (option: Option) => {
-  const label = option.capabilities?.includes('vision') ? tr('optionVision', { label: option.label }) : option.label;
+/** 模型字段写明要的能力（api-llm 给 llm-ref 声明的 modelCapability），这一项没登记的话是它。不带能力的（不在可选项里的当前值）说不准，不算 */
+const lacking = (field: Field, { capabilities }: Option) => {
+  const { modelCapability } = field as { modelCapability?: string };
+  return modelCapability && capabilities?.includes(modelCapability) === false ? modelCapability : undefined;
+};
+
+/** 选项在列表里的写法：登记了看图能力的模型注明能看图，没登记字段要的能力的注明没登记，可选项接口标了默认的那一项注明是默认 */
+export const optionLabel = (field: Field, option: Option) => {
+  const capability = lacking(field, option);
+  const label = capability
+    ? tr('optionLacks', { label: option.label, capability })
+    : option.capabilities?.includes('vision')
+      ? tr('optionVision', { label: option.label })
+      : option.label;
   return option.isDefault ? tr('optionDefault', { label }) : label;
 };
+
+/** 选上的模型没登记字段要的能力：写明这一项用不上它、去哪加 */
+export function lackingNote(field: Field, options: readonly Option[], value: unknown): string | undefined {
+  const option = findOption(field, options, value);
+  const capability = option && lacking(field, option);
+  return capability && tr('modelLacks', { model: option.label, capability });
+}
 
 /**
  * 一行没有生效值时写的一句：声明给的「没设时」，全局层由服务偏好承担的项（global 为真时）写跟随全局偏好；声明字段的插件给了
@@ -214,7 +232,10 @@ export function findOption(field: Field, options: readonly Option[], value: unkn
   return options.find(option => option.key === key);
 }
 
-export const selectOption = (option: Option) => ({ value: option.key, label: optionLabel(option) });
+export const selectOption = (field: Field, option: Option) => ({
+  value: option.key,
+  label: optionLabel(field, option),
+});
 
 /**
  * 取值写成一句：开关写开或关，选项写选项名，模型写模型名，列表与映射的各项按界面的语言连起来，列表里有代表其余全部的那一项时

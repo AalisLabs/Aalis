@@ -151,6 +151,24 @@ describe('新会话页的设置', () => {
     expect(shell.dataset.right).toBeUndefined();
   });
 
+  it('模型字段写明要哪种能力：生效的模型没登记的，行上写去哪加，不用点开；登记了的不写', async () => {
+    const eyes = (key: string, label: string, model: string) =>
+      row(key, {
+        field: { type: 'llm-ref', label, ...{ modelCapability: 'vision' } },
+        effective: { provider: '@aalis/llm-a', model },
+        source: 'platform',
+      });
+    const items = [eyes('blind', '识图模型', 'alpha'), eyes('seeing', '后台识图模型', 'gamma')];
+    const seeing = { model: 'gamma', provider: '服务甲', contextId: '@aalis/llm-a', capabilities: ['chat', 'vision'] };
+    app = await renderApp('/', handlers({ 'session/config/layer/get': () => ({ items, platform: 'webui' }) }), {
+      '/api/models/llm': { providers: [...MODELS.providers, seeing] },
+    });
+    const blind = within(await panel().findByRole('group', { name: '识图模型' }));
+    expect(await blind.findByText(/^alpha 没登记看图能力，这一项用不上它/)).toBeTruthy();
+    expect(blind.getByText('来自：平台档「webui」')).toBeTruthy();
+    expect(panel().getByRole('group', { name: '后台识图模型' }).textContent).not.toContain('没登记');
+  });
+
   it('改动只记在页面上，不写设置，按改过的显示、可以恢复继承；发第一条消息时先建会话，把改过的几项写进新会话这一层，再发消息', async () => {
     app = await renderApp('/', handlers(), { '/api/models/llm': MODELS });
     await vi.waitFor(() => expect(model().textContent).toBe('alpha'));

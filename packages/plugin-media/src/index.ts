@@ -14,7 +14,7 @@ import { contributions } from '@aalis/api-contributions';
 import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { llm, MODEL_REF_TEXT } from '@aalis/api-llm';
+import { llm, LLMCapabilities, MODEL_REF_TEXT } from '@aalis/api-llm';
 import { media, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
@@ -60,6 +60,7 @@ const configSchema = defineConfig({
     type: 'llm-ref',
     label: t('visionModelLabel'),
     description: t('visionModelDescription'),
+    modelCapability: LLMCapabilities.Vision,
     ...MODEL_REF_TEXT,
     session: { prominence: 'common', order: 20, unset: t('visionModelUnset') },
   },
@@ -67,6 +68,7 @@ const configSchema = defineConfig({
     type: 'llm-ref',
     label: t('backgroundVisionModelLabel'),
     description: t('backgroundVisionModelDescription'),
+    modelCapability: LLMCapabilities.Vision,
     ...MODEL_REF_TEXT,
     session: { prominence: 'advanced', unset: t('backgroundVisionModelUnset') },
   },

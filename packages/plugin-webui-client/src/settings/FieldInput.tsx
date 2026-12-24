@@ -9,7 +9,16 @@ import { groupBy } from '../group-by';
 import { composing } from '../keys';
 import { tr } from '../language';
 import { isRecord, postJson } from '../rest';
-import { type Field, isModelField, type Option, selectOption, valueKey, withChosen, withCurrent } from './field';
+import {
+  type Field,
+  isModelField,
+  lackingNote,
+  type Option,
+  selectOption,
+  valueKey,
+  withChosen,
+  withCurrent,
+} from './field';
 import { useFieldOptions } from './options';
 import './FieldInput.css';
 
@@ -104,6 +113,7 @@ function OptionsError({ error }: { error: Error }) {
 /** 选择：不是必填的可以选空的一项（交出 undefined） */
 function Choices({ field, value, onChange, common, options, emptyChoice = tr('selectNone') }: ChoiceProps) {
   const choices = withCurrent(field, options.options, value, options.known);
+  const lacks = lackingNote(field, options.options, value);
   // 空字符串是作者可声明的合法取值，不能拿它代表「未设置」。
   let unsetKey = '__aalis_unset__';
   while (choices.some(option => option.key === unsetKey)) unsetKey += '_';
@@ -114,11 +124,12 @@ function Choices({ field, value, onChange, common, options, emptyChoice = tr('se
         value={value === undefined ? unsetKey : valueKey(field, value)}
         options={[
           ...(field.required || emptyChoice === false ? [] : [{ value: unsetKey, label: emptyChoice }]),
-          ...choices.map(selectOption),
+          ...choices.map(option => selectOption(field, option)),
         ]}
         placeholder={tr('selectPlaceholder')}
         onChange={key => onChange(key === unsetKey ? undefined : choices.find(option => option.key === key)?.value)}
       />
+      {lacks && <p className="field-note field-lacks">{lacks}</p>}
       {options.error && <OptionsError error={options.error} />}
     </>
   );

@@ -88,13 +88,13 @@ export default defineLocale<Source>()({
   visionOff:
     "Images in this session are set to Off; to see images, change 'How images are seen' in the session settings or in the configuration of Multimodal media recognition",
   mainModelBlind:
-    "Images go to the main model, but this turn's main model is not registered as able to see images: mark it as able to see images in the model service, or set 'How images are seen' to Auto or Vision model",
+    "Images go to the main model, but this turn's main model is not registered as able to see images: if it can, list all its capabilities, vision included, under 'Per-model capability overrides' of the plugin that provides it; if it cannot, or that plugin has no such setting, set 'How images are seen' to Auto or Vision model",
   visionModelUnsetReason:
     'No {field} chosen: choose a model registered with the model service as able to see images in the configuration of Multimodal media recognition or in the session settings',
   visionModelAbsent:
     '{field} {model} is gone: choose another in the configuration of Multimodal media recognition or in the session settings, or add it back to the model service',
   visionModelBlind:
-    '{field} {model} is not registered with the model service as able to see images: mark it as able to see images there, or choose another model',
+    "{field} {model} is not registered as able to see images: if it can, list all its capabilities, vision included, under 'Per-model capability overrides' of the plugin that provides it; if it cannot, or that plugin has no such setting, choose another model",
   unviewableNote: '[{count, plural, one {# image} other {# images}} attached, cannot be seen: {reason}]',
   deliveredNote:
     '[{count, plural, one {# image} other {# images}} delivered with this message; no need to call analyze_image to view again]',

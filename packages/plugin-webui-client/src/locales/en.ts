@@ -800,6 +800,10 @@ export default defineLocale<Source>()({
   shapeText: 'text',
   optionDefault: '{label} (default)',
   optionVision: '{label} (sees images)',
+  optionLacks:
+    '{label} (not registered as able to {capability, select, vision {see images} other {do what this needs}})',
+  modelLacks:
+    "{model} is not registered as able to {capability, select, vision {see images} other {do what this needs}}, so it cannot be used here. If it can, list all its capabilities, {capability} included, under 'Per-model capability overrides' of the plugin that provides it; if it cannot, or that plugin has no such setting, choose another model",
   optionMembers: '{count, plural, one {Includes # item} other {Includes # items}}',
   optionMembersOf: '{option}: {count, plural, one {includes # item} other {includes # items}}',
   switchOn: 'On',

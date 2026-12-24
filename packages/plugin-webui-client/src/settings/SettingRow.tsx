@@ -14,6 +14,7 @@ import {
   findOption,
   formatValue,
   isModelField,
+  lackingNote,
   type Option,
   optionLabel,
   sameValue,
@@ -125,7 +126,8 @@ export function SettingRow({
   const unsetChoice = (isModelField(field) || field.type === 'select') && !field.required;
   const current = value === undefined && !unsetChoice ? actual : value;
   const fallback = options.find(option => option.isDefault);
-  const shown = value === undefined ? (fallback ? optionLabel(fallback) : unset) : formatValue(field, value, known);
+  const shown =
+    value === undefined ? (fallback ? optionLabel(field, fallback) : unset) : formatValue(field, value, known);
   const fixed = dependency !== undefined && loaded && options.length === 0;
   const note =
     dependency === undefined || !loaded
@@ -137,6 +139,7 @@ export function SettingRow({
             ? tr('dependencyNoLevelFallback', { dependency: dependency.label, fallback: fallback.label })
             : tr('dependencyNoLevel', { dependency: dependency.label })
           : extra;
+  const lacks = lackingNote(field, options, value);
   const defaultText = defaultNote?.(known);
   const defaultLine = defaultText && (
     <span className="setting-row-note field-default" title={defaultText}>
@@ -211,6 +214,7 @@ export function SettingRow({
             {head}
             {shown !== undefined && <span className="setting-row-value">{shown}</span>}
             {note && <span className="setting-row-note">{note}</span>}
+            {lacks && <span className="setting-row-note field-lacks">{lacks}</span>}
             {defaultLine}
           </button>
         )}

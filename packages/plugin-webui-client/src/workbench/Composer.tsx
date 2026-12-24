@@ -485,7 +485,10 @@ function SettingSelect({
       note={<SourceNote row={row} now={now} at={at} />}
       value={current === undefined ? undefined : valueKey(field, current)}
       placeholder={shown ?? field.label}
-      options={[...choices.map(selectOption), ...(failed ? [{ value: FAILED, label: failed, disabled: true }] : [])]}
+      options={[
+        ...choices.map(option => selectOption(field, option)),
+        ...(failed ? [{ value: FAILED, label: failed, disabled: true }] : []),
+      ]}
       onChange={key => save(row, (choices.find(option => option.key === key) as Option).value)}
     >
       {children}
