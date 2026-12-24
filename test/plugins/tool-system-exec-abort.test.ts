@@ -115,13 +115,13 @@ describe('exec 接住中止（POSIX，真实进程）', () => {
     expect(res).toEqual({ exitCode: 0, stdout: 'zz-slice1-placeholder\n', stderr: '' });
   });
 
-  it.skipIf(!posix)('调用前已中止：返回 aborted，没有启动进程', async () => {
+  it.skipIf(!posix)('调用前已中止：回没有执行，没有启动进程', async () => {
     const { exec } = register(recordingProcess());
     const marker = join(dir, 'zz-slice1-marker');
     const ac = new AbortController();
     ac.abort();
     const res = await within(call(exec, { command: `touch '${marker}'` }, ac.signal), 3000);
-    expect(res).toEqual({ aborted: true, message: '命令已中止，未执行', exitCode: -1 });
+    expect(res).toEqual({ error: '命令已中止，未执行' });
     expect(pids).toEqual([]);
     await sleep(300);
     expect(existsSync(marker)).toBe(false);

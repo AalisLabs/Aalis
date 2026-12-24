@@ -893,7 +893,7 @@ it.each([
   [{ state: 'expired', source: 'timeout' }, '已按拒绝，等待超时'],
   [{ state: 'denied', source: 'next-message' }, '已按拒绝，卡在等时来了别的消息'],
   [{ state: 'cancelled', source: 'settings-changed' }, '已撤销，会话的档位、审批设置或权限变了'],
-  [{ state: 'cancelled', source: 'turn-ended' }, '已撤销，回合已结束'],
+  [{ state: 'cancelled', source: 'turn-ended' }, '已撤销，发起它的调用已停下'],
   [{ state: 'cancelled', source: 'shutdown' }, '已撤销，审批服务已停止'],
 ])('审批结算后聊天区留一行：有人答的写结果，不是 owner 的写出是谁；别的写原因（$1）', async (settlement, line) => {
   const s = await open();

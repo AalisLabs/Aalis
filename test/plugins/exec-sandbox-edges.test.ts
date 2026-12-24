@@ -201,7 +201,7 @@ describe.skipIf(!darwin)('超过路径长度上限的目录树', () => {
     cutLater(tmp);
     expect(await call('exec', { command: `cd "$TMPDIR" && ${DEEP}` })).toMatchObject({ exitCode: 0 });
     const refused = await call('exec', { command: 'echo ok' });
-    expect(refused.exitCode).toBe(-1);
+    expect(refused).toEqual({ error: expect.any(String) });
     expect(refused.error).toContain(`用文件工具删掉 ${join(tmp, SEGMENT)}`);
     expect(await call('file_delete', { path: join(tmp, SEGMENT) })).not.toHaveProperty('error');
     expect(existsSync(join(tmp, SEGMENT))).toBe(false);

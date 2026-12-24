@@ -114,7 +114,7 @@ export interface ExecutionGuardContext {
    * 只在这一轮的人都是 owner 的账号时生效。
    */
   skipConfirm?: boolean;
-  /** 调用所在回合的 id（工具调用由 agent 工具循环填写）；审批随回合结束撤销 */
+  /** 调用所在回合的 id（工具调用由 agent 工具循环填写） */
   turnId?: string;
   /** 这次工具调用的 id（同 ToolCallContext.callId）；审批卡据它挂到工具卡上 */
   callId?: string;

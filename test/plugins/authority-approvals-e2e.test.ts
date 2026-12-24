@@ -330,7 +330,7 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
     const { result } = s.call(hand(MINE, OWNER), turn.signal);
     await s.card();
     turn.abort();
-    expect((await result).content).toContain('发起它的回合已结束');
+    expect((await result).content).toContain('发起它的调用已停下');
     expect(s.runs()).toBe(0);
   });
 

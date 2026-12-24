@@ -172,8 +172,8 @@ function writeOutput(child: SpawnHandle, output: (text: string) => void): void {
 
 /**
  * 跑一条命令、收它的结果，交回给模型的 JSON 文本。launch 起命令（含它之前的取目录、交判定）；它抛出的（判定不准、起进程失败、
- * 已中止时起进程）回 `{ error, exitCode: -1 }`，已中止的回 `{ aborted: true, message, exitCode: -1 }`：message 是它抛出的话（等
- * 判定时中止的，判定写明是回合停下了还是工具撤回了登记、没有执行），起进程时才发现已中止的写「命令已中止，未执行」。起了的输出
+ * 已中止时起进程）是没有执行，回 `{ error }`、没有退出码：error 是它抛出的话（等判定时中止的，判定写明是回合停下了还是工具撤回了
+ * 登记、没有执行），起进程时才发现已中止的写「命令已中止，未执行」。起了的输出
  * 边跑边写进 output（给了的话），结束后回 `{ exitCode, stdout, stderr }`（用的是进程服务 wait() 有上限的累积，不另累加）。有一路超过
  * maxOutputSize 个字，或整份放不进 resultMaxTokens（缺省不限）时，两路各给同样多的字，尽量多给：短的给全，长的给开头与末尾；
  * 全文先经 keep（给了的话）留下，它交回的那句「全文怎么取」写进 hint。signal 断开时：被信号结束的另带 `aborted: true` 与
@@ -222,11 +222,6 @@ export async function commandResult(
     return largestFitting(0, maxOutputSize, chars => reply(chars, hint), resultMaxTokens);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (!signal?.aborted) return JSON.stringify({ error: message, exitCode: -1 });
-    return JSON.stringify({
-      aborted: true,
-      message: err === signal.reason ? '命令已中止，未执行' : message,
-      exitCode: -1,
-    });
+    return JSON.stringify({ error: signal?.aborted && err === signal.reason ? '命令已中止，未执行' : message });
   }
 }

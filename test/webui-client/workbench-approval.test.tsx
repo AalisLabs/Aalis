@@ -629,7 +629,9 @@ describe('审批卡', () => {
     fireEvent.click(log.getByRole('button', { name: '执行了 3 条命令' }));
     expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准，09:05');
     expect(log.getByRole('button', { name: /执行 rm -rf build/ }).textContent).toContain('已拒绝，09:05');
-    expect(log.getByRole('button', { name: /执行 sleep 9/ }).textContent).toContain('已撤销，回合已结束，09:05');
+    expect(log.getByRole('button', { name: /执行 sleep 9/ }).textContent).toContain(
+      '已撤销，发起它的调用已停下，09:05',
+    );
     expect(screen.queryByRole('region', { name: '审批' })).toBeNull();
   });
 
@@ -749,7 +751,9 @@ describe('审批卡', () => {
       'Deny',
       'Deny with a reason',
     ]);
-    expect(log.getByRole('button', { name: /Run sleep 9/ }).textContent).toContain('Cancelled, Turn ended, 09:05');
+    expect(log.getByRole('button', { name: /Run sleep 9/ }).textContent).toContain(
+      'Cancelled, The call was stopped, 09:05',
+    );
   });
 
   it('工具行的结算句放不下时句末省略，状态区最多占一行的一半、工具名始终看得见（jsdom 不排版，核作用在状态区上的样式规则与悬停提示）：完整的一句在 title 里', async () => {

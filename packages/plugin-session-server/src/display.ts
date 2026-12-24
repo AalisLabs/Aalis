@@ -1,15 +1,29 @@
 // ════════════════════════════════════════════════════════════
 // 工具卡的展示：按工具定义上声明的展示种类（api-tools 的 display），从参数里逐字取出各项（改文件的两侧求成差异），调用结束后
-// 再从结果里取退出码与改动的起始行。
+// 再从结果里取退出码与改动的起始行；返回时的状态也在这里定。
 // 实时的工具卡、历史里的工具卡、后台任务与审批卡上的事实共用这一份解析。
 // ════════════════════════════════════════════════════════════
 
 import type { SessionItem } from '@aalis/api-session-protocol';
-import { exitCodeOf, integerIn, type ToolDisplay } from '@aalis/api-tools';
+import { exitCodeOf, integerIn, type ToolDisplay, toolFailed } from '@aalis/api-tools';
 import { diffHunks } from './diff.js';
 
+type ToolCallItem = Extract<SessionItem, { kind: 'tool-call' }>;
 /** 工具卡上解析好的展示 */
-type ResolvedDisplay = NonNullable<Extract<SessionItem, { kind: 'tool-call' }>['display']>;
+type ResolvedDisplay = NonNullable<ToolCallItem['display']>;
+
+/**
+ * 工具返回时工具卡的状态。没批准、没有做的是 denied：它的结果带 error，没有退出码。别的照结果算，没批准的也一样：命令跑完之后才问的
+ *（沙箱里它新建的受保护文件留不留），命令已经跑了
+ */
+export function endedStatus(
+  result: string,
+  exitCode: number | undefined,
+  settlement: Pick<NonNullable<ToolCallItem['settlement']>, 'state'> | undefined,
+): ToolCallItem['status'] {
+  if (!toolFailed(result, exitCode)) return 'completed';
+  return settlement && settlement.state !== 'approved' && exitCode === undefined ? 'denied' : 'failed';
+}
 
 /** 参数里没用在展示上的各项：声明取自参数的项是字符串的才算用上 */
 export function otherArgs(

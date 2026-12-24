@@ -4547,7 +4547,7 @@ describe('历史', () => {
       } else if (step === 'a') {
         saveA = await returned(turn, 'a', 'ma', 'ok-a');
       } else if (step === 'b') {
-        const saveB = await returned(turn, 'b', 'mb', '没批准');
+        const saveB = await returned(turn, 'b', 'mb', '{"error":"没批准"}');
         await saveA?.();
         await saveB();
       } else {
@@ -4558,7 +4558,7 @@ describe('历史', () => {
           segments: [
             { type: 'text', content: '先看看' },
             { type: 'tool_call', callId: 'a', name: 'probe', args: {}, result: 'ok-a' },
-            { type: 'tool_call', callId: 'b', name: 'probe', args: {}, result: '没批准' },
+            { type: 'tool_call', callId: 'b', name: 'probe', args: {}, result: '{"error":"没批准"}' },
             { type: 'text', content: '做完了' },
           ],
           metadata: { turnRecord: { outcome: 'replied' } },
@@ -4572,7 +4572,7 @@ describe('历史', () => {
       'user-message',
       '先看看',
       'a:completed:ok-a',
-      'b:denied:没批准',
+      'b:denied:{"error":"没批准"}',
       '别人',
       '做完了',
       'turn',
@@ -5114,6 +5114,18 @@ describe('历史', () => {
       timestamp: 3,
       metadata: { turnId: 't1', callId: 'c2', approval: { id: 'ap-1', ...settlement } },
     });
+    // 命令跑完之后才问的：没批准的照样按退出码
+    for (const [callId, exitCode] of [
+      ['c3', 0],
+      ['c4', 3],
+    ] as const)
+      await save({
+        role: 'tool',
+        content: JSON.stringify({ exitCode, stdout: '', stderr: '' }),
+        toolCallId: `m-${callId}`,
+        timestamp: 3,
+        metadata: { turnId: 't1', callId, exitCode, approval: { id: `ap-${callId}`, ...settlement } },
+      });
     await save({
       role: 'assistant',
       content: '发好了',
@@ -5122,6 +5134,8 @@ describe('历史', () => {
       segments: [
         { type: 'tool_call', name: 'send_attachment', args: {}, result: '{"ok":true}', callId: 'c1' },
         { type: 'tool_call', name: 'exec', args: { command: 'ls' }, result: '{"error":"x"}', callId: 'c2' },
+        { type: 'tool_call', name: 'exec', args: { command: 'ls' }, result: '{"exitCode":0}', callId: 'c3' },
+        { type: 'tool_call', name: 'exec', args: { command: 'ls' }, result: '{"exitCode":3}', callId: 'c4' },
         { type: 'text', content: '发好了' },
       ],
     });
@@ -5146,6 +5160,8 @@ describe('历史', () => {
     expect(items.map(shape)).toEqual([
       expect.objectContaining({ kind: 'tool-call', name: 'send_attachment', status: 'completed', sentToRoom: true }),
       expect.objectContaining({ kind: 'tool-call', name: 'exec', status: 'denied', approvalId: 'ap-1', settlement }),
+      expect.objectContaining({ kind: 'tool-call', status: 'completed', approvalId: 'ap-c3', settlement }),
+      expect.objectContaining({ kind: 'tool-call', status: 'failed', approvalId: 'ap-c4', settlement }),
       {
         kind: 'agent-message',
         text: '发好了',
@@ -7484,7 +7500,7 @@ describe('接 agent 与网关', () => {
   it('等审批时 owner 又发的一句按拒绝结了那张卡、并入这一轮，这一轮以带时间线的回复收尾：刷新后的历史与实时逐条一致，前半段不重出，工具卡只一张、带着审批结算', async () => {
     const started = await startAgent([callProbe, { content: '<收到>' }], async ctx => {
       const outcome = await ask(started, ctx);
-      return outcome.approved ? '{"ok":true}' : 'denied';
+      return outcome.approved ? '{"ok":true}' : '{"error":"denied"}';
     });
     const { host, s, c, sub, turnItems } = started;
     const owner = await present(started);
@@ -7504,7 +7520,7 @@ describe('接 agent 与网关', () => {
     expect(live).toEqual([
       { kind: 'user-message', text: '<先跑一下>', attachments: [] },
       { kind: 'agent-message', text: '先查一下', attachments: [] },
-      { kind: 'tool-call', itemId: approval.callId, status: 'denied', result: 'denied', settled: 'denied' },
+      { kind: 'tool-call', itemId: approval.callId, status: 'denied', result: '{"error":"denied"}', settled: 'denied' },
       { kind: 'user-message', text: '<补一句>', attachments: [] },
       { kind: 'agent-message', text: '<收到>', attachments: [] },
     ]);

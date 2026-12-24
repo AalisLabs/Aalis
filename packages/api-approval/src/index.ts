@@ -29,7 +29,7 @@ import { t } from './texts.js';
  */
 export interface ApprovalRequest {
   sessionId: string;
-  /** 发起它的回合；回合结束或中止时没结的审批按 cancelled 结算。没有回合的卡不能「这一轮都批」 */
+  /** 发起它的回合。没有回合的卡不能「这一轮都批」 */
   turnId?: string;
   /** 这次工具调用的 id，客户端据它把审批卡挂到工具卡上 */
   callId?: string;
@@ -121,7 +121,7 @@ export interface Approval {
  * - `next-message`：卡还在等的时候，这个会话里来了一条真人发的、叫到她的别的消息（不是应答词）：当场按拒绝结算（这个会话里排着的
  *   一并结算），那条消息照常往下走；模型同一次回复里叫出、之后才要批的几次随它拒绝，不出卡；
  * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位、审批设置或权限变了；
- * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
+ * - `turn-ended`：发起方的中止信号断开（回合中止、工具撤回登记等）；
  * - `shutdown`：审批服务停止。
  */
 export type ApprovalSource =

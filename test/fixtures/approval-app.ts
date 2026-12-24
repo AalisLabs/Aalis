@@ -11,6 +11,7 @@ import {
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
@@ -100,7 +101,7 @@ export async function approvalApp({
   homes.push(home);
   provideHostPaths(app, home);
   const state = join(home, 'state');
-  const host = app.bind({ provide, events, memory, tools, sessionManager, sessionProtocol, authority });
+  const host = app.bind({ provide, events, hooks, memory, tools, sessionManager, sessionProtocol, authority });
   host.provide.use(storage, memoryStorage(new Map(), home));
   await seedRooms(host.memory.use, Object.fromEntries(rooms.map(id => [id, undefined])));
   const out: { webui?: ApprovalSurface; chat?: ApprovalSurface } = {};

@@ -10,7 +10,7 @@ const SOURCE = {
   settledTimeout: '等待超时',
   settledNextMessage: '卡在等时来了别的消息',
   settledSettingsChanged: '会话的档位、审批设置或权限变了',
-  settledTurnEnded: '回合已结束',
+  settledTurnEnded: '发起它的调用已停下',
   settledShutdown: '审批服务已停止',
 } as const;
 export type Source = typeof SOURCE;

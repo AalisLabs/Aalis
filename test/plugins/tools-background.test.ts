@@ -940,7 +940,7 @@ describe('停止、撤回、停用与会话删除', () => {
 
   it.each([
     ['守卫不理会信号、批了下来', null],
-    ['守卫因信号断开而拒绝', '发起它的回合已结束'],
+    ['守卫因信号断开而拒绝', '发起它的调用已停下'],
   ])('普通工具在处理函数里等取用判定的审批时撤回登记：交给守卫的信号随之断开，回撤回登记、未执行。%s', async (_name, outcome) => {
     let approve = () => {};
     const approval = new Promise<string | null>(resolve => {

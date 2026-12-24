@@ -441,6 +441,6 @@ describe('模态应答', () => {
     await r.promise;
     await settle();
     expect(s.frame()).not.toContain('需要批准');
-    expect(s.frame()).toContain('审批 exec：已撤销，回合已结束');
+    expect(s.frame()).toContain('审批 exec：已撤销，发起它的调用已停下');
   });
 });

@@ -53,7 +53,7 @@ interface ExecutionGuardContext {
   toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填，指令没有）：权限组的 tool-group: 条目按它覆盖
   args?: Record<string, unknown>;
   skipConfirm?: boolean;             // 受信系统源（scheduler）：硬禁、封禁与门槛照判；门槛够了、这一轮的人都是 owner 的账号时跳过确认
-  turnId?: string;                   // 调用所在回合（工具调用由 agent 工具循环填写）；审批随回合结束撤销
+  turnId?: string;                   // 调用所在回合（工具调用由 agent 工具循环填写）
   callId?: string;                   // 这次工具调用的 id；审批卡据它挂到工具卡上
   inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（工作流节点、mcp-server 等）
   confirmIntent?: (signal?: AbortSignal) => Promise<boolean>; // 向发出者本人核对意图（指令用），resolve true 为确认；守卫交来的 signal 断开之后回了确认也 resolve false

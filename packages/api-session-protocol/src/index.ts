@@ -545,7 +545,7 @@ const SettledStateSchema = ApprovalStateSchema.exclude(['pending']);
 
 /**
  * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、子会话里不出卡、超时、
- * 卡在等时来了别的消息、会话的档位、审批设置或权限变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
+ * 卡在等时来了别的消息、会话的档位、审批设置或权限变了而撤卡、回合中止、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
  * 按「这一轮都批」批准的（点的那一张，与之后因它免卡的调用，来源都是有人应答、应答人是点的人）带 forTurn
  */
 export const ApprovalSettlementSchema = z.object({
@@ -660,7 +660,8 @@ const TurnModelSchema = z.object({
  *   result（界面据此写出没有执行）；它们不落库，历史里没有。历史里没有结果的调用（重启或被打断）是 aborted。
  *   这次调用要人批准、审批推给了审批面时带 approvalId，再推一次 item/started；结算后带 approvalId 与 settlement，
  *   再推一次，发起时就结算、没推给审批面的（没人在场等）同样带；没批准的（拒绝、
- *   没人应答、撤销）状态是 denied。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、
+ *   没人应答、撤销）状态是 denied。结果不带 error、或展示里有退出码的（命令跑完之后才问的：沙箱里它新建的受保护文件留不留）
+ *   与转到后台之后才问的，没批准也照结果算。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、
  *   最后一行与输出看后台任务。sentToRoom、approvalId、settlement、taskId 与停止时还没结束随工具结果落库，历史里同样还原；
  *   可转后台的工具（api-tools 的 RegisteredTool.background）在前台跑着的调用带 canBackground，可以经 background/move 转到
  *   后台，返回（含转到后台）、没批准与停止时不再带，历史里没有；

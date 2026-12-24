@@ -18,10 +18,11 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type SessionAttachmentsService, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
+import { commandResult } from '../../packages/api-sandbox/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, type Logger, optional, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -37,13 +38,14 @@ import { phaseData } from '../fixtures/inbound-phase.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { roomInbound, seedRooms } from '../fixtures/rooms.js';
 import { client, DETACHED_SURFACE } from '../fixtures/session-client.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务提供的审批（approvals）：卡上写的、客户端在场才问、聊天窗口里的直接推、同会话排队、先答先得与两项核验、这一轮的
-// 那个人撤自己的卡、这一轮都批、各种结算（没人在场、等满时限、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
+// 那个人撤自己的卡、这一轮都批、各种结算（没人在场、等满时限、发起方撤卡、回合中止、拆卸）、回给模型的话、成对的审计，
 // 以及审批在会话协议上的样子（推送、快照、工具卡）。能不能出卡由发起方（执行守卫）判，不在这里测。
 // 审批面由测试插件登记；WebUI 的连接经会话协议上报在场与应答，聊天窗口的推送与应答经带聊天窗口推送的审批面。时钟用假的，不真等。
 // ════════════════════════════════════════════════════════════
@@ -156,7 +158,10 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
     host.memory.use,
     Object.fromEntries(rooms.map(room => [room, room === OWNER_DM ? 'owner 私聊' : '读书会'])),
   );
-  host.provide.use(authority, { isOwner } as never);
+  host.provide.use(authority, {
+    isOwner,
+    policies: () => (_capability: string, declared: unknown) => declared,
+  } as never);
   // 卡上的事实按工具定义上声明的展示种类取：登记与系统工具同样声明的空工具
   await app.plugins.register(toolsPlugin, {});
   declareToolSystemDisplays(host.tools.use);
@@ -268,6 +273,32 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
       },
     };
   };
+  host.tools.use.register({
+    definition: {
+      type: 'function',
+      function: { name: 'zz_bg', description: '一直不结束', parameters: { type: 'object', properties: {} } },
+    },
+    background: {},
+    policy: { level: 0, confirm: false },
+    handler: (_args: Record<string, unknown>, ctx: ToolCallContext) =>
+      new Promise<string>(resolve => {
+        ctx.signal?.addEventListener('abort', () => resolve('已中止'), { once: true });
+      }),
+  } as never);
+  /** 这一轮里的一次调用转到后台，一直不结束 */
+  const toBackground = (sessionId: string, turnId: string, callId: string) =>
+    host.tools.use.execute(
+      'zz_bg',
+      { runInBackground: true },
+      toolRequest({
+        sessionId,
+        ...OWNER,
+        selection: { groups: ['other'], switches: {} },
+        inbound: {},
+        turnId,
+        callId,
+      }),
+    );
   /** 假时钟下停用、启用一个插件，等它落定 */
   const toggle = async (name: string, on: boolean) => {
     const done = on ? app.plugins.enable(name) : app.plugins.disable(name);
@@ -288,6 +319,7 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
     audit,
     auditFile,
     openTurn,
+    toBackground,
     infos,
     warns,
     toggle,
@@ -946,32 +978,18 @@ describe('结算', () => {
     expect(pushed(c)).toHaveLength(2);
   });
 
-  it('回合结束时还没结的审批按 cancelled 结算', async () => {
+  it('回合正常结束：还没结的（转到后台的调用要的）照样等着，批得了', async () => {
     const { mine, connect, request, flush, openTurn } = await setup();
-    await connect();
+    const c = await connect();
     const turn = openTurn(mine);
     const r = request(mine, { turnId: turn.turnId });
-    const other = request(OWNER_DM, { people: [OWNER_QQ], turnId: 'another-turn' });
     await flush();
     await turn.end();
-    await flush();
-    expect(r.outcome).toMatchObject({ approved: false, source: 'turn-ended' });
-    expect(other.outcome).toBeUndefined();
-  });
-
-  it('会话服务重载之前开始的一轮：结束时它在接手的实例上还没结的审批同样按 cancelled 结算', async () => {
-    const { app, mine, connect, request, flush, openTurn, toggle } = await setup();
-    const turn = openTurn(mine);
-    await toggle(sessionServerPlugin.name, false);
-    await toggle(sessionServerPlugin.name, true);
-    await pluginsSettled(app);
-    await connect();
-    const r = request(mine, { turnId: turn.turnId });
     await flush();
     expect(r.outcome).toBeUndefined();
-    await turn.end();
-    await flush();
-    expect(r.outcome).toMatchObject({ approved: false, source: 'turn-ended' });
+    const [{ id, contentHash }] = pushed(c);
+    await c.call('approval/respond', { approvalId: id, decision: 'approve', contentHash });
+    expect(r.outcome).toMatchObject({ approved: true });
   });
 
   it('审批面的推送回调抛错：只影响它自己；本条照常结算、审计成对，同会话下一张照常推出、等满时限照常结算', async () => {
@@ -1212,6 +1230,32 @@ describe('卡在等时这个会话里来了叫到她的别的话', () => {
     expect(other.outcome).toBeUndefined();
   });
 
+  it.each([
+    '回合还在跑',
+    '回合结束了',
+    '回合结束、会话服务重载过',
+  ])('转到后台的调用要的不归它管（%s）；在前台等着的照样拒', async when => {
+    const { app, host, mine, connect, request, flush, openTurn, toBackground, toggle } = await setup();
+    const turn = openTurn(mine);
+    await toBackground(mine, turn.turnId, 'call-1');
+    if (when !== '回合还在跑') await turn.end();
+    if (when === '回合结束、会话服务重载过') {
+      await toggle(sessionServerPlugin.name, false);
+      await toggle(sessionServerPlugin.name, true);
+      await pluginsSettled(app);
+    }
+    await connect();
+    const waiting = request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    const next = openTurn(mine);
+    const asked = request(mine, { turnId: next.turnId, callId: 'call-2' });
+    await flush();
+    expect(await arrived(host, { content: '谢谢', sessionId: mine, ...OWNER })).toBe(true);
+    await flush();
+    expect(waiting.outcome).toBeUndefined();
+    expect(asked.outcome).toMatchObject({ approved: false, source: 'next-message' });
+    await Promise.all([turn.end(), next.end()]);
+  });
+
   it('带 source 的注入、没有账号的消息不算：卡照旧等', async () => {
     const { host, mine, connect, request, flush } = await setup();
     await connect();
@@ -1389,7 +1433,7 @@ describe('回给模型的话', () => {
     expect(message(changed)).toBe(
       '需要批准的操作没有执行。原因：这个会话的档位、审批设置或权限变了，这张卡已撤掉。能否再申请：可以按新的设置再申请。',
     );
-    expect(message(roomEnded)).toMatch(/原因：发起它的回合已结束.*能否再申请：/);
+    expect(message(roomEnded)).toMatch(/原因：发起它的调用已停下.*能否再申请：/);
     for (const r of [absent, roomAbsent, changed, roomEnded]) expect(message(r)).not.toContain('owner');
 
     await c.call('presence/update', { active: true });
@@ -1760,7 +1804,87 @@ describe('会话协议上的审批', () => {
     await turn.end();
   });
 
-  it('批准的工具卡照常按结果收尾', async () => {
+  it.each([
+    ['跑成了', { exitCode: 0 }, 'completed'],
+    ['跑了、没成', { exitCode: 3 }, 'failed'],
+    ['做成了、结果里没有退出码', { success: true }, 'completed'],
+  ] as const)('命令跑完之后才问的（新建的受保护文件留不留）没批准：%s，工具卡照结果收尾、带着结算', async (_how, ended, status) => {
+    const { host, mine, connect, request, flush, openTurn } = await setup();
+    const c = await connect();
+    const sub = await c.subscribe(mine);
+    const turn = openTurn(mine);
+    await turn.tool('start', 'call-1', { command: 'ls' });
+    request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    await flush();
+    const [approval] = pushed(c);
+    await c.call('approval/respond', { approvalId: approval.id, decision: 'deny', contentHash: approval.contentHash });
+    await flush();
+    const result = JSON.stringify({ ...ended, stderr: '<改名成了 AGENTS.md.blocked>' });
+    await host.hooks.use.run('agent:tool:after', {
+      name: 'exec',
+      result,
+      toolCallContext: { sessionId: mine, people: [OWNER], turnId: turn.turnId, callId: 'call-1' },
+      metadata: {},
+    });
+    await turn.tool('end', 'call-1', { command: 'ls' }, result);
+    expect(c.timeline(mine, sub).find(item => item.itemId === 'call-1')).toMatchObject({
+      status,
+      display: 'exitCode' in ended ? ended : {},
+      settlement: { state: 'denied' },
+    });
+    await turn.end();
+  });
+
+  it('命令没批准、没有执行：工具卡是 denied，不写退出码，随结果落库的也没有', async () => {
+    const { host, mine, connect, request, flush, openTurn } = await setup();
+    const c = await connect();
+    const sub = await c.subscribe(mine);
+    const turn = openTurn(mine);
+    await turn.tool('start', 'call-1', { command: 'ls' });
+    request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    await flush();
+    const [approval] = pushed(c);
+    await c.call('approval/respond', { approvalId: approval.id, decision: 'deny', contentHash: approval.contentHash });
+    await flush();
+    const result = await commandResult(() => Promise.reject(new Error('没有批准')), { maxOutputSize: 1000 });
+    const message = {
+      name: 'exec',
+      result,
+      toolCallContext: { sessionId: mine, people: [OWNER], turnId: turn.turnId, callId: 'call-1' },
+      metadata: {} as Record<string, unknown>,
+    };
+    await host.hooks.use.run('agent:tool:after', message);
+    await turn.tool('end', 'call-1', { command: 'ls' }, result);
+    const card = c.timeline(mine, sub).find(item => item.itemId === 'call-1');
+    expect(card).toMatchObject({ status: 'denied', settlement: { state: 'denied' } });
+    expect(card).not.toHaveProperty('display.exitCode');
+    expect(message.metadata).not.toHaveProperty('exitCode');
+    await turn.end();
+  });
+
+  it('转到后台之后才问的没批准：已经收尾的工具卡照原样，带上结算', async () => {
+    const { mine, connect, request, flush, openTurn } = await setup();
+    const c = await connect();
+    const sub = await c.subscribe(mine);
+    const turn = openTurn(mine);
+    await turn.tool('start', 'call-1', { command: 'ls' });
+    await turn.tool('end', 'call-1', { command: 'ls' }, '已转到后台');
+    request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    await flush();
+    const [approval] = pushed(c);
+    await c.call('approval/respond', { approvalId: approval.id, decision: 'deny', contentHash: approval.contentHash });
+    await flush();
+    expect(c.timeline(mine, sub).find(item => item.itemId === 'call-1')).toMatchObject({
+      status: 'completed',
+      settlement: { state: 'denied' },
+    });
+    await turn.end();
+  });
+
+  it.each([
+    ['a.txt', 'completed'],
+    ['{"error":"<没做成>"}', 'failed'],
+  ])('批准的工具卡照常按结果收尾：%s', async (result, status) => {
     const { mine, connect, request, flush, openTurn } = await setup();
     const c = await connect();
     const sub = await c.subscribe(mine);
@@ -1770,9 +1894,9 @@ describe('会话协议上的审批', () => {
     await flush();
     await approve(c, pushed(c)[0]);
     await flush();
-    await turn.tool('end', 'call-1', { command: 'ls' }, 'a.txt');
+    await turn.tool('end', 'call-1', { command: 'ls' }, result);
     expect(c.timeline(mine, sub).find(item => item.itemId === 'call-1')).toMatchObject({
-      status: 'completed',
+      status,
       settlement: { state: 'approved', source: 'answer', at: Date.now(), by: OWNER_SPEAKER },
     });
     await turn.end();
@@ -1824,6 +1948,37 @@ describe('这一轮都批：同一回合里同一条登记之后的调用不再�
       [ROOM, ['approve', 'deny']],
       [OWNER_DM, ['approve', 'deny']],
     ]);
+  });
+
+  it('转到后台的调用要的没有这一项；转之前推出的卡点了它，只批这一张', async () => {
+    const { mine, connect, request, flush, openTurn, toBackground } = await setup();
+    const c = await connect();
+    const turn = openTurn(mine);
+    const first = request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    await flush();
+    await toBackground(mine, turn.turnId, 'call-1');
+    await turn.end();
+    const second = request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    await approveTurn(c, pushed(c)[0]);
+    await flush();
+    expect(first.outcome).toMatchObject({ approved: true });
+    expect(c.notifications('approval/settled')).toEqual([expect.not.objectContaining({ forTurn: true })]);
+    expect(second.outcome).toBeUndefined();
+    expect(pushed(c)[1].options).toEqual(['approve', 'deny']);
+  });
+
+  it('点过它的回合结束就作废：转到后台的调用再要的照样出卡', async () => {
+    const { mine, connect, request, flush, openTurn } = await setup();
+    const c = await connect();
+    const turn = openTurn(mine);
+    request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    await flush();
+    await approveTurn(c, pushed(c)[0]);
+    await turn.end();
+    const later = request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    await flush();
+    expect(later.outcome).toBeUndefined();
+    expect(pushed(c)).toHaveLength(2);
   });
 
   it('点了它：这张批准、结算带 forTurn；之后同一回合同一条登记的调用参数不同也不出卡、直接批准，工具卡带同样的结算，审计记批它的那一张，日志写这一轮都批', async () => {

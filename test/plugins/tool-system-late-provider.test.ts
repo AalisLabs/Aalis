@@ -76,7 +76,6 @@ describe('tool-system：storage、process 晚于本插件上线', () => {
     // 调用那一刻它们不在：用到它们的工具报服务不可用
     expect(await call('exec', { command: 'echo' })).toEqual({
       error: expect.stringContaining('服务 "process" 不可用'),
-      exitCode: -1,
     });
     expect(await call('file_info', { path: 'a.txt' })).toEqual({
       error: expect.stringContaining('服务 "storage" 不可用'),

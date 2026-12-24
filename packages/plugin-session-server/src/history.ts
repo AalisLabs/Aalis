@@ -24,7 +24,7 @@ import {
   TurnOutcomeSchema,
 } from '@aalis/api-session-protocol';
 import { isWebUrl } from '@aalis/api-storage';
-import { type RegisteredTool, toolFailed } from '@aalis/api-tools';
+import type { RegisteredTool } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
 import { isTextRef, type TextRef } from '@aalis/schema-i18n';
 import {
@@ -46,7 +46,7 @@ import {
   withForwards,
 } from '@aalis/schema-message';
 import { failure } from './connection.js';
-import { resolveDisplay } from './display.js';
+import { endedStatus, resolveDisplay } from './display.js';
 import { t } from './texts.js';
 
 /** 说话人是不是 owner */
@@ -602,11 +602,7 @@ function mergeGroup(
         status:
           result === undefined || metadata?.aborted === true
             ? 'aborted'
-            : approval && approval.settlement.state !== 'approved'
-              ? 'denied'
-              : toolFailed(result, storedCode ?? card?.exitCode)
-                ? 'failed'
-                : 'completed',
+            : endedStatus(result, storedCode ?? card?.exitCode, approval?.settlement),
         result,
         durationMs: startTime != null && endTime != null ? endTime - startTime : undefined,
         ...(display ? { display } : {}),

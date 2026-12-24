@@ -9,6 +9,6 @@ export default defineLocale<Source>()({
   settledTimeout: 'Timed out',
   settledNextMessage: 'Another message came in while the card was waiting',
   settledSettingsChanged: 'The session’s access tier, approval settings or permissions changed',
-  settledTurnEnded: 'Turn ended',
+  settledTurnEnded: 'The call was stopped',
   settledShutdown: 'Approval service stopped',
 });

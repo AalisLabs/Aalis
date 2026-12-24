@@ -125,7 +125,12 @@ describe('终端工具调用的一行：状态', () => {
       [],
       { text: '已按拒绝，卡在等时来了别的消息' },
     ],
-    ['撤销了的：写原因', denied(settled('cancelled', { source: 'turn-ended' })), [], { text: '已撤销，回合已结束' }],
+    [
+      '撤销了的：写原因',
+      denied(settled('cancelled', { source: 'turn-ended' })),
+      [],
+      { text: '已撤销，发起它的调用已停下' },
+    ],
     ['完成：一分钟以内写到十分之一秒', call({ durationMs: 1_234 }), [], { text: '1.2 秒' }],
     ['完成：一分钟起写分与秒', call({ durationMs: 65_400 }), [], { text: '1 分 5 秒' }],
     ['完成：按十分之一秒舍入后到了一分钟的写分与秒', call({ durationMs: 59_950 }), [], { text: '1 分 0 秒' }],

@@ -54,7 +54,7 @@ import type {
 } from '@aalis/api-session-protocol';
 import { isWebUrl, storageRootOf } from '@aalis/api-storage';
 import type { TodoItem, TodoListService } from '@aalis/api-todo-list';
-import { type ToolExecuteMessage, type ToolOutputMessage, type ToolService, toolFailed } from '@aalis/api-tools';
+import type { ToolExecuteMessage, ToolOutputMessage, ToolService } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import {
@@ -69,7 +69,7 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { type MethodHandlers, type ServerConnection, settlementItem } from './connection.js';
-import { resolveDisplay } from './display.js';
+import { endedStatus, resolveDisplay } from './display.js';
 import {
   archivedItem,
   BEFORE_TOOL_UNSENT,
@@ -689,10 +689,10 @@ export function createTimeline(deps: TimelineDeps) {
     }
     const item = turn.items.get(info.callId);
     if (item?.kind !== 'tool-call') return;
-    // 没批准的、回合停止时还没结束的保持原状；退出码已由 toolMetadata 取好
-    if (item.status === 'running') {
+    // 回合停止时还没结束的保持原状；退出码已由 toolMetadata 取好
+    if (item.status !== 'aborted') {
       const exitCode = item.display?.kind === 'command' ? item.display.exitCode : undefined;
-      item.status = toolFailed(info.result ?? '', exitCode) ? 'failed' : 'completed';
+      item.status = endedStatus(info.result ?? '', exitCode, item.settlement);
     }
     item.result = info.result;
     item.durationMs = Date.now() - item.at;
@@ -723,7 +723,8 @@ export function createTimeline(deps: TimelineDeps) {
 
   /**
    * 审批推出或结算，工具卡跟着再推一次：推出时挂上它的 id，结算时带上怎样结算的（发起时就结算、没推出的同样）；
-   * 没批准就结算的，状态是 denied。结算随工具结果落库（见 toolMetadata）
+   * 没批准就结算的，状态是 denied，工具返回时再按结果定一次（见 endedStatus）；已经返回的（转到后台之后才问的）照原样。结算随工具
+   * 结果落库（见 toolMetadata）
    */
   function approval(card: Pick<Approval, 'id' | 'turnId' | 'callId'>, settlement?: ApprovalSettlement): void {
     const turn = card.turnId === undefined ? undefined : live(card.turnId);
@@ -732,7 +733,7 @@ export function createTimeline(deps: TimelineDeps) {
     item.approvalId = card.id;
     if (settlement) {
       item.settlement = settlementItem(settlement, deps.isOwner);
-      if (settlement.state !== 'approved') {
+      if (settlement.state !== 'approved' && item.status === 'running') {
         item.status = 'denied';
         delete item.canBackground;
       }

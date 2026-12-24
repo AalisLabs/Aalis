@@ -7,7 +7,7 @@
 // 覆盖聊天窗口的会话里的审批，不看谁、不判在场：一推出就推，接上时补推，这些审批因此一直有覆盖。子会话里不出卡，
 // 发起时当场按拒绝结算；发起时没有覆盖它的在场接入直接拒绝。同一会话的审批排队，一次只推出一张卡，等待从推出那一刻算起；不设
 // 频率上限。轮到时没有覆盖它的在场接入的直接拒绝；推出之后不再看在场。等满 30 秒、卡在等时这个会话里来了叫到她的别的话、
-// 发起方撤卡、回合结束或中止、服务停止时结算。被别的话拒掉过卡的，模型同一次回复里叫出、之后才要批的按同一句话拒，不再出卡，
+// 发起方撤卡、发起方的中止信号断开、服务停止时结算。被别的话拒掉过卡的，模型同一次回复里叫出、之后才要批的按同一句话拒，不再出卡，
 // 「这一轮都批」罩着的也一样：她要到下一次回复才看得到这句话。
 // 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人（客户端的身份，聊天窗口里
 // 是回复的人）能批这一张（这一轮恰好一个人时他拒绝自己这张除外：不要求他能批，算他拒绝，来源 answer），内容哈希一致。
@@ -121,6 +121,8 @@ interface ApprovalDeps {
   kindOf(sessionId: string): SessionKind | undefined;
   /** 这次工具调用所在的一批（模型同一次回复里叫出的相同，工具卡的 batch）；在跑的回合里没有它的工具卡时没有 */
   batchOf(call: Pick<ApprovalRequest, 'turnId' | 'callId'>): string | undefined;
+  /** 这次调用转到了后台 */
+  inBackground(sessionId: string, turnId: string, callId: string): boolean;
   /** 一个审批推出或结算了（结算时带上怎样结算的，发起时就结算的也算）：工具卡跟着变 */
   changed(approval: ApprovalRef, settlement?: ApprovalSettlement): void;
 }
@@ -167,7 +169,7 @@ const REASONS: Record<Exclude<ApprovalSource, 'answer' | 'unqualified'>, [reason
     '照对方的意思调整，还要做的话可以再申请；不要换别的办法绕过',
   ],
   'settings-changed': ['这个会话的档位、审批设置或权限变了，这张卡已撤掉', '可以按新的设置再申请'],
-  'turn-ended': ['发起它的回合已结束', '可以在新的一轮里再申请'],
+  'turn-ended': ['发起它的调用已停下', '可以在新的一轮里再申请'],
   shutdown: ['审批服务已停止', '服务恢复后可以再申请'],
 };
 
@@ -207,10 +209,6 @@ function reasonOf(source: ApprovalSource, by: Answered | undefined): string {
   return by?.forTurn ? '有人应答，这一轮都批' : '有人应答';
 }
 
-/** 请求带回合、没有判定要问的项：卡上有「这一轮都批」 */
-const turnable = (req: ApprovalRequest): req is ApprovalRequest & { turnId: string } =>
-  req.turnId !== undefined && !req.asks?.length;
-
 // ───────── 服务 ─────────
 
 export function createApprovals(deps: ApprovalDeps) {
@@ -223,6 +221,7 @@ export function createApprovals(deps: ApprovalDeps) {
   const grants = new Map<string, Grant[]>();
   /** 有卡被别的话拒掉的各批调用（{@link ApprovalDeps.batchOf}）：所在的回合，写明那句话的原因 */
   const superseded = new Map<string, { turnId: string | undefined; detail: string }>();
+
   let closed = false;
 
   // 写入排队：请求总在它的决定之前落盘
@@ -247,6 +246,12 @@ export function createApprovals(deps: ApprovalDeps) {
     }
   }
 
+  /** 要它的调用转到了后台：它的回合不等它，可能已经结束 */
+  const detached = ({ sessionId, turnId, callId }: ApprovalRequest) =>
+    turnId !== undefined && callId !== undefined && deps.inBackground(sessionId, turnId, callId);
+  /** 回合在等的、没有判定要问的项：卡上有「这一轮都批」 */
+  const turnable = (req: ApprovalRequest): req is ApprovalRequest & { turnId: string } =>
+    req.turnId !== undefined && !detached(req) && !req.asks?.length;
   /** 接入覆盖这张：客户端覆盖全部；聊天窗口那一份覆盖聊天窗口的会话里的 */
   const covers = ({ who }: Attendee, { kind }: Pending) => who !== undefined || kind === 'window';
   /** 这一轮恰好一个人时是他：拒绝自己这张不要求他能批，算他拒绝（来源 answer）；几个人或没有人的一轮没有这样的人 */
@@ -508,11 +513,11 @@ export function createApprovals(deps: ApprovalDeps) {
       settle(pending, 'denied', 'unqualified', { who, surface: attendee.surface });
       return { ok: true };
     }
-    const forTurn = decision === 'approve-turn';
-    const { sessionId, turnId } = pending.req;
+    const { req } = pending;
+    // 推出之后转到后台了的，只批这一张
+    const forTurn = decision === 'approve-turn' && turnable(req);
     // 先记下再结算：结算时轮到的下一张若被罩着，推出前就按批准结算（推出的因此都不被罩着）；排在后面、被罩着的随后一并结算
-    if (forTurn && turnId !== undefined)
-      grants.set(turnId, [...(grants.get(turnId) ?? []), { id: pending.id, req: pending.req, who }]);
+    if (forTurn) grants.set(req.turnId, [...(grants.get(req.turnId) ?? []), { id: pending.id, req, who }]);
     settle(pending, decision === 'deny' ? 'denied' : 'approved', 'answer', {
       who,
       surface: attendee.surface,
@@ -520,7 +525,7 @@ export function createApprovals(deps: ApprovalDeps) {
       ...(forTurn && { forTurn: true }),
     });
     if (forTurn) {
-      for (const queued of [...(queues.get(sessionId) ?? [])]) {
+      for (const queued of [...(queues.get(req.sessionId) ?? [])]) {
         const grant = grantFor(queued);
         if (grant) settle(queued, 'approved', 'answer', { grant });
       }
@@ -587,20 +592,20 @@ export function createApprovals(deps: ApprovalDeps) {
 
   return {
     service,
-    /** 回合结束：这一回合点的「这一轮都批」与记下的别的话不再算，它发起的、还没结的审批按 cancelled 结算 */
+    /** 回合结束：这一回合点的「这一轮都批」与记下的别的话不再算。还没结的审批不动：转到后台的调用比回合活得久，不要了的由发起方断开 signal */
     turnEnded: (turnId: string) => {
       grants.delete(turnId);
       for (const [batch, said] of superseded) if (said.turnId === turnId) superseded.delete(batch);
-      settleAll(pending => pending.req.turnId === turnId, 'cancelled', 'turn-ended');
     },
-    /** 这个会话里来了叫到她的别的话，speaker 说了 content：在等的（推出的与排着的）按拒绝结算，那句话写进回给模型的原因 */
+    /** 这个会话里来了叫到她的别的话，speaker 说了 content：在等的（推出的与排着的）按拒绝结算，那句话写进回给模型的原因；转到后台的调用要的除外：它们不挡着这句话 */
     supersede(sessionId: string, speaker: string | undefined, content: string): void {
       const detail = supersededBy(speaker, content);
-      for (const { req } of queues.get(sessionId) ?? []) {
+      const refused = (queues.get(sessionId) ?? []).filter(({ req }) => !detached(req));
+      for (const { req } of refused) {
         const batch = deps.batchOf(req);
         if (batch !== undefined) superseded.set(batch, { turnId: req.turnId, detail });
       }
-      settleAll(pending => pending.req.sessionId === sessionId, 'denied', 'next-message', detail);
+      settleAll(pending => refused.includes(pending), 'denied', 'next-message', detail);
     },
     /** 服务停止：没结的全部按 cancelled 结算，之后的请求直接拒绝 */
     close() {

@@ -224,6 +224,7 @@ async function run(caps: Caps): Promise<void> {
       return roomAddressOf(info) ? 'window' : undefined;
     },
     batchOf: timeline.batchOf,
+    inBackground: (sessionId, turnId, callId) => background.taskOf(sessionId, turnId, callId) !== undefined,
     changed: (card, settlement) => timeline.approval(card, settlement),
   });
   const control = createTurnControl({

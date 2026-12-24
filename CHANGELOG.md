@@ -336,6 +336,7 @@
 - @aalis/api-reach、@aalis/plugin-storage-local：macOS 与 Windows 上比路径按文件系统认作同名的规则折叠：`ſ` 与 `s`、开尔文符号与 `k`、`ﬁ` 与 `fi`、`ß` 与 `ss`、组合与分解写法都算同一个名字，受保护的路径与控制文件换这些写法也拦得住，原先只比大小写，这些写法绕得过去；同一目录里名字只差这些写法的移动照常改名，原先报目标已存在。折叠由 api-reach 导出为 `foldPath`。
 - @aalis/api-reach：导出 `ancestorsOf`（一个路径的各级上级，不含它自己与根目录）与 `foldsCase`（这个平台比路径时折不折叠）。`LocalReach` 的类型写明 `readRoots` 只有读限在围栏内的档位有，且必有。
 - @aalis/plugin-reach（破坏性）：macOS 与 Windows 上，受保护的路径里自己加的按名字匹配的项，与它折叠后的写法（不分大小写地比）逐字对不上时报错，写明折叠后的写法，如含 `ß`、`ſ`、`ﬁ`、开尔文符号或分解写法的，`Straße` 要写成 `strasse`；对得上的项，原写法与折叠写法的路径都命中。原先这样的项只命中写法相同的路径，文件系统认作同名的别的写法绕得过去。
+- @aalis/api-approval（破坏性）、@aalis/plugin-session-server：回合正常结束时，还没结的审批不再撤掉，只随发起方的中止信号撤。原先转到后台的调用做到一半要人批，模型先回完了话，卡就没了，点批准回「这个审批已经结算」。撤销的原因改写成「发起它的调用已停下」，原先写「回合已结束」，后台的调用单独停下时也这样写。
 - @aalis/plugin-storage-local、@aalis/util-nofollow：Windows 上整份写时目标正被别的程序开着、换不上去的（命令跑着时沙箱开着受保护的文件就是这样），改成原地写，这时不是原子的，写到一半出错会留下半份，原先报没有权限；装着 unix socket 文件的目录删得掉，原先报错。
 - 新包 @aalis/util-nofollow，@aalis/plugin-storage-local、@aalis/plugin-reach、@aalis/util-content-dirs、@aalis/plugin-skills、@aalis/plugin-sandbox-os：Linux 上文件工具与沙箱里的命令同时动一处、判过之后路径上有一级被命令换成链接时，文件工具不跟过去，与 macOS 一致。这类路径上的报错写原来的路径，原先在 macOS 上带着 `/.nofollow` 前缀。界面上删除、提升项目里的技能与工具，她列、读技能的附属文件，同样不跟过去，原先在 macOS 上也会碰到链接指到的那一份；删到一半失败的，报错写明里面的可能已经删掉一部分。删目录改成边走边删：里面有删不掉的（如读不得的目录）就停下，已经删掉的回不来，报错写明里面的可能已经删掉一部分；原先遇到读不得的目录，一项都不删就报错。
 - @aalis/plugin-reach：`~/.npmrc`、`~/.zshrc` 这类受保护的文件经几层链接才走到时，途经的每个链接自己也受保护，换掉、删掉要批；沙箱里 npm 用的配置副本照启动时走到的那个文件抄。原先中间那个链接在项目里时，沙箱里的命令把它换成指到别处的，下一条命令拿到的副本里就有那个文件的内容。`~/.npmrc` 在运行中换成链接的要重启才认，这之前沙箱里的命令报错写明原因。
@@ -2497,7 +2498,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-sandbox：`SandboxCommand` 加 `env?`，这条命令另加的环境变量，叠在凭据给的环境上（同名的以它为准）；`prepareCommand` 在本机一路叠在宿主环境上。新增 `commandResult(launch, { signal, output, maxOutputSize })`：跑一条命令、收它的结果，交回与 `exec` 同一个形状的 JSON 文本（`exitCode`、`stdout`、`stderr`，截断、中止与被信号结束的写法同 `exec`）。
 - @aalis/plugin-sandbox-os：`spawn` 把命令的 `env` 叠在凭据的沙箱环境上；读限里放的工具链目录只按凭据给的 `PATH` 算，命令的 `env` 不放宽它。
-- @aalis/plugin-tool-system：`exec` 改用 `commandResult`，结果不变。
+- @aalis/plugin-tool-system：`exec` 改用 `commandResult`。命令没有执行的（没批准、起进程失败、等审批时中止）只回 `{ error }`，不再带编出来的 `exitCode: -1` 与 `aborted`；执行了的结果不变。
 
 ### 技能由来源经贡献点交来，写技能的工具挪进用户技能
 
