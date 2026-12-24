@@ -7,7 +7,8 @@
 // 覆盖聊天窗口的会话里的审批，不看谁、不判在场：一推出就推，接上时补推，这些审批因此一直有覆盖。子会话里不出卡，
 // 发起时当场按拒绝结算；发起时没有覆盖它的在场接入直接拒绝。同一会话的审批排队，一次只推出一张卡，等待从推出那一刻算起；不设
 // 频率上限。轮到时没有覆盖它的在场接入的直接拒绝；推出之后不再看在场。等满 30 秒、卡在等时这个会话里来了叫到她的别的话、
-// 发起方撤卡、回合结束或中止、服务停止时结算。
+// 发起方撤卡、回合结束或中止、服务停止时结算。被别的话拒掉过卡的，模型同一次回复里叫出、之后才要批的按同一句话拒，不再出卡，
+// 「这一轮都批」罩着的也一样：她要到下一次回复才看得到这句话。
 // 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人（客户端的身份，聊天窗口里
 // 是回复的人）能批这一张（这一轮恰好一个人时他拒绝自己这张除外：不要求他能批，算他拒绝，来源 answer），内容哈希一致。
 // 「这一轮都批」按回合记下点的那一张，同一会话同一回合同一条登记之后的请求合条件的不出卡、按批准结算（排着的当场结算），回合结束即删。
@@ -118,6 +119,8 @@ interface ApprovalDeps {
   displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
   /** 会话是聊天窗口还是子会话；都不是、不在会话表里时为 undefined */
   kindOf(sessionId: string): SessionKind | undefined;
+  /** 这次工具调用所在的一批（模型同一次回复里叫出的相同，工具卡的 batch）；在跑的回合里没有它的工具卡时没有 */
+  batchOf(call: Pick<ApprovalRequest, 'turnId' | 'callId'>): string | undefined;
   /** 一个审批推出或结算了（结算时带上怎样结算的，发起时就结算的也算）：工具卡跟着变 */
   changed(approval: ApprovalRef, settlement?: ApprovalSettlement): void;
 }
@@ -218,6 +221,8 @@ export function createApprovals(deps: ApprovalDeps) {
   const settledIds = createBoundedMap<string, true>({ max: SETTLED_MEMORY });
   /** 按回合记下点了「这一轮都批」的各张 */
   const grants = new Map<string, Grant[]>();
+  /** 有卡被别的话拒掉的各批调用（{@link ApprovalDeps.batchOf}）：所在的回合，写明那句话的原因 */
+  const superseded = new Map<string, { turnId: string | undefined; detail: string }>();
   let closed = false;
 
   // 写入排队：请求总在它的决定之前落盘
@@ -409,14 +414,17 @@ export function createApprovals(deps: ApprovalDeps) {
   }
 
   /**
-   * 发起时与轮到它推出时，不出卡、当场就结算的：服务已停、发起方不要了（回合已中止，或已撤卡）、在子会话里、有「这一轮都批」
-   * 罩着、没人在场
+   * 发起时与轮到它推出时，不出卡、当场就结算的：服务已停、发起方不要了（回合已中止，或已撤卡）、在子会话里、同一批里有卡被别的话
+   * 拒掉了、有「这一轮都批」罩着、没人在场
    */
-  function withoutCard(pending: Pending, now: number): [SettledState, ApprovalSource, Answered?] | undefined {
+  function withoutCard(pending: Pending, now: number): [SettledState, ApprovalSource, Answered?, string?] | undefined {
     if (closed) return ['cancelled', 'shutdown'];
     if (pending.signal?.aborted) return ['cancelled', 'turn-ended'];
     if (pending.req.stale?.aborted) return ['cancelled', 'settings-changed'];
     if (pending.kind === 'subtask') return ['denied', 'subtask'];
+    const batch = deps.batchOf(pending.req);
+    const said = batch === undefined ? undefined : superseded.get(batch);
+    if (said) return ['denied', 'next-message', undefined, said.detail];
     const grant = grantFor(pending);
     if (grant) return ['approved', 'answer', { grant }];
     if (present(now, pending).length === 0) return ['expired', 'absent'];
@@ -579,9 +587,10 @@ export function createApprovals(deps: ApprovalDeps) {
 
   return {
     service,
-    /** 回合结束：这一回合点的「这一轮都批」不再算，它发起的、还没结的审批按 cancelled 结算 */
+    /** 回合结束：这一回合点的「这一轮都批」与记下的别的话不再算，它发起的、还没结的审批按 cancelled 结算 */
     turnEnded: (turnId: string) => {
       grants.delete(turnId);
+      for (const [batch, said] of superseded) if (said.turnId === turnId) superseded.delete(batch);
       settleAll(pending => pending.req.turnId === turnId, 'cancelled', 'turn-ended');
     },
     /** 这个会话里此刻在等的（推出的与排着的） */
@@ -589,8 +598,16 @@ export function createApprovals(deps: ApprovalDeps) {
       const cards = new Set([...queues.values()].flat().filter(pending => pending.req.sessionId === sessionId));
       return {
         /** 来了叫到她的别的话，speaker 说了 content：里面还没结的按拒绝结算，那句话写进回给模型的原因 */
-        supersede: (speaker: string | undefined, content: string) =>
-          settleAll(pending => cards.has(pending), 'denied', 'next-message', supersededBy(speaker, content)),
+        supersede(speaker: string | undefined, content: string): void {
+          const detail = supersededBy(speaker, content);
+          const refused = (queues.get(sessionId) ?? []).filter(pending => cards.has(pending));
+          // 先记下再结算：结算时轮到的下一张若是同一批的，推出前就拒掉
+          for (const { req } of refused) {
+            const batch = deps.batchOf(req);
+            if (batch !== undefined) superseded.set(batch, { turnId: req.turnId, detail });
+          }
+          settleAll(pending => refused.includes(pending), 'denied', 'next-message', detail);
+        },
       };
     },
     /** 服务停止：没结的全部按 cancelled 结算，之后的请求直接拒绝 */

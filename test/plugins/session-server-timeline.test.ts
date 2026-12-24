@@ -7488,27 +7488,27 @@ describe('接 agent 与网关', () => {
             : [],
     );
 
-  it('等审批时 owner 又发的一句按拒绝结了那张卡、并入这一轮，这一轮以带时间线的回复收尾：刷新后的历史与实时逐条一致，前半段不重出，工具卡只一张、带着审批结算', async () => {
-    const started = await startAgent([callProbe, { content: '<收到>' }], async ctx => {
-      const outcome = await started.app.bind({ approvals }).approvals.use.request(
-        {
-          sessionId: ctx.sessionId,
-          turnId: ctx.turnId,
-          callId: ctx.callId,
-          people: [{ platform: 'webui', userId: 'console' }],
-          tool: PROBE,
-          alias: PROBE,
-          args: { q: 1 },
-          rule: '<规则>',
-          canAnswer: () => true,
-          approver: 'owner',
-          reason: '<原因>',
-        },
-        ctx.signal,
-      );
-      return outcome.approved ? '{"ok":true}' : 'denied';
-    });
-    const { app, host, s, c, sub, turnItems } = started;
+  type Started = Awaited<ReturnType<typeof startAgent>>;
+  /** 在 PROBE 的处理函数里发起一张审批 */
+  const ask = ({ app }: Started, ctx: ToolCallContext) =>
+    app.bind({ approvals }).approvals.use.request(
+      {
+        sessionId: ctx.sessionId,
+        turnId: ctx.turnId,
+        callId: ctx.callId,
+        people: [{ platform: 'webui', userId: 'console' }],
+        tool: PROBE,
+        alias: PROBE,
+        args: { q: 1 },
+        rule: '<规则>',
+        canAnswer: () => true,
+        approver: 'owner',
+        reason: '<原因>',
+      },
+      ctx.signal,
+    );
+  /** 接一个在场的 owner：审批推给它 */
+  const present = async ({ app, host }: Started) => {
     const surfaces: Record<string, ApprovalSurface> = {};
     await app.plugins.register(
       definePlugin({
@@ -7525,6 +7525,16 @@ describe('接 agent 与网关', () => {
     });
     await owner.init();
     await owner.call('presence/update', { active: true });
+    return owner;
+  };
+
+  it('等审批时 owner 又发的一句按拒绝结了那张卡、并入这一轮，这一轮以带时间线的回复收尾：刷新后的历史与实时逐条一致，前半段不重出，工具卡只一张、带着审批结算', async () => {
+    const started = await startAgent([callProbe, { content: '<收到>' }], async ctx => {
+      const outcome = await ask(started, ctx);
+      return outcome.approved ? '{"ok":true}' : 'denied';
+    });
+    const { host, s, c, sub, turnItems } = started;
+    const owner = await present(started);
 
     await c.call('turn/send', { sessionId: s.id, content: '<先跑一下>' });
     await vi.waitFor(() => expect(owner.notifications('approval/requested')).toHaveLength(1));
@@ -7548,6 +7558,38 @@ describe('接 agent 与网关', () => {
     const fresh = client(host.sessionProtocol.use);
     await fresh.init();
     expect(sequence((await fresh.subscribe(s.id)).snapshot.items)).toEqual(live);
+  });
+
+  it('一步里三次都要批，头一张卡在等时 owner 说了别的话：三次都按这句话拒，只出过一张卡；她看过这句话之后再叫的照常出卡', async () => {
+    const thrice: ChatResponse = {
+      content: '',
+      toolCalls: [...twice.toolCalls!, { ...twice.toolCalls![0], id: 'm3' }],
+    };
+    const refusals: string[] = [];
+    const started = await startAgent([thrice, callProbe, { content: '<收到>' }], async ctx => {
+      const outcome = await ask(started, ctx);
+      if (!outcome.approved) refusals.push(outcome.message);
+      return 'ok';
+    });
+    const { s, c, sub, turnItems } = started;
+    const owner = await present(started);
+    const shown = () => owner.notifications('approval/requested').map(({ approval }) => approval.callId);
+    const cards = () => cardsIn(c.timeline(s.id, sub));
+    await c.call('turn/send', { sessionId: s.id, content: '<删三个>' });
+    await vi.waitFor(() => expect(shown()).toHaveLength(1));
+    await c.call('turn/send', { sessionId: s.id, content: '<先别删>' });
+    await vi.waitFor(() => expect(cards()).toHaveLength(4));
+    await vi.waitFor(() => expect(shown()).toEqual([cards()[0].itemId, cards()[3].itemId]));
+    expect(refusals).toEqual(Array(3).fill(expect.stringContaining('说了「<先别删>」，按拒绝算')));
+    expect(cards().map(card => card.settlement?.source)).toEqual([...Array(3).fill('next-message'), undefined]);
+    const { approval } = owner.notifications('approval/requested')[1]!;
+    await owner.call('approval/respond', {
+      approvalId: approval.id,
+      decision: 'approve',
+      contentHash: approval.contentHash,
+    });
+    await vi.waitFor(() => expect(turnItems().at(-1)).toMatchObject({ outcome: 'replied' }));
+    expect(refusals).toHaveLength(3);
   });
 
   it('第二次工具调用发出的附件在这次调用写下之后、结果写下之前记进存档：排在第二张工具卡之后，刷新后前半段不重出，工具卡各一张，与实时逐条一致', async () => {

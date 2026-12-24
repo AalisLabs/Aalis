@@ -13,7 +13,7 @@ import {
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { INBOUND_PHASE_ORDER } from '../../packages/api-gateway/src/index.js';
+import { INBOUND_PHASE, INBOUND_PHASE_ORDER } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type SessionAttachmentsService, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -230,8 +230,7 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
   };
   let turnSeq = 0;
   /** 开一轮一直不结束，end 收尾（与 agent 一样，在开轮的默认动作里发 agent:turn:after）；tool 发这一轮的工具调用事件 */
-  const openTurn = (sessionId: string) => {
-    const turnId = `turn-${++turnSeq}`;
+  const openTurn = (sessionId: string, turnId = `turn-${++turnSeq}`) => {
     const message = { content: '<提问>', sessionId, ...OWNER };
     const release = deferred();
     const ended = host.hooks.use.run(
@@ -1231,6 +1230,108 @@ describe('卡在等时这个会话里来了叫到她的别的话', () => {
     expect(await arrived(host, { content: '同意。', sessionId: mine, ...OWNER })).toBe(true);
     await flush();
     expect(r.outcome).toBeUndefined();
+  });
+
+  it('模型同一次回复里叫出、之后才轮到的几次：要批时按同一句话拒，不出卡，人走开了也一样；工具卡带上这样的结算', async () => {
+    const { host, mine, connect, request, flush, openTurn } = await setup();
+    const c = await connect();
+    const sub = await c.subscribe(mine);
+    const turn = openTurn(mine);
+    const call = async (callId: string) => {
+      await turn.tool('start', callId, { command: 'ls' });
+      const r = request(mine, { turnId: turn.turnId, callId });
+      await flush();
+      return r;
+    };
+    const first = await call('call-1');
+    await arrived(host, { content: '先等等', sessionId: mine, ...OWNER });
+    const second = await call('call-2');
+    await c.call('presence/update', { active: false });
+    const third = await call('call-3');
+    expect(first.outcome).toMatchObject({ approved: false, source: 'next-message' });
+    for (const r of [second, third])
+      expect(r.outcome).toEqual({ ...first.outcome, approvalId: expect.stringMatching(/./) });
+    expect(pushed(c).map(a => a.callId)).toEqual(['call-1']);
+    expect(c.timeline(mine, sub).find(item => item.itemId === 'call-2')).toMatchObject({
+      status: 'denied',
+      settlement: { state: 'denied', source: 'next-message' },
+    });
+    await turn.end();
+  });
+
+  describe('群里叫她名字的话，判定要一会儿', () => {
+    /** 她在群里的一轮：call 叫一次要批的工具，heard 是那句话到了、judged 是判出它叫的是她 */
+    const inRoom = async () => {
+      const { host, connect, request, flush, openTurn } = await setup();
+      const c = await connect();
+      const turn = openTurn(ROOM);
+      const message: IncomingMessage = { content: '小助手，先等等', sessionId: ROOM, ...OWNER_QQ };
+      const data = { message, chat: { multiParty: true }, metadata: {} } as never;
+      return {
+        c,
+        end: turn.end,
+        call: async (callId: string) => {
+          await turn.tool('start', callId, { command: 'ls' });
+          const r = request(ROOM, { turnId: turn.turnId, callId, people: [OWNER_QQ] });
+          await flush();
+          return r;
+        },
+        heard: () => host.hooks.use.run(INBOUND_PHASE.COMMAND, data, async () => {}),
+        judged: async () => {
+          message.triggerType = 'immediate';
+          await host.hooks.use.run(INBOUND_PHASE.FLOW, data, async () => {});
+          await flush();
+        },
+      };
+    };
+
+    it('它到时在等的被拒掉，判定期间新排上的同一次回复里的一张随之拒掉，不推出来', async () => {
+      const { c, call, heard, judged, end } = await inRoom();
+      const waiting = await call('call-1');
+      await heard();
+      const late = await call('call-2');
+      expect([waiting.outcome, late.outcome]).toEqual([undefined, undefined]);
+      await judged();
+      for (const r of [waiting, late]) expect(r.outcome).toMatchObject({ approved: false, source: 'next-message' });
+      expect(pushed(c).map(a => a.callId)).toEqual(['call-1']);
+      await end();
+    });
+
+    it('它到时在等的那张先被点了「拒绝」：没有卡被这句话拒掉，同一次回复里后面的照常出卡', async () => {
+      const { c, call, heard, judged, end } = await inRoom();
+      await call('call-1');
+      await heard();
+      await c.call('approval/respond', answerOf(pushed(c)[0], 'deny'));
+      await judged();
+      const next = await call('call-2');
+      expect(next.outcome).toBeUndefined();
+      expect(pushed(c).map(a => a.callId)).toEqual(['call-1', 'call-2']);
+      await end();
+    });
+  });
+
+  it('卡被一句话拒掉之后，同一次回复里「这一轮都批」罩着的也按这句话拒', async () => {
+    const { host, mine, connect, request, flush, openTurn } = await setup();
+    const c = await connect();
+    let turn = openTurn(mine);
+    const call = async (callId: string, over: Partial<ApprovalRequest> = {}) => {
+      await turn.tool('start', callId, { command: 'ls' });
+      const r = request(mine, { turnId: turn.turnId, callId, ...over });
+      await flush();
+      return r;
+    };
+    await call('call-1');
+    await c.call('approval/respond', { ...answerOf(pushed(c)[0], 'approve'), decision: 'approve-turn' });
+    const refused = await call('call-2', { tool: 'file_write', args: { path: 'a.txt', content: '' } });
+    await arrived(host, { content: '先等等', sessionId: mine, ...OWNER });
+    await flush();
+    expect(refused.outcome).toMatchObject({ approved: false, source: 'next-message' });
+    expect((await call('call-3')).outcome).toEqual({ ...refused.outcome, approvalId: expect.stringMatching(/./) });
+    // 回合结束就不再记着：回合 id 相同、批次因而相同的再来一次，照常出卡
+    await turn.end();
+    turn = openTurn(mine, turn.turnId);
+    expect((await call('call-4')).outcome).toBeUndefined();
+    await turn.end();
   });
 
   it('回给模型的话带上那一句：排成一行、长的截断；只有附件、没写文字的写发了别的内容', async () => {

@@ -715,6 +715,12 @@ export function createTimeline(deps: TimelineDeps) {
     emitDelta(turn.sessionId, item.itemId, chunk.text);
   }
 
+  /** 这次调用的工具卡所在的一批（batch）；在跑的回合里没有它的工具卡时没有 */
+  function batchOf({ turnId, callId }: Pick<Approval, 'turnId' | 'callId'>): string | undefined {
+    const item = turnId === undefined || callId === undefined ? undefined : live(turnId)?.items.get(callId);
+    return item?.kind === 'tool-call' ? item.batch : undefined;
+  }
+
   /**
    * 审批推出或结算，工具卡跟着再推一次：推出时挂上它的 id，结算时带上怎样结算的（发起时就结算、没推出的同样）；
    * 没批准就结算的，状态是 denied。结算随工具结果落库（见 toolMetadata）
@@ -1147,6 +1153,7 @@ export function createTimeline(deps: TimelineDeps) {
     stream,
     tool,
     toolOutput,
+    batchOf,
     approval,
     toolMetadata,
     modelReplied,
