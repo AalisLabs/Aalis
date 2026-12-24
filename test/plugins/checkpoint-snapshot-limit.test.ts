@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { expect, it } from 'vitest';
 import type { LocalItem } from '../../packages/api-storage/src/index.js';
 import { t } from '../../packages/plugin-checkpoint/src/texts.js';
-import { blobOf, makeCheckpointService } from '../fixtures/checkpoint-disk.js';
+import { blobOf, CREDENTIAL, makeCheckpointService } from '../fixtures/checkpoint-disk.js';
 
 // 写前快照读原文件只读到 maxFileSize：判过大小之后文件变大的（同一轮里并行的命令一直在写），读到超过上限就停下，照「过大」只记为
 // 跳过，不把整份读进内存
@@ -19,6 +19,15 @@ it('原文件刚好等于 maxFileSize：照常备份', async () => {
   const [entry] = (await svc.getManifest('s', 't1'))?.files ?? [];
   expect(entry).toMatchObject({ path: '/w/edge.bin', action: 'write' });
   expect(blobOf(disk, 's', 't1', '/w/edge.bin')).toBe('a'.repeat(MAX));
+});
+
+it('备份之后调小了 maxFileSize：只移走过、没人改过的照样移回', async () => {
+  const { svc, disk, files } = makeCheckpointService();
+  disk.set('/w/a', '原内容');
+  await svc.runTurn('t1', 's', () => files.move('/w/a', '/w/b'));
+  Reflect.get(svc, 'cfg').maxFileSize = 1;
+  expect(await svc.rollback('s', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a'] });
+  expect([disk.get('/w/a'), disk.has('/w/b')]).toEqual(['原内容', false]);
 });
 
 it('判过大小之后原文件变大：读到超过 maxFileSize 就停下、关掉读流，记为过大跳过，不留备份', async () => {

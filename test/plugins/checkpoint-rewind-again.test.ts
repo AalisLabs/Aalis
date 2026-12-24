@@ -358,6 +358,27 @@ describe('命令换过、改过她写的一份，超过备份上限', () => {
       },
       { from: '原来的', out: BIG },
     ],
+    [
+      '往她新建的文件里追加，她再移走：不删',
+      {},
+      async () => {
+        await disk.files.write('log', '开头');
+        disk.put('log', BIG);
+        await disk.files.move('log', 'step');
+        await disk.files.move('step', 'out');
+      },
+      { out: BIG },
+    ],
+    [
+      '往她改过的文件里追加，她再移走：不盖掉，原处按备份写回',
+      { log: '原来的' },
+      async () => {
+        await disk.files.write('log', '改过');
+        disk.put('log', BIG);
+        await disk.files.move('log', 'out');
+      },
+      { log: '原来的', out: BIG },
+    ],
   ])('%s，写明原因', async (_name, before, body, after) => {
     for (const [path, content] of Object.entries(before)) disk.put(path, content);
     await disk.turn(body);
@@ -388,6 +409,11 @@ describe('命令换过、改过她写的一份，超过备份上限', () => {
       await disk.files.move('moved', 'big2');
       await disk.files.write('out', '占位');
       renameSync(disk.at('small'), disk.at('out'));
+      // 命令改大过、她又整份写过的，算她写的
+      await disk.files.write('log', '开头');
+      disk.put('log', BIG);
+      await disk.files.move('log', 'log2');
+      await disk.files.write('log2', `${BIG}她写的`);
     });
     expect(await disk.rollback()).toEqual({ tree: {}, ...none });
   });

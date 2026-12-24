@@ -31,7 +31,7 @@ export interface Item {
   gone?: true;
   /** 改动之前的内容的备份文件名（相对于回合目录）。新建的、不是文件的没有 */
   blob?: string;
-  /** 经视图最后一次写它、移它之后，命令又换过、改过它：里面的不是经视图写的 */
+  /** 经视图最后一次写它（没写过的是第一次移它）之后，命令又换过、改过它：里面的不是经视图写的 */
   foreign?: true;
   /** 第一次动它之前的权限位 */
   mode?: number;
@@ -272,8 +272,13 @@ export class Ledger {
         if (outcome !== 'done') withdraw(outcome === 'partial');
         else {
           if (this.ours) void this.inTurn(() => this.keep(files, path, op, toPath));
-          if (spot?.item.kind === 'file' && (op === 'write' || op === 'rename'))
+          if (spot?.item.kind === 'file' && (op === 'write' || op === 'rename')) {
+            const { item, left } = spot;
             spot.left = await look(files, toPath ?? path).catch(() => undefined);
+            if (op === 'write') item.foreign = undefined;
+            // 移动只换路径：与上一次留下的不同，是命令在那之后改的
+            else if (left && !isSame(left, spot.left)) item.foreign = true;
+          }
         }
         this.doing.delete(done);
         settled();
