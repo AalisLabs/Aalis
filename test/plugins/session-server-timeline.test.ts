@@ -1058,7 +1058,7 @@ describe('条目', () => {
     expect(questions((await c.subscribe(ROOM)).snapshot.items)).toEqual(['提问']);
   });
 
-  it('清消息历史时还在判定里的一句补记在它到的位置（早于已推出的条目）：订着的连接收到 session/resync，重取的历史按到的先后', async () => {
+  it('清消息历史时还在判定里的一句，之后进了一轮、补记在它到的位置（早于已推出的条目）：订着的连接收到 session/resync，重取的历史按到的先后', async () => {
     const { server, host, archive } = await setup();
     const c = client(server());
     await c.init();
@@ -1081,7 +1081,7 @@ describe('条目', () => {
     await archive.archiveIncoming(later);
     const resynced = () => c.notifications('session/resync').length;
     const before = resynced();
-    await archive.archiveIncoming(first);
+    await archive.archiveIncoming(first, { turnId: 't1', entry: 'opened' });
     expect(resynced()).toBe(before + 1);
     const { items } = await c.call('session/history', { sessionId: ROOM });
     expect(items.map(i => ('text' in i ? i.text : i.kind))).toEqual(['<甲>', '<乙>']);

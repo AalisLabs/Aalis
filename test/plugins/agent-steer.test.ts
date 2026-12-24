@@ -136,12 +136,14 @@ async function boot(
   const model = new StepModel(opts.decide ?? ((_request, n) => ({ content: `回${n}` })));
   const host = app.bind({ provide, events, hooks, contributions, agent: agentService, memory, tools, services });
   const generations = new Map<string, number>();
+  const clearedAt = new Map<string, number>();
   if (opts.sessions) {
     host.provide.use(sessionManager, {
-      getSession: (id: string) => sessionInfoOf(id),
+      getSession: (id: string) => ({ ...sessionInfoOf(id), historyClearedAt: clearedAt.get(id) }),
       recordInbound: async () => true,
       generationOf: (id: string) => generations.get(id) ?? 0,
       isRetired: () => false,
+      betweenClears: (_id: string, step: () => Promise<unknown>) => step(),
     } as unknown as SessionManagerService);
   } else {
     host.provide.use(sessionManager, sessionTableManager([]));
@@ -229,6 +231,11 @@ async function boot(
       await Promise.all(host.contributions.use.collect('session:holdings').map(({ spec }) => spec.stop([sessionId])));
       await host.events.use.emit('session:deleted', sessionId);
     },
+    /** 清消息历史，清成了：会话管理的替身记下时刻，历史本身不动，看得出这一次之前写了什么 */
+    clear: (sessionIds?: readonly string[]) =>
+      agent.clearing(sessionIds, async () => {
+        for (const id of sessionIds ?? [WEBUI.sessionId]) clearedAt.set(id, Date.now());
+      }),
     history: (sessionId: string) => host.memory.use.getHistory(sessionId, 100),
   };
 }
@@ -317,10 +324,10 @@ async function gathering(s: Booted) {
   return { release: slow.release, handled: Promise.all([a, image, words]) };
 }
 
-/** 不归档的停止：清消息历史（清理本身在这些用例里什么也不清）与删会话 */
+/** 不归档的停止：清消息历史与删会话 */
 const discards = [
-  ['清这个会话的消息历史', (s: Booted) => s.agent.clearing([WEBUI.sessionId], async () => {})],
-  ['清全部会话的消息历史', (s: Booted) => s.agent.clearing(undefined, async () => {})],
+  ['清这个会话的消息历史', (s: Booted) => s.clear([WEBUI.sessionId])],
+  ['清全部会话的消息历史', (s: Booted) => s.clear()],
   ['删会话（不经清消息历史）', (s: Booted) => s.deleteSession(WEBUI.sessionId)],
 ] as const;
 
@@ -1510,7 +1517,7 @@ describe('能停下一轮的', () => {
       '先连同排队项停下、又清消息历史',
       async (s: Booted) => {
         s.agent.abort(WEBUI.sessionId, { queued: true });
-        await s.agent.clearing([WEBUI.sessionId], async () => {});
+        await s.clear([WEBUI.sessionId]);
       },
     ],
   ] as const;
@@ -1600,7 +1607,8 @@ describe('能停下一轮的', () => {
     const clearing = s.agent.clearing([WEBUI.sessionId], async () => {});
     await settle();
     gate.resolve();
-    await Promise.all([a, clearing]);
+    // 人说的不交回给网关：交回的只有注入
+    expect((await Promise.all([a, clearing]))[0]).toBeUndefined();
     expect(processed).toEqual([]);
     expect(s.model.requests).toEqual([]);
   });
@@ -2418,6 +2426,23 @@ describe('通道队列', () => {
     await settle();
     expect(first.turn.controller.signal.aborted).toBe(false);
     expect(opened).toEqual(['<乙>']);
+  });
+
+  it('放掉的一条正在归档，这时清消息历史、之后又放掉一条：归档完只撤出它自己', async () => {
+    const queues = new SessionQueues(() => {});
+    const first = place(queues, input('<甲>'));
+    if (first.route !== 'open') throw new Error('会话空闲时由这条开轮');
+    const drop = (content: string) => {
+      place(queues, input(content));
+      queues.stop(WEBUI.sessionId, { queued: true });
+    };
+    drop('<乙>');
+    const [archiving] = queues.drain(first.turn);
+    await archiving.prepared();
+    void queues.discard([WEBUI.sessionId], '清消息历史');
+    drop('<丙>');
+    archiving.settle();
+    expect(queues.drain(first.turn).map(({ message }) => message.content)).toEqual(['<丙>']);
   });
 });
 

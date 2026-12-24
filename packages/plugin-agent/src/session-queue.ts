@@ -9,8 +9,8 @@
 // 排队；一轮结束后取队首：队首是真人消息时队里的真人消息一起开下一轮，队首是带来源的注入时只开它，那一轮同样先等这一批处理完。开下一轮的是
 // 这一批里入队最早那条的调用，回合跑在它的异步上下文里（注入方据此认出自己那一轮），其余各条等这一轮结束。停一轮可以连同排队与
 // 待插入的一起放掉；放掉的在这个会话在跑的一轮收尾时由 agent 按先后归档（各自等处理完才归档），agent 在一个会话里的写入因此
-// 不交错。不归档的停止不等逐条处理：这一轮与放掉的输入（含收尾时已交给 agent、还没归档的）当场作废，还在做的处理完结果
-// 不用。一轮被停下即不再收输入。关闭（停机）之后到的以放掉落定（要归档）。按住的会话（清消息历史期间）到的输入等放开再交。
+// 不交错。清消息历史与删会话时不等逐条处理：开轮这一批与放掉的里还没开始归档的当场作废，归不归档由调用方在清完之后定。一轮被停下
+// 即不再收输入。关闭（停机）之后到的以放掉落定（要归档）。按住的会话（清消息历史期间）到的输入等放开再交。
 // 等候的集合（排队与待插入的里处理完的，加上从这两处进了在跑的一轮、还没归档的）变了时报给 onWaiting：列进去的一直列到它归档
 // （一到就记下的是补完那一条）、被放掉或被丢掉。
 // ============================================================
@@ -27,14 +27,16 @@ interface Entry {
   readonly seq: number;
   /** 交给通道时的那一条：agent 停下时交回给网关的是它（见 returned） */
   readonly incoming: IncomingMessage;
-  /** 轮到它开轮时交出那一轮；agent 停下时交回的交出 returned；它所在的一轮结束、或它被放掉、撤出时交出 undefined */
+  /** 轮到它开轮时交出那一轮；交回给网关的交出 returned；它所在的一轮结束、或它被放掉、撤出时交出 undefined */
   wake?: (outcome: Turn | 'returned' | undefined) => void;
-  /** agent 停下时放掉的宿主注入：不当作放掉归档，交回给网关，等 agent 回来再交 */
+  /** agent 停下时放掉的、清消息历史与删会话时作废的宿主注入：不当作放掉归档，交回给网关 */
   returned?: boolean;
-  /** 开始它的逐条处理：还没开始、也没作废时才有 */
-  start?: () => void;
+  /** 它的逐条处理，只做一次：交出处理后的那一条，被丢掉时没有 */
+  readonly process: () => Promise<IncomingMessage | undefined>;
   /** 逐条处理的结局：留下为真，被丢掉、出错或作废为假；还没有结局时没有 */
   kept?: boolean;
+  /** 放掉之后 agent 开始归档它了：不再作废 */
+  archiving?: boolean;
   /** 有了结局时落定 */
   readonly prepared: Promise<void>;
   /** 落定 prepared */
@@ -58,7 +60,9 @@ export interface Turn {
   stoppedBy?: StopOptions['by'];
   /** 是 agent 停下时（停机、重载、停用）被停下的：结局记成被打断，不是被停下 */
   interrupted?: boolean;
-  /** 被不归档的停止作废了（见 {@link SessionQueues.stop}）：还没开始归档的输入不再归档 */
+  /** agent 开始归档开轮这一批了：不再作废 */
+  archiving?: boolean;
+  /** 开轮这一批还没开始归档就作废了（见 {@link SessionQueues.discard}）：不归档 */
   discarded?: boolean;
 }
 
@@ -163,25 +167,20 @@ export class SessionQueues {
     const channel = this.#channelOf(message.sessionId);
     let conclude!: () => void;
     const prepared = new Promise<void>(resolve => (conclude = resolve));
-    const entry: Entry = { message, incoming: message, seq: ++this.#seq, prepared, conclude };
-    entry.start = () => {
-      entry.start = undefined;
-      prepare().then(
-        processed => this.#prepared(entry, processed),
-        () => this.#prepared(entry, undefined),
-      );
-    };
+    let processing: Promise<IncomingMessage | undefined> | undefined;
+    const process = () => (processing ??= prepare());
+    const entry: Entry = { message, incoming: message, seq: ++this.#seq, process, prepared, conclude };
     const { running } = channel;
     if (!running) return { route: 'open', turn: this.#open(channel, [entry], false) };
     const ready = new Promise<Turn | 'returned' | undefined>(resolve => (entry.wake = resolve));
-    entry.start();
+    this.#start(entry);
     const human = running.turn.human && !message.source;
     const arrival = (message as IncomingMessage & Record<symbol, number | undefined>)[this.#arrival];
     const late = arrival === undefined || arrival > running.horizon;
     const interrupts = human && whileBusy === 'interrupt' && late;
     const route = human && running.accepting && (whileBusy === 'join' || !late) ? 'join' : 'queue';
     if (interrupts) {
-      this.stop(message.sessionId, { reason: '新消息打断', by: onePerson(peopleOf(message)), archive: true });
+      this.stop(message.sessionId, { reason: '新消息打断', by: onePerson(peopleOf(message)) });
       channel.queue.unshift(entry);
     } else (route === 'join' ? channel.joining : channel.queue).push(entry);
     return { route, ready };
@@ -194,7 +193,7 @@ export class SessionQueues {
   async opened(turn: Turn): Promise<Array<IncomingMessage | undefined>> {
     const running = this.#channels.get(turn.sessionId)?.running;
     if (running?.turn !== turn) return [];
-    for (const entry of running.batch) entry.start?.();
+    for (const entry of running.batch) this.#start(entry);
     await Promise.all(running.batch.map(entry => entry.prepared));
     return running.batch.map(entry => (entry.kept ? entry.message : undefined));
   }
@@ -257,14 +256,12 @@ export class SessionQueues {
 
   /**
    * 停下这个会话在跑的一轮（turnId 给了而对不上时什么也不停）：它不再收输入，待插入的转为排队、之后到的排队，开下一轮；queued
-   * 为真时连同排队与待插入的一起放掉。archive 为假时不等逐条处理：这一轮与放掉的输入（这一次与之前放掉、agent 还没归档的）
-   * 当场作废（这一轮记下 discarded），不归档，还在做的处理完结果不用；agent 已经开始逐条归档的（开轮这一批开始归档之后、插入点
-   * 取走的）不收回，照样归档完。by 是停下它的人；interrupted 为真时（agent 停下时）这一轮记成被打断，这一次放掉的宿主注入改为交回
-   * 给网关。返回是否停下了在跑的一轮
+   * 为真时连同排队与待插入的一起放掉。by 是停下它的人；interrupted 为真时（agent 停下时）这一轮记成被打断，这一次放掉的宿主注入
+   * 改为交回给网关。返回是否停下了在跑的一轮
    */
   stop(
     sessionId: string,
-    { turnId, queued, reason, by, archive, interrupted }: StopOptions & { archive: boolean; interrupted?: boolean },
+    { turnId, queued, reason, by, interrupted }: StopOptions & { interrupted?: boolean } = {},
   ): boolean {
     const channel = this.#channels.get(sessionId);
     if (turnId !== undefined && channel?.running?.turn.turnId !== turnId) return false;
@@ -283,20 +280,43 @@ export class SessionQueues {
     }
     if (running) this.close(running.turn);
     if (drop) this.#report(sessionId, channel);
-    if (!archive && channel) {
-      if (channel.running) channel.running.turn.discarded = true;
-      for (const entry of [...(channel.running?.members ?? []), ...channel.dropped]) {
-        entry.start = undefined;
-        entry.kept = false;
-        entry.conclude();
-      }
-      // 进了这一轮、还没归档的随之作废，移出等候的集合
-      if (channel.entering.length) {
-        channel.entering.length = 0;
-        this.#report(sessionId, channel);
-      }
-    }
     return running !== undefined;
+  }
+
+  /**
+   * 清消息历史、删会话时用：停下这些会话在跑的一轮，开轮这一批、排着与待插入的、之前放掉的里还没开始归档的当场作废，不等它们的逐条
+   * 处理；各会话在跑的一轮都落定时返回。这一次作废的宿主注入交回给网关，其余各条交给调用方，都到清完之后才定还要不要。agent 已经开始
+   * 归档的不收回，照样归档完
+   */
+  async discard(sessionIds: readonly string[], reason: string): Promise<Array<Pick<Entry, 'incoming' | 'process'>>> {
+    const left = sessionIds.flatMap(sessionId => {
+      this.stop(sessionId, { reason });
+      const channel = this.#channels.get(sessionId);
+      return channel ? this.#discard(sessionId, channel) : [];
+    });
+    await Promise.all(sessionIds.map(sessionId => this.settled(sessionId)));
+    return left;
+  }
+
+  /** 停下之后待插入的都转成了排队的 */
+  #discard(sessionId: string, channel: Channel): Entry[] {
+    const { running } = channel;
+    const fresh = channel.queue.splice(0);
+    if (running && !running.turn.archiving) {
+      running.turn.discarded = true;
+      fresh.push(...running.members.splice(0));
+      channel.entering.length = 0;
+    }
+    for (const entry of fresh) entry.returned = entry.incoming.source !== undefined;
+    const discarded = [...channel.dropped.splice(0).filter(entry => !entry.archiving), ...fresh].sort(bySeq);
+    for (const entry of discarded) {
+      entry.kept = false;
+      entry.conclude();
+      // 开轮的那一条没有在等：它的调用跑着这一轮，按 discarded 交回
+      entry.wake?.(entry.returned ? 'returned' : undefined);
+    }
+    if (discarded.length > 0) this.#report(sessionId, channel);
+    return discarded.filter(entry => !entry.returned);
   }
 
   /** 这个会话在跑、还停得下的那一轮里的输入（开轮的与插进来的，按进入先后；排队与待插入的不算）；没有这样的一轮时没有 */
@@ -311,9 +331,8 @@ export class SessionQueues {
 
   /**
    * 这一轮收尾：不再收输入、不再停得下。返回这期间放掉的（按先后），各带 prepared：agent 轮到这一条时调它，它的逐条处理有了结局时
-   * 交出处理后的那一条（被丢掉、出错或作废的交出 undefined，不归档）。agent 归档完调它的 settle；这之前它还算放掉的，不归档的停止
-   * 照样作废它（已经开始写的照样写完）。要交回给网关的（宿主注入）returned 是交进通道时的那一条，由 agent 照到的样子记下。处理期间
-   * 又放掉的下一次再取，取空了再 {@link release}
+   * 交出处理后的那一条（被丢掉、出错或作废的交出 undefined，不归档），交出了就算开始归档。agent 归档完调它的 settle。要交回给网关的
+   * （宿主注入）returned 是交进通道时的那一条，由 agent 照到的样子记下。处理期间又放掉的下一次再取，取空了再 {@link release}
    */
   drain(turn: Turn): Array<{
     message: IncomingMessage;
@@ -326,9 +345,13 @@ export class SessionQueues {
     return channel.dropped.map(entry => ({
       message: entry.message,
       returned: entry.returned ? entry.incoming : undefined,
-      prepared: () => entry.prepared.then(() => (entry.kept ? entry.message : undefined)),
+      prepared: () =>
+        entry.prepared.then(() => {
+          entry.archiving = entry.kept;
+          return entry.kept ? entry.message : undefined;
+        }),
       settle: () => {
-        channel.dropped.shift();
+        channel.dropped = channel.dropped.filter(other => other !== entry);
         entry.wake!(entry.returned ? 'returned' : undefined);
       },
     }));
@@ -377,24 +400,17 @@ export class SessionQueues {
     return this.#channels.get(sessionId)?.running?.done;
   }
 
-  /** 停下这些会话在跑的一轮、放掉排队与待插入的，返回它们都落定的 Promise */
-  stopAll(
-    sessionIds: readonly string[],
-    options: { archive: boolean; reason: string; interrupted?: boolean },
-  ): Promise<void> {
-    for (const sessionId of sessionIds) this.stop(sessionId, { ...options, queued: true });
-    return Promise.all(sessionIds.map(sessionId => this.settled(sessionId))).then(() => undefined);
-  }
-
   /**
    * 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮（记成被打断）、放掉全部排队项（人说的归档，宿主注入的交回给网关），等它们与
    * 还按着的清理都落定
    */
   async shutdown(): Promise<void> {
     this.#closed = true;
-    const stopping = this.stopAll(this.sessions(), { archive: true, reason: '停机', interrupted: true });
-    // 重载后接手的实例不知道这里还在清，先开的一轮会被一起清掉
-    await Promise.all([stopping, ...Array.from(this.#holds, ({ released }) => released)]);
+    const sessions = this.sessions();
+    for (const sessionId of sessions) this.stop(sessionId, { queued: true, reason: '停机', interrupted: true });
+    await Promise.all(sessions.map(sessionId => this.settled(sessionId)));
+    // 重载后接手的实例不知道这里还在清，先开的一轮会被一起清掉。放开之前换成的按住（没清成的归档完才放开）也等到
+    for (const { released } of this.#holds) await released;
   }
 
   /** 有在跑的一轮的会话（排着输入的会话一定有在跑的一轮：一轮落定时当场交出下一批） */
@@ -442,10 +458,19 @@ export class SessionQueues {
     return turn;
   }
 
+  /** 开始一条的逐条处理：作废了的不做，已经在做的接着等 */
+  #start(entry: Entry): void {
+    if (entry.kept !== undefined) return;
+    entry.process().then(
+      processed => this.#prepared(entry, processed),
+      () => this.#prepared(entry, undefined),
+    );
+  }
+
   /**
    * 一条的逐条处理做完：留下的换成处理后的那一条（它在排队或待插入时列进等候的集合；开轮这一批里的不列）；被丢掉、出错的从所在的
    * 一轮、待插入或排队里撤出，它的调用随即返回（由它跑这一轮的那一条除外：它的调用到这一轮落定才返回）。已经作废的（见
-   * {@link stop}）不改
+   * {@link discard}）不改
    */
   #prepared(entry: Entry, processed: IncomingMessage | undefined): void {
     if (entry.kept !== undefined) return;

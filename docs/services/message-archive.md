@@ -42,11 +42,11 @@ export interface MessageArchiveService {
 - **时间戳与写入的先后**：同一会话里经存档写进会话历史的各条时间戳各不相同，连对话回滚按时间戳删、补一条按时间戳认都靠这一点。每个会话一个时钟，四个写入口（`saveMessage`、`recordArrival` 与 `archiveIncoming` 记的新一条、`recordOutbound`、`archiveNotice`）共用（`archiveIncoming` 在一到就记下的那一条的位置另记的一条除外，见下）：想要的时间戳（`saveMessage` 是消息带的，`archiveNotice` 是 `options.timestamp`，`recordArrival` 与 `archiveIncoming` 是这条收到的时刻（schema-message 的 `receivedAt`，网关写）、不早于这个会话上次清空历史的时刻，`recordOutbound` 与没有的取此刻）晚于这个会话上一条、也晚于这个会话在记忆里存着的最后一条就照用，否则记成两者中较晚的加 1 毫秒：时间戳与记忆里已存着的也不同，宿主重启之前墙钟偏快、重启之后被校回时照样成立（参考实现每个会话在这次激活里头一次写进某一家记忆之前读一次它存着的最后一条）。别的会话的时间戳不影响这个会话：一个会话存着的最后一条晚于此刻时，只有这个会话之后各条排在它后面。同一会话的各条按调用的先后写进记忆：先调用的都写完、通知完才取时间戳写这一条，时间戳的先后就是调用的先后；每写完一条发 `message-archive:written`（`{ sessionId, message }`，`message` 是写下的那一条），下一条等这次派发完才写，前一条写失败不拦后一条。旁观会话历史的一方（会话服务的时间线）按收到的先后就排出与历史相同的次序；只有在一到就记下的那一条的位置另记的一条时间戳早于已写下的，旁观的一方收到早于已收到的时间戳时按历史重排。监听方当场处理完，不要等同一会话的存档写入（会互相等住）。
 - **删过的会话不写**：往删过、不会再回来的会话（[api-session-manager](../api/api-session-manager.md) 的 `isRetired`）里添的一条不写，不发 `message-archive:written`、`inbound:message:archived` 与 `assistant:message:archived`：删除的清理已经跑过或正在等着跑，写进去的之后没有谁再清。往会话历史里添一条的入口都按这一条（一到就记、补成最终样子时改不到另记的、被触发判定或流控吞掉时的影子归档、`saveMessage`、`recordOutbound`、`archiveNotice`）；轮到写时才问，排在同一会话前一条写入后面期间开始的删除也算。这时 `recordArrival` 不写 `recordedAt`，也不启动附件识别，`archiveIncoming` 回 `undefined`，`archiveNotice` 回 `null`。按时间戳改写已有的一条（补成最终样子、补描述）不添，照常改：改到的那一条随删除清掉。会话管理不在时没有删除，照常写。
 - **`saveMessage`**（必需）：直写一条已成形的 `Message` 到指定会话。最薄的一层——时间戳按上一条的规则取，再转发给 `memory.saveMessage`。role 为 `assistant`、有正文且不带工具调用的落库后发 `assistant:message:archived`。用于写已成形的条目（如 agent 的回复、投递失败提示）。
-- **`recordArrival`**（必需）：话一到就记。agent 的 `arrive` 对群里（有聊天窗口的会话）不带来源的话调它，网关过了指令相位、按到的先后交来，聊天记录因此按到的先后排。记的是调用时这条消息的样子：拼法与元数据同 `archiveIncoming`，但不等附件识别、不带回合，元数据另带 `Arrived`（schema-message）；落库后把这一条的时间戳写在消息的 `recordedAt` 上（schema-message，不落库、不进模型），这时不发 `inbound:message:archived`。之后交给 `archiveIncoming` 的带着这个 `recordedAt`（同一个对象，或中间件换成的拷贝）时补这一条、不另记；兑现之前交来的另记一条。有附件的消息只有记下之后才交给媒体服务的 `processMessage` 开始识别、不等它：图一到就开始识别，不管判定由哪个触发插件做；之后判定、输入阶段与 `archiveIncoming` 对同一条消息（同一个对象或它的展开拷贝）要识别结果时命中这一次。空闲开话题的提示不落档、不识别。
+- **`recordArrival`**（必需）：话一到就记。agent 的 `arrive` 对群里（有聊天窗口的会话）不带来源的话调它，网关过了指令相位、按到的先后交来，聊天记录因此按到的先后排。记的是调用时这条消息的样子：拼法与元数据同 `archiveIncoming`，但不等附件识别、不带回合，元数据另带 `Arrived`（schema-message）；落库后把这一条的时间戳写在消息的 `recordedAt` 上（schema-message，不落库、不进模型），这时不发 `inbound:message:archived`。之后交给 `archiveIncoming` 的带着这个 `recordedAt`（同一个对象，或中间件换成的拷贝）时补这一条、不另记；兑现之前交来的另记一条。有附件的消息只有记下之后才交给媒体服务的 `processMessage` 开始识别、不等它：图一到就开始识别，不管判定由哪个触发插件做；之后判定、输入阶段与 `archiveIncoming` 对同一条消息（同一个对象或它的展开拷贝）要识别结果时命中这一次。记过的（带 `recordedAt`）再交来，那一条还在就不另记，已被删掉（如清空了历史）的重新记：agent 停下时把没轮到的注入照到的样子记下，接连停下两次的只有一条。空闲开话题的提示不落档、不识别。
 - **一到就记下的话与读历史的一方**：网关同一个会话交给 agent 的先后照到的先后（[gateway](./gateway.md)），读历史的一方只按存下来的记录截：交给模型的一轮上文跳过这一轮第一条输入之后带 `Arrived` 的各条（schema-message 的 `afterCut`：还在判定、排着或插进这一轮的话，它们作为输入交给模型）；改动已记下的历史的一方（会话摘要的压缩）停在最后一条回合记录的截断点之后第一条带 `Arrived` 的之前（`settledBefore`），免得把之后还要作为一轮的输入交给模型的话压进摘要。`Arrived` 只在还没判完的那一条上：交给 `archiveIncoming` 的都已判完（交给了她，或定了不交、只当上下文），补成最终的样子时不再带，读历史的一方照常读它；没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、存档不在或补的那一笔写失败等）一直带着，截断点越过它之后照常读。存档重载、暂时不在、清了消息历史、删了会话都不留要补救的状态。
 - **`archiveIncoming`**（必需，核心）：存档写入定稿后交回实际写入的那一条，不等附件识别。消息带附件且 `media` 可用时，存档调用 `processMessage`，复用到达时已开始的识别。识别结果写回入参。识别结束后，存档在后台按原时间戳补描述，再发 `inbound:message:archived`。存档停用时等待补写完成。补写前记录已删除的，不补写、不发事件。存档用 `@aalis/schema-message` 的 `buildIncomingContent` 拼接发送者前缀、原文、转发内容、引用回复和附件描述，说话人由本包的 `speakerOf` 给出。存档用 `extractMentions` 从发言人写的原文里抽取 @提及，记成 `Mentions`，并将会话身份写入 `metadata`。平台事件合成的入站带 `IncomingMessage.text` 时，存档把它记进元数据 `Text`（参数截到 200 字）。带 `noticeType` 时，存档把它记为 `kind`，保留 `role: 'user'`，供读历史的一方显示为通知。
   - 没经 `recordArrival` 记过的（含记失败的）记一条新的。给了 `turn`（agent 开轮或插入时给）时另记它进的这一轮：回合 id 与进入方式（`opened` 开轮、`joined` 插进在跑的一轮）记成登记的键 `TurnId`、`TurnEntry`；没进一轮的（被触发判定或流控吞掉的影子归档、被放掉的）不给。
-  - 带 `recordedAt` 的（经 `recordArrival` 记过）按时间戳读回到达记录。存档对未改写的记录更新正文与元数据，对改写过的记录保留正文和附件清单，只更新其余元数据。读回与写入之间别处又改了这一条的，以这次写入为准。两种情况都通过记忆的 `replaceMessageAt` 写入，都不带 `Arrived`、不记回合（`turn` 不起作用），时间戳仍是到的时刻，不发 `memory:messages-rewritten`。那一条已被删掉时（清了消息历史、删了会话，按时间戳改不到）在它到的位置另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 `Arrived`、不记回合。删了会话时钟不归零，之后的一代各条的时间戳都在删除之前的一代之后，另记的一条不会撞上新一代的哪一条。
+  - 带 `recordedAt` 的（经 `recordArrival` 记过）按时间戳读回到达记录。存档对未改写的记录更新正文与元数据，对改写过的记录保留正文和附件清单，只更新其余元数据。读回与写入之间别处又改了这一条的，以这次写入为准。两种情况都通过记忆的 `replaceMessageAt` 写入，都不带 `Arrived`、不记回合，时间戳仍是到的时刻，不发 `memory:messages-rewritten`。那一条已被删掉时（清了消息历史、删了会话，按时间戳改不到），进了一轮的（给了 `turn`）在它到的位置另记一条，她回了的话问话也在：时间戳就是那一条的，聊天记录照到的先后，同样不带 `Arrived`、不记回合。删了会话时钟不归零，之后的一代各条的时间戳都在删除之前的一代之后，另记的一条不会撞上新一代的哪一条。没进一轮的（判下来不回的、被放掉的）不另记，清掉的不写回来：交回 `undefined`、不发 `inbound:message:archived`。
 
   空闲开话题的提示（`triggerType: 'idle'`）不落档：它是写给模型的话，不是谁的发言，也不是要留档的事件；回 `undefined`、不发事件，agent、流控与触发插件不必各自挡。
 - **`recordOutbound`**（必需）：出站消息记进会话历史的唯一实现，所有平台一条规则。不是她回复的文字记成事件标记（`outboundMarkerMessage`）；附件逐个记、不分来源与种类，按有没有地址分（`outboundAddress`：`ref`，没有时 `data` 是存储地址或网址的取 `data`），有地址的按 `outboundMediaMessage` 记（她发的 role `assistant`，插件发的 role `notice`），元数据带 `SentRef`（文件另带 `SentName`），没有地址的（data URL、`file://` 与本机路径）记成事件标记「[种类] 名字」（`unaddressedText`）并带同一句的文字对象。每条记录带出站的 `Source`、`TurnId`、`CallId`、`ApprovalId`（有才记）。图、音、视频的描述取附件带的，发出即记、不等识图；参考实现给她发的、没带描述的网址图片与视频在后台补描述，补到后经 `memory.replaceMessageAt` 按时间戳改写那一条并发 `memory:messages-rewritten`。全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。要记的内容在调用时同步取走：调用之后对消息的改写不算，调用方不必另做快照。
@@ -77,7 +77,7 @@ export interface MessageArchiveService {
 
 **典型消费点**（`plugin-agent` 与 `plugin-trigger-laya` 把它列为 `required`；其余调服务的都列为 `uses optional`，先看 `messageArchive.present` 再经 `messageArchive.use` 调用）：
 
-- `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言、停机与全部停止放掉的在那一轮收尾时归档（不带回合 id，会话删除与清消息历史放掉的不归档），并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
+- `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言、停机与全部停止放掉的在那一轮收尾时归档（不带回合 id；会话删除与清消息历史放掉的不归档，消息历史没清成的除外），并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
 - `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文与被撤回的原文；`saveMessage` 入档投递失败提示（一处）；`backfillIncoming` 补记从实现端取回的、断开期间或收到了却没能记下的消息。
 - `plugin-gateway`：她发进房间的消息没有适配器接手时，`saveMessage` 入档投递失败提示。
 - `plugin-subagent`：停下的子代理不为自己后台任务的结束通知开轮，拦下的这一条经 `archiveIncoming` 入档。
@@ -218,23 +218,23 @@ export default definePlugin({
         // 记过的：那一条还在就不另记，已被删掉的重新记
         const { sessionId, recordedAt: at } = incoming;
         if (at !== undefined && (await memory.use.getMessagesBySessionRange(sessionId, at, at)).length > 0) return;
-        const entry: Message = { role: 'user', content: incoming.content, metadata: arrived };
-        const stored = await write(sessionId, entry, { wanted: arrivedAt(incoming) });
+        const stored = await write(sessionId, { role: 'user', content: incoming.content, metadata: arrived });
         if (!stored) return; // 删过的会话不记、不识别
         incoming.recordedAt = stored.timestamp;
       },
-      async archiveIncoming(incoming: IncomingMessage) {
+      async archiveIncoming(incoming: IncomingMessage, turn) {
         if (incoming.triggerType === 'idle') return undefined;
         const { sessionId, content, recordedAt } = incoming;
+        const entry: Message = { role: 'user', content };
         let message: Stamped | undefined;
-        if (recordedAt === undefined) message = await write(sessionId, { role: 'user', content }, { wanted: arrivedAt(incoming) });
+        if (recordedAt === undefined) message = await write(sessionId, entry, { wanted: arrivedAt(incoming) });
         else {
-          // 这里只演示到达记录未改写时的整条替换。记录已删除时在原位另记。
-          const entry: Message = { role: 'user', content };
+          // 这里只演示到达记录未改写时的整条替换。记录已删除时，进了一轮的在原位另记
           const replaced = await memory.use.replaceMessageAt(sessionId, recordedAt, content, {});
-          message = replaced > 0 ? { ...entry, timestamp: recordedAt } : await write(sessionId, entry, { at: recordedAt });
+          if (replaced > 0) message = { ...entry, timestamp: recordedAt };
+          else if (turn) message = await write(sessionId, entry, { at: recordedAt });
         }
-        if (!message) return undefined; // 删过的会话不记
+        if (!message) return undefined; // 删过的会话不记，清掉的又没进一轮的不写回来
         announce(incoming, message);
         return message;
       },

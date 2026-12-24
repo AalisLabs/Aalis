@@ -573,12 +573,15 @@ describe('群里一到就记的话补成最终的样子', () => {
     expect(stored.metadata?.[WellKnownMetadataKeys.TriggerType]).toBe('direct');
   });
 
-  it('补的时候那一条已被清掉（清消息历史期间还在判定）：在它到的位置另记，入站已归档发一次，向量记忆只收录一次', async () => {
+  it('进一轮的时候那一条已被清掉（清消息历史期间还在判定）：在它到的位置另记，入站已归档发一次，向量记忆只收录一次', async () => {
     const { entries, embedded, archived, archive, clearHistory, idle } = await arrivalSetup();
     const message: IncomingMessage = { ...userIncoming, content: '<一句>' };
     await archive.recordArrival(message);
     await clearHistory();
-    const final = await archive.archiveIncoming({ ...message, triggerType: 'direct' });
+    const final = await archive.archiveIncoming(
+      { ...message, triggerType: 'direct' },
+      { turnId: 't1', entry: 'opened' },
+    );
     expect(final?.timestamp).toBe(message.recordedAt);
     await vi.waitFor(() => expect(entries.map(entry => entry.timestamp)).toEqual([message.recordedAt]));
     await idle();

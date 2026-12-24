@@ -133,7 +133,7 @@
 - @aalis/plugin-memory-vector：一次回滚许多条，向量一次删完：只记一条重做记录、删一次、存盘一次，没删成也只记一条告警。原先一条条删，LanceDB 向量库里有 5000 条时回滚 1000 条要二十秒左右，条数翻倍时间翻四倍，这期间停用与停机都等它；盘写满没存下、停下或崩溃的，下次启动每删十来条就存一次整库，Flat 向量库里有 6000 条时近一分钟没有反应。删会话时向量没清成的（如盘写满）也记下来，之后再清，清掉之前同一个 id 的会话再建起来也召回不到（启动时没读到这条记录的那次运行除外）；原先一直留在库里，同一个 id 的会话再建起来时，旧会话里说的还召回得到。
 - @aalis/plugin-memory-vector：清空向量还在做时重载或停用向量记忆，先等清空做完。原先不等，新的一次启动会照还没去掉的重做记录，把收录失败过的几句重新收进来：报了「已清空」，库里却还有它们。
 - @aalis/plugin-gateway、@aalis/api-gateway：清空消息历史的途中（`/clear`、`/clear all`）agent 停着、正在重载或清到一半才回来的，这时说的话也等清完再记、再判、再处理，与 agent 一直在时一样；「没有 agent 服务」也等清完才回。原先群里不用她回的话当场记下，随后被一起清掉，历史里少了清空之后别人说的；叫到她的，她当场回了话，那句问话随后被清掉，历史里只剩一条没头没尾的回复。
-- @aalis/plugin-agent、@aalis/api-agent：agent 重载或停用、在跑的一轮还没收尾时敲 `/clear`，等它收尾写完再清，清空的历史里不再留清空之前的话；在跑的一轮在等一个不理会中止的工具时，`/clear` 等到它返回，与 agent 在时一样。原先当场清掉，之后排着的话、提醒与通知又写回刚清空的历史。接连重载两次、排着的提醒两次都没轮到的，历史里只有一条，原先记两条。
+- @aalis/plugin-agent、@aalis/api-agent、@aalis/plugin-message-archive、@aalis/api-message-archive：agent 重载或停用、在跑的一轮还没收尾时敲 `/clear`，等它收尾写完再清，清空的历史里不再留清空之前的话；在跑的一轮在等一个不理会中止的工具时，`/clear` 等到它返回，与 agent 在时一样。原先当场清掉，之后排着的话、提醒与通知又写回刚清空的历史。接连重载两次、排着的提醒两次都没轮到的，历史里只有一条，原先记两条。`MessageArchiveService.recordArrival` 收到记过的一条时，那一条还在就不另记，已被删掉的重新记；自己实现这个服务的照做，不然这时会记两条。
 - @aalis/plugin-llm-anthropic：回复停在上下文窗口上限（`model_context_window_exceeded`）、最后一块是工具调用时，当没写完、不执行，告诉她断了、分几次写短一些。服务端把断在半路的严格工具调用凑成规定的格式收尾，里面的值可能不全，原先照样执行，如拿半句话去搜。
 - @aalis/plugin-llm-anthropic：比 Claude 5.5 新的模型写不成严格工具规定的格式时（结束原因 `schema_enforcement_failed`），照 Anthropic 的文档丢弃整次应答：里面的工具调用不执行，还没交出内容的等着重发，已经交出的在聊天里写明是工具参数不合格式、再试一次。原先收了尾的调用照样执行，没收尾的报「应答流缺少结束标记」，只有前半句的当成完整的回复。
 - @aalis/plugin-llm-openai-account：她写工具参数写到一半就停下（停在输出上限、被内容审查截断）时，接着的那次请求里这次调用的参数是 `{}`，与告诉她的一致。原先把半截的参数原样发回，不是合法的 JSON。
@@ -407,6 +407,8 @@
 - @aalis/schema-message、@aalis/plugin-gateway、@aalis/api-gateway（破坏性）、@aalis/plugin-message-archive、@aalis/api-message-archive、@aalis/plugin-adapter-onebot：收到的每句话按收到的时刻记进历史，等过前面一条指令、等过清空才记下的也是；清空途中收到的不早于清空的时刻。QQ 漏收的几句补在它们前后两条之间，原先等着的几句记下时挤在相邻的一两毫秒里，漏收的排到了后说的后面。`IncomingMessage` 多 `receivedAt`（收到的时刻）与 `takenAsCommand`（在指令相位里处理掉的），由网关写，自己实现网关服务的要写上；`placeOf` 没有 `recordedAt` 时取 `receivedAt`。
 - @aalis/plugin-adapter-onebot：平台的钟比本机快几秒时，刚漏收的几句照补，时间按此刻算。原先跳过，之后也补不上。
 - @aalis/plugin-adapter-onebot、@aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：补一个群漏收的消息，补到一半才清空它的历史的，也不让别的群与停用、重载适配器等着，清完再从头补它。`SessionManagerService` 加必需的方法 `isClearing(sessionId)`，自己实现这个服务的要补上。
+- @aalis/plugin-agent、@aalis/api-agent：`/clear` 没清成时（如记忆后端连不上），已经排在她那里的提醒与通知照常交给她，你排着的话留在历史里、她不回。原先都没了，历史里也没有。清消息历史时还没进一轮的注入，`AgentService.handleMessage` 交回 `'returned'`，自己实现 agent 服务的照做。
+- @aalis/plugin-message-archive、@aalis/api-message-archive：群里的话还在判要不要回，这时别处敲了 `/clear all`，判下来不回的不再写回刚清空的历史。`archiveIncoming` 收到一到就记过、那一条已被删掉、又没给回合的，交回 `undefined`、不另记，自己实现这个服务的照做。
 - @aalis/plugin-gateway：群里一句到的时候 agent 停着或在重载，要交给它时它刚回来，历史里照说的先后排。原先排到后一句的后面。
 - @aalis/plugin-storage-local、@aalis/api-storage：macOS 上，启动或重载插件的那一两秒里改的人设、子代理类型、用户插件不再漏掉。系统在挂上、撤掉任何一处文件监听时会丢掉那一刻前后几十毫秒里的变化，原先这期间改的要等到再改一次或重启才生效；现在过一秒给每一处监听各补报一次。存储契约写明没有变化时 `watch` 也可能报，收到就照现状重读。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/util-content-dirs：删工具、技能的附属文件，那里是符号链接的，批了就删掉链接本身。原先看的是它指到的地方：指到不在了的，`custom_tool_update` 说已更新、`skill_remove_file` 说文件不存在，链接都还在；指到她读不得的，批了删不掉，回的话里写着它指到哪；指到目录的当成目录拒绝。util-content-dirs 加 `itemAt`。

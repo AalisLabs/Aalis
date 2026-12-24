@@ -67,7 +67,7 @@ describe('plugin-user-profile: 旁观计数与旁观加分解耦', () => {
 });
 
 describe('plugin-user-profile: 一句话只计一次', () => {
-  it('一到就记下的那一条被清掉、补的时候另记一条：入站已归档只在补成最终的样子时发一次，旁观计数只算一次', async () => {
+  it('一到就记下的那一条被清掉、进一轮的时候另记一条：入站已归档只在补成最终的样子时发一次，旁观计数只算一次', async () => {
     const { app, memory } = await setup({ relationIncrementWitness: 0 });
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const archive = app.bind({ messageArchive }).messageArchive.use;
@@ -80,7 +80,7 @@ describe('plugin-user-profile: 一句话只计一次', () => {
     };
     await archive.recordArrival(incoming);
     await memory.clearSession('onebot:g1');
-    await archive.archiveIncoming(incoming);
+    await archive.archiveIncoming(incoming, { turnId: 't1', entry: 'opened' });
     await new Promise<void>(r => setTimeout(r, 20));
 
     const profile = await memory.getMetadata(PROFILE_NS, 'onebot:u1');

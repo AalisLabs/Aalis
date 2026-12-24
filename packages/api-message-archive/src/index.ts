@@ -60,7 +60,7 @@ export interface MessageArchiveService {
    * recordedAt 上，这时不发 inbound:message:archived。之后交给 archiveIncoming 的带着这个 recordedAt（同一个对象或它的拷贝）时补这一条、
    * 不另记，兑现之前交给 archiveIncoming 的另记一条。有附件的消息只有记下之后才交给媒体服务开始识别（api-media 的
    * processMessage，不等它）：之后对同一条消息（同一个对象或它的展开拷贝）要识别结果的一方（判定、输入阶段、archiveIncoming）命中
-   * 这一次。
+   * 这一次。记过的（带 recordedAt）再交来，那一条还在就不另记，已被删掉（如清空了历史）的重新记。
    *
    * 空闲开话题的提示（triggerType 为 idle）不落档、不识别（同 archiveIncoming）；删过的会话一样，不写 recordedAt
    */
@@ -73,8 +73,9 @@ export interface MessageArchiveService {
    * - 不带 recordedAt 的（没经 recordArrival 记过）记一条新的。turn 是它进的那一轮（agent 开轮或插入时给）：回合 id 与进入方式
    *   （opened 开轮，joined 插进在跑的一轮）记进元数据的 TurnId、TurnEntry；没进一轮的（被触发判定或流控吞掉的、被放掉的）不给。
    * - 带 recordedAt 的按时间戳读回那一条，用 replaceMessageAt 定稿。记录未变时更新整条，改写过时保留实存的正文与附件清单，只更新
-   *   其余元数据。两种情况都不带 Arrived、不记回合（turn 不起作用），不发 memory:messages-rewritten。那一条已被删掉时在它到的位置
-   *   另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 Arrived、不记回合。
+   *   其余元数据。两种情况都不带 Arrived、不记回合，不发 memory:messages-rewritten。那一条已被删掉（如清空了历史）时，进了一轮的
+   *   （给了 turn）在它到的位置另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 Arrived、不记回合；没进一轮的不另记，交回
+   *   undefined、不发事件。
    *   定稿、原位另记与补描述都用到达时写入的那家记忆。提供者撤回后定稿拒绝，后台补描述失败记告警。
    *
    * 空闲开话题的提示（triggerType 为 idle）不落档：它是写给模型的话，不是谁的发言，也不是要留档的事件；回 undefined，不发

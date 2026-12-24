@@ -542,7 +542,8 @@ function createArchiveService(
 
   /**
    * 写入定稿，不发 inbound:message:archived。新记录按 turn 记回合。已有到达记录的按原时间戳定稿，保留改写过的正文和附件清单。
-   * 到达记录已清掉时在原位另记。会话时钟已越过这个时间戳，不会撞上别的记录。已删除的会话不再添记录（见 write）。
+   * 到达记录已清掉时，进了一轮的在原位另记：会话时钟已越过这个时间戳，不会撞上别的记录；没进哪一轮的不另记，清掉的不写回来。已删除的
+   * 会话不再添记录（见 write）。
    */
   async function record(
     incoming: IncomingMessage,
@@ -573,7 +574,7 @@ function createArchiveService(
           message = { ...entry, content, metadata, timestamp: recordedAt };
         else edited = undefined;
       }
-      if (!message) message = await write(sessionId, entry, { at: recordedAt });
+      if (!message && turn) message = await write(sessionId, entry, { at: recordedAt });
     }
     if (!message) return undefined;
     if (debugLogs && working.attachments?.length) {
@@ -695,6 +696,12 @@ function createArchiveService(
 
     async recordArrival(incoming: IncomingMessage): Promise<void> {
       if (incoming.triggerType === 'idle') return;
+      const { sessionId, recordedAt: at } = incoming;
+      // 记过的：那一条还在就不另记，已被删掉（如清空了历史）的重新记
+      if (at !== undefined) {
+        const { store } = pendingRecord(sessionId, at);
+        if ((await store.getMessagesBySessionRange(sessionId, at, at)).length > 0) return;
+      }
       const { working, message } = entryOf(incoming, { arrived: true });
       const stored = await write(working.sessionId, message, { wanted: arrivedAt(incoming), reserve: true });
       // 删过的会话不记、不识别

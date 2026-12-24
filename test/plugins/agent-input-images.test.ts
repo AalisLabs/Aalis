@@ -110,7 +110,15 @@ async function boot({
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory, messageArchive, agent });
   host.provide.use(storage, memoryStorage(new Map()));
-  const local = { id: LOCAL, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
+  const local = {
+    id: LOCAL,
+    children: [],
+    status: 'waiting',
+    config: {},
+    createdAt: 0,
+    updatedAt: 0,
+    historyClearedAt: 0,
+  };
   host.provide.use(sessionManager, sessionTableManager([local, storedRoom(ROOM)]));
 
   // 识图与听语音的替身：各一个闸门，放行前不返回
@@ -160,7 +168,7 @@ async function boot({
   const history = (sessionId = LOCAL) => host.memory.use.getFullHistory(sessionId, Infinity);
   /** 交给 agent：它在这一条处理完时才兑现，用例不等它，看主模型收到了什么 */
   const send = (message: IncomingMessage) => host.agent.use.handleMessage(message);
-  return { host, svc, model, recognition, archived, history, send };
+  return { host, svc, model, recognition, archived, history, send, local };
 }
 
 /** 群里一句话：正文按适配器的写法带上图片引用 */
@@ -344,7 +352,7 @@ describe('同一条消息只识别一次', () => {
 });
 
 describe('等描述期间这一轮被停下：不再等', () => {
-  it('清消息历史（不归档的停下）：不等识别落定就清；这一轮的输入不归档，识别落定之后也不归档、不发入站已归档', async () => {
+  it('清消息历史：不等识别落定就清；清成了，这一轮的输入不归档，识别落定之后也不归档、不发入站已归档', async () => {
     const s = await boot({ sees: false });
     void s.send(input('看看这个', [image('cleared-1')]));
     expect(await eventually(() => s.recognition.images === 1)).toBe(true);
@@ -352,6 +360,7 @@ describe('等描述期间这一轮被停下：不再等', () => {
     let cleared = false;
     const clearing = s.host.agent.use.clearing([LOCAL], async () => {
       cleared = true;
+      s.local.historyClearedAt = Date.now();
     });
     expect(await eventually(() => cleared, 300), '不等识别落定').toBe(true);
     await clearing;
@@ -362,7 +371,7 @@ describe('等描述期间这一轮被停下：不再等', () => {
     expect(s.model.requests).toEqual([]);
   });
 
-  it('停止键（归档的停下）：不等识别落定、以中止收尾，这一轮的输入照常归档；识别落定之后那一条补上描述', async () => {
+  it('停止键：不等识别落定、以中止收尾，这一轮的输入照常归档；识别落定之后那一条补上描述', async () => {
     const s = await boot({ sees: false });
     const outcomes: string[] = [];
     s.host.hooks.use.middleware('agent:turn:after', async ({ outcome }, next) => {

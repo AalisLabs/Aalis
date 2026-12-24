@@ -113,7 +113,7 @@ it.each(['本次激活', '重载存档后'])('%s 清掉历史再补记，仍避�
   await inner.clearSession(room);
   if (when === '重载存档后') expect(await app.plugins.reload(archivePlugin.name)).toBe(true);
   await host.messageArchive.use.backfillIncoming!(room, [{ message: msg('补来的消息'), at: old.recordedAt! }]);
-  await host.messageArchive.use.archiveIncoming(old);
+  await host.messageArchive.use.archiveIncoming(old, { turnId: 't1', entry: 'opened' });
   expect(await history()).toEqual(['原消息', '补来的消息']);
 });
 
@@ -278,7 +278,7 @@ it.each(['原位定稿', '清空后原位补记'])('%s和补描述都用到达�
   await b.inner.saveMessage(room, { timestamp, role: 'assistant', content: '乙' });
   a.host.provide.use(memory, b.inner, { priority: 100 });
   try {
-    await a.archive.archiveIncoming({ ...incoming, content: '定稿' });
+    await a.archive.archiveIncoming({ ...incoming, content: '定稿' }, { turnId: 't1', entry: 'opened' });
     expect(await b.history()).toEqual(['乙']);
     expect(await a.history()).toEqual(['定稿\n[图片 | ref:data:/flower.png]']);
   } finally {

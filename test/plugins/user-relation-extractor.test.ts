@@ -1523,7 +1523,7 @@ describe('plugin-user-relation: extractor 只算真人的话（有账号且不�
     expect((await service.loadAll()).persons.map(p => `${p.platform}:${p.userId}`)).not.toContain(`onebot:${parent}`);
   });
 
-  it('一到就记下的那一条被清掉、补的时候另记一条：入站已归档只在补成最终的样子时发一次，这句话只计一次', async () => {
+  it('一到就记下的那一条被清掉、进一轮的时候另记一条：入站已归档只在补成最终的样子时发一次，这句话只计一次', async () => {
     const { app, mem, calls } = await setup('{}', { triggerEveryNMessages: 2 });
     const archive = await withArchive(app);
     // 提取只读带消息 id 的真人发言
@@ -1537,7 +1537,7 @@ describe('plugin-user-relation: extractor 只算真人的话（有账号且不�
     const first = said('m1', '<一句>');
     await archive.recordArrival(first);
     await mem.clearSession(PARENT);
-    await archive.archiveIncoming(first);
+    await archive.archiveIncoming(first, { turnId: 't1', entry: 'opened' });
     await new Promise(r => setTimeout(r, 20));
     expect(calls).toHaveLength(0);
 

@@ -213,7 +213,7 @@ function runGateway({
       admit();
       if (injection.release)
         logger.use.info(
-          `agent 不在，留着这条注入等它回来${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
+          `agent 不在或在清消息历史，留着这条注入${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
         );
       if ((await settled) !== 'returned') return;
     }

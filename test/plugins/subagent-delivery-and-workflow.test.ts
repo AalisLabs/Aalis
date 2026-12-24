@@ -555,7 +555,7 @@ it.each([false, true])('节点子会话调用删除所属工作流时不能等�
     queues: import('../../packages/plugin-agent/src/session-queue.js').SessionQueues;
   };
   const opened = vi.spyOn(queues, 'opened');
-  const stopping = vi.spyOn(queues, 'stopAll');
+  const stopping = vi.spyOn(queues, 'discard');
   const removal = external && call('workflow_remove', { id: 'sample' });
   let ended = false;
   const pending = runtime

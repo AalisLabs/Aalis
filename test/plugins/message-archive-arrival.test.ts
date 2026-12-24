@@ -309,7 +309,7 @@ describe('记成最终的样子（archiveIncoming）', () => {
       await store.clearSession(ROOM);
       return replace(...args);
     });
-    const result = await s.archive.archiveIncoming({ ...msg, content: '定稿正文' });
+    const result = await s.archive.archiveIncoming({ ...msg, content: '定稿正文' }, { turnId: 't1', entry: 'opened' });
     gate.resolve(['图片文字']);
     await s.settled();
     expect(result?.content).toContain('定稿正文');
@@ -318,13 +318,26 @@ describe('记成最终的样子（archiveIncoming）', () => {
     ]);
   });
 
-  it('清消息历史时还在判定里的一句：补的时候在它到的位置另记，排在清理之后才到的话前面', async () => {
+  it('清掉了、之后没进哪一轮的（判下来不回、放掉的）：不另记，不发入站已归档', async () => {
     const s = await setup();
     const [first, later] = [say('<甲>'), say('<乙>')];
     await s.archive.recordArrival(first);
     await s.clearHistory();
     await s.archive.recordArrival(later);
-    const final = await s.archive.archiveIncoming(first);
+    expect(await s.archive.archiveIncoming(first)).toBeUndefined();
+    await s.archive.archiveIncoming(later);
+    expect((await s.history()).map(m => m.content)).toEqual([expect.stringContaining('<乙>')]);
+    await s.settled();
+    expect(s.archived.map(m => m.timestamp)).toEqual([later.recordedAt]);
+  });
+
+  it('清掉了、之后进了一轮的：在它到的位置另记，排在清理之后才到的话前面', async () => {
+    const s = await setup();
+    const [first, later] = [say('<甲>'), say('<乙>')];
+    await s.archive.recordArrival(first);
+    await s.clearHistory();
+    await s.archive.recordArrival(later);
+    const final = await s.archive.archiveIncoming(first, { turnId: 't1', entry: 'opened' });
     await s.archive.archiveIncoming(later);
     expect(final?.timestamp).toBe(first.recordedAt);
     expect((await s.history()).map(m => m.content)).toEqual([
@@ -652,7 +665,20 @@ describe('一到就记的边角', () => {
     expect(message.recordedAt).toBeUndefined();
   });
 
-  it('删会话前后两代：删了会话时钟不归零，新一代的时间戳排在旧一代之后；旧一代之后补记不碰新一代那一条', async () => {
+  it('记过的再交来：那一条还在就不另记；清掉了的重新记，之后补的是重新记的那一条', async () => {
+    const { archive, history, clearHistory } = await setup();
+    const reminder: IncomingMessage = { content: '<提醒>', sessionId: ROOM, platform: 'onebot', source: 'scheduler' };
+    await archive.recordArrival(reminder);
+    await archive.recordArrival(reminder);
+    expect(await history()).toHaveLength(1);
+    await clearHistory();
+    await archive.recordArrival(reminder);
+    expect(await history()).toMatchObject([{ content: '<提醒>', timestamp: reminder.recordedAt }]);
+    await archive.archiveIncoming(reminder);
+    expect((await history()).map(({ metadata }) => metadata?.[WellKnownMetadataKeys.Arrived])).toEqual([undefined]);
+  });
+
+  it('删会话前后两代：删了会话时钟不归零，新一代的时间戳排在旧一代之后；旧一代之后才归档的不碰新一代那一条', async () => {
     const s = await setup();
     vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 1));
     const old = say('<旧>');
@@ -665,11 +691,11 @@ describe('一到就记的边角', () => {
     const fresh = say('<新>');
     await s.archive.recordArrival(fresh);
     expect(fresh.recordedAt).toBeGreaterThan(old.recordedAt ?? Number.POSITIVE_INFINITY);
-    // 旧一代被判定吞掉归档：那一条已随会话删掉，在它到的位置另记
+    // 旧一代被判定吞掉归档：那一条已随会话删掉
     await s.archive.archiveIncoming(old);
-    const stored = await s.history();
-    expect(stored.find(m => m.timestamp === fresh.recordedAt)?.content).toContain('<新>');
-    expect(stored.map(m => m.timestamp)).toEqual([old.recordedAt, fresh.recordedAt]);
+    expect((await s.history()).map(m => [m.timestamp, m.content])).toEqual([
+      [fresh.recordedAt, expect.stringContaining('<新>')],
+    ]);
   });
 
   it.each([
