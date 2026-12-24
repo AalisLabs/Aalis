@@ -14,7 +14,7 @@ import frameScript from './mermaid-frame?worker&url';
 export const Streaming = createContext(false);
 
 interface MermaidApi {
-  /** 两种颜色混成一种，percent 是头一种占多少 */
+  /** 两种颜色混成一种，写成十六进制；percent 是头一种占多少 */
   mix(color: string, other: string, percent: number): string;
   initialize(config: Record<string, unknown>): void;
   parse(source: string): Promise<unknown>;
@@ -69,6 +69,10 @@ const THEME_TOKENS = {
   pieOuterStrokeColor: '--color-bg',
   // 架构图的分组框：缺省是黑色
   archGroupBorderColor: '--color-border-control',
+  // 事件图的泳道与白底的框：缺省是近白的底与边。框里的字是黑的，框的底留着缺省的浅色
+  emSwimlaneBackgroundOdd: '--color-bg-side',
+  emSwimlaneBackgroundStroke: '--color-border-control',
+  emUiStroke: '--color-border-control',
   // 饼图各块照缺省从上面几样底色推，相邻的分不清
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(n => [`pie${n}`, `--color-chart-${n}`])),
 };
@@ -96,7 +100,38 @@ function themeVariables({ mix }: MermaidApi) {
     // 时间线各块的底边、提交图里突出的提交：缺省的是上面这几种的反色
     variables[`cScaleInv${n}`] = variables[`gitInv${n}`] = color;
   }
-  return { ...variables, darkMode: style.colorScheme === 'dark' };
+  const { background, primaryColor, primaryBorderColor, textColor } = variables;
+  return {
+    ...variables,
+    textColor,
+    darkMode: style.colorScheme === 'dark',
+    // 这三种图的颜色各收在一项里，没给的取 Mermaid 写死的缺省，不看上面的
+    xyChart: {
+      backgroundColor: background,
+      titleColor: textColor,
+      // 写在柱里的数，与饼图扇区上的字一样用底色；写在柱外的见 themeCSS
+      dataLabelColor: background,
+      xAxisTitleColor: textColor,
+      xAxisLabelColor: textColor,
+      xAxisTickColor: textColor,
+      xAxisLineColor: textColor,
+      yAxisTitleColor: textColor,
+      yAxisLabelColor: textColor,
+      yAxisTickColor: textColor,
+      yAxisLineColor: textColor,
+      // 几组柱与线各取一种，逗号分开；变量的写法里可能带逗号，经 mix 写成十六进制
+      plotColorPalette: [1, 2, 3, 4, 5, 6].map(n => mix(variables[`pie${n}`], background, 100)).join(),
+    },
+    treeView: { labelColor: textColor, lineColor: primaryBorderColor },
+    packet: {
+      titleColor: textColor,
+      startByteColor: textColor,
+      endByteColor: textColor,
+      labelColor: textColor,
+      blockFillColor: primaryColor,
+      blockStrokeColor: primaryBorderColor,
+    },
+  };
 }
 
 /** 当前主题：<html data-theme> 或写在它内联样式上的令牌（导入与插件提供的主题）变了就重画 */
@@ -114,6 +149,7 @@ function useTheme(): string {
 /** 画一张图，回图片的地址 */
 async function draw(chart: string): Promise<string> {
   const mermaid = await load();
+  const variables = themeVariables(mermaid);
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
@@ -122,10 +158,14 @@ async function draw(chart: string): Promise<string> {
     dompurifyConfig: { FORBID_TAGS: ['style', 'img'] },
     // 图自己写的配置改不了的，加在 Mermaid 原有的几项上
     secure: ['dompurifyConfig'],
-    // 标签是装在量好的框里的 HTML：图片里排字的倍率与框架里不同，字宽差一点时不裁掉
-    themeCSS: 'foreignObject { overflow: visible }',
+    themeCSS: [
+      // 标签是装在量好的框里的 HTML：图片里排字的倍率与框架里不同，字宽差一点时不裁掉
+      'foreignObject { overflow: visible }',
+      // 坐标图里的数，写在柱外的（竖着的柱在上面，横着的在右边）底下是图底
+      `.plot text:is([dominant-baseline=auto], [text-anchor=start]) { fill: ${variables.textColor} }`,
+    ].join('\n'),
     theme: 'base',
-    themeVariables: themeVariables(mermaid),
+    themeVariables: variables,
     fontFamily: getComputedStyle(document.body).fontFamily,
   });
   await mermaid.parse(chart);

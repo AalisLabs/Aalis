@@ -1,5 +1,5 @@
 import DOMPurify, { type Config } from 'dompurify';
-import { mix } from 'khroma';
+import { mix, toHex } from 'khroma';
 import mermaid from 'mermaid';
 
 // 画图的框架里跑的脚本，单独打包：把 Mermaid 交给外面的 Mermaid.tsx。
@@ -50,7 +50,7 @@ Object.defineProperty(SVGElement.prototype, 'textContent', {
 Object.assign(window, {
   mermaid: {
     ...mermaid,
-    mix,
+    mix: (color: string, other: string, percent: number) => toHex(mix(color, other, percent)),
     async render(id: string, chart: string) {
       // 图里有公式才取 KaTeX，Mermaid 也是这样。写错的公式与正文里的一样照原文显示，不让整张图画不出
       if (chart.includes('$$')) {

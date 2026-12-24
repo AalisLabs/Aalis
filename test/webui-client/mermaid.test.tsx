@@ -172,10 +172,10 @@ const words = (svg: Element) =>
 /** 生成的样式里，选择器列着它的头一条规则填什么颜色；另给了 property 的取那一项 */
 const filled = (css: string, selector: string, property = 'fill') =>
   new RegExp(`${selector.replaceAll('.', '\\.')}[^{}]*\\{[^}]*?${property}:([^;!}]+)`).exec(css)?.[1].trim() ?? '';
-/** 红、绿、蓝与不透明度 */
+/** 红、绿、蓝与不透明度。Mermaid 缺省的颜色里只有这两个写成名字 */
 function channels(color: string): number[] {
   const { style } = new Option();
-  style.color = color;
+  style.color = { black: '#000000', white: '#ffffff' }[color] ?? color;
   return [...(style.color.match(/[\d.]+/g) ?? []).map(Number), 1].slice(0, 4);
 }
 /** 半透明的 top 叠在不透明的 under 上 */
@@ -294,6 +294,12 @@ describe('画好的图片', () => {
     expect(channels(pie.querySelector('path.pieCircle')?.getAttribute('fill') ?? '')).toEqual([1, 2, 3, 1]);
   });
 
+  /** 画一张图，连同它生成的样式 */
+  async function look(chart: string) {
+    const svg = picture(await draw(chart));
+    return { svg, css: svg.querySelector('style')?.textContent as string };
+  }
+
   // 色阶十二种一轮，思维导图、时间线、看板、树图、雷达图用的是同一组。jsdom 里只有这样排得了思维导图
   const MINDMAP = '---\nconfig:\n  layout: dagre\n---\nmindmap\n  root((根))\n    甲';
   /** 思维导图的根与各支上，字对底的对比度 */
@@ -306,8 +312,7 @@ describe('画好的图片', () => {
   it.each(['default', 'dark', 'forest', 'neutral'])('图自己选了 Mermaid 的主题 %s，分支上的字照样看得清', async own => {
     for (const theme of [BUILTIN_THEMES['aalis-dark'], BUILTIN_THEMES['aalis-light']]) {
       wear(theme);
-      const svg = picture(await draw(MINDMAP.replace('config:', `config:\n  theme: ${own}`)));
-      const css = svg.querySelector('style')?.textContent as string;
+      const { css } = await look(MINDMAP.replace('config:', `config:\n  theme: ${own}`));
       expect(onBranches(css).filter(([, value]) => !(Number(value) >= 4.5))).toEqual([]);
     }
   });
@@ -316,11 +321,6 @@ describe('画好的图片', () => {
     wear(theme);
     const { colors } = theme;
     const bg = colors['--color-bg'];
-    const look = async (chart: string) => {
-      const svg = picture(await draw(chart));
-      return { svg, css: svg.querySelector('style')?.textContent as string };
-    };
-
     const mindmap = await look(MINDMAP);
     const branches = Array.from({ length: 12 }, (_, n) => `.section-${n - 1}`);
     const texts = onBranches(mindmap.css);
@@ -359,6 +359,73 @@ describe('画好的图片', () => {
 
     expect(texts.filter(([, value]) => !(Number(value) >= 4.5))).toEqual([]);
     expect(shapes.filter(([, value]) => !(Number(value) >= 1.5))).toEqual([]);
+  });
+
+  it.each(
+    Object.entries(BUILTIN_THEMES),
+  )('坐标图、目录树、报文图与事件图在内置主题下都看得清：%s', async (_id, theme) => {
+    wear(theme);
+    const bg = theme.colors['--color-bg'];
+    const texts: [string, number][] = [];
+    const shapes: [string, number][] = [];
+    const painted = (part: Element | null, property = 'fill') => part?.getAttribute(property) ?? '';
+
+    const plots = ['bar', 'line'].flatMap(kind => Array(3).fill(`  ${kind} [1, 2]`));
+    const chart = await look(
+      `---\nconfig:\n  xyChart:\n    showDataLabel: true\n---\nxychart-beta\n  title "标题"\n  x-axis "横" [a, b]\n  y-axis "竖"\n${plots.join('\n')}`,
+    );
+    const inks = [...chart.svg.querySelectorAll('.plot > g')].map((plot, n) => {
+      const ink = n < 3 ? painted(plot.querySelector('rect')) : painted(plot.querySelector('path'), 'stroke');
+      // 线细，与图底要比别的形状分得开；柱里的数用底色，同样看它
+      expect(contrast(ink, bg)).toBeGreaterThan(4);
+      for (const label of plot.querySelectorAll('text')) expect(channels(painted(label))).toEqual(channels(bg));
+      return String(channels(ink));
+    });
+    expect(new Set(inks).size).toBe(plots.length);
+    for (const across of ['', ' horizontal']) {
+      const outside = await look(
+        `---\nconfig:\n  xyChart:\n    showDataLabel: true\n    showDataLabelOutsideBar: true\n---\nxychart-beta${across}\n  x-axis [a, b]\n  bar [1, 2]`,
+      );
+      const label = outside.svg.querySelector('.plot text') as Element;
+      const rule = [...outside.css.matchAll(/([^{}]+)\{fill:([^;}]+);?\}/g)].findLast(([, at]) => label.matches(at));
+      texts.push([`写在柱外的数${across}`, contrast(rule?.[2] ?? painted(label), bg)]);
+    }
+    expect(channels(painted(chart.svg.querySelector('.background')))).toEqual(channels(bg));
+    for (const label of chart.svg.querySelectorAll(':is(.chart-title, .bottom-axis, .left-axis) text')) {
+      texts.push([`坐标图的 ${label.textContent}`, contrast(painted(label), bg)]);
+    }
+    for (const axis of chart.svg.querySelectorAll(':is(.bottom-axis, .left-axis) path')) {
+      shapes.push(['坐标图的轴', contrast(painted(axis, 'stroke'), bg)]);
+    }
+
+    const tree = await look('treeView-beta\n    "src"\n        "a.ts"');
+    texts.push(['目录树', contrast(filled(tree.css, '.treeView-node-label'), bg)]);
+    shapes.push(['目录树', contrast(filled(tree.css, '.treeView-node-line', 'stroke'), bg)]);
+
+    const packet = await look('packet-beta\n  title 标题\n  0-15: "源端口"');
+    for (const part of ['.packetTitle', '.packetByte.start', '.packetByte.end']) {
+      texts.push([part, contrast(filled(packet.css, part), bg)]);
+    }
+    texts.push(['.packetLabel', contrast(filled(packet.css, '.packetLabel'), filled(packet.css, '.packetBlock'))]);
+    shapes.push(['.packetBlock', contrast(filled(packet.css, '.packetBlock', 'stroke'), bg)]);
+
+    const events = await look('eventmodeling\n\ntf 01 ui A\ntf 02 cmd B\ntf 03 evt C\ntf 04 rmo D\ntf 05 pcr E');
+    const lane = events.svg.querySelector('.em-swimlane rect');
+    const under = painted(lane);
+    texts.push(['泳道的名字', contrast(filled(events.css, '#chart'), under)]);
+    shapes.push(['泳道', contrast(painted(lane, 'stroke'), bg)]);
+    shapes.push(['箭头', contrast(painted(events.svg.querySelector('marker polygon')), under)]);
+    shapes.push(['箭头的线', contrast(painted(events.svg.querySelector('.em-relation'), 'stroke'), under)]);
+    const boxes = events.svg.querySelectorAll('.em-box rect');
+    expect(boxes).toHaveLength(5);
+    for (const box of boxes) {
+      // 框里的字没有另定颜色，是缺省的黑色
+      texts.push(['框里的字', contrast('#000000', painted(box))]);
+      shapes.push(['框', Math.max(contrast(painted(box), under), contrast(painted(box, 'stroke'), under))]);
+    }
+
+    expect(texts.filter(([, value]) => !(value >= 4.5))).toEqual([]);
+    expect(shapes.filter(([, value]) => !(value >= 1.5))).toEqual([]);
   });
 
   it.each([
