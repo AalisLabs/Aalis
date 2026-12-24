@@ -1460,7 +1460,8 @@ function runAdapter(caps: Caps): void {
       // 历史清掉了（之后链上别处才出错的也算）：清之前没能记下的算有了着落，不再补
       if (historyCleared(data)) for (const arrival of earlier) arrival.landed = true;
     }
-    if (historyCleared(data)) await lastReceived.forget(data.scope === 'all' ? undefined : data.sessionId);
+    // 清空历史的不去掉：收到过什么与历史清没清无关
+    if (data.sessionId !== undefined && rooms.isRetired(data.sessionId)) await lastReceived.forget(data.sessionId);
   });
 
   // ----- Action 发送 -----
@@ -3038,13 +3039,19 @@ function runAdapter(caps: Caps): void {
     const sessionId = roomOf(event.selfId, { sessionType, groupId, userId: event.userId });
     /** 群与私聊：补存档的只有它们 */
     const canBackfill = sessionType === 'group' || sessionType === 'private';
-    // 补进过的迟到帧与同一窗口重复的实时帧都只交一次
-    if (event.messageId && !rememberId(received, messageKey(sessionId, event.messageId))) return;
-    const at = sentAt(raw);
-    const arrival =
-      canBackfill && event.messageId && at !== undefined
-        ? lastReceived.received(sessionId, { id: event.messageId, at })
-        : undefined;
+    if (event.messageId) {
+      const key = messageKey(sessionId, event.messageId);
+      // 补进过的迟到帧与同一窗口重复的实时帧都只交一次
+      if (backfilled.has(key) || !rememberId(received, key)) return;
+      // 列出会话后才新建的群和私聊没有待补缺口，实时入站照常算停止点
+      if (canBackfill && state.backfill.pending?.has(sessionId) !== false) {
+        if (!liveSince.has(sessionId)) {
+          // 缺口补完之前不往后记（hasGap）：先把手上的写下，补到它就停
+          void lastReceived.save();
+          liveSince.set(sessionId, Date.now());
+        }
+      }
+    }
     // 交之前的查询按收件时的账号发（见 ask）
     const on = { state, epoch: state.accountEpoch };
 

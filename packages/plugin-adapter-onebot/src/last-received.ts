@@ -1,9 +1,8 @@
 // ============================================================
 // 每个房间收到过哪些
 //
-// 历史里没有的不都是漏收的：执行过的指令本来就不进历史，回滚掉的话从历史里删了。补存档靠这里落盘的一条认出它们：从最新往旧取，
-// 取到它就停，它与更早的都是收到过的。它与历史存在同一个记忆后端里，清空历史、删会话时随之去掉；本插件停用着时清空的留着，补存档
-// 另按会话记录上清空的时刻停。
+// 历史里没有的不都是漏收的：执行过的指令本来就不进历史，回滚掉的话从历史里删了。收到的每一条要么有了着落（进了历史，或在指令相位里处理
+// 掉了；之后回滚、清掉都不改变它），要么没有（还在处理，或没能记下）。补存档只补没有着落的，靠这里落盘的认：
 //
 // - 点：一个时刻，发送时间比它早的都有了着落。从最新往旧取，取到它就停。
 // - 点那一秒起有了着落的逐条记着，取到就跳过。
@@ -86,8 +85,8 @@ interface LastReceived {
   read(sessionId: string): Promise<(Room & { point: Point }) | undefined>;
   /** 挪各房间的点，变了的一次写下，等写完。平时有变化之后隔 {@link SAVE_DELAY} 写；到时还有没处理完的，再隔同样久接着写 */
   save(): Promise<unknown>;
-  /** 去掉一个会话的，不给时去掉全部；在写的先写完，不会写回来 */
-  forget(sessionId?: string): Promise<unknown>;
+  /** 去掉一个会话的；在写的先写完，不会写回来 */
+  forget(sessionId: string): Promise<unknown>;
 }
 
 /**
@@ -105,7 +104,7 @@ export function createLastReceived({
 }: {
   rooms: LastRooms;
   memory: { readonly use: MemoryService };
-  logger: { info(...args: unknown[]): void; warn(...args: unknown[]): void };
+  logger: { warn(...args: unknown[]): void };
   session: (sessionId: string) => SessionInfo | undefined;
   caughtUp: (session: SessionInfo) => boolean;
   refill: (session: SessionInfo) => void;
@@ -223,13 +222,8 @@ export function createLastReceived({
     },
     save,
     forget(sessionId) {
-      if (sessionId === undefined) rooms.clear();
-      else rooms.delete(sessionId);
-      return write(() =>
-        sessionId === undefined
-          ? clearMetadataNamespaces(memory.use, [RECEIVED_METADATA_NS], logger)
-          : memory.use.deleteMetadata(RECEIVED_METADATA_NS, sessionId),
-      );
+      rooms.delete(sessionId);
+      return write(() => memory.use.deleteMetadata(RECEIVED_METADATA_NS, sessionId));
     },
   };
 }

@@ -403,11 +403,14 @@ describe('重启之后补存档不把收到过的当成漏收', () => {
     expect(await heard(await roomId())).toEqual(['早', '最后一句', '漏掉的']);
   });
 
-  it('断线之前敲的指令比之后补进来的早：算的是补进来的那条', async () => {
+  it.each([
+    ['比之后补进来的早', false],
+    ['与之后补进来的在同一秒', true],
+  ])('断线之前敲的指令%s：算的是补进来的那条', async (_when, sameSecond) => {
     const first = await boot();
     await say('早');
     await say('/help');
-    post('漏掉的');
+    post('漏掉的', { sameSecond });
     await relogin();
     const room = await roomId();
     expect(await heard(room)).toEqual(['早', '漏掉的']);
@@ -1156,6 +1159,21 @@ describe('缺口没补完时不往后记', () => {
     await boot();
     expect(await heard(room)).toEqual(['早', '漏掉的', '离线时说的']);
   });
+
+  it('连上之后敲的指令与漏收的那条在同一秒：补完之后再重启，指令不补', async () => {
+    const first = await boot();
+    await say('早');
+    await first.stop();
+    post('漏掉的');
+    onHistory = () => ({ status: 'failed', retcode: 200, data: null });
+    const second = await boot();
+    await say('/help', { sameSecond: true });
+    onHistory = undefined;
+    await relogin();
+    await second.stop();
+    await boot();
+    expect(await heard(await roomId())).toEqual(['早', '漏掉的']);
+  });
 });
 
 describe('落盘', () => {
@@ -1883,8 +1901,7 @@ describe('一遍补到一半，实现端回账号未登录', () => {
     await first.stop();
     clock(true);
     asked = [];
-    onHistory = ({ group_id }) =>
-      group_id === asked[0] ? undefined : { status: 'failed', retcode: 100, message: 'QQ 未登录', data: null };
+    onHistory = ({ group_id }) => (group_id === asked[0] ? undefined : NOT_LOGGED_IN);
     const t = await boot();
     const [group] = asked;
     expect(new Set(asked).size).toBe(2);
@@ -1900,6 +1917,114 @@ describe('一遍补到一半，实现端回账号未登录', () => {
     unanswered.clear();
     await boot();
     expect(await heard(await roomId(String(group)))).toEqual(['早', '漏掉的', '上线后说的']);
+  });
+});
+
+it('还在等历史时账号离线又上线，等着的那一次才回未登录：重新起的一遍照补', async () => {
+  await boot();
+  await say('早');
+  unanswered.add('get_group_msg_history');
+  await relogin();
+  unanswered.clear();
+  post('漏掉的');
+  await relogin();
+  push({ ...NOT_LOGGED_IN, echo: pending.get('get_group_msg_history') });
+  await settle();
+  expect(await heard(await roomId())).toEqual(['早', '漏掉的']);
+});
+
+it('取历史回的话里写着未登录、返回码不是 100：只跳过这个房间，别的房间照取', async () => {
+  await boot();
+  for (const group of [GROUP, GROUP + 1]) await say('早', { group });
+  asked = [];
+  onHistory = () => ({ ...NOT_LOGGED_IN, retcode: 200 });
+  await relogin();
+  expect(new Set(asked)).toEqual(new Set([GROUP, GROUP + 1]));
+});
+
+describe('取账号信息时实现端回账号未登录', () => {
+  /** 说过「早」，重启时回未登录，随后报了连接事件；掉着时漏收一句 */
+  async function loggedOutOnConnect() {
+    const first = await boot();
+    await say('早');
+    await first.stop();
+    loggedOut = true;
+    asked = [];
+    await boot();
+    push({ post_type: 'meta_event', meta_event_type: 'lifecycle', sub_type: 'connect', self_id: account });
+    await settle();
+    expect(asked).toEqual([]);
+    post('掉着时漏掉的');
+    loggedOut = false;
+  }
+
+  it('连接事件不算登录了，不去取历史；在线的心跳到了才取，漏收的照补', async () => {
+    await loggedOutOnConnect();
+    online(true);
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早', '掉着时漏掉的']);
+  });
+
+  it('收到这个账号的话：登录了，漏收的补在它前面', async () => {
+    await loggedOutOnConnect();
+    await say('上线后说的');
+    expect(await heard(await roomId())).toEqual(['早', '掉着时漏掉的', '上线后说的']);
+  });
+
+  it('还在取着时换了号，等着的那一次才回未登录：新号照补', async () => {
+    const first = await boot();
+    account = 10001;
+    await say('早');
+    const room = await roomId(String(GROUP), '10001');
+    await first.stop();
+    account = 10000;
+    unanswered.add('get_login_info');
+    await boot();
+    unanswered.clear();
+    account = 10001;
+    post('漏掉的');
+    const status = { online: true, good: true };
+    push({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: account, status });
+    push({ ...NOT_LOGGED_IN, echo: pending.get('get_login_info') });
+    await settle();
+    expect(await heard(room)).toEqual(['早', '漏掉的']);
+  });
+
+  it('在线的心跳起的那一次也回未登录：一直报在线的不反复取，离线之后再上线才取', async () => {
+    const first = await boot();
+    await say('早');
+    await first.stop();
+    loggedOut = true;
+    await boot();
+    online(true);
+    await settle();
+    const once = logins;
+    online(true);
+    await settle();
+    expect(logins).toBe(once);
+    await relogin();
+    expect(logins).toBe(once + 1);
+  });
+
+  it('还在取着时来过在线的心跳：之后的在线心跳照样起一遍', async () => {
+    const first = await boot();
+    await say('早');
+    await first.stop();
+    loggedOut = true;
+    asked = [];
+    unanswered.add('get_guild_service_profile');
+    clock(true);
+    await boot();
+    online(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+    expect(asked).toEqual([]);
+    post('掉着时漏掉的');
+    loggedOut = false;
+    online(true);
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早', '掉着时漏掉的']);
   });
 });
 
@@ -2169,7 +2294,7 @@ describe('漏收的超过 100 条，写了通知、后面写不进', () => {
 describe('清空历史不去掉它，删会话才去掉', () => {
   const marks = () => store.listMetadataKeys(NS);
 
-  it.each(['/clear', '/clear all'])('%s 之后不留；重启之后清掉的话与指令都不补回来', async command => {
+  it.each(['/clear', '/clear all'])('%s 之后照记着；重启之后清掉的话与指令都不补回来', async command => {
     const first = await boot();
     clock(true);
     await say('早');
@@ -2180,38 +2305,48 @@ describe('清空历史不去掉它，删会话才去掉', () => {
     await say(command, { user: OWNER });
     await say('y', { user: OWNER });
     expect(await heard(await roomId())).toEqual([]);
-    // 清之前收到、等着写的不再写回来
     await flush();
-    expect(await marks()).toEqual([]);
+    expect(await store.getMetadata(NS, await roomId())).toMatchObject({ id: String(nextId) });
     clock();
     await first.stop();
     await boot();
     expect(await heard(await roomId())).toEqual([]);
   });
 
-  it('写下之后清：清一个群的，别的群的留着；清全部的都去掉；没清消息历史的不动', async () => {
-    await boot();
-    clock(true);
-    const rooms = [];
-    for (const group of [GROUP, GROUP + 1, GROUP + 2]) {
-      await say('早', { group });
-      rooms.push(await roomId(String(group)));
+  it.each([1, 3])('本机的钟比平台慢 %i 秒：清空的那条指令与确认都不补回来', async seconds => {
+    const first = await boot();
+    await say('早');
+    for (const text of ['/clear', 'y']) {
+      const frame = post(text, { user: OWNER });
+      frame.time = Number(frame.time) + seconds;
+      push(frame);
+      await settle();
     }
-    await flush();
-    const clear = async (command: string) => {
-      await say(command, { user: OWNER });
-      await say('y', { user: OWNER });
-      return new Set(await marks());
-    };
-    expect(await clear('/clear -t image')).toEqual(new Set(rooms));
-    expect(await clear('/clear')).toEqual(new Set(rooms.slice(1)));
-    expect(await clear('/clear all')).toEqual(new Set());
+    const room = await roomId();
+    expect(await heard(room)).toEqual([]);
+    await first.stop();
+    vi.setSystemTime(Date.now() + 60_000);
+    await boot();
+    expect(await heard(room)).toEqual([]);
   });
 
-  it('正在写的时候清：写完再去掉，不留', async () => {
+  it('清过历史的群里，最后收到的那条在平台上撤回了：再早的指令也不补', async () => {
+    const first = await boot();
+    await say('早');
+    await clearFromWebui(first, await roomId());
+    await say('/status');
+    await say('/help');
+    await first.stop();
+    platformHistory = platformHistory.filter(m => m.message_id !== nextId);
+    post('离线时说的');
+    await boot();
+    expect(await heard(await roomId())).toEqual(['离线时说的']);
+  });
+
+  it('正在写的时候删会话：写完再去掉，不留', async () => {
     const written = deferred<void>();
     let writing = false;
-    await boot({
+    const t = await boot({
       memory: inner => ({
         commitMetadata: async (ops: Parameters<MemoryService['commitMetadata']>[0]) => {
           if (ops.some(op => op.namespace === NS && op.op === 'put')) {
@@ -2226,12 +2361,22 @@ describe('清空历史不去掉它，删会话才去掉', () => {
     await say('早');
     await flush();
     expect(writing).toBe(true);
-    await say('/clear', { user: OWNER });
-    await say('y', { user: OWNER });
-    written.resolve();
+    const deleted = t.host.sessionManager.use.deleteSession(await roomId());
     await settle();
-    expect(await heard(await roomId())).toEqual([]);
+    written.resolve();
+    await deleted;
     expect(await marks()).toEqual([]);
+  });
+
+  it('刚收到、还没写下就删会话：之后不写回来', async () => {
+    const t = await boot();
+    clock(true);
+    await say('早');
+    await t.host.sessionManager.use.deleteSession(await roomId());
+    await flush();
+    await say('别的群里说的', { group: GROUP + 1 });
+    await flush();
+    expect(await marks()).toEqual([await roomId(String(GROUP + 1))]);
   });
 
   it('要跑很久的指令：跑完就写下，之后没人说话、进程异常退出，也不当成漏收补进来', async () => {
@@ -2845,6 +2990,23 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
   });
 });
 
+describe('只敲过一条指令、还没写下就掉线又上线：漏收的照补', () => {
+  it.each([
+    ['连上之后没人说话', false],
+    ['连上之后、补到它之前又收到一条', true],
+  ])('%s', async (_what, spoken) => {
+    await boot();
+    await say('/help');
+    online(false);
+    await settle();
+    post('漏掉的');
+    online(true);
+    if (spoken) push(post('刚说的'));
+    await settle();
+    expect(await heard(await roomId())).toEqual(['漏掉的', ...(spoken ? ['刚说的'] : [])]);
+  });
+});
+
 /** 群里有还没落定的时，之后收到的不会当场记进历史；release 放开 */
 interface Unsettled {
   t: Awaited<ReturnType<typeof boot>>;
@@ -2943,6 +3105,16 @@ describe.each(unsettled)('群里还有没落定的（%s）', (_what, start) => {
     release();
     await settle();
     expect(await heard(await roomId())).toEqual([...before, '先说的', '后说的']);
+  });
+
+  it('这时敲过一条指令：重启之后不当成漏收补进来', async () => {
+    const { t, before, release } = await start();
+    await say('/help');
+    release();
+    await settle();
+    await t.stop();
+    await boot();
+    expect(await heard(await roomId())).toEqual(before);
   });
 
   it('等着它的时候：别的群照补，再掉线一次也照补；停用适配器不等它', async () => {
