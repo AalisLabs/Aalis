@@ -929,6 +929,124 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     expect(state.calls()).toBe(1);
   });
 
+  describe('报错的应答带着用量：照常记账，重发掉的几次不记', () => {
+    const BROKEN = [
+      ['最外层的 error', { error: { code: 502 } }],
+      ['第一个候选的 error', { choices: [{ error: { code: 502 }, finish_reason: 'error' }] }],
+      ['结束原因写半路断开', { choices: [{ finish_reason: 'aborted' }] }],
+    ] as const;
+    /** 第 n 次应答的用量，输入 token 是 1000 + n */
+    const usageOf = (n: number) => ({ prompt_tokens: 1000 + n, completion_tokens: 500, total_tokens: 1500 + n });
+    const sse = (...frames: object[]) =>
+      new Response(`${frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('')}data: [DONE]\n\n`);
+    const half = { choices: [{ delta: { content: '半句' } }] };
+
+    it.each(
+      COMPAT.flatMap(c => BROKEN.map(([kind, broken]) => ({ ...c, kind, broken }))),
+    )('$name / $via / $kind：四次都带用量，只记最后一次的，抛出的仍是给人看的错误', async c => {
+      const state = stubFetch();
+      state.reply = () => {
+        const reply = { ...c.broken, usage: usageOf(state.calls()) };
+        return c.via === 'chat' ? Response.json(reply) : sse(reply);
+      };
+      const { handle, usages } = await start(c.plugin, c.config);
+
+      const { error } = await outcome(c.call.run(handle));
+      expect(error).toBeInstanceOf(TransientError);
+      expect(state.calls()).toBe(4);
+      expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1004, 500]]);
+    });
+
+    it.each(
+      COMPAT.filter(c => c.via === 'chatStream').flatMap(c => [
+        ...BROKEN.map(([kind, broken]) => ({ ...c, kind, frames: [half, { ...broken, usage: usageOf(1) }] })),
+        {
+          ...c,
+          kind: '结束原因写半路断开，用量在后一帧',
+          frames: [half, BROKEN[2][1], { choices: [], usage: usageOf(1) }],
+        },
+      ]),
+    )('$name / 流式交出半句之后报错 / $kind：不重发，用量记账', async c => {
+      const state = stubFetch();
+      state.reply = () => sse(...c.frames);
+      const { handle, usages } = await start(c.plugin, c.config);
+
+      const { error } = await outcome(c.call.run(handle));
+      expect(error).toBeInstanceOf(TransientError);
+      expect(state.calls()).toBe(1);
+      expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1001, 500]]);
+    });
+
+    it('流式请求收到整份 JSON 应答：同样记账，抛出的是给人看的错误；没带用量的不记', async () => {
+      const [, { plugin, config, call }] = COMPAT;
+      const state = stubFetch();
+      const { handle, usages } = await start(plugin, config);
+      for (const usage of [usageOf(1), undefined]) {
+        state.reply = () => Response.json({ error: { code: 402, message: '没钱了' }, usage });
+        const { error } = await outcome(call.run(handle));
+        expect(error).toBeInstanceOf(TextError);
+        expect(String(error)).toContain('上游说明：没钱了');
+      }
+      expect(state.calls()).toBe(2);
+      expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1001, 500]]);
+    });
+
+    it.each(COMPAT.filter(c => c.via === 'chat'))('$name / 整段应答的 choices 为空：同样记账', async c => {
+      const state = stubFetch();
+      state.reply = () => Response.json({ choices: [], usage: usageOf(1) });
+      const { handle, usages } = await start(c.plugin, c.config);
+
+      const { error } = await outcome(c.call.run(handle));
+      expect(error).toBeInstanceOf(TextError);
+      expect(String(error)).toContain('空的 choices');
+      expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1001, 500]]);
+    });
+
+    /** 流式写了半路断开的一帧，下一次读时照 end 收场 */
+    const thenEnd = (end: (c: ReadableStreamDefaultController<Uint8Array>) => void) => {
+      let sent = false;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(c) {
+            if (sent) return end(c);
+            sent = true;
+            c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(BROKEN[2][1])}\n\n`));
+          },
+        }),
+      );
+    };
+
+    it.each<[string, Parameters<typeof thenEnd>[0]]>([
+      ['流没有收尾标记就结束', c => c.close()],
+      ['连接断开', c => c.error(new TypeError('terminated'))],
+      ['停顿满了时限', c => c.error(new DOMException('No new content', 'TimeoutError'))],
+    ])('流式只写了半路断开、随后%s：报的还是半路断开', async (_, end) => {
+      const [, { plugin, config, call }] = COMPAT;
+      const state = stubFetch();
+      state.reply = () => thenEnd(end);
+      const { handle } = await start(plugin, config);
+
+      expect(String((await outcome(call.run(handle))).error)).toContain('在应答流里报错');
+      expect(state.calls()).toBe(4);
+    });
+
+    it('流式写了半路断开、等用量时调用方中止：按中止收尾，不重发', async () => {
+      const [, { plugin, config }] = COMPAT;
+      const state = stubFetch();
+      const stop = new AbortController();
+      state.reply = () =>
+        thenEnd(c => {
+          stop.abort();
+          c.error(stop.signal.reason);
+        });
+      const { handle } = await start(plugin, config);
+
+      const { error } = await outcome(collect(streamOf(handle, { ...SESSION_REQUEST, signal: stop.signal }), []));
+      expect(error).toBe(stop.signal.reason);
+      expect(state.calls()).toBe(1);
+    });
+  });
+
   it('流式交出一块之后才报限速：不重发，抛出 TransientError', async () => {
     const [, { plugin, config, call }] = COMPAT;
     const state = stubFetch();
