@@ -14,7 +14,7 @@
  * listMetadata(namespace) 返回所有条目，按 key 前缀分类即可。
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { clearMetadataNamespaces, type MemoryService, type MetadataEntry } from '@aalis/api-memory';
+import { clearMetadataNamespaces, type MemoryService, type MetadataEntry, type MetadataOp } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { identityKey } from '@aalis/schema-message';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot } from './types.js';
@@ -335,6 +335,24 @@ export class RelationStore {
   async deleteEntity(entityId: string): Promise<void> {
     await this.remove(RELATION_NAMESPACE, entityKey(entityId));
     await this.remove(RELATION_VECTOR_NAMESPACE, vectorKey('entity', entityId));
+  }
+
+  /** 一次提交三类节点（原子性按后端分档，见 MemoryService.commitMetadata）；图已清空的不写 */
+  async upsertNodes({ persons, events, entities }: Omit<RelationGraphSnapshot, 'edges'>): Promise<void> {
+    if (this.cleared) return;
+    const put = (key: string, node: unknown): MetadataOp => ({
+      op: 'put',
+      namespace: RELATION_NAMESPACE,
+      key,
+      data: node as Record<string, unknown>,
+    });
+    await this.trackWrite(
+      this.memory.commitMetadata([
+        ...persons.map(node => put(personKey(node.platform, node.userId), node)),
+        ...events.map(node => put(eventKey(node.id), node)),
+        ...entities.map(node => put(entityKey(node.id), node)),
+      ]),
+    );
   }
 
   // ----- Edge -----

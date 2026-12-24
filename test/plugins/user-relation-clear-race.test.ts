@@ -12,7 +12,7 @@ import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 衰减回写（rewriteWeights）与 PageRank 回写（evictByQuota 第 4 步）按快照逐条写库，
+// 衰减回写（rewriteWeights）按快照逐条写库，PageRank 回写（evictByQuota 第 4 步）逐条核对完一次提交，
 // 生产规模要跑十几秒到数分钟。期间执行 /clear all（或清空进行中才启动回写）回执报「关系图已清空」，
 // 循环却继续把快照里剩下的节点与边写回，关系图部分复活。清空之后的写入一律不得落库。
 // 清空开始时已发出、尚未落库的写入（mongodb 上可能晚于提交删除才落地），清空等它落定再列举删除。
@@ -186,17 +186,19 @@ describe('user-relation: 批量回写期间清空关系图，不得部分复活'
     expect(await graphSize(service)).toEqual(EMPTY);
   });
 
-  it('evictByQuota 写回第一个人物的 PageRank 后图被清空：其余人物不以快照拷贝写回', async () => {
-    const { store, service, onceAfterSave } = await makeWorld();
+  it('evictByQuota 写回排名的提交已发出、还没落库时图被清空：清空等它落定再删，不写回', async () => {
+    const { store, service, onCommit } = await makeWorld();
     await seedGraph(service, store);
 
     let clearing: Promise<number> | undefined;
-    onceAfterSave(
-      key => key.startsWith('person:'),
-      async () => {
+    onCommit({
+      before: async () => {
+        onCommit({}); // 清空自己的提交照常
+        await new Promise(r => setTimeout(r, 0)); // 让出一拍：这次提交已从 store 发出
         clearing = store.clearAll({ info() {} });
+        await new Promise(r => setTimeout(r, 20)); // 落库晚到
       },
-    );
+    });
     await service.evictByQuota({ maxEvents: 1000, maxEntities: 1000, maxEdges: 10_000 });
     await clearing;
 

@@ -335,14 +335,14 @@ function pairNeighborsIn(
  */
 export const SCORE_EXPANSION_LIMIT = 1_000_000;
 
-/** 两两比与合并的循环连着占住进程这么多毫秒时，让出同样长的一段 */
+/** 整张图上的循环连着占住进程这么多毫秒时，让出同样长的一段 */
 const SLICE_MS = 50;
 
 /**
- * 两两比与合并的循环里反复调：离上次让出满 SLICE_MS 时让出 SLICE_MS，别的会话的收发与定时器先跑；没满时没有要等的。让出一段而
- * 不是只转一圈：收一条消息要十几次磁盘来回，每转一圈只够走一次。占住多久看事件循环忙了多久，等向量服务与存储回来的时间不算。
- * 合并在写入队列里，让出期间别的写入照样排着。
- * signal 在让出时已断开的（停用、停机）抛中止原因，循环停在这里
+ * 整张图上的循环（两两比、合并、逐条回写与删除）里反复调：离上次让出满 SLICE_MS 时让出 SLICE_MS，别的会话的收发与定时器先跑；
+ * 没满时没有要等的。让出一段而不是只转一圈：收一条消息要十几次磁盘来回，每转一圈只够走一次。占住多久看事件循环忙了多久，等向量
+ * 服务与存储回来的时间不算。在写入队列里的，让出期间别的写入照样排着，清空图不排队、读图的看得到写到一半的。
+ * signal 在让出时已断开的（停用、停机）抛中止原因，循环停在这里；不给 signal 的不停：停在半路会留下半截的那几步
  */
 function timeSlice(signal: AbortSignal | undefined) {
   let resumed = performance.eventLoopUtilization();
@@ -458,12 +458,6 @@ export class RelationService {
   async livePerson(node: PersonNode): Promise<PersonNode | undefined> {
     const live = await this.store.getPerson(node.platform, node.userId);
     return this.isLive(node, live) ? live : undefined;
-  }
-
-  private async writeBackPersonIfLive(node: PersonNode, patch: Partial<PersonNode>): Promise<void> {
-    const live = await this.livePerson(node);
-    if (!live) return;
-    await this.store.upsertPerson({ ...live, ...patch });
   }
 
   @graphWrite
@@ -1341,32 +1335,49 @@ export class RelationService {
     return { ...nodes, deletedDanglingEdges: deletedEdges };
   }
 
-  // 在写队列内核对整批，端点已变时不能只删它的边。清空独立于队列，逐次提交前仍要检查代次。
+  // 在写队列内核对整批，端点已变时不能只删它的边。清空独立于队列，逐次提交前仍要检查代次。停用、停机时照样删完：停在半路，有的
+  // 节点没了边、自己还在。
   private async removeBatch(batch: ReturnType<typeof findOrphans>, rejects: MetadataEntry[]) {
+    const breathe = timeSlice(undefined);
     const counts = { deletedPersons: 0, deletedEvents: 0, deletedEntities: 0, deletedEdges: 0 };
     const skipped = { counts, complete: false };
     const { persons, events, entities, danglingEdges: edges } = batch;
-    for (const p of persons)
+    for (const p of persons) {
+      await breathe();
       if (!isDeepStrictEqual(p, await this.store.getPerson(p.platform, p.userId))) return skipped;
-    for (const e of events) if (!isDeepStrictEqual(e, await this.store.getEvent(e.id))) return skipped;
-    for (const e of entities) if (!isDeepStrictEqual(e, await this.store.getEntity(e.id))) return skipped;
-    for (const e of edges) if (!isDeepStrictEqual(e, await this.store.getEdge(e.id))) return skipped;
+    }
+    for (const e of events) {
+      await breathe();
+      if (!isDeepStrictEqual(e, await this.store.getEvent(e.id))) return skipped;
+    }
+    for (const e of entities) {
+      await breathe();
+      if (!isDeepStrictEqual(e, await this.store.getEntity(e.id))) return skipped;
+    }
+    for (const e of edges) {
+      await breathe();
+      if (!isDeepStrictEqual(e, await this.store.getEdge(e.id))) return skipped;
+    }
     for (const edge of edges) {
+      await breathe();
       if (this.cleared) return skipped;
       await this.store.deleteEdge(edge.id);
       counts.deletedEdges++;
     }
     for (const p of persons) {
+      await breathe();
       if (this.cleared) return skipped;
       await this.store.deletePerson(p.platform, p.userId);
       counts.deletedPersons++;
     }
     for (const e of events) {
+      await breathe();
       if (this.cleared) return skipped;
       await this.store.deleteEvent(e.id);
       counts.deletedEvents++;
     }
     for (const e of entities) {
+      await breathe();
       if (this.cleared) return skipped;
       await this.store.deleteEntity(e.id);
       counts.deletedEntities++;
@@ -1381,7 +1392,11 @@ export class RelationService {
     return this.track(() => this.rewriteSnapshot(decay));
   }
 
-  private async rewriteSnapshot(decay: WeightDecayCfg, snapshot?: RelationGraphSnapshot) {
+  private async rewriteSnapshot(
+    decay: WeightDecayCfg,
+    breathe = timeSlice(this.signal),
+    snapshot?: RelationGraphSnapshot,
+  ) {
     if (decay.halfLifeDays <= 0) {
       return { events: 0, entities: 0, edges: 0 };
     }
@@ -1395,6 +1410,7 @@ export class RelationService {
     ) => {
       let count = 0;
       for (const item of items) {
+        await breathe();
         if (this.cleared) break;
         const weight = effectiveWeight(item.weight, item.lastReinforcedAt, now, decay, item.decayBase);
         if (Math.abs(weight - item.weight) < 1e-6) continue;
@@ -1498,10 +1514,11 @@ export class RelationService {
     const triggerCount = quotaTrigger(quota.hysteresisPct);
     const targetPct = quota.targetPct ?? 0.8;
     const decayCfg: WeightDecayCfg = quota.decay ?? { halfLifeDays: 0, floor: 0.3 };
+    const breathe = timeSlice(this.signal);
     // 从同一张图扣掉两轮孤儿、配额节点和它们的关联边，每条记录只进入一次删除清单。
     const rejects: MetadataEntry[] = [];
     const snap = await this.store.loadAll(rejects);
-    await this.rewriteSnapshot(decayCfg, snap);
+    await this.rewriteSnapshot(decayCfg, breathe, snap);
     const removed: ReturnType<typeof findOrphans> = { persons: [], events: [], entities: [], danglingEdges: [] };
     const drop = <T>(items: T[], batch: T[], deleted: T[]) => {
       if (!batch.length) return items;
@@ -1598,7 +1615,7 @@ export class RelationService {
     if (!complete || this.cleared) return counts;
 
     // 4) 把 PageRank 写回三类节点；同时运行社群发现（Louvain / Leiden / SLPA 可切换），把主社群 communityId 一并写回
-    //    （同一批 snapshot 保证可比）。
+    //    （同一批 snapshot 保证可比）。逐条核对完一次提交：标签只在同一批内可比，写到一半就让出，读图的会把两批的混在一起。
     {
       const alg: 'louvain' | 'leiden' | 'slpa' = quota.communityAlgorithm ?? 'louvain';
       const { memberships, primary } = discoverCommunities(snap, alg);
@@ -1609,9 +1626,23 @@ export class RelationService {
         `[user-relation] community algorithm=${alg} Q=${q.toFixed(4)} communities=${allCommIds.size} (nodes=${snap.persons.length + snap.events.length + snap.entities.length})`,
       );
       const fields = rankFields(pr, primary, now);
-      for (const p of snap.persons) await this.writeBackPersonIfLive(p, fields(p.id));
-      for (const ev of snap.events) await this.writeBackEventIfLive(ev, fields(ev.id));
-      for (const en of snap.entities) await this.writeBackEntityIfLive(en, fields(en.id));
+      const ranked = async <T extends { id: string; firstSeenAt: number }>(
+        nodes: T[],
+        get: (node: T) => Promise<T | undefined>,
+      ) => {
+        const written: T[] = [];
+        for (const node of nodes) {
+          await breathe();
+          const live = await get(node);
+          if (this.isLive(node, live)) written.push({ ...live, ...fields(node.id) });
+        }
+        return written;
+      };
+      await this.store.upsertNodes({
+        persons: await ranked(snap.persons, p => this.store.getPerson(p.platform, p.userId)),
+        events: await ranked(snap.events, e => this.store.getEvent(e.id)),
+        entities: await ranked(snap.entities, e => this.store.getEntity(e.id)),
+      });
     }
 
     return counts;
@@ -2399,6 +2430,7 @@ export class RelationService {
           });
           // 没有整理模型时只记候选、不改图：名字相同不等于同一对象，要经模型核验才合并
           if (!opts.autoLink || !llmModel) continue;
+          await breathe();
           // 落笔核实况：本 pass 前面的对可能已把 a 或 b 真合并删掉（同 norm 组 ≥3 成员，或成员已在另一同名组被吸收）；
           // 快照旧拷贝不能再拿去核验、铸 is-alias-of 边（端点已死即成悬空边），这一对直接跳过。
           // 死者的 name/aliases 已随真合并并入其 canonical，组内存活成员之间的对照常合并。
@@ -2500,6 +2532,7 @@ export class RelationService {
       const collect = async (list: EntityNode[], crossKind: boolean) => {
         const threshold = crossKind ? 0.9 : 0.86;
         for (let i = 0; i + 1 < list.length; i++) {
+          await breathe();
           const a = list[i];
           const an = names.get(a);
           if (!an) continue;
@@ -2564,6 +2597,7 @@ export class RelationService {
       let lowScoreSkipped = 0;
 
       for (const cand of candidates) {
+        await breathe();
         const { a, b } = cand;
         const sA = scoreOf(a.id);
         const sB = scoreOf(b.id);
@@ -2763,6 +2797,7 @@ export class RelationService {
       let longest = 0;
       for (const name of names.values()) longest = Math.max(longest, name.length);
       for (const parent of graph.entities) {
+        await breathe();
         const name = names.get(parent.id);
         if (!name || name.length === longest) continue;
         for (const child of graph.entities) {
@@ -3031,6 +3066,7 @@ export class RelationService {
     const structuralThreshold = 0.5;
     const logger = this.logger;
 
+    const breathe = timeSlice(this.signal);
     const snapshot = await this.store.loadAll();
     let graph = snapshot;
     let nodes: ReturnType<typeof indexNodes> | undefined;
@@ -3103,6 +3139,7 @@ export class RelationService {
         if (norm) globalByTitle.set(norm, g);
       }
       for (const ev of snapshot.events) {
+        await breathe();
         if (ev.sessionScope === 'global') continue;
         const norm = normalizeName(ev.title);
         if (!norm) continue;
@@ -3143,7 +3180,6 @@ export class RelationService {
 
     // 跨作用域合并后只预热仍在的事件，每个编号只读一次。缺席或未算出的向量不进表。
     const eventVecCache = new Map<string, number[]>();
-    const breathe = timeSlice(this.signal);
     const { embedding } = opts;
     if (embedding) {
       let embeddedCount = 0;
@@ -3225,6 +3261,7 @@ export class RelationService {
     const report: EventDuplicateCandidate[] = [];
     const confirmed: Candidate[] = [];
     for (const cand of candidates) {
+      await breathe();
       const decision = opts.llmModel
         ? await judge(opts.llmModel, cand.a, cand.b, 'wide-recall', {
             ...(cand.cosineScore !== null ? { cosineScore: cand.cosineScore } : {}),
