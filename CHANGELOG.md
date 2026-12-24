@@ -101,6 +101,7 @@
 - @aalis/plugin-checkpoint：待办这类状态的插件停用着时撤销「回滚到会话末尾」，报错写明，对话与文件都不动，启用它之后再撤销。原先对话放回来了，报撤销成功，待办没有写回、也写不回了。
 - @aalis/schema-message、@aalis/plugin-agent：agent 停下（停机、停用、重载）时一起被中止的工具，它的结果在会话历史里带元数据 `agentStopped`（`WellKnownMetadataKeys.AgentStopped`）。检查点据此认出它自己停下之后这一轮还有没有工具在正常地做，模型请求断了的、那之后才停机的都不会漏。
 - @aalis/api-storage、@aalis/plugin-tool-system、@aalis/plugin-office：要写的文件、要建的目录那里现在是符号链接的，文件工具、下载、保存文档与 `pdf_convert` 不出审批卡就报错，存自定义的工具与技能也是。原先链接指到范围外的先出一张卡，批了也写不成；卡上写的是它指到的地方，发在群里时群里都看得到，直接拒的话里也有。要建的目录那里是指到目录的链接的照旧，算已经在了。写文件与命令一起交判定的插件自己先经 `refuseLinks`。
+- @aalis/plugin-storage-local、@aalis/api-storage：macOS 上，启动或重载插件的那一两秒里改的人设、子代理类型、用户插件不再漏掉。系统在挂上、撤掉任何一处文件监听时会丢掉那一刻前后几十毫秒里的变化，原先这期间改的要等到再改一次或重启才生效；现在过一秒给每一处监听各补报一次。存储契约写明没有变化时 `watch` 也可能报，收到就照现状重读。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/util-content-dirs：删工具、技能的附属文件，那里是符号链接的，批了就删掉链接本身。原先看的是它指到的地方：指到不在了的，`custom_tool_update` 说已更新、`skill_remove_file` 说文件不存在，链接都还在；指到她读不得的，批了删不掉，回的话里写着它指到哪；指到目录的当成目录拒绝。util-content-dirs 加 `itemAt`。
 - @aalis/plugin-adapter-onebot：消息存档重载或停用着的那一刻（如存了一次它的配置），QQ 群里与私聊里说的话在它回来之后补进历史，排在之后说的前面。原先没有谁记下，历史里一直少这几句，要到宿主重启才可能补上。
 - @aalis/plugin-adapter-onebot：补漏收的消息时，取好了、正等着清空做完才写，这时又收到了其中一条、随后没清成的，历史里只有一份，原先两份。

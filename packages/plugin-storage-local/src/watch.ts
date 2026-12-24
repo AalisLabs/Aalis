@@ -4,6 +4,24 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 type Changed = (path: string) => void;
 type Failed = (error: unknown) => void;
 
+/** 挂上、撤掉监听之后多久补报：重建好系统的事件流要几毫秒到几十毫秒 */
+const REPORT_AGAIN_MS = 1000;
+
+/** macOS 上正挂着的各处，各是把自己报一次的函数 */
+const watched = new Set<() => void>();
+let reportAgain: NodeJS.Timeout | undefined;
+
+/**
+ * macOS 上本进程监听的目录共用系统的一条事件流，挂上、撤掉哪一个它都重建，重建好之前的变化与还没送到的变化都丢掉，别处的也一样。
+ * 重建好了没有通知，所以过一会儿给此刻挂着的每一处各补报一次
+ */
+function streamRebuilt(): void {
+  clearTimeout(reportAgain);
+  reportAgain = setTimeout(() => {
+    for (const report of watched) report();
+  }, REPORT_AGAIN_MS).unref();
+}
+
 /**
  * 监听存储根 root 里的 path：是目录就看整棵树，是文件就看它自己。变了的那一处（绝对路径）交给 changed；有监听不了的，原因交给
  * failed，别处照常监听。path 此刻不存在时抛 ENOENT。返回的函数把监听关掉。
@@ -27,8 +45,14 @@ export function watchPath(root: string, path: string, changed: Changed, failed: 
         if (name === null || name === basename(at)) changed(path);
       });
     });
+  const report = () => changed(path);
+  if (process.platform === 'darwin') {
+    watched.add(report);
+    streamRebuilt();
+  }
   return () => {
     for (const watcher of watchers) watcher.close();
+    if (watched.delete(report)) streamRebuilt();
   };
 }
 

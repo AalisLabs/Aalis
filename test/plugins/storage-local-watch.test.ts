@@ -69,7 +69,8 @@ describe('storage-local watch', () => {
       events.push(e);
     });
     try {
-      await sleep(100); // 等 watcher 就绪
+      await sleep(1500); // 等 watcher 就绪；挂上之后补报的不算
+      events.length = 0;
 
       await storage.writeFile('data:/notes/a.txt', 'v1');
       expect(await waitUntil(() => events.length >= 1), '第一次覆盖写应有事件').toBe(true);
@@ -94,7 +95,7 @@ describe('storage-local watch', () => {
     const events: StorageWatchEvent[] = [];
     const unwatch = storage.watch!(uri, e => void events.push(e));
     try {
-      await sleep(500); // 等 watcher 就绪；建的时候的事件不算
+      await sleep(1500); // 等 watcher 就绪；建的时候的事件与挂上之后补报的不算
       events.length = 0;
       writeFileSync(join(root, 'notes', 'other.txt'), 'x');
       writeFileSync(join(root, 'other.txt'), 'x');
@@ -130,6 +131,28 @@ describe('storage-local watch', () => {
     expect(() => unwatch()).not.toThrow();
   });
 
+  // macOS 上本进程的监听共用系统的一条事件流，挂上、撤掉哪一处它都重建，还没送到的变化随之丢掉
+  it.each(['挂上', '撤掉'])('改完马上%s别处的监听：这些改动照样都报得出', async how => {
+    const dirs = Array.from({ length: 20 }, (_, i) => `d${i}`);
+    for (const dir of dirs) mkdirSync(join(base, 'state', 'notes', dir));
+    await sleep(500); // 建的时候的事件不算
+    const heard = new Set<string>();
+    const watch = (dir: string) => storage.watch!(`data:/notes/${dir}`, () => void heard.add(dir));
+    const others = how === '撤掉' ? dirs.map(() => storage.watch!('data:/notes/a.txt', () => {})) : [];
+    if (how === '撤掉') {
+      for (const dir of dirs) watch(dir);
+      await sleep(1500); // 等 watcher 就绪；挂上之后补报的不算
+      heard.clear();
+    }
+    for (const [i, dir] of dirs.entries()) {
+      if (how === '挂上') watch(dir);
+      writeFileSync(join(base, 'state', 'notes', dir, 'new.txt'), 'x');
+      others[i]?.();
+    }
+    await waitUntil(() => heard.size === dirs.length);
+    expect(dirs.filter(dir => !heard.has(dir))).toEqual([]);
+  });
+
   // 监听的地址、被换掉的那一处与之后原地改的文件（相对存储根）
   it.each([
     ['目录自己', 'data:/notes', 'notes', 'notes/a.txt'],
@@ -149,6 +172,7 @@ describe('storage-local watch', () => {
     build(root);
     const events: StorageWatchEvent[] = [];
     const unwatch = storage.watch!(uri, e => void events.push(e));
+    await sleep(1500); // 挂上之后补报的不算
     try {
       for (const way of ['删了再放', '改名换上']) {
         const spare = join(base, `spare-${way}`);
