@@ -177,7 +177,7 @@ interface SessionFieldReader<S> {
 | [plugin-tools](../plugins/plugin-tools.md) | `enabledToolGroups` | 全部 | owner | 在本机（WebUI、终端）建的会话全部分组，别的会话开声明为默认的分组 |
 | plugin-tools | `toolSwitches`（单个工具的开关） | 全部 | owner | 空，按分组 |
 | [plugin-skills](../plugins/plugin-skills.md) | `enabledSkills` | 全部 | owner | `['*']` |
-| [plugin-memory-summary](../plugins/plugin-memory-summary.md) | `compressAt`、`compressWithSessionModel`（用会话的模型压缩） | 全部 | owner | 0.8；关 |
+| [plugin-memory-summary](../plugins/plugin-memory-summary.md) | `summaryBudgetRatio`（摘要预算）、`compressAt`、`compressWithSessionModel`（用会话的模型压缩）、`compressWhenIdle`（闲时压缩）、`idleSeconds`（静置多久，秒）、`idleCompressAt`（用量到自动压缩线的多少才压） | 全部 | owner | 0.1；0.8；关；关；240；0.5 |
 | [plugin-checkpoint](../plugins/plugin-checkpoint.md) | `coverage`（记检查点的会话） | 全部 | owner | 按受众（`ownerOnly`） |
 | [plugin-session-manager](../plugins/plugin-session-manager.md) | 能读到的会话 `readScope`、自动带进来的会话 `passiveScope` | 全部 | owner | 全部；全部 |
 | [plugin-memory-history](../plugins/plugin-memory-history.md) | 被动注入 `injectEnabled` | 全部 | owner | 开 |

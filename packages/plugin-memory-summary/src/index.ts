@@ -341,6 +341,34 @@ const configSchema = defineConfig({
     description: t('sessionModelDescription'),
     session: { prominence: 'advanced' },
   },
+  // 按会话字段：只有 owner 能改
+  compressWhenIdle: {
+    type: 'boolean',
+    label: t('whenIdleLabel'),
+    default: false,
+    description: t('whenIdleDescription'),
+    session: { prominence: 'advanced' },
+  },
+  // 按会话字段：只有 owner 能改
+  idleSeconds: {
+    type: 'number',
+    label: t('idleSecondsLabel'),
+    min: 1,
+    max: 86_400,
+    default: 240,
+    description: t('idleSecondsDescription'),
+    session: { prominence: 'advanced' },
+  },
+  // 按会话字段：只有 owner 能改
+  idleCompressAt: {
+    type: 'number',
+    label: t('idleCompressAtLabel'),
+    min: 0.1,
+    max: 1,
+    default: 0.5,
+    description: t('idleCompressAtDescription'),
+    session: { prominence: 'advanced' },
+  },
 });
 
 /** 挑不出能对话的模型：这个原因只打一条统一的 warn，不再逐次打「压缩没有压成」 */
@@ -621,8 +649,10 @@ async function run(caps: Caps): Promise<void> {
    * 才重试。按轮数退避而不按用量又涨了多少：用量是硬裁剪之后量的，涨到裁剪预算就不再涨
    */
   const failures = new Map<string, { count: number; turns: number }>();
-  /** 每个会话最近开始的回合（turnId）。压成或清空时丢掉：那之后才结束的一轮，用量是按那之前的历史算的，不能用来判下一次压缩 */
+  /** 每个会话最近开始的回合（turnId）。压成、清空或回滚时丢掉：那之前开始的一轮，用量是按改动之前的历史算的，不能用来判压缩 */
   const openTurns = new Map<string, string>();
+  /** 等着闲时压缩的（见 agent:turn:after）：每轮至多一个，到点自己看那一轮的用量还作不作数，不逐处撤 */
+  const waiting = new Set<ReturnType<typeof setTimeout>>();
 
   /** 这个会话此刻的自动压缩线：每次现读，改了下一轮即生效。platform 是入口平台：没有出生平台的会话按它选平台档 */
   const compressAtOf = (sessionId: string, platform?: string) => fields.get(sessionId, { platform }).compressAt;
@@ -1229,11 +1259,24 @@ async function run(caps: Caps): Promise<void> {
     return next();
   });
 
+  /** 不等压完；没压成的记下，之后隔几轮再试 */
+  function compressInBackground(sessionId: string): void {
+    const work = compressHistory(sessionId);
+    const pending = summarizing.get(sessionId);
+    work.catch(() => {
+      // 期间被清空的不记：清理已丢掉这个会话的记录，留下清理前的次数会让之后的压缩迟迟不来
+      if (!pending?.signal.aborted)
+        failures.set(sessionId, { count: (failures.get(sessionId)?.count ?? 0) + 1, turns: 0 });
+    });
+  }
+
   // === 回合结束时判一次是否该压缩（只判回复了与没回复的回合：被停下、被打断与出错的不判）===
   // 只认这一轮最后一次调用的用量：token:request 的快照不带 turnId，上一轮留下的属于别的回合；这一轮开始之后压成过或清空过的，
   // 它的用量是按那之前的历史算的，也不认。回合进行中不在后台改持久化的历史：长工具循环中途改历史，会与 agent 手里的
   // 消息列表对不上。可压缩部分按硬裁剪之前的历史算：裁掉的仍在会话里，全量压缩一并压掉。会话条数是回合结束时的、只数对话
-  // 消息：结局为 replied 时最后一次调用之后还落库最终回复，加上它；silent 落库的回合记录是事件标记，不算
+  // 消息：结局为 replied 时最后一次调用之后还落库最终回复，加上它；silent 落库的回合记录是事件标记，不算。
+  // 没到线、开了闲时压缩的，过了那么久这一轮仍是最近的一轮、历史没变过就压。用量照到线时的规则对着线的一部分判：压不掉的占了大半时
+  // 压一次省不下多少，之后又会接着压。子会话做完多半不再来话，不等
   hooks.use.middleware('agent:turn:after', async (data, next) => {
     await next();
     if (data.outcome !== 'replied' && data.outcome !== 'silent') return;
@@ -1254,17 +1297,24 @@ async function run(caps: Caps): Promise<void> {
       historyMessages: usage.historyMessages + (data.outcome === 'replied' ? 1 : 0),
     };
     const { platform, historyLimit } = usage;
-    if (!compressionDue(amounts, { compressAt: compressAtOf(sessionId, platform), historyLimit })) return;
-    logger.use.info(
-      `到了压缩线（用量 ${usage.used}/${usage.contextWindow}${usage.trimmed ? '，被硬裁剪过' : ''}，会话条数 ${amounts.historyMessages}），后台压缩: session=${sessionId}`,
-    );
-    const work = compressHistory(sessionId);
-    const pending = summarizing.get(sessionId);
-    work.catch(() => {
-      // 期间被清空的不记：清理已丢掉这个会话的记录，留下清理前的次数会让之后的压缩迟迟不来
-      if (!pending?.signal.aborted)
-        failures.set(sessionId, { count: (failures.get(sessionId)?.count ?? 0) + 1, turns: 0 });
-    });
+    const { compressAt, compressWhenIdle, idleSeconds, idleCompressAt } = fields.get(sessionId, { platform });
+    if (compressionDue(amounts, { compressAt, historyLimit })) {
+      logger.use.info(
+        `到了压缩线（用量 ${usage.used}/${usage.contextWindow}${usage.trimmed ? '，被硬裁剪过' : ''}，会话条数 ${amounts.historyMessages}），后台压缩: session=${sessionId}`,
+      );
+      return compressInBackground(sessionId);
+    }
+    if (lifecycle.use.signal.aborted || !compressWhenIdle) return;
+    const enough = compressionLine(amounts, compressAt) * idleCompressAt;
+    if (amounts.used < enough || amounts.compressible < enough / 2) return;
+    if (sessionManager.present && sessionManager.use.getSession(sessionId)?.parentId) return;
+    const timer = setTimeout(() => {
+      waiting.delete(timer);
+      if (openTurns.get(sessionId) !== data.turnId) return;
+      logger.use.info(`${idleSeconds} 秒没有新的一轮，后台压缩: session=${sessionId}`);
+      compressInBackground(sessionId);
+    }, idleSeconds * 1000);
+    waiting.add(timer);
   });
 
   // 统一记忆清除：通过 memory:clear hook 参与编排（删除会话也走它）；登记 summary 类型，/clear -t 才选得中
@@ -1332,6 +1382,7 @@ async function run(caps: Caps): Promise<void> {
     },
     write(sessionId, value) {
       const earlier = value as SummaryData | undefined;
+      openTurns.delete(sessionId);
       return withoutCompression(
         id => id === sessionId,
         async () => {
@@ -1351,6 +1402,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 清理：等在途的压缩落定（开始关时还没开始归档的不再落定，见 compressHistory），再记卸载
   lifecycle.use.onDispose(async () => {
+    for (const timer of waiting) clearTimeout(timer);
     while (compressing.size > 0) await Promise.all(compressing);
     logger.use.info('会话摘要插件已卸载');
   }, '等在途的压缩');

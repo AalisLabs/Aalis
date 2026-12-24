@@ -15,6 +15,12 @@ const SOURCE = {
   sessionModelLabel: '用会话的模型压缩',
   sessionModelDescription:
     '接着这个会话的上下文压缩：用会话的模型，能用上缓存；花费按会话的模型算。关着时用 llm 服务给本插件挑的模型',
+  whenIdleLabel: '闲时压缩',
+  whenIdleDescription: '一轮结束后静置一阵、没有新的一轮就压缩一次，省得模型服务的缓存过期后整份重读',
+  idleSecondsLabel: '闲时压缩：静置多久（秒）',
+  idleSecondsDescription: '要比缓存留的时间短，如缓存留 5 分钟就填 240',
+  idleCompressAtLabel: '闲时压缩：用量下限',
+  idleCompressAtDescription: '用量到自动压缩线的这个比例才压；其中大半压不掉的不压',
   displayName: '记忆摘要',
   compressionLabel: '会话压缩',
   noChatModel: '没有可用的对话模型',

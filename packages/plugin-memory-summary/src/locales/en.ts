@@ -15,6 +15,14 @@ export default defineLocale<Source>()({
   sessionModelLabel: "Compact with the session's model",
   sessionModelDescription:
     "Compact by continuing this session's context: uses the session's model and can reuse its cache; the cost follows the session's model. When off, the model the llm service picks for this plugin is used",
+  whenIdleLabel: 'Compact when idle',
+  whenIdleDescription:
+    "Compact once when a turn is followed by a quiet spell, so the history is not read again in full after the model service's cache expires",
+  idleSecondsLabel: 'Compact when idle: quiet time (seconds)',
+  idleSecondsDescription: 'Keep it shorter than the cache lifetime, e.g. 240 for a 5-minute cache',
+  idleCompressAtLabel: 'Compact when idle: minimum usage',
+  idleCompressAtDescription:
+    'Compact only when usage reaches this share of the auto-compaction threshold and at least half of that can be compacted',
   displayName: 'Memory summary',
   compressionLabel: 'Session compaction',
   noChatModel: 'No chat model is available',
