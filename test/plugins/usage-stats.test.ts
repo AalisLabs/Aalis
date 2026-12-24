@@ -60,7 +60,12 @@ function providerPlugin(name: string, balance?: () => Promise<LLMBalance[]>) {
   });
 }
 
-async function start(home: string, config: Record<string, unknown> = {}) {
+/** reading 在插件读回账本之前调：这时发的用量要等账本读完才记得进 */
+async function start(
+  home: string,
+  config: Record<string, unknown> = {},
+  reading?: (emit: (usage: LLMUsageEvent) => Promise<void>) => Promise<void>,
+) {
   const warnings: string[] = [];
   const logger: Logger = {
     debug() {},
@@ -72,7 +77,14 @@ async function start(home: string, config: Record<string, unknown> = {}) {
   const app = new App({ logger });
   provideEvents(app);
   apps.push(app);
-  app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
+  const files = memoryStorage(new Map(), home);
+  app.bind({ provide }).provide.use(storage, {
+    ...files,
+    async resolveLocalPath(...args) {
+      await reading?.(usage => app.bind({ events }).events.use.emit('llm:usage', usage));
+      return (await files.resolveLocalPath?.(...args)) ?? '';
+    },
+  });
   const pages = pageHost();
   hosts.push(pages);
   app.bind({ provide }).provide.use(webuiServer, pages.service);
@@ -181,6 +193,33 @@ describe('plugin-usage-stats', () => {
       '2026-10-04',
       '2026-09-28',
     ]);
+  });
+
+  it('读回账本期间结束的调用照样记：时刻是结束的那一刻，排在旧账后面，合计与账本里都有，重启后只读回一次', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const home = tempHome();
+    const first = await start(home);
+    await first.record(SEP_28, { inputTokens: 1 });
+    await first.app.stop();
+
+    const second = await start(home, {}, async emit => {
+      vi.setSystemTime(OCT_4);
+      await emit({ provider: 'fake-llm', model: 'a', inputTokens: 20, outputTokens: 0 });
+      vi.setSystemTime(OCT_5);
+    });
+    await second.record(OCT_5, { inputTokens: 300 });
+    const days = [
+      { day: '2026-10-05', input: 300 },
+      { day: '2026-10-04', input: 20 },
+      { day: '2026-09-28', input: 1 },
+    ];
+    expect(await second.pages.data<TableRow[]>(PAGE, 'days')).toMatchObject(days);
+    await second.app.stop();
+
+    const third = await start(home);
+    expect(await third.pages.data<TableRow[]>(PAGE, 'days')).toMatchObject(days);
+    const lines = readFileSync(ledgerOf(home), 'utf8').trim().split('\n');
+    expect(lines.map(line => JSON.parse(line).inputTokens)).toEqual([1, 20, 300]);
   });
 
   it('账本末尾留着写了一半的一行（磁盘满、断电）：之后记的自成一行，读回时只少那半行；空行不算读不懂', async () => {

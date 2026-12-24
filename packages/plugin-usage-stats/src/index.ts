@@ -154,6 +154,10 @@ async function run(caps: Caps): Promise<void> {
   const prices = parsePrices(cfg.prices);
   /** 填了单价才有费用一列 */
   const priced = prices.size > 0;
+  // 监听在读回账本之前就接上：账本越长读得越久，这期间结束的调用先攒着，读完再记
+  const early: LedgerLine[] = [];
+  let record = (line: LedgerLine): void => void early.push(line);
+  events.use.on('llm:usage', usage => record({ at: Date.now(), ...usage }));
   const file = await caps.storage.use.resolveLocalPath('data:/usage/llm-calls.jsonl', 'write');
 
   /** 日期（本地时区）→ 模型（JSON 写的 [服务商, 模型]）→ 合计 */
@@ -369,13 +373,13 @@ async function run(caps: Caps): Promise<void> {
   };
   caps.llm.watch(recheck);
 
-  events.use.on('llm:usage', usage => {
-    const line: LedgerLine = { at: Date.now(), ...usage };
+  record = line => {
     add(line);
     writing = writing
       .then(() => appendFile(file, `\n${JSON.stringify(line)}`))
       .catch(err => logger.use.warn(`用量账本追加失败 (${file}):`, err));
     // 只作废三张表：「余额」不跟着每次调用重查
     for (const component of ['days', 'weeks', 'models']) page.invalidate(component);
-  });
+  };
+  for (const line of early) record(line);
 }
