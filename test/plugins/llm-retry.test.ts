@@ -876,11 +876,22 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
           calls: 1,
           says: '上游说明：没额度了',
         },
-        ...['error', 'insufficient_system_resource', 'aborted'].map(finish_reason => ({
+        {
+          kind: '错误没有说明，结束原因写 error',
+          choice: { error: { code: 500 }, finish_reason: 'error' },
+          calls: 4,
+          says: '详情见日志',
+        },
+        ...Object.entries({
+          error: '服务商没说原因',
+          insufficient_system_resource: '服务商的推理资源不足',
+          aborted: '生成被服务商打断',
+          abort: '生成被服务商打断',
+        }).map(([finish_reason, why]) => ({
           kind: `没有 error 对象，结束原因写 ${finish_reason}`,
           choice: { error: null, finish_reason },
           calls: 4,
-          says: '详情见日志',
+          says: why,
         })),
       ].map(reply => ({ ...c, ...reply })),
     ),
@@ -1026,7 +1037,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
       state.reply = () => thenEnd(end);
       const { handle } = await start(plugin, config);
 
-      expect(String((await outcome(call.run(handle))).error)).toContain('在应答流里报错');
+      expect(String((await outcome(call.run(handle))).error)).toContain('生成被服务商打断');
       expect(state.calls()).toBe(4);
     });
 

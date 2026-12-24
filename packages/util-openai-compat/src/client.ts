@@ -153,8 +153,16 @@ function errorIn(body: string): unknown {
   }
 }
 
-/** 候选的结束原因里说明生成半路断开、内容没说完的几种：中转站的 error，DeepSeek 的推理资源不足与生成被打断 */
-const BROKEN_OFF: ReadonlySet<unknown> = new Set(['error', 'insufficient_system_resource', 'aborted']);
+/**
+ * 候选的结束原因里说明生成半路断开、内容没说完的几种，与给人看的说法：中转站的 error，DeepSeek 的推理资源不足与生成被打断，vLLM 的
+ * 请求被服务端停下
+ */
+const BROKEN_OFF: ReadonlyMap<unknown, 'brokenOff' | 'outOfResources' | 'interrupted'> = new Map([
+  ['error', 'brokenOff'],
+  ['insufficient_system_resource', 'outOfResources'],
+  ['aborted', 'interrupted'],
+  ['abort', 'interrupted'],
+]);
 
 /** 应答里能写错误的一层 */
 interface Reporting {
@@ -265,13 +273,16 @@ export class CompatClient {
 
   /**
    * 应答头已是 200、上游在应答里报的错（failed 见 failedLayer），stream 为真时报在应答流的一帧里：整段应答或整帧的摘录记 warn，
-   * 抛出带上游说明的一行，没有说明时写详情见日志；限速、服务端出错与没有 error、只写了半路断开的报成可以重发的 TransientError
+   * 抛出带上游说明的一行，没有说明时写详情见日志；没有 error、只写了半路断开的写明是怎么断的，报成可以重发的 TransientError，限速与
+   * 服务端出错也报成它
    */
   private upstreamError(body: string, failed: Reporting, stream: boolean): Error {
     const { provider } = this.dialect;
     this.logger.warn(`${provider} 应答里报错: ${bodyExcerpt(body)}`);
+    const broken = hasResponseError(failed.error) ? undefined : BROKEN_OFF.get(failed.finish_reason);
+    if (broken) return new TransientError(t(broken, { provider }));
     const message = upstreamMessage(failed);
-    const Failure = !hasResponseError(failed.error) || canResend(failed.error) ? TransientError : TextError;
+    const Failure = canResend(failed.error) ? TransientError : TextError;
     return new Failure(
       textClauses([
         t(stream ? 'streamError' : 'responseError', { provider }),

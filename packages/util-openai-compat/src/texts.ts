@@ -25,6 +25,9 @@ const SOURCE = {
   emptyBody: '{provider} API 返回了空的响应体，无法进行流式读取',
   streamError: '{provider} 在应答流里报错',
   responseError: '{provider} 在应答里报错',
+  brokenOff: '{provider} 没写完这次回复就停下了，服务商没说原因。过一会儿再试',
+  outOfResources: '{provider} 没写完这次回复就停下了：服务商的推理资源不足。过一会儿再试',
+  interrupted: '{provider} 没写完这次回复就停下了：生成被服务商打断。过一会儿再试',
   imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
   toolNameClash:
     '发给 {provider} 的函数名只含字母、数字、_ 与 -，至多 {limit} 个字符，工具 {first} 与 {second} 发出去都是 {name}，模型的调用分不出是哪一个，这次请求没有发出；改掉其中一个工具的名字',

@@ -25,6 +25,10 @@ export default defineLocale<Source>()({
   emptyBody: 'The {provider} API returned an empty response body, so the stream cannot be read',
   streamError: '{provider} reported an error in the response stream',
   responseError: '{provider} reported an error in the response',
+  brokenOff: '{provider} stopped before finishing this reply, and the provider gave no reason. Try again later',
+  outOfResources:
+    '{provider} stopped before finishing this reply: the provider ran out of inference resources. Try again later',
+  interrupted: '{provider} stopped before finishing this reply: the provider interrupted it. Try again later',
   imagesUnavailable: 'Could not get any of the images ({count} in total); refusing to fall back to a text-only request',
   toolNameClash:
     'Function names sent to {provider} may use only letters, digits, _ and -, up to {limit} characters, and the tools {first} and {second} are both sent as {name}, so the model’s calls could not be told apart; this request was not sent. Rename one of the tools',
