@@ -197,6 +197,60 @@ it('衰减回写让出期间别处强化了的事件：强化留着，不被算�
   }
 });
 
+/** 把四件事并进第零场 */
+const MERGE: Parameters<RelationService['mergeNodes']>[0] = {
+  kind: 'event',
+  canonicalId: 'v0',
+  aliasIds: ['v1', 'v2', 'v3', 'v4'],
+  reason: '同一场',
+};
+/** 合并服务的 mergeAlias 时在旁看着：before 在每次合并之前调，after 在并完第几个之后调 */
+function watchMerges(service: RelationService, { before = () => {}, after = (_merged: number) => {} }) {
+  const merge = service.mergeAlias.bind(service);
+  let merged = 0;
+  vi.spyOn(service, 'mergeAlias').mockImplementation(async opts => {
+    before();
+    const done = await merge(opts);
+    after(++merged);
+    return done;
+  });
+}
+
+it('叫工具一次合并几个：每并完一个让出一次，没满 50 毫秒时不让出', async () => {
+  const { service } = await world();
+  let turn = 0;
+  const started: number[] = [];
+  watchMerges(service, { before: () => started.push(turn) });
+  busyClock(50);
+  const { result } = await turnsDuring(
+    () => service.mergeNodes(MERGE),
+    now => (turn = now),
+  );
+  expect(result.mergedAliasIds).toEqual(MERGE.aliasIds);
+  expect(new Set(started).size).toBe(4);
+  busyClock(0);
+  const straight = async () => (await world()).service.mergeNodes(MERGE);
+  expect((await turnsDuring(straight)).turns).toBe(0);
+});
+
+it.each([0, 1, 3, 4])('一次合并几个，并完 %i 个时停用：停在两个之间，并完的照实报，没并的原样留着', async count => {
+  const stop = new AbortController();
+  const { store, service } = await world(stop.signal);
+  const disable = () => stop.abort(new Error('停用'));
+  if (count === 0) disable();
+  watchMerges(service, { after: merged => merged === count && disable() });
+  busyClock(50);
+  const work = service.mergeNodes(MERGE);
+  const [done, left] = [MERGE.aliasIds.slice(0, count), MERGE.aliasIds.slice(count)];
+  if (left.length === 0) expect((await work).mergedAliasIds).toEqual(done);
+  else await expect(work).rejects.toThrow(`已并入的 [${done.join(',')}]，还没并的 [${left.join(',')}]`);
+  const { events, edges } = await store.loadAll();
+  const ids = events.map(event => event.id);
+  expect(ids).toEqual(expect.arrayContaining(['v0', ...left]));
+  expect(done.filter(id => ids.includes(id))).toEqual([]);
+  for (const id of left) expect(edges.filter(edge => 'toEventId' in edge && edge.toEventId === id)).toHaveLength(1);
+});
+
 it('随机的图上，让出与不让出的维护结果逐位相同', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
   for (let seed = 0; seed < 12; seed++) {

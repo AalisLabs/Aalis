@@ -3721,7 +3721,8 @@ export class RelationService {
 
   /**
    * 物理合并：把 aliasIds 全部并入 canonicalId，并物理删除 aliasIds。
-   * 仅支持 event / entity（人物不合并）。
+   * 仅支持 event / entity（人物不合并）。两次合并之间让出（见 timeSlice）；停用、停机时停在两个之间、抛错写明并完了哪几个，
+   * 并完的留着
    */
   async mergeNodes(opts: {
     kind: 'event' | 'entity';
@@ -3754,8 +3755,15 @@ export class RelationService {
       let totalEdgesMerged = 0;
       let totalEdgesDeleted = 0;
       const mergedAliasIds: string[] = [];
+      let left: string[] = [];
 
-      for (const aliasId of aliasIds) {
+      const breathe = timeSlice(undefined);
+      for (const [i, aliasId] of aliasIds.entries()) {
+        await breathe();
+        if (this.signal?.aborted) {
+          left = aliasIds.slice(i);
+          break;
+        }
         // alias 节点也要存在 & 与 canonical 同类
         const aliasNode =
           opts.kind === 'event' ? await this.store.getEvent(aliasId) : await this.store.getEntity(aliasId);
@@ -3776,6 +3784,8 @@ export class RelationService {
       this.logger.warn(
         `[user-relation][AUDIT] mergeNodes kind=${opts.kind} canonical=${opts.canonicalId} aliases=[${mergedAliasIds.join(',')}] by=${by} reason="${reason}" edges(rewritten=${totalEdgesRewritten} merged=${totalEdgesMerged} deleted=${totalEdgesDeleted})`,
       );
+      if (left.length > 0)
+        throw new Error(`插件正在停用，没合并完：已并入的 [${mergedAliasIds.join(',')}]，还没并的 [${left.join(',')}]`);
       return {
         canonicalId: opts.canonicalId,
         mergedAliasIds,
