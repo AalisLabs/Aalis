@@ -305,7 +305,7 @@ export default defineLocale<Source>()({
   duplicatesOmitted: '  …{count, number} more omitted',
   ackCompress: 'Compressing the relation graph (orphan cleanup + PageRank + capacity eviction), please wait…',
   compressed: 'Relation graph compressed:',
-  compressedPersons: '- People: {before, number} → {after, number} (orphans deleted: {deleted, number})',
+  compressedPersons: '- People: {before, number} → {after, number} (deleted {deleted, number}, limit {max, number})',
   compressedEvents: '- Events: {before, number} → {after, number} (deleted {deleted, number}, limit {max, number})',
   compressedEntities: '- Entities: {before, number} → {after, number} (deleted {deleted, number}, limit {max, number})',
   compressedEdges: '- Edges: {before, number} → {after, number} (deleted {deleted, number}, limit {max, number})',

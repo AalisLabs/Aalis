@@ -466,6 +466,7 @@ export function registerRelationCommands(
               before: before.persons.length,
               after: before.persons.length - deletedPersons,
               deleted: deletedPersons,
+              max: ev.maxPersons,
             }),
             t('compressedEvents', {
               before: before.events.length,

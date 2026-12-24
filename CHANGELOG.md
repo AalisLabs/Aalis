@@ -170,6 +170,7 @@
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
 - @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
+- @aalis/plugin-user-relation：`/relation compress` 的回执里，人物一行与事件、实体两行同一写法（「删 N，阈 M」）；原先写成「删 N 个孤儿」，按人物上限淘汰掉的人也说成没有连边的，主人会以为只清了没用的节点。
 - @aalis/plugin-asr-whisper-cpp：转写超时被停下的，报错写明是音频转码还是语音识别、超过了多少秒、要更久改哪一项（`timeoutMs`）。原先写的是「失败」加子进程 stderr 的末尾，多半是加载模型的日志，看着像模型或安装坏了。
 - @aalis/plugin-webui-client：从表格、文档软件里复制一段粘进输入框，进来的是文字；原先剪贴板里带着这一段的图时，只变成一张图片附件，文字没进来。复制的图片与文件照旧成为附件。
 - @aalis/plugin-flow-control：把回复后冷却（`cooldownSeconds`）调小或关掉，已经在冷却的群从下一条消息起就按新的算；原先要等旧的时长走完，设过 600 秒、回过一句之后改回 0，这个群还要十分钟才理人。调大、打开也按上次回复的时刻算。

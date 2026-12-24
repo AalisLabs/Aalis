@@ -289,7 +289,7 @@ const SOURCE = {
   duplicatesOmitted: '  …省略 {count, number} 条',
   ackCompress: '正在压缩关系图（孤儿清理 + PageRank 计算 + 容量淘汰），请稍候…',
   compressed: '关系图压缩完成：',
-  compressedPersons: '- 人物：{before, number} → {after, number}（删 {deleted, number} 个孤儿）',
+  compressedPersons: '- 人物：{before, number} → {after, number}（删 {deleted, number}，阈 {max, number}）',
   compressedEvents: '- 事件：{before, number} → {after, number}（删 {deleted, number}，阈 {max, number}）',
   compressedEntities: '- 实体：{before, number} → {after, number}（删 {deleted, number}，阈 {max, number}）',
   compressedEdges: '- 边：  {before, number} → {after, number}（删 {deleted, number}，阈 {max, number}）',

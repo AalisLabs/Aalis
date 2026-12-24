@@ -122,7 +122,7 @@ function world({
     rewriteWeights: async () => ({ events: 1, entities: 2, edges: 3 }),
     consolidate: async () => CONSOLIDATED,
     loadAll: async () => snapshots.shift(),
-    evictByQuota: vi.fn(async () => ({ deletedPersons: 0, deletedEvents: 0, deletedEntities: 0, deletedEdges: 2 })),
+    evictByQuota: vi.fn(async () => ({ deletedPersons: 1, deletedEvents: 0, deletedEntities: 0, deletedEdges: 2 })),
     pruneOrphans: vi.fn(async () => ({
       deletedPersons: 0,
       deletedEvents: 0,
@@ -319,11 +319,13 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
   });
 
   it.each([
-    [0, '边：  7 → 4（删 3，阈 0）'],
-    [5, '边：  7 → 5（删 2，阈 0）'],
-  ] as const)('人物上限为 %i 时，压缩回执计入清掉的悬空边或配额淘汰的边', async (maxPersons, expected) => {
-    const { run } = world({ maxPersons, snapshots: [graphOf(2, 3, 4, 7)] });
-    expect(await run(GROUP, 'onebot', 'compress')).toContain(expected);
+    ['zh-CN', 0, '- 人物：2 → 2（删 0，阈 0）', '- 边：  7 → 4（删 3，阈 0）'],
+    ['zh-CN', 5, '- 人物：2 → 1（删 1，阈 5）', '- 边：  7 → 5（删 2，阈 0）'],
+    ['en', 5, '- People: 2 → 1 (deleted 1, limit 5)', '- Edges: 7 → 5 (deleted 2, limit 0)'],
+  ])('%s，人物上限为 %i 时，压缩回执计入清掉的悬空边或配额淘汰的边；删掉的人与别的几行同一写法，不说成孤儿', async (language, maxPersons, persons, edges) => {
+    const { run } = world({ language, maxPersons, snapshots: [graphOf(2, 3, 4, 7)] });
+    const lines = String(await run(GROUP, 'onebot', 'compress')).split('\n');
+    expect([lines[1], lines[4]]).toEqual([persons, edges]);
   });
 
   it.each([
