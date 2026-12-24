@@ -131,8 +131,8 @@ function nextMark({ source, owners }: Page, at: number, wanted: RegExp): RegExpE
  * inside 为这一段从第几格写起，own 为 at 这一行从第几格写起。isRow 为表格的一行：它就是原文的一行，公式不跨行。
  *
  * `$$` 也用来写价位（「人均 $$」），成对的要占满整行才算：开头后面就换行、收尾在行首，或开头在行首、收尾后面就换行；没占满的，
- * 里面要有 LaTeX 命令。`\[` 与 `\]` 没有这一条。正在输出时末尾还没收尾的，开头后面就换行、在行首或里面有命令的先画写完的几行，头一行还
- * 没写完的照原文显示；接在文字后面的 `$$`，写完的几行是正文的（见 isProse）先不画。这几种不算，照字面显示：
+ * 里面要有 LaTeX 命令。`\[` 与 `\]` 没有这一条。正在输出时末尾还没收尾的先画写完的几行；`$$` 只有独占一行开头的、写完的几行里有命令
+ * 的才这样，别的到收尾才算公式：多半是价位。开头后面就换行、头一行还没写完的照原文显示。这几种不算，照字面显示：
  * - 里面有空行：开头独占一行、收尾在行首的与收了尾的 `\[` 除外；
  * - 里面有代码围栏或表格的分隔行；
  * - `$$` 在表格的一行里，而里面有竖线：到了别的格子里；
@@ -181,9 +181,11 @@ export function nextDisplay(
     const closes = !close || !bare.at(-1);
     // 还没收尾的，最后一行没写完：不画它（见 latex.ts 的 nodes），也不看里面写了什么
     const drawn = close ? lines : lines.slice(0, -1);
+    // 正在输出，收尾的 $$ 后面还没写到字：接着写 $ 的不是收尾，写别的字的没占满整行
+    const isUnsure = streaming && !(begins && opens) && reach(/[ \t]*/y, source, end) === source.length;
     const fills = close
-      ? (opens && closes) || (begins && !lineAt(source, end).trim())
-      : begins || (opens && !isProse(`$$${drawn.join('\n')}`));
+      ? !isUnsure && ((opens && closes) || (begins && !lineAt(source, end).trim()))
+      : opens && (begins || lines.length === 2);
     if (!bare.some(Boolean) || (dollars && !fills && !hasCommand(drawn.join('\n')))) continue;
     const spaced = (begins && opens && closes) || (!dollars && close);
     const broken = lines.some((line, n) => {
