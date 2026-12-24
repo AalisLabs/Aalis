@@ -163,6 +163,11 @@ describe('画好的图片', () => {
     expect(svg.querySelector('style')?.textContent).toContain(`#${svg.id}{font-family:"占位黑体",sans-serif`);
   });
 
+  it('字比量好的框宽一点时不裁掉', async () => {
+    const svg = picture(await draw('flowchart TD\n  A[甲]'));
+    expect(svg.querySelector('style')?.textContent).toContain(`#${svg.id} foreignObject{overflow:visible;}`);
+  });
+
   it.each([
     ['判断里的大于号', 'B{余额 > 0?}', '余额 > 0?'],
     ['线上的大于号', 'A -->|n > 1| B', 'n > 1'],
