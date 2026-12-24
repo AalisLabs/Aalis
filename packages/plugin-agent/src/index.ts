@@ -411,6 +411,19 @@ class DefaultAgent implements AgentService {
     }
   }
 
+  /**
+   * 停机（见 {@link SessionQueues.shutdown}）。这时本服务已撤回，发起清空的一方不再经 {@link clearing} 停下在跑的一轮：各会话的收尾
+   * （连同已在写的「一到就记」）算两次清消息历史之间的一步，之后的清空等它写完再清，清空的历史里才不留它的写入
+   */
+  async shutdown(): Promise<void> {
+    const stopped = this.queues.shutdown();
+    for (const id of new Set([...this.queues.sessions(), ...this.arriving.keys()]))
+      void this.caps.sessionManager.use.betweenClears(id, () =>
+        Promise.all([this.queues.settled(id), ...(this.arriving.get(id) ?? [])]),
+      );
+    await stopped;
+  }
+
   /** 每次交接或回合结束都同时复查入口和通道，等待期间的清理也可能按住新输入。 */
   async idle(sessionId: string): Promise<void> {
     for (;;) {
@@ -904,9 +917,9 @@ class DefaultAgent implements AgentService {
       for (let dropped = this.queues.drain(turn); dropped.length > 0; dropped = this.queues.drain(turn)) {
         for (const { message, returned, prepared, settle } of dropped) {
           if (returned) {
-            // 再交时补这一条，不另记；没有再交的（停机）留着它
+            // 再交时补这一条，不另记（上一次交回时记过的也不再记）；没有再交的（停机）留着它
             this.logRoute(returned, '交回');
-            await this.recordArrival(returned);
+            if (returned.recordedAt === undefined) await this.recordArrival(returned);
           } else {
             this.logRoute(message, '放掉');
             const processed = await prepared();
@@ -2665,7 +2678,7 @@ function run(caps: Caps): void {
   // 的写完就交回给网关，它等 agent 回来再交。清理开始之后交给通道的输入，宿主注入的当场交回，人说的一律放掉、照样去归档，但清理
   // 不等它们。清理开始时本插件已不对外发布服务，这些是开始关之前已进了 handleMessage、还在逐条处理或等按住的会话放开的；它们归档时
   // 存档的提供者可能已开始关，写不进的由 archiveIncomingMessage 记一条告警，这条输入不进历史
-  caps.lifecycle.use.onDispose(() => agentImpl.queues.shutdown(), '停下在跑的回合');
+  caps.lifecycle.use.onDispose(() => agentImpl.shutdown(), '停下在跑的回合');
   // 会话名下在跑的回合：删会话时由会话管理叫停，停掉在跑的一轮、放掉排着的（不归档，不等逐条处理）并等它收尾。这时已在 clearing
   // 之内停过，立即兑现；没有上限，不响应中止的工具会让它一直等到工具返回
   caps.contributions.use.contribute('session:holdings', {

@@ -92,7 +92,7 @@ class MyAgent implements AgentService {
     // 入口记下会话管理给这个会话的代号（generationOf），交给自己的通道之前判之后删没删过（deletedSince），删过的放掉、不归档；进了通道时标
     // handedOver；开轮时跑 turn:before（默认动作先等开轮这一批跑完 input:before，再按先后归档）→ llm:before → 工具循环 →
     // reply:before → turn:after；这条落定（所在的一轮结束，或它被放掉、被丢掉）之后才返回。自己停下时还没进一轮的宿主注入（带
-    // source）照到的样子记下（recordArrival）、交回 'returned'
+    // source）照到的样子记下（recordArrival，记过的不另记）、交回 'returned'；停下途中的收尾经会话管理的 betweenClears 登记
     return undefined;
   }
   async arrive(_message: IncomingMessage): Promise<void> {
@@ -160,7 +160,7 @@ export default definePlugin({
 
 **服务缺失**：`memory`、`gateway` 等是 optional 依赖（required 的几项见 §1）。`memory` 缺失则无历史；`gateway` 缺失则 fallback 到 `events.use.emit('outbound:message')`（**跳过审计/脱敏/限速/authority 中间件链，仅限测试/嵌入式**）。
 
-**关停**：默认实现在 `lifecycle.use.onDispose` 里停下全部在跑的一轮（记成被打断，`outcome=interrupted`）、放掉排着与待插入的（与停止键同一条收尾路径），等它们落定：放掉的里人说的话归档，宿主注入的（带 `source`）照到的样子记进历史、交回给网关，由它等 agent 回来再交，再交时补那一条。清理开始之后交给通道的输入不开轮：宿主注入的当场交回，人说的放掉（归档）。清理时本插件已不对外发布服务，它登记的钩子、监听与指令已撤，之后到的只有开始关之前已进了 `handleMessage`、还在逐条处理或等按住的会话放开的输入。被打断的一轮的被打断标记与回合记录、放掉的排着与待插入的输入经 `message-archive` 写进历史，在清理返回之前写完：它是 required，提供者等本插件关完才开始关；单独 unload / disable / reload 存档的提供者而没有别的提供者时，本插件随之被定下要关、先关完。清理开始之后才交给通道的、人说的话照样去归档，但清理不等它们：存档的提供者那时可能已开始关，写不进的记一条告警，这条输入不进历史。session-manager 同是 required：本插件先关完，停下的那一轮先经它的回合钩子记成被打断，它才开始关。llm 也是 required：最后一个模型插件要关时本插件先关完，等模型输出的那一轮记成被打断，不被先关的模型插件掐断成出错。memory / tools / gateway 是 optional，关闭时与本插件没有先后（`packages/plugin-agent/src/index.ts`）。
+**关停**：默认实现在 `lifecycle.use.onDispose` 里停下全部在跑的一轮（记成被打断，`outcome=interrupted`）、放掉排着与待插入的（与停止键同一条收尾路径），等它们落定：放掉的里人说的话归档，宿主注入的（带 `source`）照到的样子记进历史（上一次停下时记过的不另记）、交回给网关，由它等 agent 回来再交，再交时补那一条。这时本服务已撤回，发起清空的一方调不到 `clearing`：各会话的收尾经会话管理的 `betweenClears` 登记，之后的清空等它写完再清，清空的历史里不留清空之前的；与经 `clearing` 停下的一样没有时限，不响应中止的工具会让 `/clear` 一直等到它返回。清理开始之后交给通道的输入不开轮：宿主注入的当场交回，人说的放掉（归档）。清理时本插件已不对外发布服务，它登记的钩子、监听与指令已撤，之后到的只有开始关之前已进了 `handleMessage`、还在逐条处理或等按住的会话放开的输入。被打断的一轮的被打断标记与回合记录、放掉的排着与待插入的输入经 `message-archive` 写进历史，在清理返回之前写完：它是 required，提供者等本插件关完才开始关；单独 unload / disable / reload 存档的提供者而没有别的提供者时，本插件随之被定下要关、先关完。清理开始之后才交给通道的、人说的话照样去归档，但清理不等它们：存档的提供者那时可能已开始关，写不进的记一条告警，这条输入不进历史。session-manager 同是 required：本插件先关完，停下的那一轮先经它的回合钩子记成被打断，它才开始关。llm 也是 required：最后一个模型插件要关时本插件先关完，等模型输出的那一轮记成被打断，不被先关的模型插件掐断成出错。memory / tools / gateway 是 optional，关闭时与本插件没有先后（`packages/plugin-agent/src/index.ts`）。
 
 ## 6. 能力 / 风险 → 影响
 

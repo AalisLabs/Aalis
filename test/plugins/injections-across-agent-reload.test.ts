@@ -23,6 +23,7 @@ import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
+import { adapterPlugin, roomAddress } from '../fixtures/rooms.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -91,7 +92,7 @@ async function setup() {
   // 实例本身：停机之后还读得出
   const store = host.services.use.get(memory)!;
   const history = async () => (await store.getHistory(sessionId, Infinity)).map(message => message.content);
-  return { app, host, held, turns, said, judged, say, send, remind, sessionId, history };
+  return { app, host, model, held, turns, said, judged, say, send, remind, sessionId, history };
 }
 
 /** 该发生的都发生完 */
@@ -237,6 +238,24 @@ describe('agent 停下时排在一轮后面的注入', () => {
     expect(count(await h.history(), NOTICE)).toBe(1);
   });
 
+  it('接连重载两次、两次都没轮到：最后开一轮，历史里只有一条', async () => {
+    const h = await setup();
+    h.say('<先说的>');
+    await h.held.entered;
+    void h.send({ content: '<先到的通知>', source: 'zz-first' });
+    void h.send(notice);
+    await quiet();
+    // 回来之后先开前一条通知的一轮，停在调模型上，这时再重载
+    const second = h.model.hold(2);
+    await h.app.plugins.reload(agentPlugin.name);
+    await second.entered;
+    await h.app.plugins.reload(agentPlugin.name);
+    await vi.waitFor(() =>
+      expect(h.turns).toEqual(['<先说的> interrupted', '<先到的通知> interrupted', `${NOTICE} replied`]),
+    );
+    expect(count(await h.history(), NOTICE)).toBe(1);
+  });
+
   it('之前被人连同排队的一起停下了：不再来', async () => {
     const h = await setup();
     h.say('<先说的>');
@@ -266,7 +285,7 @@ describe('agent 停下时排在一轮后面的注入', () => {
 });
 
 describe('会话清空了消息历史（/clear）：之前到的注入不再来', () => {
-  it('agent 重载，在跑的一轮还没收尾、排着的没交回来时清的', async () => {
+  it('agent 重载，在跑的一轮还没收尾时清的：等它收尾写完再清，历史里不留清空之前的，排着的提醒不再来', async () => {
     const h = await setup();
     const type = await typing(h);
     const ending = deferred();
@@ -276,15 +295,49 @@ describe('会话清空了消息历史（/clear）：之前到的注入不再来'
     });
     h.say('<先说的>');
     await h.held.entered;
+    h.say('<后说的>');
     await h.remind();
     const reloading = h.app.plugins.reload(agentPlugin.name);
     await quiet();
-    await type('/clear');
-    expect(h.said.join()).toContain('当前会话消息历史已清空');
+    const clearing = type('/clear');
+    await quiet();
     ending.resolve();
-    await reloading;
+    await Promise.all([clearing, reloading]);
+    expect(h.said.join()).toContain('当前会话消息历史已清空');
     await quiet();
     expect(h.turns).toEqual(['<先说的> interrupted']);
+    expect(await h.history()).toEqual([]);
+  });
+
+  it('agent 重载时，群里一到就记的一句还在往历史里写，这时清全部：等它写完再清', async () => {
+    const h = await setup();
+    const type = await typing(h);
+    await h.app.plugins.register(adapterPlugin('zz-onebot', { platform: 'onebot' }));
+    const { id: room } = h.host.sessionManager.use.openRoom(roomAddress('onebot:10000:group:20001'));
+    h.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      if (message.sessionId !== room) await next();
+    });
+    const store = h.host.services.use.get(memory)!;
+    const save = store.saveMessage.bind(store);
+    const writing = deferred();
+    const go = deferred();
+    vi.spyOn(store, 'saveMessage').mockImplementation(async (id, message) => {
+      if (id === room) {
+        writing.resolve();
+        await go.promise;
+      }
+      return save(id, message);
+    });
+    void h.send({ content: '<群里的话>', sessionId: room, platform: 'onebot', userId: '30001', groupId: '20001' });
+    await writing.promise;
+    const reloading = h.app.plugins.reload(agentPlugin.name);
+    await quiet();
+    const clearing = type('/clear all');
+    await quiet();
+    go.resolve();
+    await Promise.all([clearing, reloading]);
+    await quiet();
+    expect(await store.getHistory(room, Infinity)).toEqual([]);
   });
 
   it('agent 停着时清，清到一半它回来、别的会话又经它清全部：两次都清得完，提醒不再来，也不卡住', async () => {

@@ -47,7 +47,7 @@ export interface AgentService {
    * 删除之前的一代：放掉、不归档。
    *
    * 自己停下（停机、重载、停用）时还没进一轮的宿主注入（带 source）交回 'returned'：没有谁会再说一遍，由网关等 agent 回来再交
-   * 同一条。交回之前照到的样子记进聊天记录（消息存档的 recordArrival，同一到就记的话），再交时补那一条；没有再交的（停机）照样留在
+   * 同一条。交回之前照到的样子记进聊天记录（消息存档的 recordArrival，同一到就记的话；记过的不另记），再交时补那一条；没有再交的（停机）照样留在
    * 历史里。人说的话照旧归档、不开轮
    */
   handleMessage(message: IncomingMessage): Promise<'returned' | undefined>;
@@ -75,7 +75,8 @@ export interface AgentService {
    * 交来的先删各级子会话、叫停会话名下的事（api-session-manager 的 session:holdings）、发 session:deleted，再跑这条链）：先停下在跑的
    * 一轮、放掉排着与待插入的输入（不归档），等它们落定再跑 clear；从停下到 clear 结束按住这些会话，这期间到的输入等它结束再处理（不
    * 开轮，不会回了话又被清掉）。停下与按住都在各家清理之外，不看它们在清理链上的位置。实现者自己登记的 session:holdings 的 stop 与
-   * session:deleted 监听在这次按住之内被调用，不能等按住放开。reason 同 abort 的，只写进回合结束那一行日志
+   * session:deleted 监听在这次按住之内被调用，不能等按住放开。实现者自己停下途中调不到它：各会话还要写进历史的收尾经会话管理的
+   * betweenClears，之后的清空等它写完再清。reason 同 abort 的，只写进回合结束那一行日志
    */
   clearing(sessionIds: readonly string[] | undefined, clear: () => Promise<unknown>, reason?: string): Promise<void>;
   /**
