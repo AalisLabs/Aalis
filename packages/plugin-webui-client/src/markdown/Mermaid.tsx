@@ -79,8 +79,25 @@ function useTheme(): string {
   );
 }
 
+/** 图里的字能用来排版的标签，别的照字面显示。大写的多半是泛型（`List<B>`） */
+const LAYOUT_TAGS =
+  /^(?:a|b|big|[bB][rR]|center|code|del|div|em|font|h[1-6]|hr|i|ins|kbd|li|mark|ol|p|pre|s|small|span|strong|sub|sup|table|tbody|td|th|thead|tr|tt|u|ul)$/;
+/** 一处注记（`<<interface>>`）、一个标签，或只有小于号；箭头的开头与方块图的 `<[` 是图的写法，不算 */
+const TAGS =
+  /<<[^<>="'\n]+>>|<(?:\/?([a-z][\w-]*)(?:\s+[\w:-]+=(?:"[^"]*"|'[^']*'|[^\s"'<>]+))*\s*\/?>|(?![-.|[]|==))/gi;
+
+/**
+ * 图里的字照写的显示：里面有小于号的 Mermaid 当 HTML 净化，`i<n` 从小于号起当成标签丢掉；标题净化过又当纯文字写，`<`、`>`、`&`
+ * 显示成 `&lt;` 这样。把小于号换成 Mermaid 自己的编号（`#lt;`）
+ */
+const asWritten = (chart: string) =>
+  chart.replace(TAGS, (text, tag = '') =>
+    text.startsWith('<<') || LAYOUT_TAGS.test(tag) ? text : `#lt;${text.slice(1).replaceAll('"', '#quot;')}`,
+  );
+
 /** 画一张图，回图片的地址 */
-async function draw(chart: string): Promise<string> {
+async function draw(source: string): Promise<string> {
+  const chart = asWritten(source);
   const mermaid = await load();
   mermaid.initialize({
     startOnLoad: false,
