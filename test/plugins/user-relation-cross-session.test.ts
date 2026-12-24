@@ -769,6 +769,29 @@ describe('plugin-user-relation：关系图工具按要搜的会话过取用判�
     expect(asked).toHaveLength(1);
   });
 
+  it.each([
+    '*',
+    'auto',
+    'current',
+    'chat2:group',
+  ])('session_scope 写成只有 sessions 才认的 %s：当场说清要写在 sessions 里，不请人批、不回 0 条', async session_scope => {
+    const { call, asked } = await relationHost();
+    for (const sessions of [undefined, ['*']]) {
+      const out = JSON.parse(await call(OWNER, 'user_relation_search_events', { session_scope, sessions, ...WHY }));
+      expect(out).toEqual({ error: expect.stringMatching(/session_scope.*「(.+)」.*sessions/) });
+      expect(out.error).toContain(`「${session_scope}」`);
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it('搜全部时 session_scope 写会话表里已经没有的会话：记在那里的照取', async () => {
+    const { call } = await relationHost();
+    const { events } = JSON.parse(
+      await call(OWNER, 'user_relation_search_events', { session_scope: P9, ...EVERYWHERE }),
+    );
+    expect(events.map((event: { title: string }) => event.title)).toEqual(['没记会话的事']);
+  });
+
   it('0 级的群成员：本群与同平台别的群的照取；别人的私聊、判不出来历的、没有证据的与不挂边的人取不到', async () => {
     const { call } = await relationHost();
     const events = await call('20001', 'user_relation_search_events');

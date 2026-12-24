@@ -119,7 +119,16 @@ export function registerRelationTools(
       handler: async (args, callCtx) => {
         const { sessions, session_scope } = args as { sessions?: string[]; session_scope?: string };
         const scope = optionalText(session_scope);
-        const names = sessions?.length || !scope || scope === 'global' ? sessions : ['auto', scope];
+        const oneSession = scope !== undefined && scope !== 'global';
+        // 作用域按字面与事件记着的会话比：*、auto、current 与一类会话是 sessions 才认的写法，照搜只会是 0 条。会话表里没有的 id 不在此列，
+        // 不写 sessions 时由下面判，搜全部时照比（会话删了，记在那里的事件还在）
+        const asSessions = oneSession && sessionsToSearch(sessionManager, callCtx.sessionId, [scope]);
+        if (asSessions && !('error' in asSessions) && !asSessions.includes(scope)) {
+          return JSON.stringify({
+            error: `session_scope 只认一个会话 ID 或 global，不认「${scope}」：要搜哪几个或哪一类会话，写在 sessions 里`,
+          });
+        }
+        const names = sessions?.length || !oneSession ? sessions : ['auto', scope];
         const search = sessionsToSearch(sessionManager, callCtx.sessionId, names);
         if ('error' in search) return JSON.stringify(search);
         const verdict = await callCtx.approveFor(search.judgments);
