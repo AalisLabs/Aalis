@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
 import { IMAGE_PROXY_HEADER } from '../../packages/api-webui/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
@@ -910,14 +911,28 @@ describe('时间线', () => {
     expect(toasts.queryByRole('button', { name: '撤销文件回滚' }), '只回对话没有文件可撤').toBeNull();
   });
 
-  it('回滚之后：之后又改过的文件列成一条不自动消失、不带日志入口的提示（没做成的带）；改了文件的成功提示带「撤销文件回滚」，点了发 turn/rewind/undo，结果另报', async () => {
+  /** 会话与检查点由两个插件提供 */
+  const CHECKPOINTS = {
+    '/api/plugins': {
+      plugins: [
+        pluginRow('zz-sessions', { providing: { [SESSION_PROTOCOL]: 1 } }),
+        pluginRow('zz-checkpoints', { providing: { [checkpoint.name]: 1 } }),
+      ],
+    },
+  };
+
+  it('回滚之后：之后又改过的文件列成一条不自动消失、不带日志入口的提示；没做成的各处连原因都列出来，日志入口指向记下它们的检查点插件；改了文件的成功提示带「撤销文件回滚」，点了发 turn/rewind/undo，结果另报', async () => {
     const undoResults = [
       { ok: true, restored: ['/w/a.ts'], deleted: [], errors: [], conflicts: [], deletedMessages: 0 },
       {
         ok: false,
         restored: [],
         deleted: [],
-        errors: [{ path: '/w/a.ts', reason: '被占用' }],
+        errors: [
+          { path: '/w/a.ts', reason: '被占用' },
+          { path: '/w/e.ts', reason: '没有权限' },
+          { path: '', reason: '撤销记录没清掉' },
+        ],
         conflicts: ['/w/d.ts'],
         deletedMessages: 0,
       },
@@ -945,7 +960,7 @@ describe('时间线', () => {
         }),
         'turn/rewind/undo': () => undoResults.shift() as (typeof undoResults)[number],
       },
-      { '/api/plugins': { plugins: [pluginRow('zz-sessions', { providing: { [SESSION_PROTOCOL]: 1 } })] } },
+      CHECKPOINTS,
     );
     const log = within(await timeline());
     const toasts = within(screen.getByRole('region', { name: '通知' }));
@@ -969,8 +984,10 @@ describe('时间线', () => {
     // 撤销时之后又改过的同样列出，没撤成的写原因
     await rewindFiles();
     fireEvent.click(toasts.getAllByRole('button', { name: '撤销文件回滚' }).at(-1) as HTMLElement);
-    const failed = (await toasts.findByText('有 1 处没能撤销：/w/a.ts（被占用）')).closest('.toast') as HTMLElement;
-    expect(within(failed).getByRole('link', { name: '查看日志' })).toBeTruthy();
+    const failed = (
+      await toasts.findByText('有 3 处没能撤销：/w/a.ts（被占用）、/w/e.ts（没有权限）、撤销记录没清掉')
+    ).closest('.toast') as HTMLElement;
+    expect(within(failed).getByRole('link', { name: '查看日志' }).getAttribute('href')).toContain('zz-checkpoints');
     const changed = toasts.getByText(/有 1 个文件之后又被改过，没有动：\/w\/d\.ts/).closest('.toast') as HTMLElement;
     expect(within(changed).queryByRole('link', { name: '查看日志' })).toBeNull();
   });
@@ -988,19 +1005,23 @@ describe('时间线', () => {
       },
       { ok: true, restored: [], deleted: [], errors: [], conflicts: [], deletedMessages: 0 },
     ];
-    app = await renderApp('/s/s1', {
-      'session/subscribe': () =>
-        snapshot(
-          [
-            userMessage('u1', '改一下'),
-            turn('t1', { outcome: 'replied' }),
-            agentMessage('a1', '改好了', { turnId: 't1' }),
-            rewind([{ turnId: 't1' }]),
-          ],
-          SUBTASK,
-        ),
-      'turn/rewind': () => results.shift() as (typeof results)[number],
-    });
+    app = await renderApp(
+      '/s/s1',
+      {
+        'session/subscribe': () =>
+          snapshot(
+            [
+              userMessage('u1', '改一下'),
+              turn('t1', { outcome: 'replied' }),
+              agentMessage('a1', '改好了', { turnId: 't1' }),
+              rewind([{ turnId: 't1' }]),
+            ],
+            SUBTASK,
+          ),
+        'turn/rewind': () => results.shift() as (typeof results)[number],
+      },
+      CHECKPOINTS,
+    );
     const log = within(await timeline());
     const toasts = within(screen.getByRole('region', { name: '通知' }));
     for (const shown of [false, false, true]) {
@@ -1011,6 +1032,8 @@ describe('时间线', () => {
       expect(toasts.queryByText('这一轮没有可以回滚的改动') !== null).toBe(shown);
     }
     expect(toasts.queryByRole('button', { name: '撤销文件回滚' })).toBeNull();
+    const failed = toasts.getByText('有 1 处没能回滚：/w/a.ts（被占用）').closest('.toast') as HTMLElement;
+    expect(within(failed).getByRole('link', { name: '查看日志' }).getAttribute('href')).toContain('zz-checkpoints');
   });
 
   it('回滚确认：这一轮有转到后台的调用（工具卡带 taskId）时写明它们在这一轮结束之后写的文件不会撤回，没有时不写', async () => {

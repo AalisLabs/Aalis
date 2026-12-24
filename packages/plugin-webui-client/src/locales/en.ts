@@ -668,10 +668,11 @@ export default defineLocale<Source>()({
   rewindNothing: 'This turn has no changes to rewind',
   rewindConflicts:
     '{count, plural, one {# file was} other {# files were}} changed afterwards and left as is: {paths, list}',
-  rewindErrors: '{count, plural, one {# change} other {# changes}} couldn’t be rewound: {path} ({reason})',
+  rewindErrors: '{count, plural, one {# change} other {# changes}} couldn’t be rewound: {items, list}',
+  rewindLeftover: '{path} ({reason})',
   rewindUndo: 'Undo file rewind',
   rewindUndone: 'File rewind undone: {changes, list}',
-  rewindUndoErrors: '{count, plural, one {# change} other {# changes}} couldn’t be undone: {path} ({reason})',
+  rewindUndoErrors: '{count, plural, one {# change} other {# changes}} couldn’t be undone: {items, list}',
   rewindLimits:
     'Rewinding only undoes file changes made through storage; the effects of commands and external tools can’t be undone.',
   rewindBackgrounded:

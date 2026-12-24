@@ -5,7 +5,7 @@ import { Dialog, useDialogRequest } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
 import { text, tr } from '../language';
-import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
+import { CHECKPOINT, SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import { t } from '../texts';
 import type { TimelineItem } from './live-session';
 
@@ -40,24 +40,22 @@ function changesOf(result: RewindResult) {
 }
 
 /**
- * 回滚或撤销没做的：之后又被改过、没有动的另起一条不自动消失的提示（不是出错，不带日志入口）；没做成的写第一条原因，带日志入口
+ * 回滚或撤销没做的：之后又被改过、没有动的另起一条不自动消失的提示（不是出错，不带日志入口）；没做成的各处连原因都列出来，带日志
+ * 入口：它们记在提供检查点的实例（checkpoints）那里
  */
 function reportLeftovers(
   toast: ReturnType<typeof useToast>,
-  sessions: string | undefined,
+  checkpoints: string | undefined,
   result: RewindResult,
   errors: 'rewindErrors' | 'rewindUndoErrors',
 ) {
   if (result.conflicts.length > 0) {
     toast({ kind: 'danger', text: tr('rewindConflicts', { count: result.conflicts.length, paths: result.conflicts }) });
   }
-  const [first] = result.errors;
-  if (first) {
-    toast({
-      kind: 'danger',
-      text: tr(errors, { count: result.errors.length, path: first.path, reason: first.reason }),
-      source: sessions,
-    });
+  if (result.errors.length > 0) {
+    // 不关哪个文件的（消息没删掉、撤销记录没存下）没有路径，只写原因
+    const items = result.errors.map(({ path, reason }) => (path ? t('rewindLeftover', { path, reason }) : reason));
+    toast({ kind: 'danger', text: tr(errors, { count: items.length, items }), source: checkpoints });
   }
 }
 
@@ -66,13 +64,14 @@ export function useRewindUndo(sessionId: string) {
   const client = useSessionClient();
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
+  const checkpoints = useProvider(CHECKPOINT);
   return async (turnId: string, rangeId?: string) => {
     try {
       const result = await client.request('turn/rewind/undo', { sessionId, turnId, ...(rangeId && { rangeId }) });
       const changes = changesOf(result);
       if (rangeId && result.ok) toast({ kind: 'success', text: tr('rangeUndone') });
       else if (changes.length > 0) toast({ kind: 'success', text: tr('rewindUndone', { changes }) });
-      reportLeftovers(toast, sessions, result, 'rewindUndoErrors');
+      reportLeftovers(toast, checkpoints, result, 'rewindUndoErrors');
     } catch (err) {
       toast({
         kind: 'danger',
@@ -99,6 +98,7 @@ export function RewindDialog({
   const client = useSessionClient();
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
+  const checkpoints = useProvider(CHECKPOINT);
   // 对话框一直挂着（没有目标时只是关着），成功提示上的撤销在对话框关上之后照样调得到
   const undo = useRewindUndo(sessionId);
   const { busy, begin } = useDialogRequest(target);
@@ -152,7 +152,7 @@ export function RewindDialog({
       } else if (result.conflicts.length === 0 && result.errors.length === 0) {
         toast({ kind: 'success', text: tr('rewindNothing') });
       }
-      reportLeftovers(toast, sessions, result, 'rewindErrors');
+      reportLeftovers(toast, checkpoints, result, 'rewindErrors');
     } catch (err) {
       toast({
         kind: 'danger',

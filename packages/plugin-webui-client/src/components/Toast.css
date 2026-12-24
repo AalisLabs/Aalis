@@ -37,5 +37,8 @@
 .toast-text {
   flex: 1;
   min-width: 0;
+  /* 逐个文件列出来的可能很长：在这一条里滚动，关闭按钮留在屏幕里 */
+  max-height: 40dvh;
+  overflow-y: auto;
   overflow-wrap: anywhere;
 }

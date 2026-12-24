@@ -269,6 +269,9 @@ export const CHAT = 'chat';
 /** 包管理的服务名（契约 api-package-manager 的 packageManager） */
 export const PACKAGE_MANAGER = 'package-manager';
 
+/** 检查点的服务名（契约 api-checkpoint 的 checkpoint） */
+export const CHECKPOINT = 'checkpoint';
+
 /**
  * 按服务名找负责它的插件实例（插件列表里的，不认插件名）：此刻在提供它的那个；没人在提供时是包清单声明要提供它的那个，
  * 没在跑的插件只有这样认得出。插件列表没取到或都没有时为 undefined
