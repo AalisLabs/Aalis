@@ -104,7 +104,7 @@ interface GatewayService {
 }
 ```
 
-`clearing` 由发起清理的一方在清消息历史时调（第一方是 plugin-commands 的 `/clear`），包着整条清理；`sessionId` 不给即全部会话，`clear` 交回消息历史清成了没有（[api-memory](./api-memory.md) 的 `historyCleared`），它抛的错照样交给调用方、算没清成。清完之前，这些会话带 `source` 的注入都先留着、不交给 agent；清成了的，比发起清空的那条入站早到的放掉、不再交，其余的与没清成的按到达的先后照常交。在处理入站时调的按那条入站认早晚，不在的把调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，往历史里补写旧消息的一方（[api-session-manager](./api-session-manager.md) 的 `betweenClears`）也等这整次清空做完。它只管这两样，人说的话与在跑的一轮由 agent 的 `clearing`（[api-agent](./api-agent.md)）按住、停下，两样都要调。删会话不用经它：删掉的会话按代号认。
+`clearing` 由发起清理的一方在清消息历史时调（第一方是 plugin-commands 的 `/clear`），包着整条清理；`sessionId` 不给即全部会话，`clear` 交回消息历史清成了没有（[api-memory](./api-memory.md) 的 `historyCleared`），它抛的错照样交给调用方、算没清成。清完之前，这些会话带 `source` 的注入都先留着、不交给 agent；清成了的，比发起清空的那条入站早到的放掉、不再交，其余的与没清成的按到达的先后照常交。在处理入站时调的按那条入站认早晚，不在的把调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，往历史里补写旧消息的一方（[api-session-manager](./api-session-manager.md) 的 `betweenClears`）也等这整次清空做完。人说的话也等清完才交给 agent（agent 不在时照旧当场回一句兜底的），后到的跟在它后面。在跑的一轮与已交给 agent 的由 agent 的 `clearing`（[api-agent](./api-agent.md)）停下、按住，两样都要调。删会话不用经它：删掉的会话按代号认。
 
 ## 事件（EventMap）
 

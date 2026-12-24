@@ -75,8 +75,8 @@ interface Inbound {
   readonly lines: Map<string, InLine>;
   /** 收下了、还没落定的宿主注入，按到达的先后。随清空放掉的当场拿掉，不在里面的不论走到哪一步都不再交 */
   readonly injections: Set<Injection>;
-  /** 正在清消息历史的范围，一次清空一份：一个会话，或全部会话（没有 sessionId） */
-  readonly clears: Set<{ readonly sessionId: string | undefined }>;
+  /** 正在清的消息历史，一次清空一份：管到一个会话，或全部会话（没有 sessionId）；done 在清完、留着的注入放行之后兑现 */
+  readonly clears: Set<{ readonly sessionId: string | undefined; readonly done: Promise<void> }>;
   /** 到达序号记到几：每条入站在所有相位之前加一，清空按它认之前到的，日志按它关联 */
   arrivals: number;
   /** 正在处理的那条入站的到达序号，它触发的事里取得到 */
@@ -170,12 +170,13 @@ function runGateway({
   /** 一次清空管不管这个会话 */
   const covers = (cleared: string | undefined, sessionId: string) => cleared === undefined || cleared === sessionId;
 
+  /** 正在清这个会话的消息历史的一次；没有在清时没有 */
+  const clearOf = (sessionId: string) => [...clears].find(clear => covers(clear.sessionId, sessionId));
+
   /** 留着的注入里能交的，按到达的先后交出：网关与 agent 都在，它的会话没有正在清消息历史 */
   function admit(): void {
     if (!inbound.deliver) return;
-    const scopes = [...clears];
-    for (const { message, release } of injections)
-      if (release && !scopes.some(scope => covers(scope.sessionId, message.sessionId))) release();
+    for (const { message, release } of injections) if (release && !clearOf(message.sessionId)) release();
   }
 
   agent.follow(current => {
@@ -207,7 +208,7 @@ function runGateway({
       admit();
       if (injection.release)
         logger.use.info(
-          `留着这条注入，等 agent 回来或清完消息历史${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
+          `agent 不在，留着这条注入等它回来${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
         );
       if ((await settled) !== 'returned') return;
     }
@@ -220,7 +221,8 @@ function runGateway({
    */
   async function clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void> {
     const before = processing.getStore() ?? inbound.arrivals + 1;
-    const scope = { sessionId };
+    let finish!: () => void;
+    const scope = { sessionId, done: new Promise<void>(resolve => (finish = resolve)) };
     clears.add(scope);
     try {
       if (!(await (sessionManager.present ? sessionManager.use.clearing(sessionId, clear) : clear()))) return;
@@ -236,6 +238,7 @@ function runGateway({
     } finally {
       clears.delete(scope);
       admit();
+      finish();
     }
   }
 
@@ -373,6 +376,9 @@ function runGateway({
       const t0 = performance.now();
       const reachedEnd = await hooks.use.run(INBOUND_PHASE.DISPATCH, data, async () => {
         const gone = () => stale(INBOUND_PHASE.DISPATCH);
+        // 正在清这个会话的消息历史：清完再交，后到的跟着等。agent 清到一半才回来的没有按住会话，不等的话她回了话又被清掉。agent 不在的
+        // 不在这里等：注入留着，人说的话当场回兜底的那句
+        while (agent.present && clearOf(message.sessionId)) await clearOf(message.sessionId)!.done;
         if (gone()) return;
         // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回。留着的注入也算，
         // 后到的不等它。人说的话在 agent 不在时回兜底的那句

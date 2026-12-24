@@ -120,7 +120,8 @@ export interface GatewayService {
    * 交给调用方、算没清成。清完之前，这些会话的宿主注入（带 source）都先留着、不交给 agent。清成了的，比发起清空的那条入站早到的
    * 注入放掉、不再交，走到哪一步的都一样；其余的与没清成的，清完按到达的先后照常交。在处理入站时调的按那条入站认早晚，不在的把
    * 调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，往历史里补写旧消息的一方（它的 betweenClears）也等这整次清空做完。
-   * 别的输入与在跑的一轮由 agent 自己按住、停下（AgentService 的 clearing），两样都要调。删会话不用经它：删掉的会话按代号认
+   * 别的输入也等清完才交给 agent（agent 不在时照旧当场回兜底的那句），后到的跟在它后面。在跑的一轮与已交给 agent 的由它自己停下、按住
+   * （AgentService 的 clearing），两样都要调。删会话不用经它：删掉的会话按代号认
    */
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;
 }

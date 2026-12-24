@@ -46,6 +46,7 @@ async function setup() {
   const agentUp = (name = '她', take: (content: string) => Promise<'returned' | undefined> = async () => undefined) =>
     host.provide.use(agent, {
       arrive: async () => {},
+      idle: async () => {},
       handleMessage: ({ content }: IncomingMessage) => {
         calls.push(`${name}:${content}`);
         return take(content);
@@ -279,6 +280,68 @@ describe('宿主注入的话到时 agent 不在', () => {
     });
     await vi.waitFor(() => expect(states.map(({ settled }) => settled)).toEqual([true, true, true]));
     expect(s.calls).toEqual(calls);
+  });
+
+  it('正在清时 agent 回来，之后人说的话也等清完，跟在留着的注入后面；排在它后面的指令等它交出才轮到', async () => {
+    const s = await setup();
+    const order: string[] = [];
+    s.host.hooks.use.middleware('inbound:command', async ({ message, preceding }, next) => {
+      if (message.content !== '<指令>') return next();
+      await preceding();
+      order.push(...s.calls, '<指令>');
+    });
+    let later: Promise<unknown> | undefined;
+    await clear(s, ROOM, {
+      during: async () => {
+        s.inject('<提醒>');
+        await tick();
+        s.agentUp();
+        later = Promise.all([s.say('<人说的>'), s.say('<指令>')]);
+        await tick();
+        expect(s.calls).toEqual([]);
+      },
+    });
+    await later;
+    expect(order).toEqual(['她:<提醒>', '她:<人说的>', '<指令>']);
+  });
+
+  it('等清完的途中会话删了：人说的话不交', async () => {
+    const s = await setup();
+    s.agentUp();
+    let said: Promise<unknown> | undefined;
+    await clear(s, ROOM, {
+      during: async () => {
+        said = s.say('<人说的>');
+        await tick();
+        s.generation(1);
+      },
+    });
+    await said;
+    expect(s.calls).toEqual([]);
+  });
+
+  it('叠着清两次：两次都清完，人说的话才交', async () => {
+    const s = await setup();
+    s.agentUp();
+    const last = deferred();
+    const first = clear(s, ROOM, { during: () => void s.say('<人说的>') });
+    const both = clear(s, undefined, { during: () => last.promise });
+    await first;
+    await tick();
+    expect(s.calls).toEqual([]);
+    last.resolve();
+    await both;
+    await vi.waitFor(() => expect(s.calls).toEqual(['她:<人说的>']));
+  });
+
+  it('agent 不在、又正在清：人说的话当场回「没有 agent 服务」，不等清完', async () => {
+    const s = await setup();
+    await clear(s, ROOM, {
+      during: async () => {
+        await s.say('<在吗>');
+        expect(s.replies).toEqual([expect.stringContaining('没有 agent 服务')]);
+      },
+    });
   });
 
   it('正在清别的会话：这个会话的当场交', async () => {
