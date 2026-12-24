@@ -25,19 +25,13 @@ function withResults(
 
 const resultOf = (task: BackgroundTask) => (task.result ? { result: task.result.content } : {});
 
-/**
- * 几个任务一起列：整份放不进单条结果的上限（resultMaxTokens）时，各段长文字（最后一行、原因与 rest 给的）各自最多给同样多的字，取放得
- * 下的最多，任务一个不少
- */
+/** 几个任务一起列：放不下时截的是最后一行、原因与 rest 给的，任务一个不少 */
 function listed(
   tasks: BackgroundTask[],
   ctx: ToolCallContext,
   rest: (task: BackgroundTask, chars: number) => Record<string, unknown> = () => ({}),
 ): Record<string, unknown> {
-  const upTo = (chars: number) => ({ tasks: tasks.map(task => ({ ...viewOf(task, chars), ...rest(task, chars) })) });
-  // 每一段都不长过整份，照整份的长度给就是全给
-  const longest = JSON.stringify(upTo(Number.POSITIVE_INFINITY)).length;
-  return largestFitting(0, longest, upTo, ctx.resultMaxTokens);
+  return fitting(0, chars => ({ tasks: tasks.map(task => ({ ...viewOf(task, chars), ...rest(task, chars) })) }), ctx);
 }
 
 function tool(
@@ -79,31 +73,38 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
 
     tool(
       'background_output',
-      '取一个后台任务的输出（只保留最近 64 KiB）。返回的 end 是给到的位置，下次带作 after 只取它之后的部分；' +
-        '早于保留范围的取不到时 truncated 为 true。结束的任务一并给出工具的结果。一次放不下时先给前面一段、写明 hint，结果跟最后一段给。',
-      { taskId, after: { type: 'integer', description: '只取这个位置之后的输出（上次返回的 end）' } },
+      '取一个后台任务的输出（只保留最近 64 KiB），结束的任务接着给工具的结果（result），位置接在输出后面连着数。' +
+        '返回的 end 是给到的位置，下次带作 after 只取它之后的部分；早于保留范围的取不到时 truncated 为 true。' +
+        '一次放不下时先给前面一段、写明 hint。',
+      { taskId, after: { type: 'integer', description: '只取这个位置之后的部分（上次返回的 end）' } },
       ['taskId'],
       async (args, ctx) => {
-        const { after } = args as { after?: number };
-        if (after !== undefined && after < 0) return error('after 要是不小于 0 的整数');
+        const { after = 0 } = args as { after?: number };
+        if (after < 0) return error('after 要是不小于 0 的整数');
         const task = find(ctx, args.taskId);
         if (!task) return missing(args.taskId);
         // 刚同步找到的任务，记录同一拍还在
         const { text, end, truncated } = tasks.output(task.id, after)!;
-        const whole = withResults({ ...viewOf(task), end, truncated, output: text, ...resultOf(task) }, [task], ctx);
-        if (text === '' || estimateTextTokens(whole.content) <= (ctx.resultMaxTokens ?? Infinity)) return whole;
-        const part = (chars: number) => {
+        // 取的是连着的一整段：输出，后面接着结束时工具的结果
+        const { content = '' } = task.result ?? {};
+        const rest = content.slice(Math.max(after - end, 0));
+        const upTo = (chars: number) => {
           const output = truncateChars(text, chars);
-          return JSON.stringify({
-            ...viewOf(task),
-            end: end - text.length + output.length,
+          const result = truncateChars(rest, Math.max(chars - text.length, 0));
+          const left = text.length + rest.length - output.length - result.length;
+          return {
+            ...viewOf(task, chars),
+            end: end + content.length - left,
             truncated,
-            hint: '一次放不下，后面还有没给的：把 end 带作 after 接着取',
+            ...(left > 0 ? { hint: '一次放不下，后面还有没给的：把 end 带作 after 接着取' } : {}),
             output,
-          });
+            ...(result || (task.result && left === 0) ? { result } : {}),
+          };
         };
         // 至少两个字：一个代理对放得下，接着取总能往前走
-        return largestFitting(2, text.length, part, ctx.resultMaxTokens);
+        const page = fitting(2, upTo, ctx);
+        // 图跟结果的开头给：从结果中间接着取的，开头那一次（含 background_wait）已经给过
+        return withResults(page, after <= end && 'result' in page ? [task] : [], ctx);
       },
     ),
 
@@ -129,12 +130,10 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         const settled = taskIds.flatMap(id => find(ctx, id) ?? []);
         const resultUpTo = (task: BackgroundTask, chars: number) => {
           if (!task.result || task.result.content.length <= chars) return resultOf(task);
-          // 刚同步找到的任务，记录同一拍还在
-          const { end } = tasks.output(task.id)!;
-          return {
-            hint: `结果没给全：用 background_output 取，after 填 ${end}`,
-            result: truncateChars(task.result.content, chars),
-          };
+          const result = truncateChars(task.result.content, chars);
+          // 刚同步找到的任务，记录同一拍还在。结果的位置接在输出后面数
+          const after = tasks.output(task.id)!.end + result.length;
+          return { hint: `结果没给全：用 background_output 接着取，after 填 ${after}`, result };
         };
         return withResults(listed(settled, ctx, resultUpTo), settled, ctx);
       },

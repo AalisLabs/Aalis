@@ -170,6 +170,7 @@
 - @aalis/plugin-memory-vector：改写（补图片描述等）时向量与重做记录都写不进的（如盘写满），恢复之后停下再启动，照样换成改写后的正文：重做记录在收录失败与停下时各再写一次。原先这次改写只留在内存里，重启就丢了，召回的还是旧文；旧向量已经删掉的，这一条再也召回不到。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot、@aalis/api-platform：收得到 QQ 闪传。收到闪传的卡片（`flash_file` 段）或 `https://qfile.qq.com/q/` 开头的分享链接时，正文列出里面前 18 个文件的名字与大小，不自动下载，卡片另写明叫什么、一共多大、哪天到期；为列文件最多等 10 秒，到时先交出消息、写明还没列出来。她要用时用 `onebot_download_attachment` 按列出的序号取回其中一个，存成会话附件，上限与清理同消息附件。引用一条存档里没有的闪传时写明消息号，不当场去列。下到的字节数与列出的不同时算失败，不存。实现端要有 `get_flash_file_list` 与 `get_flash_file_url` 两个动作，没有的在正文与报错里写明它还不支持闪传。原先卡片只写成 `[未知段:flash_file]`，里面的文件看不到也打不开。
 - @aalis/plugin-tools：`background_wait` 一次等几个任务、结果合起来放不进单条工具结果的上限时，各任务的状态都列出来，结果各给开头一段，没给全的写明用 `background_output` 从哪里接着取。原先整份从尾部截掉，排在后面的任务连结束没有都看不到。`background_list` 任务多、最后一行很长时同样各给一段，不再截掉后面的任务。名额满时列出的在跑任务同样；转到后台时带回的已有输出放不下时少给较早的，原先截掉的是最新的几百字。
+- @aalis/plugin-tools：`background_wait` 一次等几个任务、结果合起来放不进单条工具结果的上限时，各任务的状态都列出来，结果各给开头一段，没给全的写明用 `background_output` 从哪里接着取。原先整份从尾部截掉，排在后面的任务连结束没有都看不到。`background_list` 任务多、最后一行很长时同样各给一段，不再截掉后面的任务。
 - @aalis/plugin-user-relation、@aalis/plugin-user-profile：提取模型把结果拆成几个 JSON 对象（一行一个，或写进一个数组）时，照不合法的回复处理：写明原因重试一次，仍是就留到下一批。原先只收最后一个，前面的人物、关系与事实静静丢掉，这批话算提取过了、不再提取。
 - @aalis/util-json-repair：加 `hasSeveralJsonObjects(raw)`，判断模型的回复里是不是不止一个顶层 JSON 对象；`extractJsonCandidate` 与 `parseLLMJsonObject` 照旧取最后一个。
 - @aalis/plugin-user-relation：关系图很大时，提取把一批人、事、物与关系写进图里，每连着算约 50 毫秒同样让出 50 毫秒。原先一口气写完，图到缺省上限、一批八个新节点十几条边时，整个进程停住约 2 秒，每提取一次停一次。
@@ -437,7 +438,7 @@
 - @aalis/plugin-tool-search：`search_tools` 结果里的 `hint` 排在 `tools` 前面。原先排在末尾，给出的第一个工具自己就超过单条工具结果的上限时跟着尾部一起被截掉，她看不到还有几个没给、从哪里接着取。
 - @aalis/plugin-user-relation：整理推断实体层级时，每 40 对候选问一次模型，问完一次就写下，一次没判成只影响这 40 对；判了不从属的记进否决缓存，两端的名称与证据都没变时不再问。原先候选一次问完，有几百对时答复写到输出上限被截断，整批作废，一条边也不建；判了否的不记，每次整理原样再问一遍。
 - @aalis/plugin-user-relation：实体、事件改名之后，改名前判过的「不是同一个」作废，下次整理与事件查重重新核验。原先要等有了新的证据才再问，改名后本该合并的一直不合并。已有的否决记录在下次整理时各重新核验一次。
-- @aalis/plugin-tools：`background_output` 的输出放不进单条工具结果的上限时先给前面一段，`end` 写给到的位置，加 `hint` 写明接着取，工具的结果跟最后一段给；`end` 与 `truncated` 排在输出前面。原先整份交回，后半截连同 `end` 与结果一起截掉：她不知道看到了哪里、从哪里接着取，也看不到命令的结果。
+- @aalis/plugin-tools：`background_output` 取的是连着的一整段：输出，后面接着结束的任务的工具结果，`after` 与 `end` 连着数。放不进单条工具结果的上限时先给前面一段，`end` 写给到的位置，加 `hint` 写明接着取，再长的结果也取得到末尾；结果里的图跟结果的开头给一次，很长的最后一行与原因照同样的字数截。`end` 与 `truncated` 排在输出前面。原先整份交回，后半截连同 `end` 与结果一起截掉：她不知道看到了哪里、从哪里接着取，也看不到命令的结果；结果自己就超过上限的，后半截怎么取都看不到。
 - @aalis/plugin-user-relation、@aalis/plugin-tool-search：关系图工具与 `search_tools` 的一页放不进单条工具结果的上限时少给几条（至少一条），写明的下一页位置跟着往前，接着取不漏。原先照条数给，结果的后半截被截掉：中间几条她看不到，翻到下一页也没有；`search_tools` 还把截掉的工具算作已发现，再搜到时不给参数定义。
 - @aalis/plugin-user-relation：整理时有的事件对路径太多、重复事件的候选可能没列全的，`/relation consolidate`、`/relation maintain` 与 `/relation consolidation-status` 的回执多一句写明，与 `/relation event-duplicates` 一致。原先只写候选几对、合并几个，看着像都找过了。
 - @aalis/plugin-user-relation：合并事件或实体之后，同一事件对同一实体的几条关系当即折成最强的一条（part-of > related > about，别的都更弱），证据都并进来，与整理同一折法。原先合并只并关系类型相同的，不同的都留着，要等下一次整理才折。

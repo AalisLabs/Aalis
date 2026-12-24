@@ -1713,60 +1713,109 @@ describe('四个后台任务工具', () => {
     expect(done).toMatchObject({ status: 'completed', result: 'zz-final', endedAt: at });
   });
 
-  it('background_output 放不进单条结果的上限时先给前面一段，照 end 接着取，一个字不漏；结果与图跟最后一段给', async () => {
+  /**
+   * 从 after 起照 hint 一路取到底，交回各页与拼起来的输出、结果。输出给完才给结果，两样都不从代理对中间断开；字放得进上限时
+   * 每一页都不超过它
+   */
+  async function takeAll(w: ReturnType<typeof world>, taskId: unknown, resultMaxTokens?: number, after = 0) {
+    const pages: Array<Record<string, unknown> & { images?: string[] }> = [];
+    const got = { output: '', result: '' };
+    for (;;) {
+      const given = await w.registry.execute('background_output', { taskId, after }, turn({ resultMaxTokens }).ctx);
+      const page = parse(given);
+      const [output, result] = [String(page.output), String(page.result ?? '')];
+      expect([toWellFormedText(output), toWellFormedText(result)]).toEqual([output, result]);
+      if (output) expect(got.result).toBe('');
+      got.output += output;
+      got.result += result;
+      if ((resultMaxTokens ?? 0) > 1) expect(estimateTextTokens(given.content)).toBeLessThanOrEqual(resultMaxTokens!);
+      // 位置写在正文前面，正文再长也看得到
+      expect(given.content.indexOf('"end"')).toBeLessThan(given.content.indexOf('"output"'));
+      pages.push({ ...page, images: given.images });
+      if (page.hint === undefined) return { ...got, pages };
+      expect(page.hint).toContain('把 end 带作 after 接着取');
+      expect(page.end).toBeGreaterThan(after);
+      after = Number(page.end);
+    }
+  }
+
+  // 𠮷 在辅助平面，占两个码元，一段在它中间断开就成了两个孤代理
+  it.each([
+    ['只有输出', `${'占位输出'.repeat(20)}𠮷\n`.repeat(20), ''],
+    ['只有结果', '', '结果𠮷'.repeat(300)],
+    ['输出长、结果短', `${'占位输出'.repeat(20)}𠮷\n`.repeat(20), 'zz-final'],
+    ['两样都长', `${'占位输出'.repeat(20)}𠮷\n`.repeat(10), '结果𠮷'.repeat(300)],
+    ['最后一行很长', '𠮷长'.repeat(500), '结果𠮷'.repeat(50)],
+  ])('background_output 放不进单条结果的上限时，输出与接在它后面的结果照 end 接着取，一个字不漏：%s', async (_, text, content) => {
     const w = world();
-    // 星字在辅助平面，占两个码元，一段在它中间断开就成了两个孤代理
-    const text = `${'占位输出'.repeat(20)}𠮷\n`.repeat(20);
     const images = ['data:image/png;base64,AA=='];
     w.plain(
       'zz_long',
       async (_args, ctx) => {
-        ctx.output?.(text);
-        return { content: 'zz-final', images };
+        if (text) ctx.output?.(text);
+        return { content, images };
       },
       { background: {} },
     );
     const { taskId } = parse(await w.registry.execute('zz_long', { runInBackground: true }, turn().ctx));
     await flush();
-    const take = (after: number, resultMaxTokens?: number) =>
+    const take = async (after: number, resultMaxTokens?: number) =>
       w.registry.execute('background_output', { taskId, after }, turn({ resultMaxTokens }).ctx);
 
+    const all = text + content;
     const whole = await take(0);
-    expect(parse(whole)).toMatchObject({ output: text, end: text.length, truncated: false, result: 'zz-final' });
+    expect(parse(whole)).toMatchObject({ output: text, result: content, end: all.length, truncated: false });
     expect(parse(whole).hint).toBeUndefined();
+    expect(whole.images).toEqual(images);
     const tokens = estimateTextTokens(whole.content);
     // 正好放得下就一次给完
     expect(await take(0, tokens)).toEqual(whole);
 
-    for (const bound of [tokens - 1, Math.ceil(tokens / 5), 1]) {
-      let got = '';
-      for (;;) {
-        const { content, images: seen } = await take(got.length, bound);
-        const page = parse({ content });
-        const output = String(page.output);
-        expect(toWellFormedText(output)).toBe(output);
-        got += output;
-        expect(page).toMatchObject({ end: got.length, truncated: false });
-        // 位置写在正文前面，正文再长也看得到
-        expect(content.indexOf('"end"')).toBeLessThan(content.indexOf('"output"'));
-        if (page.result !== undefined) {
-          expect(seen).toEqual(images);
-          expect(page.hint).toBeUndefined();
-          break;
-        }
-        expect(seen).toBeUndefined();
-        expect(page.hint).toContain('把 end 带作 after 接着取');
-        expect(output).not.toBe('');
-        if (bound > 1) expect(estimateTextTokens(content)).toBeLessThanOrEqual(bound);
-        else expect(output.length).toBeLessThanOrEqual(2);
+    const least = estimateTextTokens((await take(0, 1)).content) + 20;
+    expect(least).toBeLessThan(tokens / 3);
+    for (const bound of [tokens - 1, Math.ceil(tokens / 2), least, 1]) {
+      const { output, result, pages } = await takeAll(w, taskId, bound);
+      expect({ output, result }).toEqual({ output: text, result: content });
+      expect(pages.at(-1)).toMatchObject({ end: all.length, result: expect.any(String) });
+      // 图跟结果的开头给，只给一次
+      expect(pages.flatMap(page => page.images ?? [])).toEqual(images);
+      expect(pages.findIndex(page => page.images)).toBe(pages.findIndex(page => page.result !== undefined));
+      for (const { images: _images, ...page } of pages) {
+        if (bound === 1) expect(`${page.output}${page.result ?? ''}`.length).toBeLessThanOrEqual(2);
         // 放得下的都给：再多一个字就放不下
-        const [next] = text.slice(got.length);
-        if (next) {
-          const wider = JSON.stringify({ ...page, end: got.length + next.length, output: output + next });
-          expect(estimateTextTokens(wider)).toBeGreaterThan(bound);
-        }
+        const at = Number(page.end);
+        const [next = ''] = all.slice(at);
+        if (at + next.length >= all.length || String(page.lastLine).endsWith('…')) continue;
+        const wider = at < text.length ? { output: page.output + next } : { result: `${page.result ?? ''}${next}` };
+        expect(estimateTextTokens(JSON.stringify({ ...page, end: at + next.length, ...wider }))).toBeGreaterThan(bound);
       }
-      expect(got).toBe(text);
+    }
+    // 取过的不再给；位置不能是负的
+    expect(parse(await take(all.length))).toMatchObject({ output: '', result: '', end: all.length });
+    expect(parse(await take(-1))).toEqual({ error: 'after 要是不小于 0 的整数' });
+  });
+
+  it('background_output 取到一半任务结束：取过的位置照旧有效，剩下的输出与结果接着给，一个字不漏', async () => {
+    const w = world();
+    w.slow();
+    const { taskId } = parse(await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx));
+    const [before, later, final] = ['先写的'.repeat(200), '后写的'.repeat(200), '结果'.repeat(400)];
+    w.runs[0].ctx.output?.(before);
+    const page = parse(await w.registry.execute('background_output', { taskId }, turn({ resultMaxTokens: 500 }).ctx));
+    expect(page).toMatchObject({ status: 'running', hint: expect.any(String), end: String(page.output).length });
+    // 在跑的取到头：end 只到输出末尾，没有结果
+    const { pages } = await takeAll(w, taskId, 500);
+    expect(pages.at(-1)).toMatchObject({ end: before.length });
+    expect(pages.map(({ result }) => result)).toEqual(pages.map(() => undefined));
+
+    w.runs[0].ctx.output?.(later);
+    w.runs[0].finish(final);
+    await flush();
+    // 命令放到后台的子进程在这之后写的不收，结果的位置不跟着挪
+    w.runs[0].ctx.output?.('zz-late');
+    for (const after of [Number(page.end), before.length]) {
+      const rest = await takeAll(w, taskId, 500, after);
+      expect(rest).toMatchObject({ output: (before + later).slice(after), result: final });
     }
   });
 
@@ -1782,6 +1831,9 @@ describe('四个后台任务工具', () => {
     const { length } = String(page.output);
     expect(length).toBeGreaterThan(100);
     expect(page).toMatchObject({ output: kept.slice(0, length), end: 1000 + length, truncated: true });
+    w.runs[0].finish('结果'.repeat(20_000));
+    await flush();
+    expect(await takeAll(w, taskId, 30_000)).toMatchObject({ output: kept, result: '结果'.repeat(20_000) });
   });
 
   it('结束的任务带图的结果：能看图的调用方拿到图，不能的只拿文字', async () => {
@@ -1876,7 +1928,8 @@ describe('四个后台任务工具', () => {
       results.map((result, i) => [taskIds[i], result, undefined]),
     );
     const tokens = estimateTextTokens(whole.content);
-    const least = estimateTextTokens((await wait(1)).content) + 60;
+    // 从最短的给得全之后量起：它给全时少一个 hint，整份反而短一截
+    const least = estimateTextTokens((await wait(1)).content) + 80;
     expect(least).toBeLessThan(tokens / 2);
     for (let bound = least; bound < tokens; bound++) {
       const { content, images, rows } = await wait(bound);
@@ -1890,24 +1943,27 @@ describe('四个后台任务工具', () => {
       );
       expect(rows.map(row => row.hint !== undefined)).toEqual(results.map(text => text.length > chars));
       // 放得下的都给：再多一个字就放不下
-      const wider = rows.map((row, i) => (row.hint ? { ...row, result: truncateChars(results[i], chars + 1) } : row));
+      const wider = rows.map((row, i) => {
+        if (!row.hint) return row;
+        const result = truncateChars(results[i], chars + 1);
+        const longer = result.length - String(row.result).length;
+        return { ...row, hint: String(row.hint).replace(/\d+$/, at => String(Number(at) + longer)), result };
+      });
       if (chars + 1 < results[0].length)
         expect(estimateTextTokens(JSON.stringify({ tasks: wider })), `上限 ${bound}`).toBeGreaterThan(bound);
     }
 
-    // 照写明的去取，拿得到整份结果
-    const [{ taskId, hint }] = (await wait(least)).rows;
-    const after = Number(/background_output 取，after 填 (\d+)$/.exec(String(hint))?.[1]);
-    const rest = await w.registry.execute('background_output', { taskId, after }, turn().ctx);
-    expect(parse(rest)).toMatchObject({ output: '', result: results[0] });
-
-    // 上限小到放不下任何结果：状态照列，结果都写明去哪里取
-    for (const row of (await wait(1)).rows)
-      expect(row).toMatchObject({
-        status: 'completed',
-        result: '',
-        hint: expect.stringContaining('background_output'),
-      });
+    // 照写明的去取，从没给过的地方接着给，同样大小的上限下拿得到整份结果；图已经给过，不再给。上限小到放不下任何结果的一样
+    for (const bound of [least, 1])
+      for (const [i, { taskId, status, result, hint }] of (await wait(bound)).rows.entries()) {
+        expect([taskId, status]).toEqual([taskIds[i], 'completed']);
+        if (bound === 1) expect(result).toBe('');
+        if (hint === undefined) continue;
+        const after = Number(/background_output 接着取，after 填 (\d+)$/.exec(String(hint))?.[1]);
+        const rest = await takeAll(w, taskId, bound, after);
+        expect([rest.output, result + rest.result]).toEqual(['', results[i]]);
+        if (result) expect(rest.pages.flatMap(page => page.images ?? [])).toEqual([]);
+      }
   });
 
   it('background_wait 整份正好放得下的一次给完，不论多长', async () => {
