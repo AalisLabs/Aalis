@@ -510,7 +510,7 @@ describe('登记模型', () => {
     const listsOf = (sent: Sent[]) => sent.filter(s => s.url.endsWith('/v1/models'));
     const warnsOf = (logs: Array<{ level: string; message: string }>) =>
       logs.filter(log => log.level === 'warn').map(log => log.message);
-    const NONE = '没有。没取到列表的原因在「需要处理」里';
+    const NONE = '没有。原因在「需要处理」里';
 
     it.each<[string, () => Response, string]>([
       ['5xx', () => new Response('down', { status: 500 }), 'OpenAI 服务出错（500）；上游说明：down'],

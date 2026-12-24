@@ -173,8 +173,8 @@ async function apply(caps: Caps): Promise<void> {
 
   /**
    * 按账号现在的模型列表增删条目（有增删时账号页重取），交回差异；还在列表里的不撤，上下文长度、能力与推理档位（换了账号就可能
-   * 不同）就地换成新的。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表失败时抛错、条目原样留着（没登录时列表为空，条目
-   * 全部撤下）
+   * 不同）就地换成新的。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表失败时抛错、条目原样留着。没登录时列表为空，条目
+   * 全部撤下；登录着而列表里一个能用的都没有时同样撤下，再抛错写明
    */
   const syncModels: NonNullable<LLMModel['refresh']> = serialRefresh(async () => {
     const { models: next, clientId } = await fetchModels();
@@ -203,7 +203,7 @@ async function apply(caps: Caps): Promise<void> {
         undefined,
         model.capabilities,
         model.thinking,
-        syncModels,
+        refresh,
       );
       const withdraw = caps.provide.use(llm, metered(retrying(handle, caps.events.use, signal), caps.events.use), {
         label: `OpenAI (ChatGPT) / ${model.id}`,
@@ -216,10 +216,17 @@ async function apply(caps: Caps): Promise<void> {
       log.info(`OpenAI 账号的模型条目：+${added.length} / -${removed.length} / 现共 ${registered.size}`);
       page?.invalidate();
     }
+    if (clientId !== undefined && registered.size === 0) throw new TextError(t('modelsUnusable'));
     return { added, removed, total: registered.size };
   });
 
   const settled = modelListKeeper(caps, syncModels, () => registered.size > 0);
+  /** 条目自己的刷新（WebUI 上点的）：没成的交给点的人看，把条目撤光了的另照更新没成的提示 */
+  const refresh = () =>
+    syncModels().catch(err => {
+      if (!signal.aborted && registered.size === 0) settled(err);
+      throw err;
+    });
   /** 更新模型条目：没更新成的记 warn，临时失败的在后台再取，一个条目都没有时另发提示。停用或停机时什么都不报 */
   const updateModels = () =>
     syncModels().then(
