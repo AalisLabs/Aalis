@@ -85,10 +85,10 @@ async function start(backend: typeof memorySqlite | typeof memoryFiles = memoryS
     app,
     mem,
     quiet,
-    async say(timestamp: number, content: string) {
+    async say(timestamp: number, content: string, sessionId = S) {
       const message = { role: 'assistant' as const, content, timestamp };
-      await mem.saveMessage(S, message);
-      await bus.emit('message-archive:written', { sessionId: S, message });
+      await mem.saveMessage(sessionId, message);
+      await bus.emit('message-archive:written', { sessionId, message });
       await quiet();
     },
     async rewrite(timestamp: number, content: string) {
@@ -108,6 +108,16 @@ async function start(backend: typeof memorySqlite | typeof memoryFiles = memoryS
       const results: HookContextMap['memory:clear']['results'] = [];
       await host.hooks.use.run('memory:clear', { scope, sessionId: S, types: ['vector'], results });
       return results.map(({ success, message }) => ({ success, message: toSource(message) }));
+    },
+    /** 与会话管理删会话一样：先报删了，再清它的历史与向量，交回向量这一行 */
+    async deleteSession() {
+      await bus.emit('session:deleted', S);
+      const results: HookContextMap['memory:clear']['results'] = [];
+      await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: S, results }, async () => {
+        await mem.clearSession(S);
+        results.push({ source: 'memory', type: 'context', success: true, message: '已清理' });
+      });
+      return results.find(({ type }) => type === 'vector')!;
     },
     async clearHistory(scope: 'all' | 'session') {
       const results: HookContextMap['memory:clear']['results'] = [];
@@ -210,6 +220,59 @@ it.each([
   await vi.waitFor(() => expect(saved()).toEqual(['留着的']), 5000);
   await vi.waitFor(async () => expect(await w.redos()).toEqual([]), 5000);
   expect(disk.writes).toBe(1);
+});
+
+it.each(['停下', '崩溃'])('盘写满时回滚许多条、随后%s：腾出空间再启动，一次删完，只存盘一次', async action => {
+  const w = await start();
+  const timestamps = Array.from({ length: 200 }, (_, i) => i + 2);
+  for (const timestamp of timestamps)
+    await w.mem.saveMessage(S, { role: 'assistant', content: `第 ${timestamp} 句`, timestamp });
+  await w.say(300, '留着的');
+  await vi.waitFor(() => expect(saved()).toHaveLength(201), 5000);
+  disk.full = true;
+  await w.rollback(...timestamps);
+  await (action === '停下' ? w.stop() : crash(w));
+  expect(saved()).toHaveLength(201);
+
+  Object.assign(disk, { full: false, writes: 0 });
+  const again = await start();
+  await vi.waitFor(async () => expect(await again.redos()).toEqual([]));
+  expect(saved()).toEqual(['留着的']);
+  expect(disk.writes).toBe(1);
+});
+
+describe('盘写满时删会话：报没清成，之后照样清掉', () => {
+  const OTHER = 'webui:other';
+  async function setup() {
+    const w = await start();
+    await w.say(2, '删掉的');
+    await w.say(3, '别的会话的', OTHER);
+    disk.full = true;
+    expect(await w.deleteSession()).toMatchObject({ success: false });
+    expect(saved()).toEqual(['删掉的', '别的会话的']);
+    return w;
+  }
+
+  it('停下、腾出空间再启动：只清它的', async () => {
+    const w = await setup();
+    await w.stop();
+    disk.full = false;
+    const again = await start();
+    expect(saved()).toEqual(['别的会话的']);
+    expect(await again.redos()).toEqual([]);
+  });
+
+  it('同名会话还满着时说了话，腾出空间之后又说了一句：旧的清掉，新说的都在，再启动也一样', async () => {
+    const w = await setup();
+    await w.say(4, '满着时说的');
+    disk.full = false;
+    await w.say(5, '腾出之后说的');
+    await vi.waitFor(async () => expect(await w.redos()).toEqual([]));
+    expect(saved()).toEqual(['别的会话的', '满着时说的', '腾出之后说的']);
+    await w.stop();
+    await start();
+    expect(saved()).toEqual(['别的会话的', '满着时说的', '腾出之后说的']);
+  });
 });
 
 describe.each(['all', 'session'] as const)('盘写满时回滚与改写，随后清空向量（%s）', scope => {
@@ -338,6 +401,20 @@ it.each([
   disk.full = false;
   const again = await start();
   expect(saved()).toEqual(['留着的']);
+  expect(await again.redos()).toEqual([]);
+});
+
+it('盘写满时改写、随后只清消息历史：停下、腾出空间再启动，盘上原有的向量留着，不留重做记录', async () => {
+  const w = await start();
+  await w.say(2, '原文');
+  disk.full = true;
+  await w.rewrite(2, '改写后');
+  await w.clearHistory('session');
+  await w.stop();
+
+  disk.full = false;
+  const again = await start();
+  expect(saved()).toEqual(['原文']);
   expect(await again.redos()).toEqual([]);
 });
 

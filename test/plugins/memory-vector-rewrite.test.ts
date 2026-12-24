@@ -78,7 +78,7 @@ async function setup(opts: SetupOptions = {}) {
   host.provide.use(embedding, opts.embedder ?? embedder);
   const entries: Array<Record<string, unknown>> = [];
   const matches = (entry: Record<string, unknown>, filter: Record<string, unknown>) =>
-    Object.entries(filter).every(([key, value]) => entry[key] === value);
+    Object.entries(filter).every(([key, value]) => [value].flat().includes(entry[key]));
   const store: VectorStoreService = {
     async add(_vector, metadata) {
       entries.push(metadata);

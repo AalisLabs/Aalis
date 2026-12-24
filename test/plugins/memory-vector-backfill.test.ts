@@ -463,6 +463,15 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     expect(logs.warn).toEqual(['当前向量存储不支持按条件删除，回滚掉的消息的向量留着']);
   });
 
+  it('不支持按条件删除时删会话：不留待删的记录', async () => {
+    const f = fakes({ deleteByFilter: false });
+    const { app, archive } = await start(f);
+    await archive.write(said(BASE + 5, '新消息'));
+    await until(() => expect(f.store.contents()).toEqual(['新消息']));
+    await app.bind({ events }).events.use.emit('session:deleted', S);
+    expect(await f.memory.service.listMetadata('memory-vector-rewrites')).toEqual([]);
+  });
+
   it('没见过的会话只报了插入：第一次写入时从首次启用的时刻读起，插入的一并收录', async () => {
     const f = fakes();
     const { app, archive } = await start(f);

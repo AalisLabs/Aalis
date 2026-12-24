@@ -1,7 +1,7 @@
 // 每次选中一个记忆后端，按会话从进度 W 之后顺序读历史。事件只通知位置，排队也只记位置，
 // 开始向量化前再读这一毫秒的全部消息。W 之前（含 W）该收录的都已落定，没记过的从首次启用时刻起读。
 // 游标可以领先 W，未定稿、排队和在途的位置挡住 W。已读区间的插入与替换单独记在元数据里，收录失败的位置也记在那里、
-// 记下了才算落定。停用或换后端时保留未完成的位置，下次启动继续。
+// 记下了才算落定。停用或换后端时保留未完成的位置，下次启动继续。回滚与删会话要删的向量另记一条，一次删完。
 import type { HistoryEntry, MemoryService } from '@aalis/api-memory';
 import type { VectorStoreService } from '@aalis/api-vectorstore';
 import type { Logger } from '@aalis/core';
@@ -11,7 +11,8 @@ const PROGRESS = 'memory-vector-progress';
 const REWRITES = 'memory-vector-rewrites';
 const FLOOR_NAMESPACE = 'memory-vector';
 const FLOOR_KEY = 'progress-floor';
-const REWRITE_UNSUPPORTED = '当前向量存储不支持按条件删除，改写过的消息不重收录';
+const DELETE_UNSUPPORTED = '当前向量存储不支持按条件删除';
+const REWRITE_UNSUPPORTED = `${DELETE_UNSUPPORTED}，改写过的消息不重收录`;
 
 export function isTimestamp(value: unknown): value is number {
   return Number.isSafeInteger(value);
@@ -83,17 +84,36 @@ class Session {
   }
 }
 
+/** 重做记录：存在记忆元数据里，没做完的下次启动照它做。saved 交回写进没有 */
+interface Redo {
+  key: string;
+  data: Record<string, unknown>;
+  saved: Promise<boolean>;
+}
+
+/** 收录或重收一个位置 */
 interface Job {
   session: Session;
   timestamp: number;
-  /** 重做记录，saved 交回写进没有。随这一笔做完或撤销删掉 */
-  rewrite?: { key: string; insert: boolean; saved: Promise<boolean> };
+  /** 随这一笔做完或撤销删掉。data 的 insert 为真时，库里没有这个位置的也写 */
+  record?: Redo;
   /** 失败留着的，这次运行里已经再试过 */
   retried?: boolean;
   controller?: AbortController;
   work?: Promise<void>;
   writing?: boolean;
   changed?: boolean;
+}
+
+/** 删一个会话里 timestamps 这些位置的向量，没给时是整个会话的 */
+interface Removal {
+  id: string;
+  timestamps?: Set<number>;
+  record: Redo;
+  /** 删之前先做完的事 */
+  before(): Promise<unknown>;
+  /** 正在删，交回删成没有 */
+  work?: Promise<boolean>;
 }
 
 const position = (s: Session, ts: number) => `${s.id}\n${ts}`;
@@ -109,6 +129,8 @@ export function createProgress(deps: ProgressDeps) {
   const queue = new Set<Job>();
   // 失败留着、等这次运行里又有收录成功时各再试一次的。
   const failed = new Set<Job>();
+  // 还没删成的。收录一个位置之前先把盖着它的删掉，所以再删时删不到之后写的
+  const removals = new Set<Removal>();
   const beforeEmbed = new Map<string, Job>();
   const indexing = new Map<string, Promise<void>>();
   const pauses = new Set<{ id?: string; held?: (() => void)[] }>();
@@ -166,16 +188,41 @@ export function createProgress(deps: ProgressDeps) {
   }
   signal.addEventListener('abort', () => wake?.(), { once: true });
 
-  async function removeRewrite(job: Job) {
-    const { rewrite } = job;
-    if (!rewrite) return;
-    job.rewrite = undefined;
-    await rewrite.saved;
+  function saveRecord(data: Record<string, unknown>, key: string = crypto.randomUUID()): Redo {
+    const saved = mem.saveMetadata(REWRITES, key, data).then(
+      () => true,
+      err => {
+        logger.warn('记下向量重做位置失败:', err);
+        return false;
+      },
+    );
+    return { key, data, saved };
+  }
+
+  // 上次没写进的再写一次。当场接在上次后面，随后来删的等得到它
+  function rerecord({ record }: { record?: Redo }) {
+    if (!record) return;
+    const { key, data, saved } = record;
+    record.saved = saved.then(ok => ok || saveRecord(data, key).saved);
+    return record.saved;
+  }
+
+  /** 交回删掉没有 */
+  async function erase({ key, saved }: Redo) {
+    await saved;
     try {
-      await mem.deleteMetadata(REWRITES, rewrite.key);
+      await mem.deleteMetadata(REWRITES, key);
+      return true;
     } catch (err) {
       logger.warn('删除向量重做记录失败:', err);
+      return false;
     }
+  }
+
+  async function dropRecord(job: Job) {
+    const { record } = job;
+    job.record = undefined;
+    if (record) await erase(record);
   }
 
   function detach(job: Job, key: string) {
@@ -187,47 +234,97 @@ export function createProgress(deps: ProgressDeps) {
     advance(s);
   }
 
-  // 重做记录上次没写进的再写一次。当场接在上次后面，随后来删的等得到它
-  function rerecord({ session: s, timestamp, rewrite }: Job) {
-    if (!rewrite) return;
-    const { key, insert, saved } = rewrite;
-    rewrite.saved = saved.then(ok => ok || saveRewrite(s, timestamp, insert, key).saved);
-    return rewrite.saved;
-  }
-
   // 失败的留下重做记录，下次启动照它补。另留一项在 jobs 里，清理时连记录一起撤掉。记录写不进时，平常收录的不算落定，照旧挡住
   // 进度；改写的挡不住，这时与停下时各再写一次。
   // 又有收录成功之后再试仍失败的，是这一条自己的问题，这次运行里不再试。
-  async function keep({ session: s, timestamp, rewrite, retried }: Job) {
-    const job: Job = { session: s, timestamp, rewrite: rewrite ?? saveRewrite(s, timestamp, true) };
+  async function keep({ session: s, timestamp, record, retried }: Job) {
+    const job: Job = { session: s, timestamp, record: record ?? saveRecord(redoAt(s, timestamp, true)) };
     jobs.add(job);
-    if (rewrite) await rerecord(job);
-    else if (await job.rewrite!.saved) settle(s, timestamp);
-    else job.rewrite = undefined;
+    if (record) await rerecord(job);
+    else if (await job.record!.saved) settle(s, timestamp);
+    else job.record = undefined;
     if (!retried && jobs.has(job)) failed.add(job);
   }
 
-  async function index(job: Job, key: string, controller: AbortController, gone: boolean) {
-    const { session: s, timestamp, rewrite } = job;
+  function owe(
+    id: string,
+    timestamps: Set<number> | undefined,
+    before: Removal['before'],
+    record = saveRecord({ sessionId: id, removed: timestamps ? [...timestamps] : 'all' }),
+  ) {
+    const removal: Removal = { id, timestamps, record, before };
+    removals.add(removal);
+    return removal;
+  }
+
+  // 记录去掉了才算删完：它还在的话下次启动照它再删，这之前不能往它盖着的位置写
+  async function close(removal: Removal) {
+    const erased = await erase(removal.record);
+    if (erased) removals.delete(removal);
+    return erased;
+  }
+
+  // 一次删除、一次存盘，交回删成没有。没删成的留着：这次运行里又有收录成功时、有要收录在它盖着的位置上的时、下次启动时再删
+  async function remove(removal: Removal) {
+    if (signal.aborted) return false;
+    removal.work ??= (async () => {
+      const { id: sessionId, timestamps, record } = removal;
+      try {
+        await Promise.all([record.saved, removal.before()]);
+        const store = deps.store();
+        if (!store.deleteByFilter) throw new Error(DELETE_UNSUPPORTED);
+        await store.deleteByFilter(timestamps ? { sessionId, timestamp: [...timestamps] } : { sessionId });
+        await store.save();
+        return await close(removal);
+      } catch (err) {
+        const range = timestamps ? `${timestamps.size} 个位置` : '整个会话';
+        logger.warn(`删除向量失败，留着再删 (session=${sessionId}，${range}):`, err);
+        return false;
+      } finally {
+        removal.work = undefined;
+      }
+    })();
+    return removal.work;
+  }
+
+  // 照上次留下的记录删之前：历史里又有了的（撤销回滚放回的，放回时没听到）不删，照插入重收
+  async function restore(s: Session, timestamps: Set<number>) {
+    const sorted = [...timestamps].sort((a, b) => a - b);
+    let after = sorted[0] - 1;
+    while (after < sorted[sorted.length - 1]) {
+      const page = await mem.readEntries(s.id, { after, limit: PAGE_SIZE });
+      if (!page.length) break;
+      for (const { timestamp } of historyGroups(page, after)) {
+        if (timestamps.delete(timestamp)) await insert(s, timestamp);
+        after = timestamp;
+      }
+    }
+  }
+
+  async function index(job: Job, key: string, controller: AbortController) {
+    const { session: s, timestamp, record } = job;
     const sessionId = s.id;
     let active = AbortSignal.any([signal, controller.signal]);
     let lost = false;
     try {
-      if (rewrite) await rewrite.saved;
+      if (record) await record.saved;
+      for (const removal of removals) {
+        if (removal.id !== sessionId || removal.timestamps?.has(timestamp) === false) continue;
+        if (!(await remove(removal))) throw new Error('这个位置上要删的向量还没删成');
+      }
       // 重读这一组期间收到修改通知，手上的快照已失效。开始算向量之后的修改另排到这一笔后面。
       let stored: HistoryEntry[];
       do {
         if (active.aborted) return;
         job.changed = false;
-        const page = gone ? [] : await mem.readEntries(sessionId, { after: timestamp - 1, limit: 1 });
+        const page = await mem.readEntries(sessionId, { after: timestamp - 1, limit: 1 });
         stored = page.filter(({ message }) => message.timestamp === timestamp);
       } while (job.changed);
       const group = stored.filter(({ message }) => !arrived(message));
       if (!group.length) {
         // 还没定稿的位置等定稿通知再收
         if (stored.length) s.arrived.add(timestamp);
-        // 按插入重做的往下走：这里没有该收录的，把留着的向量删掉
-        if (!rewrite?.insert) return;
+        return;
       }
       detach(job, key);
       const entries = [];
@@ -239,26 +336,26 @@ export function createProgress(deps: ProgressDeps) {
         if (group.length > 1) entry.metadata.groupIndex = groupIndex;
         entries.push(entry);
       }
-      if (active.aborted || (!entries.length && !rewrite)) return;
+      if (active.aborted || (!entries.length && !record)) return;
       const store = deps.store();
       job.writing = true;
       if (store.deleteByFilter) {
         // 改写一旦开始删，停用就等它写完。换后端、清理和回滚仍撤销这一笔。
-        if (rewrite) active = AbortSignal.any([deps.backendSignal, controller.signal]);
+        if (record) active = AbortSignal.any([deps.backendSignal, controller.signal]);
         const deleted = await store.deleteByFilter({ sessionId, timestamp });
-        if (rewrite && !rewrite.insert) {
+        if (record && !record.data.insert) {
           if (!deleted) {
             // 没收录过的不收。库没存进盘的（数据文件读不懂、没加载）说不准收没收录过，这里抛出，留着重做
             await store.save();
             return;
           }
           // 记录随回滚、删会话去掉了
-          if (!job.rewrite) return;
+          if (!job.record) return;
           // 删除确认了这个位置需要替换。即使切换后端、清空没清成，恢复时也必须写入，不再依赖下一次的删除条数。
-          await Object.assign(rewrite, saveRewrite(s, timestamp, true, rewrite.key)).saved;
+          await Object.assign(record, saveRecord(redoAt(s, timestamp, true), record.key)).saved;
         }
         if (active.aborted) return;
-      } else if (rewrite) {
+      } else if (record) {
         logger.warn(REWRITE_UNSUPPORTED);
         return;
       }
@@ -267,13 +364,8 @@ export function createProgress(deps: ProgressDeps) {
         await store.add(entry.vec, entry.metadata);
       }
       await store.save();
-      // 又收得进了，从最早留着的一条起再试，成了接着试下一条。只删了向量的不算：嵌入服务可能还停着
-      const [next] = failed;
-      if (next && (entries.length || job.retried)) {
-        failed.delete(next);
-        next.retried = true;
-        void enqueue(next);
-      }
+      // 只删了向量的不算又收得进了：嵌入服务可能还停着
+      if (entries.length) retry();
     } catch (err) {
       if (!active.aborted) logger.warn(`更新向量失败 (session=${sessionId}, timestamp=${timestamp}):`, err);
       lost = true;
@@ -282,25 +374,22 @@ export function createProgress(deps: ProgressDeps) {
       if (!active.aborted) {
         // 不支持按条件删除时不做单点重做，失败的照样越过。
         if (lost && replace) await keep(job);
-        else if (rewrite) await removeRewrite(job);
+        else if (record) await dropRecord(job);
         else settle(s, timestamp);
       }
     }
   }
 
-  // recorded 给出时是回滚掉的：等它与这个位置上写着的那一笔完了，直接删向量，不读历史
-  function begin(job: Job, key: string, recorded?: Promise<unknown>) {
+  function begin(job: Job, key: string) {
     const controller = new AbortController();
     job.controller = controller;
-    const run = () => index(job, key, controller, recorded !== undefined);
-    const work = (recorded ? Promise.all([recorded, indexing.get(key)]).then(run) : run()).finally(() => {
+    const work = index(job, key, controller).finally(() => {
       if (indexing.get(key) === work) indexing.delete(key);
       jobs.delete(job);
       drain();
     });
     indexing.set(key, work);
     job.work = work;
-    return work;
   }
 
   function drain() {
@@ -342,35 +431,51 @@ export function createProgress(deps: ProgressDeps) {
     }
   }
 
-  function saveRewrite(s: Session, timestamp: number, insert: boolean, key: string = crypto.randomUUID()) {
-    const saved = mem.saveMetadata(REWRITES, key, { sessionId: s.id, timestamp, ...(insert && { insert }) }).then(
-      () => true,
-      err => {
-        logger.warn('记下向量重做位置失败:', err);
-        return false;
-      },
-    );
-    return { key, insert, saved };
+  // 又收得进了：没删成的都再删一次；收录失败留着的从最早一条起再试，成了接着试下一条
+  function retry() {
+    for (const removal of removals) void remove(removal);
+    const [next] = failed;
+    if (!next) return;
+    failed.delete(next);
+    next.retried = true;
+    void enqueue(next);
   }
+
+  const redoAt = (s: Session, timestamp: number, insert: boolean) => ({
+    sessionId: s.id,
+    timestamp,
+    ...(insert && { insert }),
+  });
 
   function redo(s: Session, timestamp: number, insert: boolean) {
     if (s.arrived.has(timestamp)) return;
     const pending = beforeEmbed.get(position(s, timestamp));
     if (pending) {
       pending.changed = true;
-      return pending.rewrite?.saved;
+      return pending.record?.saved;
     }
     if (!replace) {
       logger.warn(REWRITE_UNSUPPORTED);
       return;
     }
-    const rewrite = saveRewrite(s, timestamp, insert);
-    void enqueue({ session: s, timestamp, rewrite });
-    return rewrite.saved;
+    const record = saveRecord(redoAt(s, timestamp, insert));
+    void enqueue({ session: s, timestamp, record });
+    return record.saved;
+  }
+
+  // 按原来的时间写进历史的，可能落在已读过的一段里
+  function insert(s: Session, ts: number) {
+    if (ts <= s.cursor) {
+      s.deleted.delete(ts);
+      return redo(s, ts, true);
+    }
+    // 手上的页可能是插入之前读出来的
+    s.version++;
+    void read(s);
   }
 
   // 已经开始写向量的要等到保存结束。其余的立即让出并发位，即使向量化提供者尚未返回。带着重做记录的交给 onRecord，缺省当场删掉记录。
-  async function discard(matches: (job: Job) => boolean, onRecord: (job: Job) => unknown = removeRewrite) {
+  async function discard(matches: (job: Job) => boolean, onRecord: (job: Job) => unknown = dropRecord) {
     const writes: unknown[] = [];
     for (const job of jobs) {
       if (!matches(job)) continue;
@@ -385,7 +490,7 @@ export function createProgress(deps: ProgressDeps) {
         jobs.delete(job);
         if (indexing.get(key) === work) indexing.delete(key);
       }
-      if (job.rewrite) writes.push(onRecord(job));
+      if (job.record) writes.push(onRecord(job));
     }
     drain();
     await Promise.all(writes);
@@ -466,14 +571,16 @@ export function createProgress(deps: ProgressDeps) {
     if (listed) for (const id of listed) waiting.add(id);
     else logger.info('会话管理不在：只补收记过收录进度的会话，向量记忆停着时才出现的新会话不补收');
     for (const { key, data } of await mem.listMetadata(REWRITES)) {
-      const { sessionId, timestamp, insert } = data;
+      const { sessionId, timestamp, removed } = data;
       if (signal.aborted) return;
-      if (typeof sessionId === 'string' && isTimestamp(timestamp))
-        void enqueue({
-          session: session(sessionId),
-          timestamp,
-          rewrite: { key, insert: insert === true, saved: Promise.resolve(true) },
-        });
+      if (typeof sessionId !== 'string') continue;
+      const record = { key, data, saved: Promise.resolve(true) };
+      if (isTimestamp(timestamp)) void enqueue({ session: session(sessionId), timestamp, record });
+      else if (removed === 'all') void remove(owe(sessionId, undefined, async () => {}, record));
+      else if (Array.isArray(removed)) {
+        const timestamps = new Set<number>(removed);
+        void remove(owe(sessionId, timestamps, () => restore(session(sessionId), timestamps), record));
+      }
     }
   }
   const ready = load().catch(err => logger.warn('读向量收录进度或改写位置失败:', err));
@@ -538,7 +645,8 @@ export function createProgress(deps: ProgressDeps) {
         if (s.progress < s.target()) signal.throwIfAborted();
       }
       const wiped = await wipe();
-      await Promise.all(undone.splice(0).map(removeRewrite));
+      const removed = [...removals].filter(removal => id === undefined || removal.id === id);
+      await Promise.all([...undone.splice(0).map(dropRecord), ...removed.map(close)]);
       return wiped;
     } finally {
       await writes;
@@ -567,25 +675,13 @@ export function createProgress(deps: ProgressDeps) {
     rewritten: onPosition((s, ts) => {
       if (ts <= s.cursor) return redo(s, ts, false);
     }),
-    // 按原来的时间写进历史的，可能落在已读过的一段里。没见过的会话不必登记：第一次写入时从首次启用的时刻读起，读得到它
-    inserted: onPosition((s, ts) => {
-      if (ts > s.cursor) {
-        // 手上的页可能是插入之前读出来的
-        s.version++;
-        void read(s);
-      } else {
-        s.deleted.delete(ts);
-        return redo(s, ts, true);
-      }
-    }),
-    /**
-     * 历史里删掉了这些位置：撤掉它们的收录，删掉向量。删之前先记下按插入重做，没删成、停下或崩溃的照记录再做，那时历史里没有它们，
-     * 就只删向量。各条的记录都写下了再一起删：同一刻存盘，向量库合成一次写。不排队等并发空位
-     */
+    // 没见过的会话不必登记：第一次写入时从首次启用的时刻读起，读得到它
+    inserted: onPosition(insert),
+    /** 历史里删掉了这些位置：撤掉它们的收录，删掉向量。不排队等并发空位 */
     async deleted(id: string, timestamps: number[]) {
       await ready;
       if (signal.aborted) return;
-      if (!replace) logger.warn('当前向量存储不支持按条件删除，回滚掉的消息的向量留着');
+      if (!replace) logger.warn(`${DELETE_UNSUPPORTED}，回滚掉的消息的向量留着`);
       const s = replace ? session(id) : sessions.get(id);
       if (!s) return;
       s.version++;
@@ -597,19 +693,18 @@ export function createProgress(deps: ProgressDeps) {
         s.pending.delete(ts);
       }
       advance(s);
-      void discard(job => job.session === s && removed.has(job.timestamp));
-      if (!replace) return;
-      const held = Array.from(removed, ts => ({ session: s, timestamp: ts, rewrite: saveRewrite(s, ts, true) }));
-      const recorded = Promise.all(held.map(({ rewrite }) => rewrite.saved));
-      for (const job of held) jobs.add(job);
-      await Promise.all(held.map(job => begin(job, position(s, job.timestamp), recorded)));
+      const cancelled = discard(job => job.session === s && removed.has(job.timestamp));
+      if (replace) await remove(owe(id, removed, () => cancelled));
     },
+    // 向量由随后的清空删，清成了去掉这里留的记录（见 clear）；没清成、没清就停下的照它再删
     async forget(id: string) {
       await ready;
       waiting.delete(id);
       const s = sessions.get(id);
       sessions.delete(id);
-      await Promise.all([s?.writing, discard(job => job.session === s)]);
+      const cancelled = discard(job => job.session === s);
+      const removal = replace && !signal.aborted ? owe(id, undefined, () => cancelled) : undefined;
+      await Promise.all([s?.writing, cancelled, removal?.record.saved]);
       if (!signal.aborted) await mem.deleteMetadata(PROGRESS, id);
     },
     async historyCleared(id?: string) {
@@ -645,8 +740,9 @@ export function createProgress(deps: ProgressDeps) {
     async stop() {
       const undone = [...jobs];
       const writes = undone.map(job => (job.writing || deps.signal.aborted) && job.work);
-      await Promise.all([clearing, ...writes, ...Array.from(sessions.values(), s => s.writing)]);
-      await Promise.all(undone.map(rerecord));
+      const removing = Array.from(removals, ({ work }) => work);
+      await Promise.all([clearing, ...writes, ...removing, ...Array.from(sessions.values(), s => s.writing)]);
+      await Promise.all([...undone, ...removals].map(rerecord));
     },
   };
 }
