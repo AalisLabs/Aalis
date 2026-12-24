@@ -225,7 +225,8 @@ export function createProgress(deps: ProgressDeps) {
       if (!group.length) {
         // 还没定稿的位置等定稿通知再收
         if (stored.length) s.arrived.add(timestamp);
-        return;
+        // 按插入重做的往下走：这里没有该收录的，把留着的向量删掉
+        if (!rewrite?.insert) return;
       }
       detach(job, key);
       const entries = [];
@@ -543,6 +544,15 @@ export function createProgress(deps: ProgressDeps) {
       for (const job of jobs) if (job.writing && removing(job)) writing.set(job.timestamp, job.work!);
       void discard(removing);
       return writing;
+    },
+    /** 历史里已删掉、向量没删掉的位置：各留一条按插入重做的，再做时历史里没有它们，照着删 */
+    undeleted(id: string, timestamps: number[]) {
+      for (const timestamp of timestamps) {
+        const s = session(id);
+        const job = { session: s, timestamp, rewrite: saveRewrite(s, timestamp, true) };
+        jobs.add(job);
+        failed.add(job);
+      }
     },
     async forget(id: string) {
       await ready;

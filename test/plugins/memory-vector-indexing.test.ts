@@ -2409,6 +2409,78 @@ it('一次回滚几条、其中一条的向量删不掉：记一条告警，其�
   expect(warn.mock.calls).toEqual([[expect.stringContaining('ts=3'), expect.objectContaining({ message: '删不掉' })]]);
 });
 
+/** 收录两条，回滚第一条时向量库删不掉它；交回恢复 */
+async function undeletable({ start, mem }: Awaited<ReturnType<typeof setup>>) {
+  const w = await start();
+  await w.live(2, '回滚的');
+  await w.live(3, '留着的');
+  const store = w.host.services.use.get(vectorstore) as Required<VectorStoreService>;
+  const broken = vi.spyOn(store, 'deleteByFilter').mockRejectedValue(new Error('删不掉'));
+  await w.rollback(2);
+  expect((await mem.listMetadata(REWRITES)).map(({ data }) => data)).toEqual([
+    { sessionId, timestamp: 2, insert: true },
+  ]);
+  return { w, recover: () => broken.mockRestore() };
+}
+
+it('回滚时向量删不掉：这次运行里又有一条收录成功时再删', async () => {
+  const s = await setup();
+  const { w, recover } = await undeletable(s);
+  recover();
+  await w.live(4, '之后');
+  await flush();
+  expect(s.contents()).toEqual(['留着的', '之后']);
+  expect(await s.mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it('回滚时向量删不掉：没等到再试就停下的，下次启动时删', async () => {
+  const s = await setup();
+  const { w, recover } = await undeletable(s);
+  recover();
+  await w.stop();
+  await s.start();
+  await flush();
+  expect(s.contents()).toEqual(['留着的']);
+  expect(await s.mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it('这次运行里没读过的会话回滚时向量删不掉：同样留着，下次启动时删', async () => {
+  const { start, mem, entries, contents } = await setup();
+  const other = 'webui:other';
+  entries.push({ sessionId: other, timestamp: 2, content: '回滚的' });
+  const w = await start();
+  const store = w.host.services.use.get(vectorstore) as Required<VectorStoreService>;
+  const broken = vi.spyOn(store, 'deleteByFilter').mockRejectedValue(new Error('删不掉'));
+  await w.bus.emit('memory:messages-deleted', { sessionId: other, timestamps: [2] });
+  broken.mockRestore();
+  await w.stop();
+  await start();
+  await flush();
+  expect(contents()).toEqual([]);
+  expect(await mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it('回滚时向量删不掉、之后撤销回滚：放回的留着，只有一份', async () => {
+  const s = await setup();
+  const { w, recover } = await undeletable(s);
+  recover();
+  await s.mem.saveMessage(sessionId, reply(2, '回滚的'));
+  await w.bus.emit('memory:messages-inserted', { sessionId, timestamps: [2] });
+  await flush();
+  await w.live(4, '之后');
+  await flush();
+  expect(s.contents().sort()).toEqual(['之后', '回滚的', '留着的'].sort());
+  expect(await s.mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it('回滚时向量删不掉、之后清空向量：重做记录一起去掉', async () => {
+  const s = await setup();
+  const { w, recover } = await undeletable(s);
+  recover();
+  await w.clear();
+  expect(await s.mem.listMetadata(REWRITES)).toEqual([]);
+});
+
 it('回滚的向量还在一条条删时撤销回滚：放回的收录排在删除后面，不被删掉', async () => {
   const { start, mem, contents } = await setup();
   const w = await start({ concurrency: 10 });
@@ -2498,7 +2570,8 @@ it.each([
     await start();
     expect(contents()).toEqual([content]);
   } else {
-    expect(write).not.toHaveBeenCalled();
+    // 改写自己的一次都没有；回滚删完自己存一次
+    expect(write).toHaveBeenCalledTimes(!content.trim() && action === '回滚' ? 1 : 0);
     expect(contents()).toEqual([]);
     if (action !== '换后端') expect(await mem.listMetadata('memory-vector-rewrites')).toEqual([]);
   }

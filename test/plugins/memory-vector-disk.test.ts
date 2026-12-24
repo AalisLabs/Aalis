@@ -96,6 +96,11 @@ async function start() {
       });
       await idle();
     },
+    async rollback(...timestamps: number[]) {
+      await mem.deleteMessagesByTimestamps(S, timestamps);
+      await bus.emit('memory:messages-deleted', { sessionId: S, timestamps });
+      await idle();
+    },
     async clear(scope: 'all' | 'session') {
       const results: HookContextMap['memory:clear']['results'] = [];
       await host.hooks.use.run('memory:clear', { scope, sessionId: S, types: ['vector'], results });
@@ -189,6 +194,28 @@ async function unreadable() {
     },
   };
 }
+
+it('盘写满时回滚的一条：停下、腾出空间再启动，盘上也没有它了', async () => {
+  const w = await start();
+  await w.say(2, '留着的');
+  await w.say(3, '回滚的');
+  disk.full = true;
+  await w.rollback(3);
+  await w.stop();
+  expect(saved()).toEqual(['留着的', '回滚的']);
+
+  disk.full = false;
+  const again = await start();
+  expect(saved()).toEqual(['留着的']);
+  expect(await again.redos()).toEqual([]);
+});
+
+it('数据文件读不懂期间回滚的旧消息：修好文件重载之后，它的向量一并删掉', async () => {
+  const { w, repair } = await unreadable();
+  await w.rollback(3);
+  await repair();
+  expect(saved()).toEqual(['原有的']);
+});
 
 it('数据文件读不懂期间说的与改写的：修好文件重载之后都补上', async () => {
   const { w, repair } = await unreadable();
