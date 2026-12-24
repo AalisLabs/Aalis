@@ -67,8 +67,8 @@ export interface CheckpointService {
   /**
    * 撤销一次范围回滚，rangeId 是 {@link rollbackRange} 交回的：先把删掉的消息照原样（时间戳与内容）放回，把会话状态写回回滚之前的值，再把
    * 这次回滚了文件的回合按 {@link undoRollback} 撤销，做到这里就删掉恢复记录，文件没做成的按那一轮再撤销。消息、状态放不回的不动文件，恢复
-   * 记录留着，可以再撤销。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、恢复记录不在（撤销过、会话清掉了、它牵涉的回合被淘汰）
-   * 时什么都不做，结果里只有一条整轮的错误
+   * 记录留着，可以再撤销。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、恢复记录不在（撤销过、会话清掉了、它牵涉的回合被淘汰）、
+   * 记下的会话状态有一项此刻没有登记（登记回来之后可以再撤销）时什么都不做，结果里只有一条整轮的错误
    */
   undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult>;
   /**

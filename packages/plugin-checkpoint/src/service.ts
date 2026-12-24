@@ -309,10 +309,10 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 动手之前取好的各项 states，此刻都还登记着才交回（重载过的换成新登记的）；有停用了的抛错。不看的话，途中停用、停机撤下的一项写不回去
-   * 也不报，对话照删
+   * 要写回的各项 states，此刻都登记着才交回登记（重载过的换成新登记的）；有停用了的抛错。不看的话，停用、停机撤下的一项写不回去也不报，
+   * 对话照删、照放回
    */
-  private stillThere(states: States): States {
+  private stillThere(states: ReadonlyArray<{ key: string }>): States {
     const now = new Map(this.states().map(handle => [handle.key, handle]));
     return states.map(({ key }) => {
       const handle = now.get(key);
@@ -332,7 +332,11 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /** 把 states 各项写回 values 里的值 */
-  private async writeStates(sessionId: string, values: SessionStates, states: States): Promise<void> {
+  private async writeStates(
+    sessionId: string,
+    values: SessionStates,
+    states: ReadonlyArray<{ key: string }>,
+  ): Promise<void> {
     for (const { key, spec } of this.stillThere(states)) {
       try {
         await spec.write(sessionId, values[key]);
@@ -779,7 +783,6 @@ export class CheckpointServiceImpl implements CheckpointService {
     const noUndo = { ...rollbackResult([{ path: '', reason: t('noUndo') }]), turnIds: [] };
     return this.exclusive<RangeRollbackResult>(this.sessionDir(sessionId), noUndo, async () => {
       const result: RangeRollbackResult = { ...rollbackResult(), turnIds: [] };
-      const handles = this.states();
       /** 这次真写下的各条的时间戳 */
       const inserted: number[] = [];
       try {
@@ -798,6 +801,8 @@ export class CheckpointServiceImpl implements CheckpointService {
         if (!record || !(await Promise.all(record.turnIds.map(id => this.getManifest(sessionId, id)))).every(Boolean))
           return noUndo;
         result.turnIds = record.turnIds;
+        // 回滚时停用着的没有动过，记录里没有它
+        this.stillThere(record.states ?? []);
         const memory = this._memory.use;
         if (record.messages.length) {
           const existing = await memory.getFullHistory(sessionId, Infinity);
@@ -843,9 +848,7 @@ export class CheckpointServiceImpl implements CheckpointService {
         }
         if (record.states) {
           const values = Object.fromEntries(record.states.map(({ key, value }) => [key, value]));
-          // 回滚时停用着的没有动过，不写
-          const written = handles.filter(({ key }) => Object.hasOwn(values, key));
-          await this.writeStates(sessionId, values, written);
+          await this.writeStates(sessionId, values, record.states);
         }
         if (record.messages.length) this._emitHistoryChanged(sessionId);
         for (const id of record.fileTurnIds) {

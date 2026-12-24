@@ -159,6 +159,18 @@ describe('撤销到会话末尾的回滚', () => {
     expect(await now()).toEqual({ files: ['改过'], todo: '之后', messages: 1, records: 0 });
   });
 
+  it('待办停用着：什么都不动，报错；启用之后再撤销，全回去', async () => {
+    const { app, rollbackRange, undoRange, now } = await scene();
+    const { rangeId } = await rollbackRange();
+    await app.plugins.disable(TODO);
+    expect(toSource((await undoRange(rangeId!)).errors)).toEqual([{ path: '', reason: GONE }]);
+    expect(await now()).toEqual({ files: ['原样'], todo: '之前', messages: 0, records: 1 });
+
+    await app.plugins.enable(TODO);
+    expect(await undoRange(rangeId!)).toMatchObject({ ok: true, errors: [] });
+    expect(await now()).toEqual({ files: ['改过'], todo: '之后', messages: 1, records: 0 });
+  });
+
   it('放回对话时停用了待办：报错，文件不动，恢复记录留着；启用之后再撤销，全回去', async () => {
     const { app, store, rollbackRange, undoRange, now } = await scene();
     const { rangeId } = await rollbackRange();
