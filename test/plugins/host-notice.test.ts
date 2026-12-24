@@ -269,6 +269,7 @@ async function setupVector(hits: VectorSearchResult[] = []) {
       added.push(metadata);
     },
     search: async (_q: number[], topK: number) => hits.slice(0, topK),
+    list: async () => [],
     size: async () => hits.length,
     clear: async () => {},
     save: async () => {},

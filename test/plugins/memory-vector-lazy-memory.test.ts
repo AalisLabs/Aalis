@@ -51,6 +51,9 @@ async function setup(opts: { memory?: MemoryService } = {}) {
     async search() {
       return hits;
     },
+    async list() {
+      return [];
+    },
     async size() {
       return hits.length;
     },

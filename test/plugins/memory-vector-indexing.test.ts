@@ -118,6 +118,9 @@ async function setup(rangeQueryLimit = 500) {
         await opts.search?.wait();
         return entries.slice(0, n).map(metadata => ({ metadata, score: opts.score ?? 1 }));
       },
+      async list(filter) {
+        return entries.filter(e => Object.entries(filter).every(([k, v]) => [v].flat().includes(e[k])));
+      },
       async size() {
         return entries.length;
       },
@@ -1695,6 +1698,7 @@ it.each(['读入', '按顺序定稿'])('未补完入站%s时条数增加四倍�
     save: async () => {},
     size: async () => 0,
     search: async () => [],
+    list: async () => [],
     clear: async () => {},
   };
   async function measure(n: number) {

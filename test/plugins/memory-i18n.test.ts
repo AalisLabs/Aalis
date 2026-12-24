@@ -70,6 +70,7 @@ async function setup(language: string) {
   const store: VectorStoreService = {
     add: async () => {},
     search: async () => [],
+    list: async () => [],
     size: async () => 0,
     clear: async () => {},
     deleteByFilter: async () => deleted.shift() ?? 0,

@@ -187,6 +187,9 @@ describe('memory-vector：按群判', () => {
       async search(_q: number[], topK: number): Promise<VectorSearchResult[]> {
         return all.slice(0, topK);
       },
+      async list() {
+        return [];
+      },
       async size(): Promise<number> {
         return all.length;
       },

@@ -144,6 +144,7 @@
 - @aalis/api-vectorstore（破坏性）、@aalis/plugin-vectorstore-flat、@aalis/plugin-vectorstore-lancedb、@aalis/plugin-memory-vector：`VectorStoreService` 新增必须实现的 `list(filter)`：交回匹配的向量的 metadata，一条向量一份，不带向量与分数，次序不定；没有匹配的交回空数组，空对象匹配全部，匹配规则与 `search`、`deleteByFilter` 相同。`deleteByFilter` 从可选改成必须实现，`/clear -t vector` 不再有「当前向量存储不支持会话级清空」这句回执。自己提供向量库的插件要补上这两样。
 - @aalis/plugin-network：经代理出口没建成隧道的当场失败，报错写明是哪个出口、到哪里、为什么。原先代理正常断开（代理地址填成了 SOCKS 端口就会）或应答不对时，两道 fetch 不停地重连代理，直到请求的时限；`http_request` 报的只有一句 `fetch failed`，连接时才判出目标不许访问的也是。
 - @aalis/plugin-tools：「受限工具执行」的日志里，参数至多写 2000 字，超出的截掉、写明一共多少字。原先整份写，画图的标记、写文件的正文可以有几百 KB，日志很快被占满。
+- @aalis/api-vectorstore（破坏性）、@aalis/plugin-vectorstore-flat、@aalis/plugin-vectorstore-lancedb：`VectorStoreService` 新增必须实现的 `list(filter)`：交回匹配的向量的 metadata，一条向量一份，不带向量与分数，次序不定；没有匹配的交回空数组，空对象匹配全部，匹配规则与 `search`、`deleteByFilter` 相同。自己提供向量库的插件要补上它。
 - @aalis/plugin-tools：「受限工具执行」的日志里，参数至多写 2000 字，超出的截掉、写明一共多少字。原先整份写，画图的标记、写文件的正文可以有几百 KB，日志很快被占满。
 - @aalis/plugin-adapter-onebot：撤回通知的摘录里，附件引用只写种类与描述，不写地址；没有摘要的合并转发截到 600 字时，截在一条附件引用里的，那条整条不要。原先引用断在地址中间记进历史，她照着取不到，撤回的是哪张图、哪段视频也看不出。
 - @aalis/plugin-asr-whisper-cpp：转码、识别没成时的原因里，文件只写名字，不写在本机哪个目录：它进日志，也回给模型。模型文件不在、程序路径写错时也一样。子进程被信号停掉、什么都没说的，写明是哪个信号，原先原因是空的。

@@ -118,6 +118,9 @@ async function setup(opts: SetupOptions = {}) {
       const matches = Object.entries(filter ?? {});
       return all.filter(h => matches.every(([key, value]) => [value].flat().includes(h.metadata[key]))).slice(0, topK);
     },
+    async list() {
+      return [];
+    },
     async size(): Promise<number> {
       return all.length;
     },

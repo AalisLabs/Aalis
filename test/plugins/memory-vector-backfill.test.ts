@@ -126,6 +126,9 @@ function fakeStore({ deleteByFilter = true }: { deleteByFilter?: boolean }) {
     async search() {
       return [];
     },
+    async list(filter: Record<string, unknown>) {
+      return entries.filter(e => Object.entries(filter).every(([k, v]) => e[k] === v));
+    },
     async size() {
       return entries.length;
     },

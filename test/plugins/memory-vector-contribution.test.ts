@@ -69,6 +69,9 @@ function makeStore(hits: VectorSearchResult[], opts: { searchThrows?: boolean })
       if (opts.searchThrows) throw new Error('向量库炸了');
       return hits.slice(0, topK);
     },
+    async list() {
+      return [];
+    },
     async size(): Promise<number> {
       return hits.length;
     },

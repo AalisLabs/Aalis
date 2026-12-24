@@ -157,6 +157,9 @@ async function setup(opts: {
     async search(_q: number[], topK: number): Promise<VectorSearchResult[]> {
       return hits.slice(0, topK);
     },
+    async list() {
+      return [];
+    },
     async size(): Promise<number> {
       return hits.length;
     },

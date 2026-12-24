@@ -35,6 +35,9 @@ async function setup(topK = 5) {
     async search() {
       return [];
     },
+    async list() {
+      return [];
+    },
     async size(): Promise<number> {
       return 1;
     },

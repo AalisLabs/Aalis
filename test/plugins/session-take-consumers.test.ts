@@ -540,6 +540,7 @@ describe('跨会话历史与召回过规则', () => {
     host.provide.use(vectorstore, {
       add: async () => {},
       search: async (_query: number[], topK: number) => VECTORS.slice(0, topK),
+      list: async () => [],
       size: async () => VECTORS.length,
       clear: async () => {},
       save: async () => {},

@@ -125,6 +125,7 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
     host.provide.use(vectorstore, {
       add: async () => {},
       search: async (_q: number[], topK: number) => [replyHit].slice(0, topK),
+      list: async () => [],
       size: async () => 1,
       clear: async () => {},
       save: async () => {},

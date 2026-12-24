@@ -86,6 +86,9 @@ async function setup(opts: SetupOptions = {}) {
     async search() {
       return [];
     },
+    async list(filter) {
+      return entries.filter(entry => matches(entry, filter));
+    },
     async size() {
       return entries.length;
     },

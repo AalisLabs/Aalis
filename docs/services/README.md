@@ -11,7 +11,7 @@
 |---|---|
 | [storage](storage.md) | 存储后端：声明根（读/写/删权限位）、`<root>:/path` 读写删；`resolveLocalPath` 可选且**非沙箱**。参考实现 storage-local。 |
 | [memory](memory.md) | 会话消息持久化 + 最近消息/区间查询。参考实现 memory-sqlite。 |
-| [vectorstore](vectorstore.md) | 向量库 add/search/deleteByFilter；维度不匹配处理；flat 与 lancedb 的 score 均为余弦相似度、跨后端量纲对齐（边界处微小浮点漂移）。 |
+| [vectorstore](vectorstore.md) | 向量库 add/search/list/deleteByFilter；维度不匹配处理；flat 与 lancedb 的 score 均为余弦相似度、跨后端量纲对齐（边界处微小浮点漂移）。 |
 | [embedding](embedding.md) | 文本 → 向量 provider。 |
 | [process](process.md) | 子进程执行 + `readExternalFile`；输出缓冲须有界；**非沙箱**。参考实现 process-local。 |
 | [sandbox](sandbox.md) | 系统沙箱：按触及凭据起命令，策略与环境都由触及给；这一版只有 macOS 的实现 plugin-sandbox-os。 |

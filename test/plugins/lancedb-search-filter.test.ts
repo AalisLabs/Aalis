@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LanceDBVectorStore } from '../../packages/plugin-vectorstore-lancedb/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// 检索带 filter：只在 metadata 各字段都等于给定值（给一组时等于其中之一）的向量里找最近邻，谓词与 deleteByFilter 同一个写法。默认先筛后找：别的会话的
+// 检索带 filter：只在 metadata 各字段都等于给定值（给一组时等于其中之一）的向量里找最近邻，谓词与 list、deleteByFilter 同一个写法。默认先筛后找：别的会话的
 // 向量更近时，交回的仍是匹配的那几条（后筛会是空的）。库建在本用例自己的临时目录下，用完删掉。
 // ════════════════════════════════════════════════════════════
 
@@ -70,5 +70,23 @@ describe('LanceDBVectorStore 检索带 filter', () => {
     const store = await openStore();
     await store.add([1, 0, 0, 0], { sessionId: 'own', id: '本会话' });
     expect(await store.search(QUERY, 2, { sessionId: 'nobody' })).toEqual([]);
+  });
+});
+
+describe('LanceDBVectorStore 按条件列出 metadata', () => {
+  it('只列匹配的，不带向量与分数；没有匹配的与还没有表时交回空数组，空对象列出全部', async () => {
+    const store = await openStore();
+    expect(await store.list({ sessionId: 's' })).toEqual([]);
+    const rows: Record<string, unknown>[] = [
+      { sessionId: 's', timestamp: 1751, id: '甲', mentions: ['20001'] },
+      { sessionId: 's', timestamp: 17510, id: '乙' },
+      ...Array.from({ length: 30 }, (_, i) => ({ sessionId: 't', timestamp: 1751 + i, id: `别的${i}` })),
+    ];
+    for (const metadata of rows) await store.add([1, 0, 0, 0], metadata);
+    const listed = async (filter: Record<string, unknown>) => new Set(await store.list(filter));
+    expect(await listed({ sessionId: 's', timestamp: 1751 })).toEqual(new Set([rows[0]]));
+    expect(await listed({ timestamp: [1751, 3] })).toEqual(new Set([rows[0], rows[2]]));
+    expect(await listed({ sessionId: 'nobody' })).toEqual(new Set());
+    expect(await listed({})).toEqual(new Set(rows));
   });
 });

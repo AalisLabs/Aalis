@@ -3,8 +3,8 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// 检索带 filter：只在 metadata 各字段都等于给定值（给一组时等于其中之一）的向量里找最近邻（与 deleteByFilter 同一个匹配），
-// 没给或给空对象时在全部向量里找。search 与 add 不碰存储，用空桩即可。
+// 检索带 filter：只在 metadata 各字段都等于给定值（给一组时等于其中之一）的向量里找最近邻（与 list、deleteByFilter 同一个匹配），
+// 没给或给空对象时在全部向量里找。这几个操作不碰存储，用空桩即可。
 // ════════════════════════════════════════════════════════════
 
 const stubStorage = {} as unknown as StorageService;
@@ -57,5 +57,22 @@ describe('FlatVectorStore 检索带 filter', () => {
   it('没有匹配的：交回空数组', async () => {
     const store = await crowded();
     expect(await store.search(QUERY, 2, { sessionId: 'nobody' })).toEqual([]);
+  });
+});
+
+describe('FlatVectorStore 按条件列出 metadata', () => {
+  it('只列匹配的，不带向量与分数；没有匹配的交回空数组，空对象列出全部', async () => {
+    const store = new FlatVectorStore(stubStorage, 'data:/x.json');
+    expect(await store.list({ sessionId: 's' })).toEqual([]);
+    const rows = [
+      { sessionId: 's', timestamp: 1, id: '甲' },
+      { sessionId: 's', timestamp: 2, id: '乙' },
+      { sessionId: 't', timestamp: 1, id: '丙' },
+    ];
+    for (const metadata of rows) await store.add([1, 0, 0], metadata);
+    expect(await store.list({ sessionId: 's', timestamp: 1 })).toEqual([rows[0]]);
+    expect(await store.list({ timestamp: [1, 3] })).toEqual([rows[0], rows[2]]);
+    expect(await store.list({ sessionId: 'nobody' })).toEqual([]);
+    expect(await store.list({})).toEqual(rows);
   });
 });
