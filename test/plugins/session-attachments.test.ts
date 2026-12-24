@@ -801,7 +801,36 @@ describe('收到的消息的附件（receive）', () => {
     expect(await after.handOver(message())).toBe(true);
   });
 
-  it('代号读回更小（会话表读不出、换了后端）：不算删过，正在存的附件照样存下，路上的那条照样交出', async () => {
+  it('收到时会话表读不出、之后读出来了：不算删过，附件照样存下，这条照样交出', async () => {
+    const { app, files, attachments, sm } = await boot();
+    await sm.ensureSession(GROUP);
+    await sm.deleteSession(GROUP);
+    await sm.ensureSession(GROUP);
+    const unread = vi
+      .spyOn(app.bind({ services }).services.use.get(sessionManager)!, 'generationOf')
+      .mockReturnValue(undefined);
+    const receipt = attachments.receive(GROUP, { from: 'onebot' });
+    unread.mockRestore();
+    const uri = await receipt.store({ kind: 'image', bytes: PNG });
+    expect(await receipt.handOver(message())).toBe(true);
+    expect(files.has(uri)).toBe(true);
+  });
+
+  it('收到时会话表读不出、之后会话删了且不会再回来：附件不写，这条不交出', async () => {
+    const { app, files, attachments, sm } = await boot();
+    const { id } = await sm.createSession();
+    const unread = vi
+      .spyOn(app.bind({ services }).services.use.get(sessionManager)!, 'generationOf')
+      .mockReturnValue(undefined);
+    const receipt = attachments.receive(id, { from: 'onebot' });
+    unread.mockRestore();
+    await sm.deleteSession(id);
+    await receipt.store({ kind: 'image', bytes: PNG });
+    expect([...files.keys()]).toEqual([]);
+    expect(await receipt.handOver(message())).toBe(false);
+  });
+
+  it('代号读回更小（换了后端）：不算删过，正在存的附件照样存下，路上的那条照样交出', async () => {
     const files: MemoryFiles = new Map();
     const { storage: store, hold } = gated(files);
     const { app, host, attachments, sm } = await boot({ files, store });

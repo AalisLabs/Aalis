@@ -1775,12 +1775,12 @@ it('离线前取的登录信息在恢复后才返回，不再多补一遍', asyn
   expect(await s.ids()).toEqual(['1', '2', '3']);
 });
 
-it('通知排队期间代号读回更小（会话表读不出）：不算删过，照样入档', async () => {
+it('通知到时会话表读不出、排队期间读出来了：不算删过，照样入档', async () => {
   const s = await boot();
   await s.login([]);
-  const generation = vi.spyOn(s.manager, 'generationOf').mockReturnValue(1);
+  const generation = vi.spyOn(s.manager, 'generationOf').mockReturnValue(undefined);
   push({ post_type: 'notice', notice_type: 'friend_add', user_id: 20000, self_id: 10000 });
-  generation.mockReturnValue(0);
+  generation.mockReturnValue(1);
   await tick();
   expect((await s.history()).at(-1)).toMatchObject({ kind: 'friend_add' });
 });

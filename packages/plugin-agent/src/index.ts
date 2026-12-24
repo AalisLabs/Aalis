@@ -31,6 +31,7 @@ import { messageArchive as messageArchiveService, speakerOf } from '@aalis/api-m
 import { type PersonaService, type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
 import {
+  deletedSince,
   fromElsewhere,
   rootSessionOf,
   sessionKind,
@@ -769,7 +770,7 @@ class DefaultAgent implements AgentService {
     for (let held = this.queues.held(sessionId); held; held = this.queues.held(sessionId)) {
       const generation = sm.generationOf(sessionId);
       await held;
-      if (sm.generationOf(sessionId) > generation) return;
+      if (deletedSince(sm, sessionId, generation)) return;
     }
     const writing = this.recordArrival(incoming);
     const set = this.arriving.get(sessionId) ?? new Set();
@@ -795,7 +796,7 @@ class DefaultAgent implements AgentService {
       await waiting;
       set.delete(waiting);
       if (set.size === 0) this.handing.delete(sessionId);
-      if (sm.generationOf(sessionId) > generation) {
+      if (deletedSince(sm, sessionId, generation)) {
         this.logRoute(incoming, '放掉');
         return;
       }

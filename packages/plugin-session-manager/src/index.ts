@@ -301,7 +301,7 @@ class SessionManager implements SessionManagerService {
    */
   private readonly unsavedRetired = new Set<string>();
   /**
-   * 各会话开始删除的次数（generationOf），在 remove 里加一，没删过的为 0。只记删过的 id，一直留着（之后同一 id 再建档也不换回去，
+   * 各会话开始删除的次数（generationOf），在 remove 里加一，没删过的不在里面。只记删过的 id，一直留着（之后同一 id 再建档也不换回去，
    * 半路上删除之前的一代与记着往后要做的事的一方才认得出来），每个删过的 id 占一项。与会话表一同读表、换表与落盘，重新激活、重启
    * 之后照样；落盘只写变了的（见 {@link unsavedDeletions}）。新会话的 id 避开这里的（见 {@link newId}）
    */
@@ -623,7 +623,7 @@ class SessionManager implements SessionManagerService {
     }
     const retired = [...this.unsavedRetired];
     for (const key of retired) puts.push({ op: 'put', namespace: RETIRED, key, data: {} });
-    const deletions = [...this.unsavedDeletions].map((key): [string, number] => [key, this.generationOf(key)]);
+    const deletions = [...this.unsavedDeletions].map((key): [string, number] => [key, this.generations.get(key)!]);
     for (const [key, times] of deletions) puts.push({ op: 'put', namespace: DELETIONS, key, data: { times } });
     return { ops: [...dels, ...puts], tombstones, retired, deletions };
   }
@@ -738,8 +738,8 @@ class SessionManager implements SessionManagerService {
     return Promise.resolve(true);
   }
 
-  generationOf(sessionId: string): number {
-    return this.generations.get(sessionId) ?? 0;
+  generationOf(sessionId: string): number | undefined {
+    return this.store && (this.generations.get(sessionId) ?? 0);
   }
 
   isRetired(sessionId: string): boolean {

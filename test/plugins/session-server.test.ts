@@ -1052,9 +1052,14 @@ describe('已读', () => {
     expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { 'zz-fixed-id': 2_000, [other.id]: 3_000 } });
   });
 
-  it('读回时会话表里没有、会话管理也没记着删过的记录照留：会话表没读出来时每条都是这样，不当成都删了', async () => {
+  it.each<[string, number | undefined]>([
+    ['会话管理没记着删过', 0],
+    ['会话表没读出来', undefined],
+  ])('读回时会话表里没有、%s的记录照留', async (_name, times) => {
     const files = new Map<string, string | Uint8Array>([[SEEN_URI, '{"seen":{"session-elsewhere":5}}']]);
-    const { server, sm } = await setup({ files });
+    const { app, server, sm } = await setup({ files });
+    vi.spyOn(app.bind({ services }).services.use.get(sessionManager)!, 'generationOf').mockReturnValue(times);
+    await app.plugins.reload(sessionServerPlugin.name);
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
     await c.init();

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { type RoomAddress, sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { deletedSince, type RoomAddress, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
@@ -291,10 +291,44 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
 // ════════════════════════════════════════════════════════════
 // 删过几次（generationOf）：所有会话都记，跟会话表存在同一个后端里（命名空间 sessions-deletions，键是会话 id，内容 { times }），
 // 会话管理重新激活、宿主重启之后照样；按固定 id 建档、删掉之后照常补建的会话也记，补建之后不变。落盘只写变了的；一批在途时同一个
-// id 又删了一次的，下一批写上新的次数。读回时次数不是正整数的不载入、告警；换后端时还没落盘的写回旧后端，不写进新后端
+// id 又删了一次的，下一批写上新的次数。读回时次数不是正整数的不载入、告警；换后端时还没落盘的写回旧后端，不写进新后端。会话表读不出来
+// 时交回 undefined，与没删过的 0 分得开。记下之后删没删过由 deletedSince 判：两次都读得出、后一次更大的算；记下时读不出的只认不会再
+// 回来的
 // ════════════════════════════════════════════════════════════
 
+describe('deletedSince：记下之后这个会话删过没有', () => {
+  it.each<[string, { before?: number; now?: number; retired?: boolean }, boolean]>([
+    ['次数没变', { before: 1, now: 1 }, false],
+    ['次数变大了', { before: 1, now: 2 }, true],
+    ['次数更小（换了后端）', { before: 2, now: 1 }, false],
+    ['记下时读得出，此刻读不出', { before: 1 }, false],
+    ['记下时读不出，此刻读得出', { now: 1 }, false],
+    ['记下时读不出，会话删过、不会再回来', { now: 1, retired: true }, true],
+  ])('%s：%o → %s', (_name, { before, now, retired = false }, deleted) => {
+    const sessions = { generationOf: () => now, isRetired: () => retired };
+    expect(deletedSince(sessions, 'zz-local', before)).toBe(deleted);
+  });
+});
+
 describe('generationOf：删过几次，跟会话表一起存', () => {
+  it('会话表读不出来时没有值，读出来之后照记下的', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      const mem = fakeMemory();
+      await mem.commitMetadata([{ op: 'put', namespace: 'sessions-deletions', key: 'zz-local', data: { times: 1 } }]);
+      const unreadable = vi.spyOn(mem, 'listMetadata').mockRejectedValue(new Error('<连不上>'));
+      const booting = setup(mem);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const { sm } = await booting;
+      expect([sm().generationOf('zz-local'), sm().generationOf('zz-never')]).toEqual([undefined, undefined]);
+      unreadable.mockRestore();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect([sm().generationOf('zz-local'), sm().generationOf('zz-never')]).toEqual([1, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('按固定 id 建档的会话删掉之后是 1，补建不变，会话管理重新激活之后照样是 1；再删一次是 2，宿主重启之后照样', async () => {
     const mem = fakeMemory();
     const { app, sm } = await setup(mem);

@@ -95,7 +95,7 @@ async function setup(
     network?: Record<string, unknown>;
     signal?: AbortSignal;
     take?: AccessVerdict;
-    generationOf?: () => number;
+    generationOf?: () => number | undefined;
   } = {},
 ): Promise<Fixture> {
   const app = new App({ logger: silentLogger() });
@@ -1202,9 +1202,9 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
     }
   });
 
-  it('处理途中代号读回更小（会话表读不出）：不算删过，文件照存、照读', async () => {
-    const reads = [1, 0];
-    const fx = await setup({}, { generationOf: () => reads.shift() ?? 0 });
+  it('处理途中会话表读不出：不算删过，文件照存、照读', async () => {
+    const reads = [1];
+    const fx = await setup({}, { generationOf: () => reads.shift() });
     try {
       const { ref, desc } = await fx.upload('s-q', 'a.txt', '正文');
       expect(ref).toMatch(/^attachments:\/s-q\//);

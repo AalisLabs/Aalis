@@ -32,7 +32,7 @@ async function setup() {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, gateway });
-  let generation = 0;
+  let generation: number | undefined = 0;
   host.provide.use(sessionManager, {
     ...sessionTableManager([storedRoom(ROOM)]),
     recordInbound: async () => true,
@@ -70,10 +70,9 @@ async function setup() {
     agentUp,
     inject,
     say,
-    retire: () => void generation++,
-    /** 会话表读不出：代号读回 0 */
-    lose: () => {
-      generation = 0;
+    /** 会话管理此刻记的删过的次数；读不出会话表时没有 */
+    generation: (times: number | undefined) => {
+      generation = times;
     },
   };
 }
@@ -115,18 +114,21 @@ describe('宿主注入的话到时 agent 不在', () => {
     const s = await setup();
     const state = s.inject('<提醒>');
     await tick();
-    s.retire();
+    s.generation(1);
     s.agentUp();
     await vi.waitFor(() => expect(state.settled).toBe(true));
     expect(s.calls).toEqual([]);
   });
 
-  it('会话早先删过又建回来，期间会话表读不出（代号读回 0）：不算删过，回来照样交', async () => {
+  it.each<[string, number | undefined, number | undefined]>([
+    ['到时读得出、它回来时读不出', 1, undefined],
+    ['到时读不出、它回来时读出来了', undefined, 1],
+  ])('会话早先删过又建回来，会话表%s：不算删过，回来照样交', async (_name, before, after) => {
     const s = await setup();
-    s.retire();
+    s.generation(before);
     const state = s.inject('<提醒>');
     await tick();
-    s.lose();
+    s.generation(after);
     s.agentUp();
     await vi.waitFor(() => expect(state.settled).toBe(true));
     expect(s.calls).toEqual(['她:<提醒>']);

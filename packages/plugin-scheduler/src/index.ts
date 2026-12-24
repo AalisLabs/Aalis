@@ -5,7 +5,7 @@ import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { fitPage } from '@aalis/api-llm';
-import { accessOf, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
+import { accessOf, deletedSince, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { type NoticeHandle, type PageContext, type StatusValue, webuiServer } from '@aalis/api-webui';
@@ -78,7 +78,7 @@ interface SchedulerJobConfig {
   timeZone?: string;
 }
 
-/** 调度表里的任务：动态任务另记收下时目标会话删过的次数（见 targetDeleted），随任务落盘；配置文件里的任务没有这一项 */
+/** 调度表里的任务：动态任务另记收下时目标会话删过的次数（见 targetDeleted），随任务落盘；收下时读不出的、配置文件里的没有这一项 */
 interface JobConfig extends SchedulerJobConfig {
   targetGeneration?: number;
   /** 仅非 owner 经工具建立的周期任务记下上一次投递的那次触发的到点时刻（见 deliver），null 表示还没有投递过。 */
@@ -694,7 +694,7 @@ async function run(caps: Caps): Promise<void> {
           ownerApproved: j.ownerApproved,
           enabled: j.enabled ?? true,
           paused: j.paused,
-          targetGeneration: j.targetGeneration ?? 0,
+          targetGeneration: j.targetGeneration,
           lastTrigger: j.runAt ? undefined : j.lastTrigger,
         };
       });
@@ -862,13 +862,14 @@ async function run(caps: Caps): Promise<void> {
   /** 配置文件里目标会话删过的任务各一条指向配置的提示（见 configTargetRetired）：任务删掉时撤回 */
   const retiredTargets = new Map<string, Unscheduled>();
   /**
-   * 目标会话删过没有，删过的到点与立即执行都不执行。动态任务比收下时记下的删过次数与会话管理此刻记的（generationOf，跟会话表
-   * 一起存着），变大了即收下之后删过：按调用方给的 id 建档的会话删掉之后按同一个 id 建回来的也认得出，删除那一刻本插件不在也一样。
+   * 目标会话删过没有，删过的到点与立即执行都不执行。动态任务看收下时记下的删过次数之后变大没有（deletedSince，次数跟会话表一起
+   * 存着）：按调用方给的 id 建档的会话删掉之后按同一个 id 建回来的也认得出，删除那一刻本插件不在也一样。没记次数的只认不会再回来的。
    * 配置文件里的任务问删过、不会再回来（见 configTargetRetired）。会话管理不在时问不了，按没删过（见 sessionRetired）
    */
   function targetDeleted(rt: JobRuntime): boolean {
     if (configJobNames.has(rt.config.name)) return configTargetRetired(rt);
-    return sessionManager.present && sessionManager.use.generationOf(rt.config.sessionId) > rt.config.targetGeneration!;
+    const { sessionId, targetGeneration } = rt.config;
+    return sessionManager.present && deletedSince(sessionManager.use, sessionId, targetGeneration);
   }
   /**
    * 配置文件里的任务的目标会话是不是删过、不会再回来（{@link sessionRetired}）。启用着的任务的提示跟着答案走：删过的发一条、记一条
@@ -1147,11 +1148,13 @@ async function run(caps: Caps): Promise<void> {
       throw new TextError(t('targetRetired', { sessionId: job.sessionId }));
     }
 
+    const existing = runtimes.get(job.name);
+    // 会话表读不出来时不记：当成 0 的话，早先删过的目标读出来之后就像又删了一次。修改时目标没换的留着原来记下的
+    const kept = existing?.config.sessionId === job.sessionId ? existing.config.targetGeneration : undefined;
     const stored: JobConfig = {
       ...job,
-      targetGeneration: sessionManager.present ? sessionManager.use.generationOf(job.sessionId) : 0,
+      targetGeneration: (sessionManager.present ? sessionManager.use.generationOf(job.sessionId) : undefined) ?? kept,
     };
-    const existing = runtimes.get(job.name);
     if (existing) dropJob(existing);
     initJob(stored, schedule);
     dynamicJobs.set(job.name, stored);

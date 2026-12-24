@@ -9,7 +9,7 @@ import { i18n, localizeFor } from '@aalis/api-i18n';
 import { historyCleared } from '@aalis/api-memory';
 import { messageArchive } from '@aalis/api-message-archive';
 import { getPlatformAdapters, platform, sessionTypesOf } from '@aalis/api-platform';
-import { roomClass, sessionManager } from '@aalis/api-session-manager';
+import { deletedSince, roomClass, sessionManager } from '@aalis/api-session-manager';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, logger, optional, pluginsService, provide, services } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
@@ -130,11 +130,6 @@ function runGateway({
     if (message.source) return undefined;
     const adapter = getPlatformAdapters(platform).find(a => a.platform === message.platform);
     return chatScopeOf(message, sessionTypesOf(adapter));
-  }
-
-  /** 会话管理给这个会话的代号（api-session-manager 的 generationOf）；会话管理缺席时没有 */
-  function generationOf(sessionId: string): number | undefined {
-    return sessionManager.present ? sessionManager.use.generationOf(sessionId) : undefined;
   }
 
   // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
@@ -263,9 +258,9 @@ function runGateway({
    * 指令执行完、这次入站处理结束之前，后到的不交给 agent。别的会话不等。
    * 房间类别为 owner-only 的会话跳过 trigger 与 flow（结构性放行），这两个相位不运行、不发 gateway:phase:done。
    * 会话管理在场时，收到消息就记下会话代号，再等 recordInbound 收录。新房间等建档落定（记录落盘、建档通知与窗口的场所记录），
-   * 各读取方在相位里按记下的字段取。收录交回 false 或会话代号比收到时大了就放掉，不再跑后续相位、不交给 agent、不回兜底的那句。
-   * 每个相位、arrive 与 handleMessage 之前都比对代号，避免触发判定和流控给已删除的会话建状态、排定时器、影子归档；收到时或比对时
-   * 会话管理不在（如它重载的空档）的不比，照常往下走。
+   * 各读取方在相位里按记下的字段取。收录交回 false 或收到之后会话删过就放掉，不再跑后续相位、不交给 agent、不回兜底的那句。
+   * 每个相位、arrive 与 handleMessage 之前都按记下的代号判（deletedSince），避免触发判定和流控给已删除的会话建状态、排定时器、影子
+   * 归档；判的时候会话管理不在（如它重载的空档）的照常往下走。
    * 没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。判定、吞噬、开轮与回合结束各行日志据到达序号串起
    * 这一条。处理到此为止时（被相位挡下或吞掉、处理出错、按代号放掉、
    * agent 不在，或交给 agent 的这条落定了：handleMessage 在它所在的一轮结束、它被放掉或丢掉之后才返回）还没标交接完的标上此刻
@@ -275,18 +270,16 @@ function runGateway({
     const { before, place, hand } = enqueue(message.sessionId);
     try {
       logger.use.debug(`排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
-      const generation = generationOf(message.sessionId);
+      const generation = sessionManager.present ? sessionManager.use.generationOf(message.sessionId) : undefined;
       if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) {
         logger.use.debug(
           `会话管理不收这一条${arrivalTag(message)}（删除之前的一代或建档没能落盘），放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
         );
         return;
       }
-      /** 收到消息之后会话代号变大了（会话删过）：两次都取得到才比，有一次会话管理不在的不算 */
-      const superseded = (): boolean => {
-        const now = generationOf(message.sessionId);
-        return generation !== undefined && now !== undefined && now > generation;
-      };
+      /** 收到消息之后会话删过；此刻会话管理不在的不算 */
+      const superseded = () =>
+        sessionManager.present && deletedSince(sessionManager.use, message.sessionId, generation);
       /** superseded 时记一行并交回 true */
       const stale = (phase: InboundPhase): boolean => {
         if (!superseded()) return false;

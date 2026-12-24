@@ -9,6 +9,7 @@ import type { ModelRef } from '@aalis/api-llm';
 import { historyCleared } from '@aalis/api-memory';
 import {
   accessOf,
+  deletedSince,
   rootSessionOf,
   type SessionInfo,
   type SessionManagerService,
@@ -110,8 +111,8 @@ export interface Nodes {
 interface Due {
   /** 收件的会话 */
   to: string;
-  /** 派活、订阅时收件会话的代号：之后变大的是删过了，不交 */
-  generation: number;
+  /** 派活、订阅时收件会话的代号：之后删过的不交（api-session-manager 的 deletedSince） */
+  generation: number | undefined;
   via?: IncomingMessage;
 }
 
@@ -230,7 +231,7 @@ function directChild(sm: SessionManagerService, id: string, sessionId: string): 
 
 /** 一个会话的忙闲：同一代会话在飞的回合与没落定的送达 */
 interface Activity {
-  generation: number;
+  generation: number | undefined;
   turns: number;
   pending: Set<Delivery>;
 }
@@ -270,7 +271,7 @@ interface Shared {
   /** 接着的那次激活；没有时（停用、在重载，或会话管理不在）只往里记 */
   live?: {
     /** 会话 id 的一轮结束（ended）或发给它的送达落定了 */
-    settled(id: string, generation: number, ended: boolean): void;
+    settled(id: string, generation: number | undefined, ended: boolean): void;
     flush(to: string): void;
   };
 }
@@ -358,7 +359,7 @@ export function registerSubagents(
   function activity(id: string) {
     const active = counts.get(id);
     const sm = manager();
-    return active && sm && sm.generationOf(id) <= active.generation ? active : undefined;
+    return active && sm && !deletedSince(sm, id, active.generation) ? active : undefined;
   }
   const inTurn = (id: string) => !!activity(id)?.turns;
   const busy = (id: string) => !!activity(id);
@@ -394,9 +395,8 @@ export function registerSubagents(
   // 跨异步调用只认原会话表中的同一代，实例停用也撤销这次交付。
   function current(id: string) {
     const sm = tracked;
-    const generation = () => sm?.generationOf(id) ?? 0;
-    const before = generation();
-    return () => !closing.aborted && sm === tracked && generation() <= before;
+    const before = sm?.generationOf(id);
+    return () => !closing.aborted && sm === tracked && !(sm && deletedSince(sm, id, before));
   }
   function bothCurrent(targetId: string, senderId: string) {
     const target = current(targetId);
@@ -690,8 +690,8 @@ export function registerSubagents(
   function hand(to: string): void {
     const sm = tracked;
     if (!sm) return;
-    // 派活、订阅之后收件会话删过的不交。只看代号：会话表一时读不出时会话不在表里、代号是 0，等它读出来
-    const gone = (item: Due) => item.to === to && sm.generationOf(to) > item.generation;
+    // 派活、订阅之后收件会话删过的不交。会话表一时读不出时会话不在表里，不算删过，等它读出来
+    const gone = (item: Due) => item.to === to && deletedSince(sm, to, item.generation);
     drop(held, gone);
     drop(idleWatch, gone);
     const target = sm.getSession(to);
@@ -1667,8 +1667,8 @@ export function registerSubagents(
   // 会话管理上线（含本插件激活、会话管理晚到）时扫一遍子会话排定时器；下线与关闭时撤掉
   sessionManager.follow(sm => {
     tracked = sm;
-    const settled = (id: string, generation: number, ended: boolean) => {
-      if (sm.generationOf(id) > generation) return changed();
+    const settled = (id: string, generation: number | undefined, ended: boolean) => {
+      if (deletedSince(sm, id, generation)) return changed();
       if (ended) flush(id);
       if (!busy(id)) reschedule(id);
       changed();

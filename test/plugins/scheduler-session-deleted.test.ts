@@ -98,7 +98,7 @@ const fromConfig = (name: string, sessionId: string, extra: Record<string, unkno
 
 /**
  * withSessionManager 为 false 时不装会话管理；persisted 是激活之前持久化文件里已有的动态任务，deletions 是会话管理记下的各会话
- * 删过的次数
+ * 删过的次数；unreadable 时记忆后端读不出会话表（见 {@link bootUnread}）
  */
 async function boot(
   jobs: unknown[] = [],
@@ -106,7 +106,13 @@ async function boot(
     withSessionManager = true,
     persisted,
     deletions = {},
-  }: { withSessionManager?: boolean; persisted?: unknown[]; deletions?: Record<string, number> } = {},
+    unreadable = false,
+  }: {
+    withSessionManager?: boolean;
+    persisted?: unknown[];
+    deletions?: Record<string, number>;
+    unreadable?: boolean;
+  } = {},
 ) {
   const hub = new LogHub();
   const logs: LogEntry[] = [];
@@ -136,6 +142,7 @@ async function boot(
       data: { times },
     })),
   );
+  const listing = unreadable && vi.spyOn(mem, 'listMetadata').mockRejectedValue(new Error('<连不上>'));
   host.provide.use(memory, mem as never);
   // agent 的替身：定时任务必需它；会话管理删会话时经它的 clearing 按住这个会话，替身直接清
   provideSchedulerAgent(host.provide.use);
@@ -156,6 +163,12 @@ async function boot(
   return {
     app,
     sm: () => host.sessionManager.use,
+    /** 会话表读得出了：等会话管理再读一次 */
+    async readable() {
+      if (listing) listing.mockRestore();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.waitFor(() => expect(host.sessionManager.use.getSession(ROOM)).toBeDefined());
+    },
     /** 会话管理换到另一个记忆后端（优先级更高的一家上线） */
     switchMemory: (mem: ReturnType<typeof fakeMemory>) =>
       host.provide.use(memory, mem as never, { priority: 10, entryId: 'memory-preferred' }),
@@ -572,6 +585,16 @@ describe('动态任务到点、立即执行时才问到目标删过：删掉', (
   });
 });
 
+/** 会话管理读会话表的重试用尽、先用空表；readable() 之后读出来：LOCAL 早先删过 1 次 */
+async function bootUnread(persisted?: unknown[]) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  const booting = boot([], { persisted, deletions: { [LOCAL]: 1 }, unreadable: true });
+  await vi.advanceTimersByTimeAsync(15_000);
+  const t = await booting;
+  expect(t.sm().getSession(ROOM), '读不出时是空表').toBeUndefined();
+  return t;
+}
+
 describe('动态任务记下目标会话删过的次数：之后变大了即目标删过', () => {
   it('停用期间删掉按固定 id 建档的目标会话、按同一 id 建回来，之后启用：指着它的动态任务删掉；回来之后新建的指着它的照常', async () => {
     const t = await boot();
@@ -609,28 +632,63 @@ describe('动态任务记下目标会话删过的次数：之后变大了即目�
     expect(t.targetGenerations(), '暂停改写这一条时次数照留').toEqual({ job: 1 });
   });
 
-  it('激活时会话表读不出（次数是 0）：记着 1 次的不算删过，照留、到点照常执行', async () => {
-    const t = await boot([], { persisted: [{ ...dynamic('job', LOCAL), targetGeneration: 1 }] });
-    expect(t.sm().generationOf(LOCAL)).toBe(0);
+  it('激活时会话表读不出：记着 1 次的不算删过，照留、到点照常执行', async () => {
+    const t = await bootUnread([{ ...dynamic('job', LOCAL), targetGeneration: 1 }]);
     expect(t.jobs()).toEqual(['job']);
     expect(t.targetGenerations()).toEqual({ job: 1 });
     await t.tick();
     expect(t.started).toEqual(['job']);
   });
 
-  it('持久化文件里记下的次数：没记的按 0；激活时会话管理记的比它大的删掉，相等的照常', async () => {
+  it('会话表读不出时新建的不记次数：读出来之后照留、到点照常执行', async () => {
+    const t = await bootUnread();
+    t.svc().addJob(dynamic('job', LOCAL));
+    await vi.waitFor(() => expect(t.persisted()).toEqual(['job']));
+    expect(t.targetGenerations()).toEqual({ job: undefined });
+    await t.readable();
+    await t.tick();
+    expect(t.jobs()).toEqual(['job']);
+    expect(t.started).toEqual(['job']);
+  });
+
+  it('会话表读不出时修改：目标没换的留着原来记下的次数，换了目标的不记', async () => {
+    const t = await bootUnread([
+      { ...dynamic('same', LOCAL), targetGeneration: 1 },
+      { ...dynamic('moved', LOCAL), targetGeneration: 1 },
+    ]);
+    t.svc().setJob({ ...dynamic('same', LOCAL), content: '<改过的内容>' });
+    t.svc().setJob(dynamic('moved', OTHER));
+    await vi.waitFor(() => expect(t.targetGenerations()).toEqual({ same: 1, moved: undefined }));
+    await t.readable();
+    await t.tick();
+    expect(t.started).toEqual(['same', 'moved']);
+  });
+
+  it('没记次数的：目标会话删过、不会再回来的照样删掉', async () => {
+    const t = await bootUnread();
+    t.svc().addJob(dynamic('job', ROOM));
+    await vi.waitFor(() => expect(t.persisted()).toEqual(['job']));
+    await t.readable();
+    expect(await t.app.plugins.disable(schedulerPlugin.name)).toBe(true);
+    await t.sm().deleteSession(ROOM);
+    expect(await t.app.plugins.enable(schedulerPlugin.name)).toBe(true);
+    await pluginsSettled(t.app);
+    expect(t.jobs()).toEqual([]);
+  });
+
+  it('持久化文件里记下的次数：激活时会话管理记的比它大的删掉，相等的与没记的照常', async () => {
     const t = await boot([], {
       persisted: [
-        dynamic('stale', LOCAL),
-        dynamic('fresh', OTHER),
+        { ...dynamic('stale', LOCAL), targetGeneration: 0 },
+        dynamic('unrecorded', LOCAL),
         { ...dynamic('kept', LOCAL), targetGeneration: 1 },
         { ...dynamic('zero', OTHER), targetGeneration: 0 },
       ],
       deletions: { [LOCAL]: 1 },
     });
-    expect(t.jobs()).toEqual(['fresh', 'kept', 'zero']);
-    await vi.waitFor(() => expect(t.persisted()).toEqual(['fresh', 'kept', 'zero']));
-    expect(t.targetGenerations()).toEqual({ fresh: 0, kept: 1, zero: 0 });
+    expect(t.jobs()).toEqual(['unrecorded', 'kept', 'zero']);
+    await vi.waitFor(() => expect(t.persisted()).toEqual(['unrecorded', 'kept', 'zero']));
+    expect(t.targetGenerations()).toEqual({ unrecorded: undefined, kept: 1, zero: 0 });
   });
 });
 

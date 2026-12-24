@@ -913,16 +913,19 @@ it.each([
   expect(h.delivered).toHaveLength(0);
 });
 
-it('等待判定期间代号读回更小（会话表读不出、换了后端）：不算删过，照样送达', async () => {
+it.each<[string, number | undefined, number]>([
+  ['读回更小（换了后端）', 1, 0],
+  ['先读不出、后来读出来了', undefined, 1],
+])('等待判定期间代号%s：不算删过，照样送达', async (_name, before, after) => {
   const { h, ctx } = await setup();
   await h.sm.ensureSession('fixed-recipient');
-  const generation = vi.spyOn(h.host.services.use.get(sessionManager)!, 'generationOf').mockReturnValue(1);
+  const generation = vi.spyOn(h.host.services.use.get(sessionManager)!, 'generationOf').mockReturnValue(before);
   const result = await h.registered.get('session_send')!.handler(
     { to: 'fixed-recipient', message: '询问' },
     {
       ...toolContext(ctx),
       approveFor: async () => {
-        generation.mockReturnValue(0);
+        generation.mockReturnValue(after);
         return { ok: true };
       },
     },

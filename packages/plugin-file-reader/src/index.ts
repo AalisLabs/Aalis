@@ -17,7 +17,7 @@ import {
 import { memory } from '@aalis/api-memory';
 import { network, readCapped } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
-import { roomClass, sessionManager } from '@aalis/api-session-manager';
+import { deletedSince, roomClass, sessionManager } from '@aalis/api-session-manager';
 import { isStorageUri, isWebUrl, readLocalFileWithin, storage } from '@aalis/api-storage';
 import { type ToolCallContext, tools, wrapUntrustedContent } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
@@ -742,7 +742,7 @@ async function run(caps: Caps): Promise<void> {
         }
 
         // 下载期间会话删过的，这条消息会被放掉，它的附件不存进新一代
-        if (sessionManager.use.generationOf(msg.sessionId) > generation) break;
+        if (deletedSince(sessionManager.use, msg.sessionId, generation)) break;
         let landed = att.data;
         if (!stored) {
           landed = await attachments.write(

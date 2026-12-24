@@ -2900,7 +2900,7 @@ function runAdapter(caps: Caps): void {
    * 先后一致。不同会话互不等待；抛的错记一条告警、把 upload 记作不交了，不拦后面的。
    * 收到时就找或建了会话，记下它的代号。新建的会话等它落定（会话管理的 roomSettled：记录落了盘）才做 prepare：没落盘的会话 id
    * 重启之后找不回，往里存附件、入档都成了孤儿；建档没能落盘的这一件不交出、不入档（会话管理撤回这个会话并告警），下一件另找或建。
-   * 准备期间这个会话被删了（代号变大了）的这一件属于删掉的那一代，同样不交出、不入档，下一件另找或建会话。带附件记账（upload）的
+   * 准备期间这个会话被删了（deletedSince）的这一件属于删掉的那一代，同样不交出、不入档，下一件另找或建会话。带附件记账（upload）的
    * 消息由交出时的 handOver 核代号，存下的附件随之删掉（删会话时的清理可能在存完之前就跑过，之后不会再有清这个会话的）；通知在
    * 这里比代号，它的入档不经会话管理的收录
    */
@@ -2919,7 +2919,7 @@ function runAdapter(caps: Caps): void {
       const deliver = settled ? await prepare() : undefined;
       await mute;
       return async () => {
-        if (deliver && (upload || rooms.generationOf(sessionId) <= generation)) return deliver();
+        if (deliver && (upload || !deletedSince(rooms, sessionId, generation))) return deliver();
         logger.use.debug(`会话 ${sessionId} 在准备期间删除了或建档没能落盘，这一件不交出`);
         upload?.dropped();
       };

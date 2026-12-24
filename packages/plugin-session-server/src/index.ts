@@ -14,7 +14,7 @@ import { messageArchive, speakerOf } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
-import { roomAddressOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
+import { deletedSince, roomAddressOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
 import { type Features, type SessionPeer, sessionProtocol } from '@aalis/api-session-protocol';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
@@ -129,12 +129,12 @@ async function run(caps: Caps): Promise<void> {
   // session-manager 是 required 依赖：它换提供者时本插件随之重新激活，这里存下的引用不会过期
   const sm = caps.sessionManager.use;
   const store = caps.storage.use;
-  // 已删的会话只认会话表里没有、会话管理又记着删过（generationOf 不是 0）的。删过的次数跟会话表存在同一个后端里，会话表没读
-  // 出来时（读表失败）会话管理既没有会话、次数也都是 0：这时一条都不丢，不把读不出来当成全被删了
+  // 已删的会话只认会话表里没有、会话管理又记着删过（从没删过的 0 次算起）的。会话表没读出来时（读表失败）会话管理既没有会话、也
+  // 读不出次数：这时一条都不丢，不把读不出来当成全被删了
   const seen = await openSeenStore(
     store.own,
     logger.use,
-    id => sm.getSession(id) === undefined && sm.generationOf(id) !== 0,
+    id => sm.getSession(id) === undefined && deletedSince(sm, id, 0),
   );
   const files = createFileHandles(caps.sessionManager);
   const isOwner: IsOwner = (platformName, userId) =>
