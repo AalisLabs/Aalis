@@ -145,6 +145,7 @@ export function registerSymbolicTools(
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: (args, ctx) => compute(args, ctx.signal),
   });
 }

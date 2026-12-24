@@ -299,6 +299,35 @@ describe('mcp-client 自服务开关落盘', () => {
     expect(enabled()).toEqual([false, false]);
   });
 
+  it('同一步里先后开关两台：前一台改完就重载，后一台轮到时工具已撤下，回同一句、没有改；下一步再叫就改成', async () => {
+    const mk = (id: string) => ({ id, command: 'aalis-test-missing-mcp-command', enabled: true });
+    const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [mk('a'), mk('b')] } } });
+    apps.push(app);
+    const registry = makeToolRegistry(silent);
+    registry.setExecutionGuard(async () => ({ ok: true }));
+    app.bind({ provide }).provide.use(tools, registry);
+    await registerNetwork(app);
+    passReach(app);
+    await registerFromDoc(app, store, mcpClient);
+    await pluginsSettled(app);
+    const disable = async (id: string) => {
+      const request = toolRequest({ sessionId: 't', turnId: 'zz-turn', callId: id });
+      return JSON.parse(
+        (await registry.execute('mcp_set_server_enabled', { id, enabled: false }, request)).content,
+      ) as object;
+    };
+    const enabled = () => (store.getPluginConfig(NAME) as Servers).servers.map(s => s.enabled);
+
+    expect(await Promise.all([disable('a'), disable('b')])).toEqual([
+      expect.objectContaining({ ok: true }),
+      { error: '工具 mcp_set_server_enabled 已撤回登记（所属插件停用或重载），未执行' },
+    ]);
+    await pluginsSettled(app);
+    expect(enabled()).toEqual([false, true]);
+    expect(await disable('b')).toMatchObject({ ok: true });
+    expect(enabled()).toEqual([false, false]);
+  });
+
   it('没改成的按失败回：宿主不受理重载时配置文档不变，配置文档里已经没有这个 server 时写明', async () => {
     const server = { id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false };
     const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [server] } } });

@@ -33,6 +33,7 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
       },
     },
     policy: { level: 2, confirm: false },
+    parallel: true,
     handler: async () => {
       const cpus = os.cpus();
       const totalMem = os.totalmem();
@@ -97,6 +98,7 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
     },
     policy: { level: 'owner', confirm: false },
     touches: ['local:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       const { names, pattern } = args as { names?: string[]; pattern?: string };
       if (!names?.length && !pattern) return JSON.stringify({ error: '请提供 names 或 pattern 参数' });
@@ -149,6 +151,7 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async () => {
       const now = new Date();
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -185,6 +188,7 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async (_args, callCtx) => {
       try {
         const { cwd, home } = (await localCall(config, callCtx)).credential;
@@ -220,8 +224,6 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:read'],
-    // 同一步里后面的相对路径都指向新目录，前面的指向旧目录
-    inOrder: 'barrier',
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);

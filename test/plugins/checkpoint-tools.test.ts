@@ -126,19 +126,12 @@ async function start(maxFileSize = 1024) {
   let grant = true;
   let judging: () => unknown = () => {};
   /** 在会话 id 正在跑的一轮里调一次工具，这一轮由 owner 在会话里亲手发来 */
-  const inTurn = async (
-    name: string,
-    args: Record<string, unknown>,
-    id = session,
-    resultMaxTokens?: number,
-    queued?: true,
-  ) => {
+  const inTurn = async (name: string, args: Record<string, unknown>, id = session, resultMaxTokens?: number) => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`没有登记 ${name}`);
     const out = (await tool.handler(args, {
       ...ownerTurn(id),
       resultMaxTokens,
-      queued,
       approveFor: async judgments => {
         cards.push([...judgments]);
         await judging();
@@ -832,8 +825,8 @@ describe('恢复', () => {
     expect(read('a')).toBe('二');
   });
 
-  it('版本号是别的文件的，看得出就当场回、不出卡；同一步里前面还有没做完的改动时，轮到了再看', async () => {
-    const { sm, session, files, turn, cards, at, put, read, call, inTurn, versions } = await ready();
+  it('版本号是别的文件的，看得出就当场回、不出卡', async () => {
+    const { sm, files, turn, cards, at, put, read, call, versions } = await ready();
     const other = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     put('a', '一');
     put('b', '乙');
@@ -846,17 +839,7 @@ describe('恢复', () => {
     for (const tool of ['file_versions', 'file_restore'])
       expect(await call(tool, { path: 'a', version })).toEqual({ error: NO_VERSION });
     expect(cards).toEqual([]);
-    // 排在前面的把 b 改名成了 a
-    await turn(session, '改名再恢复', async () => {
-      const restoring = inTurn('file_restore', { path: 'c', version }, session, undefined, true);
-      await files.move(at('b'), at('c'));
-      expect(await restoring).toHaveProperty('restored');
-      expect(await inTurn('file_restore', { path: 'a', version }, session, undefined, true)).toEqual({
-        error: NO_VERSION,
-      });
-    });
-    expect([read('a'), read('c')]).toEqual(['二', '乙']);
-    expect(cards).toHaveLength(2);
+    expect(read('a')).toBe('二');
   });
 
   it('不记检查点的会话里不恢复，写明去哪里说；临时目录下的、现在的内容太大的也不恢复。都不动文件', async () => {

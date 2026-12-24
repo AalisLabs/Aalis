@@ -343,7 +343,7 @@ describe('/stop 的判据：注入开的一轮', () => {
   });
 });
 
-/** 登记两个测试工具：可转后台的 SLOW 与不可转后台的 STUCK，各自记下交给处理函数的调用 */
+/** 登记两个可以同时做的测试工具：可转后台的 SLOW 与不可转后台的 STUCK，各自记下交给处理函数的调用 */
 function slowTools(s: Awaited<ReturnType<typeof boot>>) {
   const slow: Array<{ ctx: ToolCallContext; finish(): void }> = [];
   const stuck: Array<() => void> = [];
@@ -354,6 +354,7 @@ function slowTools(s: Awaited<ReturnType<typeof boot>>) {
   s.host.tools.use.register({
     definition: definition(SLOW),
     background: {},
+    parallel: true,
     policy: { level: 0, confirm: false },
     handler: (_args, ctx) =>
       new Promise(resolve => {
@@ -363,6 +364,7 @@ function slowTools(s: Awaited<ReturnType<typeof boot>>) {
   });
   s.host.tools.use.register({
     definition: definition(STUCK),
+    parallel: true,
     policy: { level: 0, confirm: false },
     handler: () => new Promise(resolve => stuck.push(() => resolve('ok'))),
   });

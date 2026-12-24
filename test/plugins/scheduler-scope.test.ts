@@ -63,25 +63,21 @@ async function setup(config: Record<string, unknown> = {}) {
   const service = host.services.use.get(scheduler) as SchedulerService;
   const judged: Array<readonly Judgment[]> = [];
   let refusal: string | undefined;
-  /**
-   * who（一个人或几个人的一轮）在会话 HERE 里调一个工具，结果按 JSON 读。给 earlier 的是同一步里前面还有没做完的（queued），
-   * 它们在放行之前做的就是 earlier
-   */
+  /** who（一个人或几个人的一轮）在会话 HERE 里调一个工具，结果按 JSON 读；meanwhile 是等判定的期间别处做的 */
   const call = async (
     name: string,
     args: Record<string, unknown>,
     who: Person | Person[] = A,
-    earlier?: () => void,
+    meanwhile?: () => void,
   ) => {
     const handler = handlers.get(name);
     if (!handler) throw new Error(`工具 ${name} 未注册`);
     const people = Array.isArray(who) ? who : [who];
     const out = await handler(args, {
       ...toolContext({ sessionId: HERE, ...people[0], people }),
-      queued: earlier && true,
       approveFor: async take => {
         judged.push(take);
-        earlier?.();
+        meanwhile?.();
         return refusal === undefined ? { ok: true } : { ok: false, reason: refusal };
       },
     });
@@ -140,14 +136,14 @@ describe('建任务', () => {
     expect(names()).toEqual(['zz-taken']);
   });
 
-  it('前面还有没做完的：重名轮到才看，这时还在的照样报已存在', async () => {
-    const { call, judged, names } = await setup();
-    await call('scheduler_create_job', hourly('zz-taken'));
-    expect(await call('scheduler_create_job', hourly('zz-taken'), A, () => {})).toEqual({
-      error: '任务「zz-taken」已存在',
-    });
-    expect(judged).toHaveLength(2);
-    expect(names()).toEqual(['zz-taken']);
+  it('等判定的期间别处按同名建了一个：报已存在，不动那一个', async () => {
+    const { service, call, judged } = await setup();
+    const other = { ...hourly('zz-taken', { interval: 7200 }), sessionId: HERE, platform: 'onebot', enabled: true };
+    expect(
+      await call('scheduler_create_job', hourly('zz-taken'), A, () => service.addJob({ ...other, people: [] })),
+    ).toEqual({ error: '任务「zz-taken」已存在' });
+    expect(judged).toHaveLength(1);
+    expect(service.getJobs()).toMatchObject([{ interval: 7200 }]);
   });
 });
 
@@ -199,32 +195,20 @@ describe('删、停、恢复', () => {
     expect(names()).toEqual(['zz-b']);
   });
 
-  it('前面还有没做完的：没有的任务按这一轮的人建的交判定；轮到时是这一轮的人建的照做，是别人建的不动，还是没有的回不存在', async () => {
-    const { service, call, judged } = await setup();
-    const build = (people: string[]) => () =>
-      service.addJob({ ...hourly('zz-new'), sessionId: HERE, platform: 'onebot', enabled: true, people });
-    const pause = (earlier: () => void) => call('scheduler_pause_job', { name: 'zz-new' }, A, earlier);
-    expect(await pause(() => {})).toEqual({ error: '任务不存在，不能暂停' });
-    expect(await pause(build(['onebot:30002']))).toEqual({ error: '任务已变化，请重新查看后操作' });
-    expect(service.getJobs()).toMatchObject([{ paused: false }]);
-    service.removeJob('zz-new');
-    expect(await pause(build(['onebot:30001']))).toMatchObject({ message: '已暂停' });
-    expect(judged).toEqual(Array(3).fill([{ ok: true, inRange: false, holders: [A] }]));
-  });
-
-  it('等判定的期间：换成同名的另一个，报已变化、不动；删掉了，回不存在', async () => {
+  it('等判定的期间换成了同名的另一个，或删掉了：报已变化，不动', async () => {
     const { service, call } = await setup();
     const job = { ...hourly('zz-a'), sessionId: HERE, platform: 'onebot', enabled: true, people: ['onebot:30001'] };
     service.addJob(job);
-    const remove = (earlier: () => void) => call('scheduler_remove_job', { name: 'zz-a' }, A, earlier);
+    const remove = (meanwhile: () => void) => call('scheduler_remove_job', { name: 'zz-a' }, A, meanwhile);
+    const changed = { error: '任务已变化，请重新查看后操作' };
     expect(
       await remove(() => {
         service.removeJob('zz-a');
         service.addJob({ ...job, interval: 7200 });
       }),
-    ).toEqual({ error: '任务已变化，请重新查看后操作' });
+    ).toEqual(changed);
     expect(service.getJobs()).toMatchObject([{ interval: 7200 }]);
-    expect(await remove(() => service.removeJob('zz-a'))).toEqual({ error: '任务不存在' });
+    expect(await remove(() => service.removeJob('zz-a'))).toEqual(changed);
   });
 });
 

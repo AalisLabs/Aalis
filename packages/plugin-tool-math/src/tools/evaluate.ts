@@ -29,6 +29,7 @@ export function registerEvaluateTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async args => {
       const expr = args.expression as string;
       try {

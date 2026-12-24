@@ -37,6 +37,7 @@ import {
   inTurn,
   isRecord,
   type Plan,
+  STOPPING,
   TURN_STOPPED,
   within,
 } from './background.js';
@@ -146,7 +147,7 @@ interface Entry {
 
 /** 同一回合里还没返回的一次调用：返回时兑现 returned，转到后台的到转的那一刻算返回 */
 interface OpenCall {
-  readonly inOrder: RegisteredTool['inOrder'];
+  readonly parallel: boolean;
   readonly returned: Promise<void>;
 }
 
@@ -253,6 +254,8 @@ export class ToolRegistry implements ToolService {
   private readonly tasks: BackgroundTasks;
   /** 回合 id → 这一回合里还没返回的各次调用，按交来的先后；都返回了的不留 */
   private readonly unreturned = new Map<string, Set<OpenCall>>();
+  /** 处理函数还没跑完的各次调用交给它的上下文，转到后台的也在：里面再调 execute 的据此认出是自己 */
+  private readonly handling = new Set<ToolCallContext>();
   private _guard?: ExecutionGuard;
 
   constructor(
@@ -602,14 +605,75 @@ export class ToolRegistry implements ToolService {
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
   ): Promise<ToolExecutionResult> {
-    // 执行闸：只认选上的，与列举面同一判据。被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为不可信）；
-    // 门槛低的工具在多人平台上不被够得着，靠的就是「没选上故不可达」，单独关掉的工具也靠它。没选上的与不存在的同一句「未找到」，
-    // 不向闸外的调用者确认该工具存在。调用方没给 selection 的不过这道闸：mcp-server 与工作流的 tool 节点各自另有暴露面控制。
-    // 按露出的名字找，再按 alias 找：alias 永远指那一条，用着原名的那条也认
+    // 从进来到记下它没有等待，记下的先后就是交来的先后。这时还找不到的（前面的可能正要建它）按没声明 parallel 的排
+    const handed = this.find(toolName, callCtx).entry;
+    const parallel = handed?.tool.parallel;
+    const { ready, leave } = this.enter(callCtx, typeof parallel === 'function' ? parallel(args) : parallel === true);
+    try {
+      if (ready) {
+        const stopping = this.tasks.signal;
+        await within(ready, undefined, callCtx.signal ? AbortSignal.any([callCtx.signal, stopping]) : stopping);
+        if (callCtx.signal?.aborted) return failure(TURN_STOPPED);
+        if (stopping.aborted) return failure(STOPPING);
+      }
+      return await this.perform(toolName, args, callCtx, handed);
+    } finally {
+      leave();
+    }
+  }
+
+  /**
+   * 这次调用够得着的登记，与其中叫这个名字的那一条：按露出的名字找，再按 alias 找（alias 永远指那一条，用着原名的那条也认）。
+   *
+   * 执行闸：只认选上的，与列举面同一判据。被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为不可信）；
+   * 门槛低的工具在多人平台上不被够得着，靠的就是「没选上故不可达」，单独关掉的工具也靠它。调用方没给 selection 的不过这道闸：
+   * mcp-server 与工作流的 tool 节点各自另有暴露面控制
+   */
+  private find(toolName: string, callCtx: ToolCallRequest): { reachable: Exposure[]; entry?: Entry } {
     const reachable = this.chosen(this.visible(callCtx.sessionId), callCtx.selection);
-    const entry = (reachable.find(e => e.exposed === toolName) ?? reachable.find(e => e.entry.alias === toolName))
-      ?.entry;
+    const found = reachable.find(e => e.exposed === toolName) ?? reachable.find(e => e.entry.alias === toolName);
+    return { reachable, entry: found?.entry };
+  }
+
+  /**
+   * 把这次调用排进它的回合（见 {@link RegisteredTool.parallel}），返回时调 leave。ready 是轮到它的时刻：先交来的全部（parallel 的只看
+   * 没声明的）都返回了；没有要等的没有。不在回合里的不排；这次调用的处理函数还在跑的，是它在里面再调，等它就是等自己，也不排
+   */
+  private enter({ turnId, callId }: ToolCallRequest, parallel: boolean): { ready?: Promise<unknown>; leave(): void } {
+    const nested = callId !== undefined && [...this.handling].some(ctx => ctx.callId === callId);
+    if (turnId === undefined || nested) return { leave() {} };
+    const calls = this.unreturned.get(turnId) ?? new Set();
+    const ahead = [...calls];
+    this.unreturned.set(turnId, calls);
+    let markReturned = () => {};
+    const returned = new Promise<void>(resolve => {
+      markReturned = resolve;
+    });
+    const call: OpenCall = { parallel, returned };
+    calls.add(call);
+    const waited = parallel ? ahead.filter(each => !each.parallel) : ahead;
+    return {
+      ready: waited.length > 0 ? Promise.all(waited.map(each => each.returned)) : undefined,
+      leave: () => {
+        markReturned();
+        calls.delete(call);
+        if (calls.size === 0) this.unreturned.delete(turnId);
+      },
+    };
+  }
+
+  /** 轮到的一次调用从找登记做到返回；handed 是交来时找到的登记 */
+  private async perform(
+    toolName: string,
+    args: Record<string, unknown>,
+    callCtx: ToolCallRequest,
+    handed: Entry | undefined,
+  ): Promise<ToolExecutionResult> {
+    const { reachable, entry } = this.find(toolName, callCtx);
     if (!entry) {
+      // 等着时撤下的写明是撤下的：说未找到，模型会以为没有这个工具
+      if (handed?.withdrawn.signal.aborted) return failure(notRun(handed.withdrawn.signal));
+      // 没选上的与不存在的同一句「未找到」，不向闸外的调用者确认该工具存在。
       // LLM 常臆造工具名（如把 send_attachment 叫成 send_image）。给出近似名建议，
       // 让模型本轮直接纠正调用，而不是再花一轮 search_tools 找正确名字。
       const suggestions = this.suggestToolNames(toolName, reachable);
@@ -623,6 +687,8 @@ export class ToolRegistry implements ToolService {
     const taken = takeApproval(args, tool.sandboxed === true);
     if (typeof taken === 'string') return failure(taken);
     const { args: callArgs, approval } = taken;
+    // 出沙箱的申请交给处理函数
+    const escaping = approval.request && { escape: approval.request };
 
     // 可转后台的工具：执行器的两项参数先取出，再做参数校验、过守卫、交给工具（审批事实里没有它们）
     let toolArgs = callArgs;
@@ -650,8 +716,6 @@ export class ToolRegistry implements ToolService {
     // 同一会话里在跑的可转后台调用满了时，在过守卫之前就拒绝（不为执行不了的调用发审批）
     const call = plan && this.tasks.admit(callCtx, entry, plan);
     if (typeof call === 'string') return { content: call };
-    // 从进来到这里没有等待，记下的先后就是交来的先后
-    const { before, earlier, leave } = this.enter(callCtx.turnId, tool.inOrder);
     // 占到的位置没交给 run 的（守卫拒绝或抛错、已中止）一律让出
     let handedOver = false;
     try {
@@ -660,27 +724,13 @@ export class ToolRegistry implements ToolService {
       const withdrawn = entry.withdrawn.signal;
       const signal = callCtx.signal ? AbortSignal.any([callCtx.signal, withdrawn]) : withdrawn;
       const guarded = call ? AbortSignal.any([signal, call.controller.signal]) : signal;
-      // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
-      // 它；同名的新登记也不接手，审批按的是这个登记的声明
-      const ended = () =>
-        withdrawn.aborted ? notRun(withdrawn) : call?.controller.signal.aborted ? '调用已中止，未执行' : undefined;
-      if (before) {
-        await within(before, undefined, guarded);
-        const reason = ended() ?? (guarded.aborted ? TURN_STOPPED : undefined);
-        if (reason) return failure(reason);
-      }
       // 声明了 touches 的在处理函数交判定时过守卫（approveFor）
       if (!tool.touches) {
-        const verdict = await this.guard(
-          entry,
-          toolArgs,
-          { ...callCtx, signal: guarded },
-          approval,
-          undefined,
-          earlier,
-        );
-        const reason = ended();
-        if (reason) return failure(reason);
+        const verdict = await this.guard(entry, toolArgs, { ...callCtx, signal: guarded }, approval);
+        // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
+        // 它；同名的新登记也不接手，审批按的是这个登记的声明
+        if (withdrawn.aborted) return failure(notRun(withdrawn));
+        if (call?.controller.signal.aborted) return failure('调用已中止，未执行');
         if (!verdict.ok) return failure(toSource(verdict.reason));
       }
 
@@ -692,76 +742,34 @@ export class ToolRegistry implements ToolService {
           `受限工具执行: ${toolName} session=${callCtx.sessionId} platform=${callCtx.platform ?? 'unknown'} args=${JSON.stringify(toolArgs)}`,
         );
       }
-      // 出沙箱的申请与「前面还有没返回的」交给处理函数；没声明 touches 的到这里已经轮到
-      const given = {
-        ...(approval.request && { escape: approval.request }),
-        ...(tool.touches && earlier && { queued: true as const }),
-      };
-      const judge = (ctx: ToolCallRequest, judgments: readonly Judgment[]) =>
-        this.guard(entry, toolArgs, ctx, approval, judgments, earlier);
-      let result: Promise<ToolExecutionResult>;
       if (!call) {
         // 处理函数与取用判定收到的信号与守卫的同一份：这条登记撤回时在跑的普通调用随之中止
         const running: ToolCallRequest = { ...callCtx, signal };
-        result = this.invoke(entry, toolArgs, {
+        return this.invoke(entry, toolArgs, {
           ...running,
           output: this.tasks.outputFor(callCtx),
-          approveFor: judgments => judge(running, judgments),
-          ...given,
-        });
-      } else {
-        handedOver = true;
-        result = this.tasks.run(call, {
-          tool: toolName,
-          args: callArgs,
-          ctx: callCtx,
-          display: tool.display,
-          awaitsJudgment: tool.touches !== undefined,
-          approve: judge,
-          invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...given }),
+          approveFor: judgments => this.guard(entry, toolArgs, running, approval, judgments),
+          ...escaping,
         });
       }
-      return await result;
+      handedOver = true;
+      return this.tasks.run(call, {
+        tool: toolName,
+        args: callArgs,
+        ctx: callCtx,
+        display: tool.display,
+        awaitsJudgment: tool.touches !== undefined,
+        approve: (ctx, judgments) => this.guard(entry, toolArgs, ctx, approval, judgments),
+        invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...escaping }),
+      });
     } finally {
-      leave();
       if (call && !handedOver) this.tasks.release(call);
     }
   }
 
   /**
-   * 把这次调用排进它的回合（见 {@link RegisteredTool.inOrder}），不在回合里的不排。before 都返回了它才开始：声明了 barrier 的等先交来的
-   * 全部；别的等最后一个声明了 barrier 的，连同它前面的（它等着时撤回登记的先返回了，前面的还在做）。earlier 都返回了、它又过了守卫
-   * 才做：在那之后交来的几次里按先后做的。没有要等的，两样都没有值。它返回时调 leave
-   */
-  private enter(turnId: string | undefined, inOrder: RegisteredTool['inOrder']) {
-    if (turnId === undefined) return { leave() {} };
-    const calls = this.unreturned.get(turnId) ?? new Set();
-    this.unreturned.set(turnId, calls);
-    const ahead = [...calls];
-    let markReturned = () => {};
-    const returned = new Promise<void>(resolve => {
-      markReturned = resolve;
-    });
-    const call: OpenCall = { inOrder, returned };
-    calls.add(call);
-    const from = inOrder === 'barrier' ? ahead.length : ahead.findLastIndex(each => each.inOrder === 'barrier') + 1;
-    const all = (waited: readonly OpenCall[]) =>
-      waited.length > 0 ? Promise.all(waited.map(each => each.returned)) : undefined;
-    return {
-      before: all(ahead.slice(0, from)),
-      earlier: inOrder && all(ahead.slice(from).filter(each => each.inOrder)),
-      leave: () => {
-        markReturned();
-        calls.delete(call);
-        if (calls.size === 0) this.unreturned.delete(turnId);
-      },
-    };
-  }
-
-  /**
    * 过执行守卫：处理函数之前，或声明了 touches 的处理函数交判定时（带 judgments）；approval 是调用里写的申请。拒绝时回原因（交给模型，
-   * 取原文）。守卫可能等过一轮审批：期间这条登记已撤回，或回合已被停下（停止键、禁言、停机等）的，不再执行。earlier 是同一回合里
-   * 先交来的、声明了 inOrder 的调用都返回的时刻：过了判定再等它，几次调用的审批卡照样一起出，哪一次没批也不挡后面的
+   * 取原文）。守卫可能等过一轮审批：期间这条登记已撤回，或回合已被停下（停止键、禁言、停机等）的，不再执行
    */
   private async guard(
     entry: Entry,
@@ -769,16 +777,11 @@ export class ToolRegistry implements ToolService {
     callCtx: ToolCallRequest,
     approval: Approval,
     judgments?: readonly Judgment[],
-    earlier?: Promise<unknown>,
   ): Promise<Verdict> {
     const { tool } = entry;
     const toolName = tool.definition.function.name;
     const withdrawn = entry.withdrawn.signal;
     const aborted = (): Verdict => ({ ok: false, reason: withdrawn.aborted ? notRun(withdrawn) : TURN_STOPPED });
-    const passed = async (): Promise<Verdict> => {
-      if (earlier) await within(earlier, undefined, callCtx.signal);
-      return callCtx.signal?.aborted ? aborted() : { ok: true };
-    };
     if (!this._guard) {
       // 判不出来历的拒与权限无关，没有守卫照样拒
       const refused = judgments?.find(judgment => !judgment.ok);
@@ -793,7 +796,7 @@ export class ToolRegistry implements ToolService {
         this.logger.warn(refusal);
         return { ok: false, reason: refusal };
       }
-      return passed();
+      return callCtx.signal?.aborted ? aborted() : { ok: true };
     }
     const verdict = await this._guard({
       name: toolName,
@@ -819,14 +822,18 @@ export class ToolRegistry implements ToolService {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;
     }
-    return passed();
+    return callCtx.signal?.aborted ? aborted() : verdict;
   }
 
-  /** 交给这条登记的处理函数跑（见 handle），记进它在跑的调用、落定时移出：撤回登记等它们落定 */
+  /** 交给这条登记的处理函数跑（见 handle），记进它在跑的调用与在跑的上下文、落定时移出：撤回登记等它们落定 */
   private invoke(entry: Entry, args: Record<string, unknown>, ctx: ToolCallContext): Promise<ToolExecutionResult> {
+    this.handling.add(ctx);
     const call = this.handle(entry.tool, args, ctx);
     entry.running.add(call);
-    void call.then(() => entry.running.delete(call));
+    void call.then(() => {
+      entry.running.delete(call);
+      this.handling.delete(ctx);
+    });
     return call;
   }
 

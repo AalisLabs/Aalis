@@ -648,8 +648,9 @@ const itemBase = {
  *   再推一次，发起时就结算、没推给审批面的（没人在场等）同样带；没批准的（拒绝、
  *   没人应答、撤销）状态是 denied。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、
  *   最后一行与输出看后台任务。sentToRoom、approvalId、settlement、taskId 与停止时还没结束随工具结果落库，历史里同样还原；
- *   可转后台的工具（api-tools 的 RegisteredTool.background）在前台跑着的调用带 canBackground，可以经 background/move 转到
- *   后台，返回（含转到后台）、没批准与停止时不再带，历史里没有；
+ *   可转后台的工具（api-tools 的 RegisteredTool.background）的调用交出去之后带 canBackground，轮到它、在前台跑着时可以经
+ *   background/move 转到后台（同一步里前面的还没返回时要等，见 RegisteredTool.parallel），返回（含转到后台）、没批准与停止时
+ *   不再带，历史里没有；
  * - notice：宿主事件（会话里的一步、插件发的宿主通知、工具调用达到上限等），topic 区分种类，canContinue 表示可以 turn/continue。
  *   房间里没过定稿校验、什么也没说的一版是 topic 为 rejected 的一条，text 写原因，历史里同样还原。
  *   会话里的一步（schema-message 的 session:step，如识别附件、压缩）从开始推到结束：topic 是它的 kind，text 是报的一方给的那句，
@@ -1252,8 +1253,8 @@ export const sessionMethods = {
   'background/stop': { params: TaskTargetSchema, result: EmptySchema },
   /**
    * 把一张带 canBackground 的工具卡上的调用当场转到后台，与等满让出时限转后台结果相同：卡片以转后台的那段收尾、带 taskId，
-   * 任务经 background/changed 推出。在等审批的到批准时才转。不是这个会话里在前台跑的可转后台调用回 not-found，没有后台任务
-   * 登记时回 unsupported
+   * 任务经 background/changed 推出。在等审批的到批准时才转。不是这个会话里在前台跑的可转后台调用（同一步里还没轮到的也不是）
+   * 回 not-found，没有后台任务登记时回 unsupported
    */
   'background/move': { params: BackgroundMoveParamsSchema, result: EmptySchema },
   /**

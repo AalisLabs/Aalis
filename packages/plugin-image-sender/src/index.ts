@@ -219,6 +219,7 @@ function registerImageSender(caps: Caps): void {
         },
       },
       policy: { level: 0, confirm: false },
+      parallel: true,
       groups: [GROUP],
       handler: async (args, callCtx) => {
         const { urls, hint } = args as { urls: string[]; hint?: string };
@@ -308,8 +309,6 @@ function registerImageSender(caps: Caps): void {
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:read', 'local:read'],
-    // 同一步里先改文件再发它的，发改过的
-    inOrder: true,
     groups: [GROUP],
     handler: async (args, callCtx) => {
       type SendArgs = { kind: SendKind; url?: string; ref?: string; path?: string };

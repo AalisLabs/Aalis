@@ -36,10 +36,12 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0
 
 describe('http_request：正文按内容判、请求正文的两个参数', () => {
   const handlers: Record<string, Omit<RegisteredTool, 'pluginName'>['handler']> = {};
+  let parallel: RegisteredTool['parallel'];
   registerHttpTools(
     stubBoundTools({
       onRegister: t => {
         handlers[t.definition.function.name] = t.handler;
+        if (t.definition.function.name === 'http_request') parallel = t.parallel;
       },
     }),
     {
@@ -56,6 +58,21 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
     net.requests.length = 0;
   });
   afterEach(() => void vi.restoreAllMocks());
+
+  it.each<[Record<string, unknown>, boolean]>([
+    [{}, true],
+    [{ method: 'get' }, true],
+    [{ method: 'HEAD' }, true],
+    [{ method: 'POST' }, false],
+    [{ method: 'delete' }, false],
+    [{ method: ' GET' }, false],
+    [{ method: null }, false],
+    [{ method: 3 }, false],
+    [{ method: ['GET'] }, false],
+  ])('同一步里能不能和别的同时做，按还没核过的参数定：%j → %s', (args, expected) => {
+    if (typeof parallel !== 'function') throw new Error('parallel 不是函数');
+    expect(parallel({ url: 'https://example.invalid/a', ...args })).toBe(expected);
+  });
 
   it('声明类型不常见的文本照样给出正文', async () => {
     net.respond = () => new Response('{"a":1}', { headers: { 'content-type': 'application/vnd.api+json' } });

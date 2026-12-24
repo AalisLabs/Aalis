@@ -24,7 +24,8 @@ const SOURCE = {
   noTaskRegistry: '没有后台任务登记',
   noHoldings: '没有贡献点服务，列不出会一起停掉的',
   noTask: '后台任务不存在：{id}',
-  noForegroundCall: '这个会话里没有这次在前台跑、可以转到后台的工具调用',
+  noForegroundCall:
+    '这次调用现在转不了后台：它不能在后台跑，已经返回或转走了，或者还没轮到它（排在同一步里别的调用后面，前面的返回或转走了才开始）',
   haltedAgents: '子代理 {count, number} 个（{names, list}）',
   haltedTasks: '后台工具 {count, number} 个（{names, list}）',
   haltedTask: '{tool}：{command}',

@@ -76,6 +76,7 @@ export function registerMatrixTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: operationHandler((op: (typeof operations)[number], args) => {
       const { matrix, matrix2, scalar, size, vector: first, vector2 } = args;
       const m = matrix as number[][] | undefined;

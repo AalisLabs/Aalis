@@ -311,6 +311,7 @@ export default definePlugin({
       },
       policy: TOOL_POLICY,
       touches: ['session:read'],
+      parallel: true,
       handler: async (args, callCtx) => {
         const { sessions, ...opts } = args as QueryOptions & { sessions?: string[] };
         const search = sessionsToSearch(sessionManager, callCtx.sessionId, sessions);

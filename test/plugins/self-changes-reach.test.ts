@@ -1,9 +1,9 @@
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
-import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import mcpClientPlugin from '../../packages/plugin-mcp-client/src/index.js';
@@ -89,17 +89,18 @@ async function start() {
   const session = await projectSession(host.sessionManager.use, dir(join(dirs.base, 'proj')));
   const cards: Judgment[][] = [];
   let grant = false;
-  const call = async (name: string, args: Record<string, unknown>, extra: Partial<ToolCallContext> = {}) => {
+  /** meanwhile 在卡出来之后、判定回来之前做 */
+  const call = async (name: string, args: Record<string, unknown>, meanwhile?: () => Promise<void>) => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`没有登记 ${name}`);
     const out = await tool.handler(args, {
       ...ownerTurn(session),
       approveFor: async judgments => {
         cards.push([...judgments]);
+        await meanwhile?.();
         const asked = judgments.find(each => each.ok && each.ask !== undefined);
         return grant || !asked ? { ok: true } : { ok: false, reason: '没批' };
       },
-      ...extra,
     });
     return JSON.parse(out as string);
   };
@@ -162,28 +163,32 @@ describe('工作流定义的写与删', () => {
     expect(cards).toEqual([]);
   });
 
-  it('同一步里前面还有没做完的（queued）：删还没有的按新定义会写的文件交判定；id 作不了文件名的照旧回不存在、不交', async () => {
-    const { paths, call, cards, lastAsks } = await start();
-    const queued = { queued: true } as const;
-    await expect(call('workflow_remove', { id: 'zz-none' }, queued)).rejects.toThrow('没批');
-    const workflows = join(realpathSync(paths.self), 'subagent', 'workflows');
-    expect(lastAsks()).toEqual([
-      `写 ${join(workflows, 'zz-none.yaml')}：改要批的位置（会被自动执行或生效的，或你列进来的）`,
-    ]);
-    expect(await call('workflow_remove', { id: '../zz-none' }, queued)).toEqual({ error: '工作流不存在' });
-    expect(cards).toHaveLength(1);
-  });
-
-  it('定义文件名与 id 不同的：覆盖只交现在的文件；同一步里前面还有没做完的，连同按 id 起名的一并交', async () => {
+  it('定义文件名与 id 不同的：覆盖交现在的那个文件', async () => {
     const workflows = dir(join(dirs.data, 'self', 'subagent', 'workflows'));
     writeFileSync(join(workflows, 'other.yaml'), WORKFLOW);
     const { call, lastAsks } = await start();
-    const asked = (file: string) =>
-      `写 ${join(realpathSync(workflows), file)}：改要批的位置（会被自动执行或生效的，或你列进来的）`;
     await expect(call('workflow_define', { yaml: WORKFLOW })).rejects.toThrow('没批');
-    expect(lastAsks()).toEqual([asked('other.yaml')]);
-    await expect(call('workflow_define', { yaml: WORKFLOW }, { queued: true })).rejects.toThrow('没批');
-    expect(lastAsks()).toEqual([asked('other.yaml'), asked('zz-wf.yaml')]);
+    expect(lastAsks()).toEqual([
+      `写 ${join(realpathSync(workflows), 'other.yaml')}：改要批的位置（会被自动执行或生效的，或你列进来的）`,
+    ]);
+  });
+
+  it.each([
+    ['workflow_define', { yaml: WORKFLOW.replace('seconds: 0', 'seconds: 5') }],
+    ['workflow_remove', { id: 'zz-wf' }],
+  ])('等确认期间定义文件换成了另一个的，%s 不动没批过的那个', async (name, args) => {
+    const workflows = dir(join(dirs.data, 'self', 'subagent', 'workflows'));
+    writeFileSync(join(workflows, 'other.yaml'), WORKFLOW);
+    const { call, grantAll } = await start();
+    grantAll();
+    const swap = async () => {
+      await call('workflow_remove', { id: 'zz-wf' });
+      await call('workflow_define', { yaml: WORKFLOW });
+    };
+    await expect(call(name, args, swap)).rejects.toThrow(
+      '定义文件由 workflows/other.yaml 换成了 workflows/zz-wf.yaml，没有改动',
+    );
+    expect(readFileSync(join(workflows, 'zz-wf.yaml'), 'utf8')).toContain('seconds: 0');
   });
 });
 

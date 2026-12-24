@@ -504,6 +504,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -595,7 +596,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:write'],
-    inOrder: true,
     display: {
       kind: 'file-change',
       fields: { path: 'path', added: 'content' },
@@ -643,7 +643,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:write'],
-    inOrder: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -680,7 +679,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:write'],
-    inOrder: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -716,7 +714,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read', 'local:write'],
-    inOrder: true,
     display: {
       kind: 'file-change',
       fields: { path: 'path', removed: 'oldText', added: 'newText' },
@@ -787,7 +784,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read', 'local:write'],
-    inOrder: true,
     display: { kind: 'file-change', fields: { path: 'path', added: 'content' } },
     handler: async (args, callCtx) => {
       try {
@@ -841,7 +837,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:write'],
-    inOrder: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -880,6 +875,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -940,6 +936,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -1013,6 +1010,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       try {
         const pattern = args.pattern as string;
@@ -1237,6 +1235,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -1388,7 +1387,6 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
     },
     policy: LOCAL_POLICY,
     touches: ['session:read', 'local:write'],
-    inOrder: true,
     handler: async (args, callCtx) => {
       try {
         // 先过附件判据：只认会话附件目录里的。别的会话的在范围内或这一轮是 owner 才取，取时按普通门槛（不算在范围内），

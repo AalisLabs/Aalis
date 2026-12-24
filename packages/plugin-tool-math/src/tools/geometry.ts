@@ -52,6 +52,7 @@ export function registerGeometryTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: operationHandler((op, args) => {
       const {
         point1,

@@ -14,9 +14,9 @@ import { parse, stringify } from 'yaml';
 import type { Caps } from '../index.js';
 import { CANCELLED, type Nodes } from '../subagents.js';
 import { t } from '../texts.js';
-import { GENERAL, validName } from '../types.js';
+import { GENERAL } from '../types.js';
 import { INTERRUPTED, initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
-import { type LoadedDef, newFileOf, normalizeDef, WorkflowLoader } from './loader.js';
+import { type LoadedDef, normalizeDef, WorkflowLoader } from './loader.js';
 import { RunStore } from './persistence.js';
 import { isObject, type TriggerSpec, type WorkflowRun } from './spec.js';
 import { BLOCKED_EVENT_TRIGGERS, TriggerManager } from './triggers.js';
@@ -428,31 +428,21 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     });
   }
 
-  /**
-   * 写或删这个工作流的定义文件之前交判定，交回判过的文件（相对内容目录）。前面还有没做完的时，它们可能删掉现在的文件，轮到时写的是
-   * 按 id 起名的新文件：一并交
-   */
+  /** 写或删这个工作流的定义文件之前交判定，交回判过的文件（相对内容目录） */
   async function requireWrite(id: string, callCtx: ToolCallContext) {
-    const files = [loader.pathOf(id)];
-    const created = newFileOf(id);
-    if (callCtx.queued && created !== files[0]) files.push(created);
-    const targets = await Promise.all(
-      files.map(async file => ({
-        effect: 'write' as const,
-        path: await storage.content.resolveLocalPath(file, 'write'),
-      })),
-    );
+    const file = loader.pathOf(id);
+    const path = await storage.content.resolveLocalPath(file, 'write');
     const credential = await caps.reach.use.forCall(callCtx);
-    const verdict = await credential.require(targets, callCtx.approveFor);
+    const verdict = await credential.require([{ effect: 'write', path }], callCtx.approveFor);
     if (!verdict.allowed) throw new Error(verdict.message);
-    return files;
+    return file;
   }
 
-  /** 轮到时这个工作流的定义文件不在批过的里面（等确认期间删了又建）时不写 */
-  function assertApproved(id: string, approved: readonly string[] | undefined) {
+  /** 轮到时这个工作流的定义文件已不是批过的那个（等确认期间删了又建）时不写 */
+  function assertApproved(id: string, approved: string | undefined) {
     const file = loader.pathOf(id);
-    if (approved && !approved.includes(file))
-      throw new TextError(t('approvedFileChanged', { id, approved: approved[0], file }));
+    if (approved !== undefined && file !== approved)
+      throw new TextError(t('approvedFileChanged', { id, approved, file }));
   }
 
   /** 触发器写错的抛出原因。停用不注册触发器，允许停用触发器写错的定义，启用时再校验 */
@@ -483,7 +473,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       return def;
     },
     async define(def, persist, definer, callCtx) {
-      // 写错的不为它出卡。现在定义不了的 id，前面还没做完的几次也不会让它变得能定义
+      // 写错的不为它出卡
       loader.assertDefinable(def.id);
       const err = validateGraph(def);
       if (err) throw new TextError(err);
@@ -515,10 +505,10 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     definedBy: id => loader.definedBy(id),
     triggerError,
     async remove(id, callCtx) {
-      let approved: readonly string[] | undefined;
+      let approved: string | undefined;
       if (callCtx) {
-        // 不存在的工作流不交判定；前面还有没做完的时可能正是它们要定义的，轮到时再看在不在
-        if (!loader.get(id) && !(callCtx.queued && validName(id))) return false;
+        // 不存在的工作流不交判定
+        if (!loader.get(id)) return false;
         approved = await requireWrite(id, callCtx);
       }
       return edit(callCtx?.signal, async signal => {
@@ -789,7 +779,6 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     // 只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认。写与删另交判定
     policy: { level: 'owner', confirm: true },
     touches: ['local:write'],
-    inOrder: true,
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -831,6 +820,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
 
   tools.register({
     policy: { level: 2, confirm: false },
+    parallel: true,
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -855,8 +845,6 @@ function registerTools(caps: Caps, workflows: Workflows): void {
 
   tools.register({
     policy: { level: 'owner', confirm: true },
-    // 同一步里先定义再运行的，跑的是新定义的那份
-    inOrder: true,
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -907,6 +895,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
   tools.register({
     // 只看不改：运行的出错原因带会话 id（agent 节点的几句都写目标会话，私聊会话的 id 带对方账号），与 scheduler_list_jobs 同档
     policy: { level: 2, confirm: false },
+    parallel: true,
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -945,7 +934,6 @@ function registerTools(caps: Caps, workflows: Workflows): void {
   tools.register({
     policy: { level: 'owner', confirm: true },
     touches: ['local:write'],
-    inOrder: true,
     groups: ['workflow'],
     definition: {
       type: 'function',

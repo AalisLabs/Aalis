@@ -85,6 +85,7 @@ function registerBudgetTool({ tools, events, lifecycle, logger, sessionManager }
     },
     policy: { level: 0, confirm: false },
     touches: ['session:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       const sessionId = (args.sessionId as string) || callCtx.sessionId;
       const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, sessionId, 'read')]);

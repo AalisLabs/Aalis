@@ -113,6 +113,8 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
       },
     },
     policy: { level: 2, confirm: false },
+    // 只读的几次可以同时取；这时参数还没核过，方法写得认不出的不算
+    parallel: ({ method = 'GET' }) => typeof method === 'string' && SAFE_METHODS.includes(method.toUpperCase()),
     handler: async (args, callCtx) => {
       const url = args.url as string;
       const method = ((args.method as string) || 'GET').toUpperCase();
@@ -229,7 +231,6 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
     // 只限 owner、不声明确认，没有范围内门槛（存到范围内也只有 owner 能下）；存到哪按写交判定，问不问只看档位与判定
     policy: { level: 'owner', confirm: false },
     touches: ['local:write', 'local:network'],
-    inOrder: true,
     // 大文件下载可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号
     background: {},
     handler: async (args, callCtx) => {

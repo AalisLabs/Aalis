@@ -43,8 +43,10 @@ interface BackgroundLimits {
 /** 两项上限的缺省，插件配置的默认值取这里 */
 export const DEFAULT_LIMITS: BackgroundLimits = { maxWaitSeconds: 600, maxPerSession: 4 };
 
-/** 不替停下的回合执行时回给模型的话：守卫放行之后与 {@link BackgroundTasks.run} 开始之前共用 */
+/** 不替停下的回合执行时回给模型的话：等着轮到时、守卫放行之后与 {@link BackgroundTasks.run} 开始之前共用 */
 export const TURN_STOPPED = '回合已中止，未执行';
+/** 工具服务开始停用之后不再执行的调用回给模型的话 */
+export const STOPPING = '工具注册表正在停用，未执行';
 
 /** 每次调用的输出缓冲只留末尾这么多字；一次调用推给界面的总量也不超过它 */
 const OUTPUT_LIMIT = 64 * 1024;
@@ -334,7 +336,8 @@ export class BackgroundTasks implements BackgroundTaskService {
   readonly limits: BackgroundLimits;
   private readonly logger: Logger;
   private readonly events: Pick<Events, 'emit'>;
-  private readonly signal: AbortSignal;
+  /** 本次激活的中止信号，同 {@link BackgroundTasksDeps.signal} */
+  readonly signal: AbortSignal;
   private readonly gateway: Pick<ServiceSelection<GatewayService>, 'present'>;
   private readonly records = new Map<string, TaskRecord>();
   /** 占着位置的可转后台调用：从过守卫之前到落定 */
@@ -417,7 +420,7 @@ export class BackgroundTasks implements BackgroundTaskService {
    * 清理中止，或在清理之后跑起来、没人再管
    */
   admit(ctx: ToolCallRequest, owner: object, plan: Plan): Call | string {
-    if (this.signal.aborted) return JSON.stringify({ error: '工具注册表正在停用，未执行' });
+    if (this.signal.aborted) return JSON.stringify({ error: STOPPING });
     const counted = inTurn(ctx);
     const inSession = [...this.calls].filter(call => call.callId !== undefined && call.sessionId === ctx.sessionId);
     if (counted && inSession.length >= this.limits.maxPerSession) {

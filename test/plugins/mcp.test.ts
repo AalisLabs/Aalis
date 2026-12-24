@@ -563,6 +563,18 @@ describe('plugin-mcp-client — bridgeClientToTools 把远端 MCP 工具注册�
     await server.close();
   });
 
+  it('服务端标了只读的可以同时做，没标的不行', async () => {
+    const { client, server } = await setupRemote();
+    const tools = new FakeToolService();
+    await bridgeClientToTools(makeBridgeCaps(tools), client, { id: 'remote', command: '<irrelevant>' });
+    expect(tools.list().map(each => [each.definition.function.name, each.parallel])).toEqual([
+      ['mcp_remote_greet', undefined],
+      ['mcp_remote_lookup', true],
+    ]);
+    await client.close();
+    await server.close();
+  });
+
   it.each([
     ['owner', 'owner'],
     ['public', 0],

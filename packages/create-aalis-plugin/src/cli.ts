@@ -637,6 +637,7 @@ ${copy.effectiveValue}
 ${copy.policy}
       policy: { level: 0, confirm: false },
 ${copy.background}
+${copy.parallel}
       definition: {
         type: 'function',
         function: {
@@ -825,6 +826,7 @@ interface Copy {
   registerTool: string;
   policy: string;
   background: string;
+  parallel: string;
   forModel: string;
   toolDescription: string;
   handlerResult: string;
@@ -871,6 +873,8 @@ const COPY: Record<Language, Copy> = {
       // 参见 Aalis 安全模型文档 concepts/security-model.md「插件作者怎么写权限声明」。`,
     background: `      // 耗时长、晚些拿到结果仍有用的工具（构建、下载、渲染）可以声明 background: {} 让执行器转后台：handler 要响应
       // ctx.signal 的中止并尽快返回，进度写进 ctx.output。见 Aalis 插件作者指南「长任务与取消」。本示例是即时的，不声明`,
+    parallel: `      // 模型在同一步里叫几次工具时，执行器按叫的先后一次做完再做下一次。只读又慢的工具（查询、下载网页）可以声明
+      // parallel: true，与别的声明了它的同时做；改东西的不要声明。见 Aalis 文档 api/api-tools.md「同一步里的先后」`,
     forModel: '          // 给模型的说明与结果写成字符串，不进字典',
     toolDescription: '示例工具：返回问候语',
     handlerResult: '      // handler 返回 string 即纯文本结果；需要把图交给主模型时返回 { content, images }',
@@ -1008,6 +1012,9 @@ ${
       // background: {} so the executor moves it to the background: the handler must respond to the abort on ctx.signal by
       // returning soon and write progress to ctx.output. See "Long tasks and cancellation" in the Aalis plugin author guide.
       // This sample is instant and does not declare it`,
+    parallel: `      // When the model calls several tools in one step, the executor runs them one after another in the order they were
+      // called. A slow read-only tool (queries, fetching web pages) can declare parallel: true to run together with others
+      // that declare it; tools that change things must not. See "Order within one step" in the Aalis doc api/api-tools.md`,
     forModel: '          // For the model: the description and the result are plain strings, not in the dictionary',
     toolDescription: 'Sample tool: returns a greeting',
     handlerResult:

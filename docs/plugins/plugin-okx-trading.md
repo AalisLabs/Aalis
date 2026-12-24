@@ -48,7 +48,7 @@ export default definePlugin({
 
 三道闸：权限声明、实盘显式确认、启动告警。`demo` 默认 `true`：交易工具默认可用，但走的是模拟环境。
 
-1. **权限声明**：涉及资金或仓位变更的工具（源码 `MUTATING_OKX_TOOLS`）只有 owner 能用，每次调用要 owner 确认（出审批卡）。审批卡只在人亲手发起的一轮里出得了，定时任务等自主的一轮里调不成。其余查询类工具分两档，都不确认：读取账户、订单、资金流水、充值地址等私有数据的查询工具（源码 `ACCOUNT_READ_OKX_TOOLS`）声明 1 级，挡住等级 0 用户经 LLM 读取 owner 的账户数据；行情与 Rubik 指标等公开数据工具是 0 级。owner 可经权限插件的 `authorityOverrides` 逐个改，如 `"tool:okx_place_order": { level: 2, confirm: false }` 让 2 级起的人能用、不再确认。变更类工具都声明 `inOrder`（见 [api-tools](../api/api-tools.md#按叫的先后做)）：模型在同一步里先调杠杆再下单、先撤单再下单的，前一次批过、OKX 回了结果才发后一次，不论先批哪一张。
+1. **权限声明**：涉及资金或仓位变更的工具（源码 `MUTATING_OKX_TOOLS`）只有 owner 能用，每次调用要 owner 确认（出审批卡）。审批卡只在人亲手发起的一轮里出得了，定时任务等自主的一轮里调不成。其余查询类工具分两档，都不确认：读取账户、订单、资金流水、充值地址等私有数据的查询工具（源码 `ACCOUNT_READ_OKX_TOOLS`）声明 1 级，挡住等级 0 用户经 LLM 读取 owner 的账户数据；行情与 Rubik 指标等公开数据工具是 0 级。owner 可经权限插件的 `authorityOverrides` 逐个改，如 `"tool:okx_place_order": { level: 2, confirm: false }` 让 2 级起的人能用、不再确认。查询类工具声明 `parallel`，同一步里的几次同时查；变更类的不声明，按叫的先后做（见 [api-tools](../api/api-tools.md#同一步里的先后)）：模型在同一步里先调杠杆再下单、先撤单再查挂单的，前一次批过、OKX 回了结果才做后一次。
 2. **实盘显式确认**：当 `demo:false`（真实资金）时，必须同时设 `confirmRealMoney:true`，否则插件不注册下单、策略委托、资金划转三组工具（含这三组里的查询工具），只保留行情、指标、账户、订单查询四组。即这三组工具是否注册取决于 `demo || confirmRealMoney`。
 3. **启动告警**：实盘启动时打告警日志：开启 `confirmRealMoney` 提示模型可用真实资金下单、撤单、策略委托与资金划转；未开启则提示已禁用交易工具仅保留查询。
 

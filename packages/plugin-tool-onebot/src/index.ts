@@ -194,7 +194,8 @@ const WINDOW_OPERATE = {
 const WINDOW_READ = {
   policy: { level: 0, inScope: 0, confirm: false },
   touches: ['session:read'],
-} satisfies Pick<RegisteredTool, 'policy' | 'touches'>;
+  parallel: true,
+} satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'parallel'>;
 
 /** 每个用到机器人账号的工具都带的 self_id 参数 */
 const SELF_ID_PARAM = {
@@ -998,8 +999,6 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       },
     },
     ...GROUP_ADMIN,
-    // 同一步里先往群里发话再退的，发完才退
-    inOrder: 'barrier',
     handler: async (args, callCtx) => {
       const { selfId, groupId } = groupWindow(caps, callCtx, args);
       if (!groupId) throw notInRoom(sessionManager, '请提供 group_id，或在要退出的群聊中调用此工具');
@@ -1152,8 +1151,6 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       },
     },
     policy: { level: 0, confirm: false },
-    // 撤的可能是她自己最近那条：同一步里接着叫的 onebot_recall_self 等它撤完再数
-    inOrder: true,
     handler: async (args, callCtx) => {
       // 不限制必须是群聊；只要能找到可用的 OneBot 账号即可
       const { selfId } = resolveAccount(caps, callCtx, args);
@@ -1189,10 +1186,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     policy: { level: 0, inScope: 0, confirm: false },
     touches: ['session:read', 'session:operate'],
-    // 撤哪几条按适配器的发出记录数，撤成了才从记录里去掉：同一步里的后一次等前一次撤完再数，不然两次撤的是同一条
-    inOrder: true,
     handler: async (args, callCtx) => {
-      // 最近的几条从这一刻往回数：等批期间与同一批里别的工具发出的不算
+      // 最近的几条从这一刻往回数：等批期间发出的不算
       const asOf = performance.now();
       const { selfId, current, argGroupId, argUserId } = windowTarget(caps, callCtx, args);
       let targetSessionId: string;
@@ -1372,10 +1367,12 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
 function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): void {
   const { platform, logger, sessionManager } = caps;
   const { daily } = bundle;
-  const sessionRead = {
+  /** 取一个会话里的附件，存成当前会话的附件：写附件的，不声明 parallel */
+  const sessionFetch = {
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:read'],
   } satisfies Pick<RegisteredTool, 'policy' | 'touches'>;
+  const sessionRead = { ...sessionFetch, parallel: true } satisfies Partial<RegisteredTool>;
 
   // ---- 查看合并转发 ----
   daily.register({
@@ -1618,6 +1615,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async (args, callCtx) => {
       // getSelfMutes 不在平台契约内；每个实例只记自己账号的禁言，汇总所有实例
       type SelfMuteAdapter = PlatformAdapter & {
@@ -1695,7 +1693,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         parameters: messageParams({ index: { type: 'number', description: '第几个附件，从 1 起，默认 1' } }),
       },
     },
-    ...sessionRead,
+    ...sessionFetch,
     // 慢的连接上大文件要下很久：等多久由执行器的让出时限管
     background: {},
     handler: async (args, callCtx) => {
@@ -1885,7 +1883,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    ...sessionRead,
+    ...sessionFetch,
     background: {},
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
@@ -2021,6 +2019,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async (args, callCtx) => {
       const { selfId } = resolveAccount(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_group_list', {});
@@ -2056,6 +2055,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async (args, callCtx) => {
       const { selfId } = resolveAccount(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_friend_list', {});
@@ -2113,6 +2113,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async (args, callCtx) => {
       const { selfId } = resolveAccount(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_login_info', {});
@@ -2538,6 +2539,7 @@ function registerSessionHistoryTools(
     },
     policy: { level: 'owner', inScope: 1, confirm: false },
     touches: ['session:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       const { targetType, targetId, selfId } = resolveSessionTarget(caps, callCtx, args);
 

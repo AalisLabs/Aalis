@@ -5,29 +5,35 @@ import {
   UNDECLARED_POLICY,
 } from '../../packages/api-authority/src/index.js';
 import { worksSite } from '../../packages/api-publish/src/index.js';
-import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import checkpoint from '../../packages/plugin-checkpoint/src/index.js';
 import customSkills from '../../packages/plugin-custom-skills/src/index.js';
 import customTools from '../../packages/plugin-custom-tools/src/index.js';
+import draw from '../../packages/plugin-draw/src/index.js';
 import fileReader from '../../packages/plugin-file-reader/src/index.js';
 import imageSender from '../../packages/plugin-image-sender/src/index.js';
+import maimai from '../../packages/plugin-maimai/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import media from '../../packages/plugin-media/src/index.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import okx from '../../packages/plugin-okx-trading/src/index.js';
 import promptBudget from '../../packages/plugin-prompt-budget/src/index.js';
 import publishReview from '../../packages/plugin-publish-review/src/index.js';
 import scheduler from '../../packages/plugin-scheduler/src/index.js';
 import skills from '../../packages/plugin-skills/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
+import todoList from '../../packages/plugin-todo-list/src/index.js';
 import browser from '../../packages/plugin-tool-browser/src/index.js';
+import math from '../../packages/plugin-tool-math/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { backgroundTaskTools } from '../../packages/plugin-tools/src/background-tools.js';
+import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import userRelation from '../../packages/plugin-user-relation/src/index.js';
+import websearch from '../../packages/plugin-websearch-serper/src/index.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import {
   type Around,
@@ -593,54 +599,44 @@ describe('声明了 touches 的工具', () => {
     });
   });
 
-  it('办公文档的全部、别的改本机文件的（碰本机的写、不起命令）、运行工作流、派子代理、改定时任务、发布与下线网页、撤回消息的两个、发附件声明按叫的先后做；换当前目录、改子代理的设置、删子代理与退群声明 barrier；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
-    const { registered: documents } = await plugins.boot(office);
-    expect(documents.length).toBeGreaterThan(20);
-    expect(documents.filter(tool => !tool.inOrder)).toEqual([]);
-    const changing: Omit<RegisteredTool, 'pluginName'>[] = [];
-    const others: Omit<RegisteredTool, 'pluginName'>[] = [];
-    const barriers: Omit<RegisteredTool, 'pluginName'>[] = [];
-    const boot = async (definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) => {
-      const { registered } = await plugins.boot(definition, config, around);
-      others.push(...registered.filter(tool => tool.inOrder === true && !tool.touches?.includes('local:write')));
-      barriers.push(...registered.filter(tool => tool.inOrder === 'barrier'));
-      changing.push(
-        ...registered.filter(tool => tool.touches?.includes('local:write') && !tool.touches.includes('local:exec')),
-      );
-    };
-    await boot(toolSystem);
-    await boot(checkpoint, {}, checkpointHost);
-    await boot(customSkills, {}, withSkills);
-    await boot(customTools, {}, withLocalContent);
-    await boot(subagent);
-    await boot(mcpClient, MCP_CONFIG);
-    await boot(toolOnebot, {}, onebotOnline);
-    await boot(scheduler);
-    await boot(publishReview, {}, worksHost);
-    await boot(imageSender);
-    expect(barriers.map(tool => tool.definition.function.name)).toEqual([
-      'cd',
-      'subagent_set_setting',
-      'subagent_delete',
-      'onebot_leave_group',
-    ]);
-    expect(others.map(tool => tool.definition.function.name)).toEqual([
-      'subagent_create',
-      'workflow_run',
-      'onebot_delete_msg',
-      'onebot_recall_self',
-      'scheduler_create_job',
-      'scheduler_remove_job',
-      'scheduler_pause_job',
-      'scheduler_resume_job',
-      'site_unpublish',
-      'site_publish',
-      'site_update',
-      'send_attachment',
-    ]);
-    expect(changing.length).toBeGreaterThan(20);
-    expect(changing.filter(tool => !tool.inOrder).map(tool => tool.definition.function.name)).toEqual([
-      'mcp_set_server_enabled',
-    ]);
+  it('声明了 parallel（同一步里可以和别的同时做）的都不改东西：写明碰什么的只碰各种读与联网，都不声明确认', async () => {
+    const booted: [PluginDefinition, Record<string, unknown>?, Around?][] = [
+      [toolSystem],
+      [office],
+      [checkpoint, {}, checkpointHost],
+      [imageSender],
+      [media],
+      [customSkills, {}, withSkills],
+      [customTools, {}, withLocalContent],
+      [subagent],
+      [mcpClient, MCP_CONFIG],
+      [sessionTools],
+      [toolOnebot, {}, onebotOnline],
+      [memoryHistory, {}, memoryAndModel],
+      [memoryVector, {}, vectorBackends],
+      [fileReader],
+      [publishReview, {}, worksHost],
+      [scheduler],
+      [promptBudget],
+      [browser],
+      [draw],
+      [maimai, { developerToken: 'zz-token' }],
+      [math],
+      [okx, { apiKey: 'zz-key', secretKey: 'zz-secret', passphrase: 'zz-pass', enableTrading: true }],
+      [todoList, {}, memoryAndModel],
+      [userProfile, {}, memoryAndModel],
+      [userRelation, {}, memoryAndModel],
+      [websearch, { apiKey: 'zz-key' }],
+    ];
+    // 后台任务工具是工具表自带的，不经插件登记
+    const parallel = backgroundTaskTools({ limits: { maxWaitSeconds: 1 } } as never).filter(tool => tool.parallel);
+    for (const [definition, config, around] of booted)
+      parallel.push(...(await plugins.boot(definition, config, around)).registered.filter(tool => tool.parallel));
+    expect(parallel.length).toBeGreaterThan(100);
+    const changing = parallel.filter(
+      ({ policy, touches = [] }) =>
+        !policy || policy.confirm || touches.some(each => !each.endsWith(':read') && each !== 'local:network'),
+    );
+    expect(changing.map(tool => tool.definition.function.name)).toEqual([]);
   });
 });

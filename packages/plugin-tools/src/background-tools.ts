@@ -40,6 +40,7 @@ function tool(
   properties: Record<string, unknown>,
   required: string[],
   handler: Tool['handler'],
+  options: Pick<Tool, 'parallel'> = {},
 ): Tool {
   return {
     definition: {
@@ -51,6 +52,7 @@ function tool(
       },
     },
     policy: { level: 0, confirm: false },
+    ...options,
     handler,
   };
 }
@@ -69,6 +71,7 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
       {},
       [],
       async (_args, ctx) => JSON.stringify(listed(inSession(ctx), ctx)),
+      { parallel: true },
     ),
 
     tool(
@@ -106,6 +109,7 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         // 图跟结果的开头给：从结果中间接着取的，开头那一次（含 background_wait）已经给过
         return withResults(page, after <= end && 'result' in page ? [task] : [], ctx);
       },
+      { parallel: true },
     ),
 
     tool(

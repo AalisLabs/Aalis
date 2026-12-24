@@ -9,7 +9,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 同一步里叫的几次动账户的调用按叫的先后发给交易所，前一次还在等批的时候后一次也等：先调杠杆再下单的，下单时杠杆已经调好；先撤单
-// 再下单的，下单时占着的钱已经放出来。查询不等。真的工具注册表，网络服务与守卫是替身，前一次晚一会儿才批。
+// 再下单的，下单时占着的钱已经放出来；先撤单再查的，查到的是撤完的。真的工具注册表，网络服务与守卫是替身，前一次晚一会儿才批。
 // ════════════════════════════════════════════════════════════
 
 let app: App;
@@ -27,7 +27,7 @@ const PENDING: Call = ['okx_get_pending_orders', {}];
 it.each<[string, Call, Call, string[]]>([
   ['先调杠杆再下单', LEVERAGE, ORDER, ['account/set-leverage', 'trade/order']],
   ['先撤单再下单', CANCEL, ORDER, ['trade/cancel-order', 'trade/order']],
-  ['撤单之后的查询不等', CANCEL, PENDING, ['trade/orders-pending', 'trade/cancel-order']],
+  ['先撤单再查挂单', CANCEL, PENDING, ['trade/cancel-order', 'trade/orders-pending']],
 ])('%s', async (_what, first, second, expected) => {
   const sent: string[] = [];
   const registry = makeToolRegistry(silentLogger());
@@ -49,7 +49,10 @@ it.each<[string, Call, Call, string[]]>([
   } as never);
   const config = { apiKey: 'k', secretKey: 's', passphrase: 'p', demo: true, enableTrading: true };
   await app.plugins.register(okxTrading, config);
-  const request = toolRequest({ sessionId: 's', turnId: 't', inbound: {} });
-  await Promise.all([first, second].map(([name, args]) => registry.execute(name, args, request)));
+  await Promise.all(
+    [first, second].map(([name, args]) =>
+      registry.execute(name, args, toolRequest({ sessionId: 's', turnId: 't', callId: name, inbound: {} })),
+    ),
+  );
   expect(sent).toEqual(expected);
 });

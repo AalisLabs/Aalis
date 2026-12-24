@@ -524,6 +524,7 @@ function registerSessionHistoryTools(
     // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 1 级起可用、不确认，范围外只限 owner、由守卫一律要确认
     policy: { level: 'owner', inScope: 1, confirm: false },
     touches: ['session:read'],
+    parallel: true,
     handler: async (args, callCtx) => {
       const { at: since, skip } = readMark(args.since);
       const range = resolveTimeRange({ ...args, since }, Date.now());
@@ -573,6 +574,7 @@ function registerSessionHistoryTools(
     // 与 session_get_history 读的是同样的东西
     policy: { level: 'owner', inScope: 1, confirm: false },
     touches: ['session:read'],
+    parallel: true,
     handler: async (args, callCtx) => JSON.stringify(await readMessage(caps, args as unknown as ReadArgs, callCtx)),
   });
 
@@ -615,6 +617,7 @@ function registerSessionHistoryTools(
     // 与 session_get_history 读的是同样的东西
     policy: { level: 'owner', inScope: 1, confirm: false },
     touches: ['session:read'],
+    parallel: true,
     handler: async (args, callCtx) => JSON.stringify(await searchMessages(caps, cfg, args as SearchArgs, callCtx)),
   });
 

@@ -204,8 +204,7 @@ function registerOkxTools({ tools: baseTools, network, logger, config }: Caps): 
       policy: mutating
         ? { level: 'owner', confirm: true }
         : { level: ACCOUNT_READ_OKX_TOOLS.has(toolName) ? 1 : 0, confirm: false },
-      // 同一步里先调杠杆或先撤单、再下单的，照叫的先后发给交易所
-      ...(mutating && { inOrder: true }),
+      ...(!mutating && { parallel: true }),
       handler: (args, callCtx) => tool.handler(args, client.withSignal(callCtx.signal)),
     });
   };

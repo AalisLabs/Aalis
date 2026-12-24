@@ -196,6 +196,7 @@ export function registerConversionTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async args => {
       try {
         const { value, from, to } = args as { value: number; from: string; to: string };

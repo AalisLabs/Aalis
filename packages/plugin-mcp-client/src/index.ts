@@ -139,6 +139,7 @@ interface ToolMeta {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  annotations?: { readOnlyHint?: boolean };
 }
 
 async function run(caps: Caps): Promise<void> {
@@ -215,6 +216,7 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
     },
     groups: ['mcp:_meta'],
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async () => {
       const list = configured.map((s, i) => ({
         index: i,
@@ -421,6 +423,8 @@ export async function bridgeClientToTools(
       definition,
       groups: [`mcp:${spec.id}`],
       policy: { level: TIER_LEVEL[spec.visibility ?? 'owner'], confirm: true },
+      // 服务端写明只读的才同时做；写错了只影响同一步里几次的先后，要不要批不看它
+      ...(t.annotations?.readOnlyHint && { parallel: true }),
       ...(yieldable ? { background: {} } : {}),
       handler: async (args, ctx) => {
         try {

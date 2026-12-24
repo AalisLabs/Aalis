@@ -1009,6 +1009,7 @@ async function run(caps: Caps): Promise<void> {
     policy: RECALL_POLICY,
     groups: ['memory'],
     touches: ['session:read'],
+    parallel: true,
     handler: async (args, callCtx): Promise<string> => {
       const {
         query: rawQuery,

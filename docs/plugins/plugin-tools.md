@@ -80,11 +80,12 @@ export default definePlugin({
 - **申请参数**：按此刻的生效声明可能要人批的工具（门槛高于默认等级，或要确认；生效声明取自权限服务，见上文可选的 `authority`）与声明了 `touches` 的工具的参数表补 `_approval`（`{ reason }`），声明了 `sandboxed`
   的起命令的工具不论门槛都补、另多一个出沙箱的申请 `request`。执行时任何调用里的这一项都先取出，写法不对回正确写法，原因交给守卫、
   不交给工具，出沙箱的申请经调用上下文的 `escape` 交给工具、也交给守卫，规则见 [api-tools](../api/api-tools.md#申请参数)。
+- **同一步里的先后**：同一回合里的几次按 agent 交来的先后做，前面的全部返回了才轮到下一次，轮到了才找登记、核参数、占后台名额、过守卫；
+  声明了 `parallel` 的之间不等。见 [api-tools](../api/api-tools.md#同一步里的先后)。
 - **执行守卫**：`setExecutionGuard(guard)` 注入统一钩子（典型为 plugin-authority
   的能力统一闸与审批）；`execute()` 调处理函数之前过钩子，声明了 `touches` 的工具改在处理函数调 `approveFor` 时过（连同判定 `judgments`，见 [api-tools](../api/api-tools.md#toolcallcontext)），调用上下文的回合与调用 id、`inbound`、调用写的原因与工具的分组（`toolGroups`，
   权限组的 `tool-group:` 条目按它覆盖）一并交给守卫。
   守卫可能等一道审批：期间工具撤回登记（所属插件或本插件停用、重载）的，或可转后台的调用被中止（会话删除）的，交给守卫的中止信号随之断开、未决的审批撤销，前一种回「工具 X 已撤回登记（所属插件停用或重载），未执行」，后一种回「调用已中止，未执行」（声明了 `touches` 的由处理函数回守卫的拒绝原因）；守卫不理会信号、批了下来的也不执行，重启后同名的新登记也不接手。
-  `inOrder` 为 `true` 的工具（改本机文件的、改打开着的办公文档的、改定时任务、作品站上的作品与交易账户的那些，与运行工作流、派子代理、发附件、撤回 QQ 消息）过了守卫之后，还要等同一回合里先叫的这类工具都返回才做；为 `'barrier'` 的（`cd`、`subagent_set_setting`、`subagent_delete` 与 `onebot_leave_group`）等先叫的不论哪种都返回才过守卫，后叫的不论哪种都等它返回才过守卫。见 [api-tools](../api/api-tools.md#按叫的先后做)。
   传 `undefined` 摘掉守卫，plugin-authority 停用时就这样摘掉。未注入守卫（没装或停用了 plugin-authority）时 fail-closed：等同所有人都是默认等级、没人能确认，
   普通门槛高于默认等级或要确认的工具一律拒绝并提示缺少权限插件，
   默认等级可用且无需确认的工具照常执行；声明了 `touches` 的交来的判定里有拒的（判不出来历）照样拒，有对这一轮的人在范围外的或
@@ -114,10 +115,10 @@ WebUI 设置里的「工具」一节（`key: 'tools'`，位置 `settings`）：�
 声明了 `background` 的工具（契约见 [api-tools](../api/api-tools.md#可转后台)）由执行器统一转后台，各工具不用自己管。第一方声明了的有：`exec`、`http_download`（[plugin-tool-system](plugin-tool-system.md)），`pdf_convert`（[plugin-office](plugin-office.md)），`draw_image`、`draw_animation`（[plugin-draw](plugin-draw.md)），`analyze_image`（[plugin-media](plugin-media.md)），`onebot_download_attachment`、`onebot_download_group_file`（[plugin-tool-onebot](plugin-tool-onebot.md)），以及 [plugin-mcp-client](plugin-mcp-client.md) 桥进来的工具（参数表里已有 `runInBackground` 或 `waitSeconds` 的除外）。
 
 - **让出**：参数表补 `runInBackground` 与 `waitSeconds`，执行时先取出。过了守卫之后在前台等让出时限（`waitSeconds`，缺省取工具的 `yieldSeconds`，再缺省 30 秒，上限 `background.maxWaitSeconds`）。执行器给这次调用自己的中止信号：在前台时回合中止一并中止它；轮到它执行时这一轮已经停下的不执行，回「回合已中止，未执行」；转后台的那一刻摘掉与回合的联动，之后停下这一轮（停止键、禁言等）都不动它。声明了 `touches` 的在处理函数交取用判定（`approveFor`）时过守卫，守卫可能等一道审批，审批随这个信号撤销；交判定、守卫回来之前不转后台（带 `runInBackground` 的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台回处理函数的结果。
-- **手动转**：`moveToBackground(sessionId, callId?)` 把在前台等着的对话回合里的调用当场转到后台（会话协议的 `background/move` 与指令 `/bg` 经它）：不再等满让出时限，之后与到时转后台走同一条路；守卫还没回来的（含交判定前的）先记下，判定过了当场转，没过的在前台落定。回收下的个数。`getAll()` 给可转后台的登记带 `background: true`。
-- **登记**：到时没结束、带了 `runInBackground` 或手动转了，对话回合里的调用登记成后台任务（`backgroundTasks`），回给模型任务 id、已有输出的末尾（最多 2000 字）与「已转到后台，结束时会通知你；不必等它，可以先回复」。所有会话同一句。没转后台的调用不进登记表。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`）不转后台：带 `runInBackground` 直接回错，到时中止并回报已有输出。
-- **名额**：`background.maxPerSession` 只数对话回合里的可转后台调用，等审批的也算，不在对话回合里的调用不占名额。满了时在过守卫之前就拒绝，回给模型在跑的任务与「先等待或停掉一个」。
-- **输出**：执行器给每次调用一个输出口 `ToolCallContext.output`：对话回合里的调用（在入站回合里，且有 `turnId` 与 `callId`）转成 `tool:output`，一次调用推出的总量不超过 64 KiB（界面按条目累加输出，前台最多要等 `background.maxWaitSeconds`，持续大量输出的命令不能把它撑满）；可转后台的调用另留进输出缓冲（只留末尾 64 KiB），任务的最后一行、最后输出时间与 `output(id, after)` 都取它。处理函数返回之后写的不收，结束的任务的输出不再变：命令自己放到后台的子进程（命令里写了 `&`、`nohup`），在这次调用结束之后写的字不进这里，要留日志就让它写进文件。转到后台之后不再发 `tool:output`，只更新登记表并发 `background:changed`。
+- **手动转**：`moveToBackground(sessionId, callId?)` 把在前台等着的对话回合里的调用当场转到后台（会话协议的 `background/move` 与指令 `/bg` 经它）：不再等满让出时限，之后与到时转后台走同一条路；守卫还没回来的（含交判定前的）先记下，判定过了当场转，没过的在前台落定。只管轮到了的：同一步里后面还排着几条时，转走一条，下一条才开始，要转它再转一次。回收下的个数。`getAll()` 给可转后台的登记带 `background: true`。
+- **登记**：到时没结束、带了 `runInBackground` 或手动转了，对话回合里的调用登记成后台任务（`backgroundTasks`），回给模型任务 id、已有输出的末尾（最多 2000 字，放不进单条结果的上限时更少）与「已转到后台，结束时会通知你；不必等它，可以先回复」。所有会话同一句。没转后台的调用不进登记表。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`）不转后台：带 `runInBackground` 直接回错，到时中止并回报已有输出。
+- **名额**：`background.maxPerSession` 只数对话回合里的可转后台调用，等审批的也算，同一步里还没轮到的不算，不在对话回合里的调用不占名额。满了时在过守卫之前就拒绝，回给模型在跑的任务与「先等待或停掉一个」，放不进单条结果的上限时最后一行各给一段。
+- **输出**：执行器给每次调用一个输出口 `ToolCallContext.output`：对话回合里的调用（在入站回合里，且有 `turnId` 与 `callId`）转成 `tool:output`，一次调用推出的总量不超过 64 KiB（界面按条目累加输出，前台最多要等 `background.maxWaitSeconds`，持续大量输出的命令不能把它撑满）；可转后台的调用另留进输出缓冲（只留末尾 64 KiB），任务的最后一行、最后输出时间与 `output(id, after)` 都取它。处理函数返回之后写的不收，结束的任务的输出不再变（被打断的，到它的处理函数收尾完为止）：命令自己放到后台的子进程（命令里写了 `&`、`nohup`），在这次调用结束之后写的字不进这里，要留日志就让它写进文件。转到后台之后不再发 `tool:output`，只更新登记表并发 `background:changed`。
 - **结局**：结果带 `error` 或命令种类的退出码不为 0 为 `failed`（与会话服务的工具卡同一判据 `toolFailed`），`stop` 停的为 `stopped`，其余 `completed`；结束的留着工具的结果。命令种类的退出码记在任务的 `exitCode`，失败的 `reason` 只取结果里的 `error`。工具撤回登记（所属插件停用）时，执行器把它在跑的调用一并中止，后台的落成 `interrupted`；本插件停用时全部落成 `interrupted`，此后到的可转后台调用不执行、不过守卫，直接回「工具注册表正在停用，未执行」。会话删除时先经 `session:holdings` 停掉它的任务（落成 `stopped`），再随 `session:deleted` 删掉登记；归档不停。
 - **检查点**：转到后台的调用在回合提交之后经存储写的文件不进这一轮的检查点，回滚撤不回（见 [plugin-checkpoint](plugin-checkpoint.md)）。
 - **落盘**：状态变了（登记、结束、删除）才写 `pluginData:/tools/background-tasks.json`，写入排队、整份写入；只记字段（含退出码），不记发起它的身份、输出与结果（读回的任务不再通知，身份没有用处）；每个会话留在跑的与最近 20 条结束的。启动读回时还在跑的落成 `interrupted`，原因写「应用重启时还在跑」。读不出来（权限、存储不可用）时告警，本次运行只记在内存里、不覆盖原文件。

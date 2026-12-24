@@ -131,13 +131,13 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
   const reading = (path: string): ReachRequest => ({ effect: 'read', path, whole: true });
 
   /**
-   * 版本号是 id 的那一份，path 是给的路径。写错的当场抛错，不为它出卡：是别的文件的，要知道 path 的真实路径才看得出，读它要批的与同一步里
-   * 前面的改动还没做完的，批过、轮到了再看
+   * 版本号是 id 的那一份，path 是给的路径。写错的当场抛错，不为它出卡：是别的文件的，要知道 path 的真实路径才看得出，读它要批的批过
+   * 再看
    */
-  async function pick(id: string, path: string, credential: ReachCredential, { queued }: ToolCallContext) {
+  async function pick(id: string, path: string, credential: ReachCredential) {
     const changes = await service.history();
     const version = backupBy(changes, id);
-    const real = queued ? undefined : await credential.permitted('read', path, true);
+    const real = await credential.permitted('read', path, true);
     if (real !== undefined) assertListed(lineage(changes, real), version);
     return { changes, version };
   }
@@ -275,6 +275,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
     },
     policy: POLICY,
     touches: ['local:read', 'session:read'],
+    parallel: true,
     handler: handler(
       async (
         args: { path: string; version?: string; startLine?: number; endLine?: number; offset?: number },
@@ -287,7 +288,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
           const view = await open([reading(given)]);
           return list(view, await landed(), Math.max(0, args.offset ?? 0), credential, callCtx);
         }
-        const { changes, version } = await pick(args.version, given, credential, callCtx);
+        const { changes, version } = await pick(args.version, given, credential);
         await open([reading(version.path)], version);
         const path = await landed();
         assertListed(lineage(changes, path), version);
@@ -319,12 +320,11 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
     },
     policy: POLICY,
     touches: ['local:read', 'local:write', 'session:read'],
-    inOrder: true,
     handler: handler(async (args: { path: string; version: string }, callCtx) => {
       const { credential, path: given, open } = await begin(args.path, callCtx);
       // 存不下的先回，不为做不成的事出卡
       service.savable(given);
-      const { version } = await pick(args.version, given, credential, callCtx);
+      const { version } = await pick(args.version, given, credential);
       // 现在的内容要读：比有没有改动，与手改过没有
       const reads = [...new Set([version.path, given])].map(reading);
       await open([...reads, { effect: 'write', path: given }], version);

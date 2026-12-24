@@ -84,6 +84,7 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: operationHandler((op, args) => {
       type IntegerArgs = { n: number; k: number; m: number; start?: number; end?: number; numbers?: number[] };
       const { n, k, m, start: first = 2, end: last = n, numbers } = args as IntegerArgs;

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
@@ -56,7 +56,10 @@ function memorySite() {
             works.set(name, work);
             return work;
           },
-          unpublish: async name => void works.delete(name),
+          async unpublish(name: string, expected: string) {
+            if (works.get(name)?.version !== expected) throw new Error('版本不对');
+            works.delete(name);
+          },
         },
       }),
   });
@@ -103,6 +106,30 @@ it.each([
   expect(works.get('zz-work')).toMatchObject({ version, page: '改过的' });
 });
 
+it.each([
+  ['site_publish', []],
+  ['site_update', [[['site_publish', site]]]],
+] as const)('用 %s 发出去再下线：在线的没有了', async (tool, before) => {
+  const { works, plugin } = memorySite();
+  const { results } = await playSteps(
+    dirs,
+    [
+      ...before,
+      [
+        [tool, { ...site, ...(tool === 'site_update' && { expectedVersion: '1' }) }],
+        ['site_unpublish', { name: 'zz-work' }],
+      ],
+    ],
+    {
+      plugins: [plugin, publishReviewPlugin],
+      seed: work => writeFileSync(join(work, 'index.html'), '页面'),
+      guard: async () => ({ ok: true }),
+    },
+  );
+  expect(errorsIn(results)).toEqual([]);
+  expect([...works.values()]).toEqual([]);
+});
+
 it('改了文件再发到会话里：发出去的是改过的', async () => {
   const sent: string[] = [];
   /** 平台：收下附件，记下送到的内容 */
@@ -143,8 +170,6 @@ it('删掉子代理再按同名派：新的那个派出去了', async () => {
     [[create], [['subagent_delete', results => ({ id: results[0].id })], create], [['session_list', {}]]],
     {
       plugins: [gatewayPlugin, cronEnginePlugin, subagentPlugin],
-      // 类型目录先建好：起来之后才建的，监听报一次变化，subagent_create 随之重新登记，等着的那次作废
-      seed: (_work, self) => mkdirSync(join(self, 'subagent/types'), { recursive: true }),
       guard: late('subagent_delete'),
     },
   );

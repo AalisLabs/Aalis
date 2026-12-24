@@ -1457,6 +1457,7 @@ function registerUserProfile({
     },
     groups: ['user-profile'],
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async args => {
       const { user_key, platform, user_id } = args as { user_key?: string; platform?: string; user_id?: string };
       const userKey = user_key ? user_key.trim() : platform && user_id ? userKeyOf(platform, user_id) : '';

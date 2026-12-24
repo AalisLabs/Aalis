@@ -1041,6 +1041,7 @@ async function run(caps: Caps): Promise<void> {
   // 2. list_skills —— 按关键词筛选
   tools.use.register({
     policy: { level: 0, confirm: false },
+    parallel: true,
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1093,6 +1094,7 @@ async function run(caps: Caps): Promise<void> {
   // 3. skill_list_files
   tools.use.register({
     policy: { level: 0, confirm: false },
+    parallel: true,
     groups: ['skills'],
     definition: {
       type: 'function',

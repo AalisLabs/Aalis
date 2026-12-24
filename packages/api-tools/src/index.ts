@@ -127,16 +127,9 @@ export interface ToolCallContext {
   /**
    * 取用判定，执行器给每次调用一份，只给声明了 {@link RegisteredTool.touches} 的工具用：处理函数在取之前调一次，交这次要取的全部
    * 目标各自的判定（不取别的会话的东西的交空列表），执行器连同这次调用交给权限守卫判（门槛、确认与出卡），过了放行，过不了回它的
-   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。{@link RegisteredTool.inOrder} 为 true 的过了还要等
-   * 轮到它
+   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道
    */
   approveFor(judgments: readonly Judgment[]): Promise<Verdict>;
-  /**
-   * 同一回合里先交来的、声明了 {@link RegisteredTool.inOrder} 的还有没返回的，这次调用在 approveFor 里才轮到；只给声明了
-   * {@link RegisteredTool.touches}、inOrder 为 true 的工具。轮到之前看到的状态会被它们改掉：在不在、重不重名这类据状态报错的检查留到
-   * approveFor 放行之后。不看状态就知道写错的参数照旧在 approveFor 之前回错
-   */
-  queued?: true;
   /**
    * 这次调用写的出沙箱申请（`_approval` 的 `request`），执行器核对写法后给，只给声明了 {@link RegisteredTool.sandboxed} 的工具；
    * 没写的没有
@@ -156,10 +149,10 @@ export type SandboxEscape = {
 };
 
 /**
- * 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 与 queued 由执行器给每次调用一份，
- * 出沙箱申请 escape 由执行器从调用的参数里取
+ * 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份，出沙箱申请
+ * escape 由执行器从调用的参数里取
  */
-export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'queued' | 'escape'>;
+export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 
 /** 工具调用状态通知（WebUI 等前端订阅展示用）。只由 agent 工具循环发出，开始与结束按 callId 配对 */
 export interface ToolExecuteMessage {
@@ -255,19 +248,14 @@ export interface RegisteredTool {
    */
   touches?: readonly [string, ...string[]];
   /**
-   * 同一回合（{@link ToolCallContext.turnId}）里的先后，按交来的先后算，效果与一次一次叫一样。先交来的没批、出错了同样算返回，转后台的
-   * 到转的那一刻算。
-   * - `true`：声明了它的几次一件一件做，别的照旧与它们同时做。改同一份东西的声明它：改本机文件的、改打开着的文档的（模型常在同一步里
-   *   先写后追加、先写后编辑同一个文件）。过守卫照旧不等，几张审批卡一起出；过了之后等先交来的都返回再做：声明了 {@link touches} 的在
-   *   {@link ToolCallContext.approveFor} 里等，别的在交给处理函数之前等。
-   * - `'barrier'`：先交来的不论哪种工具，都返回了它才开始；后交来的不论哪种工具，都等它返回才开始，连守卫都不先过。改了之后，同一步里
-   *   后面的调用就换了意思的，与做了之后前面还在做的就没了着落的声明它：如换当前目录，后面的相对路径都指向新目录；如删掉子代理，前面可能
-   *   正等着它的结果。它前后的几次不能同时做，后面的审批卡也晚出，只是改到同一份东西的用 `true`。
+   * 可以与同一回合（{@link ToolCallContext.turnId}）里别的声明了它的调用同时做：只读的，或几次之间互不相干的，同时做与先后做看不出
+   * 差别。没声明的等先交来的全部返回了才开始，声明了的等先交来的里没声明的都返回了就开始，效果与一次一次叫一样。先交来的没批、出错
+   * 了同样算返回，转后台的到转的那一刻算。改东西的、往外发的、起命令的、等别的事做完的、拿不准的都不声明，漏声明只是慢一点。
    *
-   * 处理函数里再调 `execute` 的，不要带自己的 `turnId`：叫到声明了它的，会等自己先返回，一直等到这一轮停下。
-   * 改完就重载自己所属插件的两种都不要声明：排在后面的几次会随撤回登记而不执行
+   * 要看参数的给函数，在调用交来时问：交给它的是模型写的原样参数，还没有对着参数表核过，也带着执行器的参数；拿不准的回 false，
+   * 不能抛错
    */
-  inOrder?: true | 'barrier';
+  parallel?: true | ((args: Record<string, unknown>) => boolean);
   /**
    * 起命令的工具：命令按会话的档位进沙箱，调用可以在 `_approval` 的 `request` 里申请出沙箱（{@link SandboxEscape}）。执行器给它的
    * `_approval` 补上 `request`，核对写法后经 {@link ToolCallContext.escape} 交给处理函数；处理函数连同命令交判定，一般也声明
@@ -397,7 +385,9 @@ export interface ToolService {
 
   /**
    * 在调用所在会话的场所看得见的登记里按露出的名字或 alias 找到那一条再执行（不在会话表里的会话按默认工作区，只看得见处处可见的）。
-   * 模型在同一步里叫的几次可以同时交来，按叫的先后调它：声明了 {@link RegisteredTool.inOrder} 的按这个先后做
+   * 模型在同一步里叫的几次可以同时交来，按叫的先后调它：同一回合里的几次按这个先后做，声明了 {@link RegisteredTool.parallel} 的
+   * 之间不等。轮到时才找登记、核参数、过守卫，先交来的刚建、刚改过的用得到。处理函数里再调它的，把收到的上下文带上（callId 照原样）：
+   * 不排，转到后台之后再调的也一样
    */
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
 
@@ -529,8 +519,8 @@ export interface BackgroundTaskService {
   /**
    * 把这个会话里在前台跑的可转后台调用转到后台：给 callId（{@link ToolCallContext.callId}）只转那一次，不给转这个会话里的全部。
    * 走等满让出时限的那条路，结果相同：登记成后台任务、先回给模型、结束时通知。守卫的判定还没交完的（等审批）同
-   * runInBackground：判定过了才转，没过的在前台落定。回收下的个数；不认识的、已在后台的、不可转后台的、不在对话回合里的与
-   * 正在中止的不算
+   * runInBackground：判定过了才转，没过的在前台落定。只管轮到了的：同一回合里排在它后面、还没轮到的不转，它转走之后下一次才开始。
+   * 回收下的个数；不认识的、还没轮到的、已在后台的、不可转后台的、不在对话回合里的与正在中止的不算
    */
   moveToBackground(sessionId: string, callId?: string): number;
 }

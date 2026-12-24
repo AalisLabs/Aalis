@@ -48,6 +48,7 @@ export function registerCalculusTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: operationHandler((op: (typeof operations)[number], args) => {
       const { expression, method = 'newton', order = 1, n: count, x: initial, a: lower, b: upper } = args;
       const expr = expression as string;

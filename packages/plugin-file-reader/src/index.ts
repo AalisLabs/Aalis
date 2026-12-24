@@ -588,6 +588,7 @@ async function run(caps: Caps): Promise<void> {
     // 先判后读：附件判据认不出的不读；别的会话的交取用判定，门槛与出卡由权限守卫判
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:read'],
+    parallel: true,
     groups: ['received-files'],
     handler: async (args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> => {
       const { ref, maxLength = toolDefaultMaxLength || Number.POSITIVE_INFINITY } = args as {
@@ -647,6 +648,7 @@ async function run(caps: Caps): Promise<void> {
       return `已上传的文件 (${files.length} 个)：\n${lines.join('\n')}`;
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     groups: ['received-files'],
   });
 

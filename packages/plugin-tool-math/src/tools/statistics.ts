@@ -50,6 +50,7 @@ export function registerStatisticsTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: operationHandler((op: (typeof operations)[number], args) => {
       const { data: first, data2: other, percentile: quantile } = args;
       const data = vector(first);

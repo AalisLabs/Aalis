@@ -30,6 +30,7 @@ const MEDIA_TOOL_OPTIONS = {
   background: {},
   policy: { level: 'owner', inScope: 0, confirm: false },
   touches: ['session:read', 'local:read'],
+  parallel: true,
 } as const;
 
 type MediaRead = { field: 'image' } | { field: 'audio'; signal: AbortSignal };

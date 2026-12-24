@@ -60,7 +60,7 @@ interface Run {
   finish(result: string): void;
 }
 
-/** 登记可转后台的测试工具：每次调用一直未返回，直到 finish 或这次调用的中止信号 */
+/** 登记可转后台、可以同时做的测试工具：每次调用一直未返回，直到 finish 或这次调用的中止信号 */
 function registerBackgroundTool(host: { tools: { use: { register(tool: never): unknown } } }, runs: Run[]): void {
   host.tools.use.register({
     definition: {
@@ -73,6 +73,7 @@ function registerBackgroundTool(host: { tools: { use: { register(tool: never): u
     },
     background: {},
     display: { kind: 'command', fields: { command: 'command' }, result: { exitCode: 'exitCode' } },
+    parallel: true,
     policy: { level: 0, confirm: false },
     handler: (_args: Record<string, unknown>, ctx: ToolCallContext) =>
       new Promise<string>(resolve => {
@@ -915,6 +916,7 @@ describe('接真的 agent', () => {
         type: 'function',
         function: { name: 'zz_plain', description: '不可转后台', parameters: { type: 'object', properties: {} } },
       },
+      parallel: true,
       policy: { level: 0, confirm: false },
       handler: () =>
         new Promise<string>(resolve => {

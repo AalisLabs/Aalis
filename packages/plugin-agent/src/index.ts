@@ -1403,7 +1403,7 @@ class DefaultAgent implements AgentService {
 
         /** 前面几次都交给工具服务了（或没交成）的时刻 */
         let handedOver = Promise.resolve();
-        // 各次调用并行，按叫的先后交给工具服务：它据此把其中改文件的一件一件做，而执行前的钩子各要多久不一定
+        // 按叫的先后交给工具服务，它照这个先后做，只有可以同时做的才同时做；执行前的钩子一起跑，各要多久不一定
         const parallelResults = await Promise.all(
           parsedCalls.map(async (parsed, position) => {
             const { toolCall } = parsed;

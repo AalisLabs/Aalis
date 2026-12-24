@@ -499,6 +499,7 @@ export default definePlugin({
           },
         },
         policy: { level: 0, confirm: false },
+        parallel: true,
         handler: async (args, callCtx) => toSource(await handleGetPlayer(refs, cfg, client, args, callCtx)),
       });
 
@@ -524,6 +525,7 @@ export default definePlugin({
           },
         },
         policy: { level: 0, confirm: false },
+        parallel: true,
         handler: async (args, callCtx) => toSource(await handleGetBests(refs, cfg, client, args, callCtx)),
       });
 
@@ -548,6 +550,7 @@ export default definePlugin({
           },
         },
         policy: { level: 0, confirm: false },
+        parallel: true,
         handler: async (args, callCtx) => toSource(await handleGetRecents(refs, cfg, client, args, callCtx)),
       });
 
@@ -571,6 +574,7 @@ export default definePlugin({
           },
         },
         policy: { level: 0, confirm: false },
+        parallel: true,
         handler: async (args, callCtx) => toSource(await handleSearchSong(client, songCache, args, callCtx.signal)),
       });
 

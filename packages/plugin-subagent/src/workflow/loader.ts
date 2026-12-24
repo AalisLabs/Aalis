@@ -17,8 +17,6 @@ import { isObject, type WorkflowDef } from './spec.js';
 const DIR = 'workflows';
 const YAML_EXT = /\.ya?ml$/i;
 const fileOf = (path: string) => path.slice(DIR.length + 1);
-/** 新定义写入的文件（相对内容目录） */
-export const newFileOf = (id: string) => `${DIR}/${id}.yaml`;
 const idFromFile = (file: string) => file.replace(YAML_EXT, '');
 
 const fileNameKey = (name: string) => name.normalize().toLowerCase();
@@ -153,7 +151,7 @@ export class WorkflowLoader {
 
   /** 已有定义写回原文件，新定义写入相对内容目录的 `<id>.yaml`。 */
   pathOf(id: string): string {
-    return this.files.get(id) ?? newFileOf(id);
+    return this.files.get(id) ?? `${DIR}/${id}.yaml`;
   }
 
   /**

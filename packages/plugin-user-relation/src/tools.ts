@@ -108,6 +108,7 @@ export function registerRelationTools(
     return tools.register({
       policy: READ_POLICY,
       touches: ['session:read'],
+      parallel: true,
       definition: {
         ...definition,
         function: {

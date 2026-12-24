@@ -371,7 +371,7 @@ export default defineLocale<Source>()({
 | 碰本机（读写文件、跑命令） | 普通门槛写 `'owner'` | 只有 owner |
 | 写、删、执行 | 高门槛加 `confirm: true` | 等级够的用户每次也要人批，够这次门槛的人能批，owner 自己用也要 |
 
-什么都不写时只有 owner、要确认，所以只读的工具要写明 0 级，别人才用得了。owner 能在权限页逐个改。详见 [安全模型的「插件作者怎么写权限声明」](../concepts/security-model.md#插件作者怎么写权限声明)。耗时长、晚些拿到结果仍有用的工具（构建、下载、渲染）可以声明 `background: {}`，交给执行器转后台，要求见 [插件作者指南「长任务与取消」](../plugin-author-guide.md#长任务与取消)；模板的示例工具是即时的，不声明，只在注释里写了声明法。
+什么都不写时只有 owner、要确认，所以只读的工具要写明 0 级，别人才用得了。owner 能在权限页逐个改。详见 [安全模型的「插件作者怎么写权限声明」](../concepts/security-model.md#插件作者怎么写权限声明)。耗时长、晚些拿到结果仍有用的工具（构建、下载、渲染）可以声明 `background: {}`，交给执行器转后台，要求见 [插件作者指南「长任务与取消」](../plugin-author-guide.md#长任务与取消)；模板的示例工具是即时的，不声明，只在注释里写了声明法。只读又慢的工具（查询、下载网页）可以声明 `parallel: true`，模型在同一步里叫几次时同时做；不声明的按叫的先后一次做完再做下一次，改东西的不要声明（见 [api-tools 的「同一步里的先后」](../api/api-tools.md#同一步里的先后)），模板同样只写在注释里。
 
 选了 command 时追加 `import { commands } from '@aalis/api-commands'`、`uses` 里 `commands: optional(commands)`，以及 `commands.use.command('hello', t('commandDescription'), { policy: { level: 0, confirm: false } }).action(async () => t('commandReply'))`（示例指令谁都能用、不确认；没写声明的只有 owner、要确认）。选了 webui 时追加 `webuiServer` 与一段 `webui.use.definePage`：一个键值组件，数据源直接写在声明里（页面与动作一次给出，不是静态字段），用户从「页面」或插件详情里打开它。描述符来自各自的 `*-api` 包，**不**来自 core。各扩展点一览见 [第三方插件开发者指南](./third-party-plugin.md) 第 5 节。
 

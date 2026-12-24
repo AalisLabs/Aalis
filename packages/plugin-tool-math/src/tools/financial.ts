@@ -54,6 +54,7 @@ export function registerFinancialTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: operationHandler((op, args) => {
       const {
         cashflows: flows,

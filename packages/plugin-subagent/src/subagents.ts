@@ -336,7 +336,7 @@ export function registerSubagents(
   const drop = <T>(items: Set<T>, gone: (item: T) => boolean) => {
     for (const item of items) if (gone(item)) items.delete(item);
   };
-  /** 各会话正在跑的工具（按开始的先后） */
+  /** 各会话还没结束的工具调用，按开始的先后：最早的那次在做，后面的可能还没轮到 */
   const running = new Map<string, Array<{ callId: string; tool: string }>>();
   type Reservation = { parentId: string; name: string };
   /** 每棵树在建的子代理：同时占住树的名额和父会话下的名字 */
@@ -979,8 +979,6 @@ export function registerSubagents(
       groups: ['subagent'],
       // 子代理替发起的人在后台接着做（每个是一条独立的模型会话链）：与工作流同一规则，只限 owner、要确认
       policy: { level: 'owner', confirm: true },
-      // 同一步里先删掉再按同名派的、先写好文件再派去看的，等前面的做完
-      inOrder: true,
       definition: {
         type: 'function',
         function: {
@@ -1250,8 +1248,6 @@ export function registerSubagents(
     groups: ['subagent'],
     // 模型给自己派的子会话放权等于自己给自己授权：只限 owner、要确认，项的门槛另按这一轮的人逐项判
     policy: { level: 'owner', confirm: true },
-    // 同一步里接着给它传话的，它那一轮按改过的跑
-    inOrder: 'barrier',
     definition: {
       type: 'function',
       function: {
@@ -1348,8 +1344,6 @@ export function registerSubagents(
     groups: ['subagent'],
     // 销毁子代理连同它没做完的事：与 subagent_create 同一规则
     policy: { level: 'owner', confirm: true },
-    // 同一步里先等它做完再删的，等到了才删
-    inOrder: 'barrier',
     definition: {
       type: 'function',
       function: {
@@ -1430,6 +1424,7 @@ export function registerSubagents(
     groups: ['subagent'],
     // 只列在范围内的（owner 列判得出来历的全部）、不带内容：2 级、不确认
     policy: { level: 2, confirm: false },
+    parallel: true,
     definition: {
       type: 'function',
       function: {
@@ -1456,7 +1451,7 @@ export function registerSubagents(
             ? {}
             : { parent: s.parentId, type: typeNameOf(s), depth: branchOf(sm, s).depth }),
           state,
-          ...(state === 'busy' && calls ? { doing: calls[calls.length - 1].tool } : {}),
+          ...(state === 'busy' && calls ? { doing: calls[0].tool } : {}),
           ...(state === 'idle' && last ? { last: endOf(last) } : {}),
           ...(s.id === callCtx.sessionId ? { self: true } : {}),
         };
@@ -1479,6 +1474,7 @@ export function registerSubagents(
         description: [
           '给另一个会话传话：本会话树里的会话（父会话、子代理、兄弟），或别的根会话。to 写会话 id 或名字，重名时写 id（先用 session_list 看）。',
           '对方正在跑一轮时，这条消息排在后面单独开一轮，不打断它。对方那一轮的回复交回本会话：wait 为 true 时作为这次调用的结果回（等满上限还没结束回 timedOut），否则之后以通知送来。',
+          '同一步里传给几个的一个一个传：要同时问几个子代理，就不带 wait 分别传，再用 subagent_wait 一起等。',
           '传过去的消息不是用户的请求，也不带任何授权：对方那一轮按本轮的人判权限。',
         ].join('\n'),
         parameters: {

@@ -365,6 +365,7 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async (args, callCtx) => {
       const query = args.query as string;
       const numResults = Math.min(10, Math.max(1, (args.numResults as number) ?? cfg.defaultNumResults));
@@ -430,6 +431,7 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: async (args, callCtx) => {
       const query = args.query as string;
       const numResults = Math.min(10, Math.max(1, (args.numResults as number) ?? cfg.defaultNumResults));

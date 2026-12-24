@@ -1,5 +1,5 @@
 import { agent } from '@aalis/api-agent';
-import { authority, type Judgment, type TurnPeople, type UserIdentity, withinScope } from '@aalis/api-authority';
+import { authority, type Judgment, type TurnPeople, type UserIdentity } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
@@ -1354,7 +1354,6 @@ async function run(caps: Caps): Promise<void> {
     // 同一棵会话树、当前所在的窗口、同一个场所（如同一个工作区）的会话 0 级；别的会话只限 owner（范围外一律要确认）
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:operate'],
-    inOrder: true,
     handler: async (args, callCtx) => {
       type CreateArgs = { name: string; content: string; platform?: string; sessionId?: string };
       const { name, content, platform, sessionId: targetId } = args as CreateArgs;
@@ -1385,18 +1384,18 @@ async function run(caps: Caps): Promise<void> {
         ...schedule,
         sessionId,
         platform: platform || callCtx.platform || 'internal',
-        people: keysOf(callCtx.people),
+        people: callCtx.people.map(who => identityKey(who.platform, who.userId)),
         content,
         enabled: true,
       };
       const taken = JSON.stringify({ error: `任务「${name}」已存在` });
-      // 写错的、重名的不为它出卡。前面还有没做完的时重名放行之后才看：她改任务是先删掉再按同名建
+      // 写错的、重名的不为它出卡
       try {
         checkJob(job, true);
       } catch (err) {
         return createJobError(err);
       }
-      if (!callCtx.queued && runtimes.has(name)) return taken;
+      if (runtimes.has(name)) return taken;
       const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, sessionId, 'operate')]);
       if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
       if (runtimes.has(name)) return taken;
@@ -1448,6 +1447,7 @@ async function run(caps: Caps): Promise<void> {
     },
     // 列表包含会话 ID，不含任务正文。
     policy: { level: 2, confirm: false },
+    parallel: true,
     handler: async (args, callCtx) => {
       type ListArgs = { keyword?: string; status?: string; limit?: number; offset?: number };
       const { keyword: query, status = 'all', limit: size, offset: start } = args as ListArgs;
@@ -1512,21 +1512,14 @@ async function run(caps: Caps): Promise<void> {
       },
       policy: { level: 'owner', inScope: 0, confirm: false },
       touches: ['job:operate'],
-      inOrder: true,
       handler: async (args, callCtx) => {
         const name = args.name as string;
-        const before = runtimes.get(name);
-        // 前面还有没做完的时，没有的可能正是它们要建的：按这一轮的人建的交判定，轮到时再看
-        if (before || callCtx.queued) {
-          const verdict = await callCtx.approveFor([
-            jobJudgment(before ? before.config.people : keysOf(callCtx.people)),
-          ]);
-          if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-        }
         const rt = runtimes.get(name);
-        // 判的是原来的那个，或这一轮的人建的；现在的这个不是的不动
-        if (rt && rt !== before && (before || !withinScope(callCtx.people, jobJudgment(rt.config.people))))
-          return JSON.stringify({ error: '任务已变化，请重新查看后操作' });
+        if (rt) {
+          const verdict = await callCtx.approveFor([jobJudgment(rt.config.people)]);
+          if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
+          if (runtimes.get(name) !== rt) return JSON.stringify({ error: '任务已变化，请重新查看后操作' });
+        }
         const ok = operate(name);
         if (ok) {
           const receipt = `已${verb}`;
@@ -1572,14 +1565,11 @@ const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** 名单存成 `平台:账号` 列表，parsePeople 拆回 */
-const keysOf = (people: TurnPeople) => people.map(who => identityKey(who.platform, who.userId));
-
 /**
  * 对一个任务做的事（删、停、恢复）的判定：建它的那一轮的人都是主人，这一轮的人都在主人里才在范围内（api-authority 的
  * withinScope）；没有人建的没有主人，在范围外
  */
-function jobJudgment(people: readonly string[] | undefined): Extract<Judgment, { ok: true }> {
+function jobJudgment(people: readonly string[] | undefined): Judgment {
   const [first, ...rest] = parsePeople(people) ?? [];
   return { ok: true, inRange: false, ...(first && { holders: [first, ...rest] }) };
 }

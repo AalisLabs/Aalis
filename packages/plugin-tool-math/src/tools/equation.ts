@@ -35,6 +35,7 @@ export function registerEquationTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
+    parallel: true,
     handler: operationHandler((op: (typeof operations)[number], args) => {
       const { a: rawA, b: rawB, c: rawC, d: rawD, coefficients } = args;
       switch (op) {

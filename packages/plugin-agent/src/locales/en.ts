@@ -70,7 +70,7 @@ export default defineLocale<Source>()({
   stopIdle: 'No turn is running',
   stopDenied: 'Only those who have spoken in this turn and the owner can stop it',
   bgDescription:
-    'Move running tool calls to the background; only those of this turn running in the foreground that can run in the background move, and the turn goes on. Anyone who has spoken in this turn, and the owner, can use it',
+    'Move running tool calls to the background; only those of this turn running in the foreground that can run in the background move, and the turn goes on. When more calls of the same step are waiting their turn, the next one starts once one has moved; send the command again to move it too. Anyone who has spoken in this turn, and the owner, can use it',
   bgMoved: 'Moved {count, plural, one {# tool call} other {# tool calls}} to the background',
   bgNone: 'No tool call running in the foreground can move to the background',
   bgDenied: 'Only those who have spoken in this turn and the owner can move tool calls to the background',

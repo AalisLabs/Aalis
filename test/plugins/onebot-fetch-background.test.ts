@@ -266,18 +266,18 @@ describe('转到后台之后', () => {
   });
 });
 
-it('同一步取几个：各自换到地址就开始下载，不等前一个下完', async () => {
+it('同一步取几个，各带 runInBackground：同时下载，不等前一个下完', async () => {
   const { call, downloads, files } = await start();
-  const results = [
-    call('onebot_download_attachment', { message_id: '42', index: 1 }),
-    call('onebot_download_attachment', { message_id: '42', index: 2 }),
-    call('onebot_download_group_file', { file_id: 'g1', name: 'g1.txt' }),
-    call('onebot_download_group_file', { file_id: 'g2', name: 'g2.txt' }),
-  ];
+  const now = { runInBackground: true };
+  await Promise.all([
+    call('onebot_download_attachment', { message_id: '42', index: 1, ...now }),
+    call('onebot_download_attachment', { message_id: '42', index: 2, ...now }),
+    call('onebot_download_group_file', { file_id: 'g1', name: 'g1.txt', ...now }),
+    call('onebot_download_group_file', { file_id: 'g2', name: 'g2.txt', ...now }),
+  ]);
   await vi.waitFor(() => expect(downloads).toHaveLength(4));
   for (const download of downloads) download.finish();
-  const refs = (await Promise.all(results)).map(result => result.ref);
-  expect(files().sort()).toEqual(refs.sort());
+  await vi.waitFor(() => expect(files()).toHaveLength(4));
 });
 
 describe('撤回自己的消息：最近的几条按发出的记录数', () => {

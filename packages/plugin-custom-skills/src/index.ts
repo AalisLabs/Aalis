@@ -328,9 +328,8 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   const authoring = {
     policy: { level: 'owner', confirm: false },
     touches: ['local:write'],
-    inOrder: true,
     groups: [GROUP],
-  } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'inOrder' | 'groups'>;
+  } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'groups'>;
 
   const summary = t('groupSummary');
   caps.tools.use.registerGroup({ name: GROUP, label: t('groupLabel'), summary, description: summary.source });
@@ -369,7 +368,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       if (!name || !summary) return json({ error: 'name 和 description 必填' });
       const target = targetOf(callCtx.sessionId);
       const dir = join(target.dir, folderOf(name));
-      if (!callCtx.queued) await checkName(name, dir, target.place);
+      await checkName(name, dir, target.place);
       await writeSkill(callCtx, { ...fields, description: summary }, { dir, name, place: target.place });
       return json({ ok: true, message: `技能「${name}」已创建在 ${dir}，${NEXT_TURN}` });
     },
@@ -534,7 +533,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         { effect: 'write', path: info.dir, whole: true },
         { effect: 'write', path: to, whole: true },
       ];
-      if (!callCtx.queued) await checkName(info.name, to, undefined, info);
+      await checkName(info.name, to, undefined, info);
       await write(callCtx, ends, view => promote(info, to, () => view.move(info.dir, to)));
       return json({ ok: true, message: `技能「${info.name}」已挪到 ${to}，${NEXT_TURN}` });
     },
