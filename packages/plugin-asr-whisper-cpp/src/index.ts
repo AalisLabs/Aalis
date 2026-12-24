@@ -18,6 +18,7 @@ import { isStorageUri, isWebUrl, storage as storageService } from '@aalis/api-st
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
+import { TextError } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -114,6 +115,15 @@ async function materializeAudio(
   throw new Error(`不支持的附件来源：${data.slice(0, 32)}`);
 }
 
+/**
+ * 从此刻起计时，交回判定「到时限了没有」的函数（ms 不是正数的不限）。进程服务交回的结果不写子进程是不是因为超时被停的，在起子进程之前
+ * 用同样的时长另计一份
+ */
+function deadline(ms: number): () => boolean {
+  const limit = ms > 0 ? AbortSignal.timeout(Math.trunc(ms)) : undefined;
+  return () => limit?.aborted === true;
+}
+
 /** 用 ffmpeg 把任意音频转成 whisper 需要的 16kHz mono wav，写到 outLocal。中止时抛中止原因，不按转码失败报 */
 async function toWav16k(
   proc: ProcessService,
@@ -122,6 +132,7 @@ async function toWav16k(
   timeoutMs: number,
   signal: AbortSignal,
 ): Promise<void> {
+  const timedOut = deadline(timeoutMs);
   await proc
     // 必须给超时：process-local 的 spawn 只在 opts.timeout>0 时才武装 killTree，
     // 否则子进程不退就永不 settle——调用方不中止时整轮 agent 一直阻塞。中止信号另交给它，中止时按进程组停掉
@@ -131,6 +142,7 @@ async function toWav16k(
     })
     .catch((err: Error & { result?: { stderr: string } }) => {
       signal.throwIfAborted();
+      if (timedOut()) throw new TextError(t('convertTimedOut', { seconds: timeoutMs / 1000 }));
       throw new Error(`ffmpeg 转码失败：${(err.result?.stderr ?? err.message).slice(-200)}`);
     });
 }
@@ -190,11 +202,13 @@ function buildAsrService(
           '-nt', // no timestamps in stdout
           '--output-txt',
         ];
+        const timedOut = deadline(cfg.timeoutMs);
         const r = await proc
           .execFile(cfg.binaryPath, args, { timeout: cfg.timeoutMs, signal })
           .catch((err: Error & { result?: { stderr: string } }) => {
             // 中止不是识别失败：抛中止原因
             signal.throwIfAborted();
+            if (timedOut()) throw new TextError(t('transcribeTimedOut', { seconds: cfg.timeoutMs / 1000 }));
             throw new Error(`whisper-cli 失败：${(err.result?.stderr ?? err.message).slice(-200)}`);
           });
         // whisper-cli 在 wav 旁生成 <wav>.txt（即 work 目录内）；读不到时回退 stdout
