@@ -8,7 +8,7 @@ import { validateConfig } from '../../packages/schema-config/src/index.js';
 // ════════════════════════════════════════════════════════════
 
 describe('静态选项不全的字段', () => {
-  it('media 的 audio.prefer：后端名在激活后才补进选项', () => {
+  it('media 的 audio.prefer：静态选项只有「自动」，后端名由可选项来源交', () => {
     expect(validateConfig(mediaPlugin.configSchema, { audio: { prefer: 'whisper-local' } })).toEqual([]);
   });
 });

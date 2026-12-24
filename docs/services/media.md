@@ -345,7 +345,7 @@ media 经 `storage` 写临时/缓存文件，但 storage 只是命名根加权�
 ## 7. 边界与注意事项
 
 - **运行时依赖**：媒体插件在 `apply()` 里调用 `setMediaRuntime({ proc, storage, network })`。进程、存储、网络三项都是必需依赖。其他插件按需在自己的 `uses` 里声明依赖。
-- **audio.prefer 下拉是 live mutate 的**：`media` 经 asr 与 llm 选择层的 `watch` 在它们的提供者可能变了时动态刷新 `configSchema.audio.fields.prefer.options`。新装 asr 或 audio-LLM 后，选项会自动出现。这意味着 `configSchema` 对象在运行时被改写，前端配置页读的是这个 live 对象。
+- **audio.prefer 下拉打开时现算**：静态的只有「自动」，其余由 `media` 经贡献点 `webui:options` 的来源 `media-audio-processors`（字段的 `dynamicOptions`）交，列此刻的语音识别服务与能听的模型。新装语音识别服务、换了能听的模型，或模型的能力就地改了（模型插件重新发现、换了账号）之后，再打开配置页就是新的。
 - **语音没转写出文字时，描述位分开写**：
   - 语音识别服务回了空文字：`[音频] 没有转写出文字，可能没有人声`。
   - 听语音的模型回了空响应：`[音频] 识别失败（识别模型没有返回内容）`。这不等于没有人声，为什么空看日志里的结束原因（`finish=`）与输出用量。

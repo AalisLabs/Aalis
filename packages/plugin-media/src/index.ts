@@ -24,9 +24,9 @@ import { sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
-import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明与贡献点 webui:options 的键类型
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
-import { type ConfigOf, defineConfig, parseConfig, type SchemaField } from '@aalis/schema-config';
+import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { clearDescriptionCache, closeDescriptionCache, DESCRIPTION_KINDS, loadDescriptionCache } from './cache.js';
 import { buildInputMiddleware } from './input-middleware.js';
@@ -132,9 +132,9 @@ const configSchema = defineConfig({
       prefer: {
         type: 'select',
         label: t('audioPreferLabel'),
-        // options 在运行时由 media 据已注册的 Whisper/ASR 与音频 LLM 动态补全（见 index.ts refreshAudioPrefer）；
-        // 静态列表不全，allowCustom 让校验与解析不按它查取值范围。
-        options: [{ label: t('audioPreferAuto'), value: '' }] as Array<{ label: string | TextRef; value: string }>,
+        options: [{ label: t('audioPreferAuto'), value: '' }],
+        // 其余可选项是此刻能转写的 Whisper、ASR 与能听的模型，见 apply 里的可选项来源；还没上线的后端可以手填
+        dynamicOptions: 'media-audio-processors',
         allowCustom: true,
         default: '',
         description: t('audioPreferDescription'),
@@ -288,7 +288,7 @@ const uses = {
   /** 看图和转写工具读本机文件按它判（缺席时用不了 path） */
   reach: optional(reach),
   doctor: optional(doctor),
-  /** 登记 /clear 的 image、video 类型 */
+  /** 登记 /clear 的 image、video 类型，交「识别后端」下拉的可选项 */
   contributions: optional(contributions),
   /** 内联交来的图存成会话附件；缺席时这些图存不下，描述不带引用 */
   attachments: optional(sessionAttachments),
@@ -434,18 +434,11 @@ function run(caps: Caps): void {
     return next();
   });
 
-  // 动态填充 audio.prefer 下拉：把统一池（Whisper/ASR + 音频 LLM）的可选项写进 configSchema。
-  // getStatus 读的是 module.configSchema 的 live 对象，故 mutate 即可被前端配置页读到；
-  // 随 asr/llm 注册/注销刷新（媒体可能先于其可选依赖加载，apply 时池可能还空）。
-  const refreshAudioPrefer = (): void => {
-    (configSchema.audio.fields.prefer as SchemaField).options = [
-      { label: t('audioPreferAuto'), value: '' },
-      ...svc.listProcessors('audio').map(p => ({ label: p.displayName ?? p.name, value: p.name })),
-    ];
-  };
-  refreshAudioPrefer();
-  caps.asr.watch(refreshAudioPrefer);
-  caps.llm.watch(refreshAudioPrefer);
+  // audio.prefer 下拉的可选项：统一池（Whisper、ASR 与能听的模型）。读的时候现算：模型的能力会就地改，条目不增减
+  caps.contributions.use.contribute('webui:options', {
+    id: 'media-audio-processors',
+    list: () => svc.listProcessors('audio').map(p => ({ value: p.name, label: p.displayName ?? p.name })),
+  });
 
   registerMediaTools(caps, svc);
 
