@@ -2,10 +2,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
 import { type PublishedWork, type SiteFile, worksSite } from '../../packages/api-publish/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { definePlugin, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
+import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import publishReviewPlugin from '../../packages/plugin-publish-review/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
@@ -98,6 +101,39 @@ it.each([
   );
   expect(errorsIn(results)).toEqual([]);
   expect(works.get('zz-work')).toMatchObject({ version, page: '改过的' });
+});
+
+it('改了文件再发到会话里：发出去的是改过的', async () => {
+  const sent: string[] = [];
+  /** 平台：收下附件，记下送到的内容 */
+  const platform = definePlugin({
+    name: '@aalis/test-fixture-receiving-platform',
+    uses: { events, storage },
+    apply: ({ events, storage }) =>
+      void events.use.on('outbound:message', message => {
+        for (const { data } of message.attachments ?? [])
+          message.delivery = storage.use.readFile(data, 'utf-8').then(text => {
+            sent.push(String(text));
+            return { ok: true };
+          });
+      }),
+  });
+  const { results } = await playSteps(
+    dirs,
+    [
+      [
+        ['file_write', { path: 'a.txt', content: '改过的' }],
+        ['send_attachment', { kind: 'file', path: 'a.txt' }],
+      ],
+    ],
+    {
+      plugins: [platform, imageSenderPlugin, toolSystemPlugin],
+      seed: work => writeFileSync(join(work, 'a.txt'), '改之前的'),
+      guard: late('file_write'),
+    },
+  );
+  expect(errorsIn(results)).toEqual([]);
+  expect(sent).toEqual(['改过的']);
 });
 
 it('删掉子代理再按同名派：新的那个派出去了', async () => {
