@@ -11,6 +11,8 @@ export default defineConfig({
     include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
     exclude: ['**/node_modules/**', '**/dist/**', 'test/fixtures/**', ...(quick ? HEAVY_TESTS : [])],
     environment: 'node',
+    // 起命令之前要取一次登录 shell 的环境：不跑维护者自己的那个（启动脚本各不相同，机器忙时要十几秒）
+    env: process.platform === 'win32' ? {} : { SHELL: '/bin/sh' },
     // 期限按负载下的机器定，不按空载：维护者的机器各不相同，全量时又都在并行
     testTimeout: 30_000,
     hookTimeout: 30_000,
