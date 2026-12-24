@@ -7,6 +7,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -17,6 +18,7 @@ import { dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
+import type { RenewedFile } from '../../packages/api-storage/src/index.js';
 import { realDiskCheckpoint } from '../fixtures/real-disk-checkpoint.js';
 
 // ════════════════════════════════════════════════════════════
@@ -176,6 +178,67 @@ describe('移进去的与原来一样', () => {
     chmodSync(dir, 0o755);
     expect(await disk.rollback()).toEqual({ tree: before, ...none });
   });
+});
+
+it('另写到一半中止：抛中止的原因，整个放回原处，目标那里什么都没有；检查点照样回滚', async () => {
+  const names = Array.from({ length: 200 }, (_, i) => String(i));
+  for (const name of names) disk.put(`kit/${name}`, name);
+  const before = disk.tree();
+  const ids = (dir: string) => names.map(name => lstatSync(disk.at(`${dir}/${name}`), { throwIfNoEntry: false })?.ino);
+  const old = ids('kit');
+  await approve('.claude');
+  const stop = new AbortController();
+  await disk.turn(async () => {
+    await disk.files.write('另一个', '新的');
+    const moving = disk.files.move('kit', '.claude', { signal: stop.signal });
+    while (!ids('.claude').some((id, i) => id !== undefined && id !== old[i])) await new Promise(setImmediate);
+    stop.abort(new Error('停下了'));
+    await expect(moving).rejects.toThrow('停下了');
+  });
+  expect(disk.tree()).toEqual({ ...before, 另一个: '新的' });
+  const kept = ids('kit').filter((id, i) => id === old[i]);
+  expect(kept.length).toBeGreaterThan(0);
+  expect(kept.length).toBeLessThan(names.length);
+  expect(await disk.rollback()).toEqual({ tree: before, ...none });
+});
+
+it.each([
+  ['移成了', 0o644, '.claude'],
+  ['没移成、放回原处', 0, 'kit'],
+])('%s：另写过的各个，照此刻在哪、什么样子报给记录方', async (_what, mode, top) => {
+  const names = Array.from({ length: 40 }, (_, i) => `n${i}`);
+  for (const name of names) disk.put(`kit/d/${name}`, name);
+  linkSync(disk.at('kit/d/n0'), disk.at('n0'));
+  disk.put('kit/z', '读不出');
+  chmodSync(disk.at('kit/z'), mode);
+  const was = names.map(name => idOf(`kit/d/${name}`));
+  await approve('.claude');
+  const told: RenewedFile[] = [];
+  const view = disk.storage.local(
+    disk.credential,
+    async () => async (_, renewed) => void told.push(...(renewed ?? [])),
+  );
+  await view.move(disk.at('kit'), disk.at('.claude')).catch(() => {});
+  const swapped = names.filter((name, i) => idOf(`${top}/d/${name}`) !== was[i]);
+  expect(swapped.length).toBeGreaterThan(0);
+  const files = told.map(({ now }) => now).filter(({ name }) => name !== 'z');
+  expect(files.map(({ name }) => name).sort()).toEqual(swapped.sort());
+  for (const now of files) expect(now).toEqual(await view.lstat(disk.at(`${top}/d/${now.name}`)));
+});
+
+it('正在另写一个大文件时中止：不等它写完，放回原处', async () => {
+  disk.put('big', 'x'.repeat(200 * 1024 * 1024));
+  mkdirSync(disk.at(dirname(HOOK)), { recursive: true });
+  const inside = () => readdirSync(disk.at(dirname(HOOK)));
+  const id = idOf('big');
+  await approve(HOOK);
+  const stop = new AbortController();
+  const moving = disk.files.move('big', HOOK, { signal: stop.signal });
+  // 移过去的旁边多出写到一半的那一份
+  while (inside().length < 2) await new Promise(setImmediate);
+  stop.abort(new Error('停下了'));
+  await expect(moving).rejects.toThrow('停下了');
+  expect([idOf('big'), inside()]).toEqual([id, []]);
 });
 
 it('移到命令自己写得了的位置：照旧改名，还是同一个文件', async () => {

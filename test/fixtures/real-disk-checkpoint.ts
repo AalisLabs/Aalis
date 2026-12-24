@@ -123,7 +123,8 @@ export async function realDiskCheckpoint(tier: 'full' | 'isolated' = 'full') {
     /** 各方法的路径相对工作目录 */
     files: {
       write: (path: string, data: string) => view.writeFile(at(path), data),
-      move: (from: string, to: string) => view.move(at(from), at(to)),
+      move: (from: string, to: string, options?: Parameters<typeof view.move>[2]) =>
+        view.move(at(from), at(to), options),
       delete: (path: string) => view.delete(at(path)),
       mkdir: (path: string) => view.mkdir(at(path)),
       rmdir: (path: string) => view.rmdir(at(path)),

@@ -58,6 +58,8 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
  * 取属性在 Node 的文件线程池里排队，量过 4、8、16、32、64 项一批，16 起不再变快
  */
 const LIST_STATS = 16;
+/** 移到不批就写不了的位置时，一批同时另写几个文件。读写同样在文件线程池里排队，量过 1、4、8、16、32 个一批，16 起不再变快 */
+const RENEW_FILES = 16;
 
 /**
  * 这个插件不是沙箱。它做五件事：
@@ -563,13 +565,22 @@ async function removeTree(top: string): Promise<void> {
   await rm(top, { recursive: true, force: false });
 }
 
-/** 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份。权限位见调用处 */
-async function atomicWrite(abs: string, data: string | Buffer | Readable, mode: number | undefined): Promise<void> {
+/**
+ * 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份。权限位见调用处；写好了、换上之前调 ready，
+ * signal 中止时不再写、不换上
+ */
+async function atomicWrite(
+  abs: string,
+  data: string | Buffer | Readable,
+  mode: number | undefined,
+  { signal, ready }: { signal?: AbortSignal; ready?: (tmp: string) => Promise<void> } = {},
+): Promise<void> {
   // 随机名避免并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）；不带原名，原名再长也放得下
   const tmp = join(dirname(abs), stagedName());
   try {
-    await writeFile(tmp, data, { mode });
+    await writeFile(tmp, data, { mode, signal });
     if (mode !== undefined) await chmod(tmp, mode).catch(() => {});
+    await ready?.(tmp);
     await rename(tmp, abs);
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => {});
@@ -679,13 +690,17 @@ async function realDir(dir: string): Promise<string> {
 }
 const absent = (path: string) => Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
 
+/** 照原样交给系统调用的 path 的信息与编号。编号可能超出双精度数能准确表示的，另取一次大整数的 */
+async function infoOf(path: string): Promise<{ s: Stats; id: string }> {
+  const [s, { dev, ino }] = await Promise.all([lstat(path), lstat(path, { bigint: true })]);
+  return { s, id: `${dev}:${ino}` };
+}
+
 /** path 那里的一项：上级的真实写法接上它的名字，它的信息与编号。上级里有链接的（断掉的、指到别处的）算不存在 */
 async function identityOf(path: string): Promise<{ at: string; s: Stats; id: string }> {
   try {
     const at = join(await realDir(dirname(path)), basename(path));
-    // 编号可能超出双精度数能准确表示的，另取一次大整数的
-    const [s, { dev, ino }] = await Promise.all([lstat(noFollow(at)), lstat(noFollow(at), { bigint: true })]);
-    return { at, s, id: `${dev}:${ino}` };
+    return { at, ...(await infoOf(noFollow(at))) };
   } catch (err) {
     const { code } = err as { code?: string };
     throw code === 'ELOOP' || code === 'ENOTDIR' ? absent(path) : err;
@@ -694,27 +709,52 @@ async function identityOf(path: string): Promise<{ at: string; s: Stats; id: str
 
 /**
  * 把判过的 top 那里的普通文件（是目录的连同其下）各另写一份换上，内容、权限位与修改时间照旧，换好的记进 renewed：原来那一份的别的名字
- * （硬链接）与开着的描述符改不到换上的
+ * （硬链接）与开着的描述符改不到换上的。有一个换不成、signal 中止的，等同时在写的都停下才抛出
  */
-async function renewFiles(top: string, renewed: RenewedFile[]): Promise<void> {
-  const pending = [top];
+async function renewFiles(top: string, renewed: RenewedFile[], signal: AbortSignal | undefined): Promise<void> {
+  const files: string[] = [];
+  const dirs: string[] = [];
+  const sort = (path: string, item: Pick<Stats, 'isDirectory' | 'isFile'>) => {
+    if (item.isDirectory()) dirs.push(path);
+    else if (item.isFile()) files.push(path);
+  };
+  sort(top, await lstat(noFollow(top)));
   // 边走边往后接
-  for (const path of pending) {
-    const { s, id: was } = await identityOf(path);
-    if (s.isDirectory()) for (const name of await readdir(noFollow(path))) pending.push(join(path, name));
-    if (!s.isFile()) continue;
-    const file = await openRegular(path);
-    try {
-      // 只读到此刻的大小：开着的描述符可能一直在往里加
-      const content = file.createReadStream({ autoClose: false, end: Math.max(0, s.size - 1) });
-      await atomicWrite(noFollow(path), content, s.mode & 0o777);
-    } finally {
-      await file.close();
+  for (const dir of dirs)
+    for (const item of await readdir(noFollow(dir), { withFileTypes: true })) sort(join(dir, item.name), item);
+  for (let start = 0; start < files.length; start += RENEW_FILES) {
+    const batch = files.slice(start, start + RENEW_FILES).map(async path => {
+      renewed.push(await renewFile(path, signal));
+    });
+    for (const each of await Promise.allSettled(batch)) {
+      if (each.status === 'fulfilled') continue;
+      signal?.throwIfAborted();
+      throw each.reason;
     }
-    await utimes(noFollow(path), s.atime, s.mtime);
-    const { s: now, id } = await identityOf(path);
-    renewed.push({ was, now: { ...localStat(path, now), id, nlink: now.nlink } });
   }
+}
+
+/** 另写 path 这个文件一份换上 */
+async function renewFile(path: string, signal: AbortSignal | undefined): Promise<RenewedFile> {
+  const { s, id: was } = await infoOf(noFollow(path));
+  let now!: LocalItem;
+  const file = await openRegular(path);
+  try {
+    // 只读到此刻的大小：开着的描述符可能一直在往里加
+    const content = file.createReadStream({ autoClose: false, end: Math.max(0, s.size - 1) });
+    await atomicWrite(noFollow(path), content, s.mode & 0o777, {
+      signal,
+      // 换上之后只剩交回：那时再做的有一步没成，换过了却没有报
+      async ready(tmp) {
+        await utimes(tmp, s.atime, s.mtime);
+        const made = await infoOf(tmp);
+        now = { ...localStat(path, made.s), id: made.id, nlink: made.s.nlink };
+      },
+    });
+  } finally {
+    await file.close();
+  }
+  return { was, now };
 }
 
 /** 以独占方式占住判过的目标：directory 为真建空目录，否则建空文件；目标已在（含查过之后才出现的）时报目标已存在 */
@@ -846,7 +886,11 @@ class LocalView implements LocalFiles {
     });
   }
 
-  async move(from: string, to: string): Promise<{ from: string; to: string }> {
+  async move(
+    from: string,
+    to: string,
+    { signal }: { readonly signal?: AbortSignal } = {},
+  ): Promise<{ from: string; to: string }> {
     return inOrder([from, to], async (at, dest) => {
       const moving = await lstat(at);
       const permitted = await this.permit(at, true);
@@ -881,7 +925,7 @@ class LocalView implements LocalFiles {
             moved = true;
             // 命令不经批准写不了那里：它先前给里面的文件留的别的名字、开着的描述符也不能改到
             const { allowed } = await this.credential.require([{ effect: 'write', path: target, whole: true }]);
-            if (!allowed) await renewFiles(target, renewed);
+            if (!allowed) await renewFiles(target, renewed, signal);
           },
           {
             toPath: target,

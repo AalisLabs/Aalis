@@ -653,7 +653,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           { effect: 'write', path: from, whole: true },
           { effect: 'write', path: to, whole: true },
         ]);
-        return JSON.stringify({ ...(await files.move(from, to)), message: '移动成功' });
+        return JSON.stringify({ ...(await files.move(from, to, { signal: callCtx.signal })), message: '移动成功' });
       } catch (err) {
         return jsonError(err);
       }

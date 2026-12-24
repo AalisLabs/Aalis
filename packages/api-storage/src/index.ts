@@ -142,9 +142,9 @@ export interface LocalFiles {
    * 目标已存在时抛错（大小写不敏感的卷上只改大小写的移动，目标就是源本身，照常改名），自动建目标的上级目录；交回两端的真实路径。
    * 移到命令此刻不经批准写不了的位置（凭据的 {@link ReachCredential.require} 不给 approve 时不放行的）时，移过去的普通文件（是目录的
    * 连同其下）各另写一份换上，内容、权限位与修改时间照旧：命令先前给它们留的别的名字（硬链接）、开着的描述符改不到换上的。有一个读不出、
-   * 换不成的抛错，整个放回原处
+   * 换不成的抛错，整个放回原处；文件多、大的要写一阵，这期间 signal 中止的也放回原处，抛中止的原因
    */
-  move(from: string, to: string): Promise<{ from: string; to: string }>;
+  move(from: string, to: string, options?: { readonly signal?: AbortSignal }): Promise<{ from: string; to: string }>;
   /** 递归建，已存在时（指到目录的链接也算）不做什么；交回真实路径。mode 是新建的最后一级的权限位（低 9 位），不给时按默认 */
   mkdir(path: string, options?: { readonly mode?: number }): Promise<string>;
   /** 目录连同其下一起删；交回删掉的真实路径 */

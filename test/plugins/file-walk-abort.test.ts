@@ -9,9 +9,10 @@ import { toolContext } from '../fixtures/tool-call.js';
 import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
-// 遍历目录的文件工具理会调用的中止信号，停下即以中止原因失败：
+// 会做一阵的文件工具理会调用的中止信号，停下即以中止原因失败：
 // - file_search：目录遍历每进一层、逐文件扫描每扫一个文件之前、扫一个文件时每一行之前都看一眼。
 // - file_tree：每列一个目录之前看一眼。
+// - file_move：交给视图的 move。
 // 遍历成环（指回祖先的符号链接）或目录树很大时，不停下就一直走下去。本机文件视图是替身：list 经事件循环交回（同真实存储的 I/O）。
 // ════════════════════════════════════════════════════════════
 
@@ -124,4 +125,20 @@ describe('file_tree 理会停下', () => {
     expect(await within(tree(ac.signal), 500)).toEqual({ error: 'zz-停下' });
     expect(lists).toBe(3);
   });
+});
+
+it('file_move 移到一半停下：视图收得到中止，以中止原因失败', async () => {
+  const ac = new AbortController();
+  const move = fileTool(
+    'file_move',
+    { from: '/zz/a', to: '/zz/b' },
+    {
+      move: (_from, _to, { signal } = {}) =>
+        new Promise((_resolve, reject) => {
+          signal!.addEventListener('abort', () => reject(signal!.reason), { once: true });
+          ac.abort(new Error('zz-停下'));
+        }),
+    },
+  );
+  expect(await within(move(ac.signal), 500)).toEqual({ error: 'zz-停下' });
 });
