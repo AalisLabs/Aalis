@@ -34,10 +34,10 @@ export default defineLocale<Source>()({
   temperatureDescription: '0-2; higher is more random',
   maxTokensLabel: 'Max tokens',
   maxTokensDescription:
-    'Maximum tokens generated per reply (num_predict), thinking included for models that think; must be a positive integer, otherwise the instance goes into error. It shares the context window with the system prompt, tools and history: the more it takes, the less is left for them',
+    'Maximum tokens generated per reply (num_predict), thinking included for models that think; in chat at most a quarter of the context length. Must be a positive integer, otherwise the instance goes into error',
   contextLengthLabel: 'Context length',
   contextLengthDescription:
-    "Size of the model's context window. Only native requests include num_ctx. Audio requests use the compatibility endpoint. Larger windows require more memory. If loading fails for lack of memory, reduce the window. Adjust the reply limit separately with maxTokens",
+    "Size of the model's context window. Only native requests include num_ctx. Audio requests use the compatibility endpoint. Larger windows require more memory. If loading fails for lack of memory, reduce the window; the reply limit in chat shrinks with it (at most a quarter of the window)",
   keepAliveLabel: 'Model keep-alive',
   keepAliveDescription:
     'How long the model stays in GPU memory, with a unit, such as 5m, 1h or 1h30m; 0 unloads it immediately and a negative duration (such as -1m) keeps it loaded. Numbers without a unit (such as -1 or 3600) are not accepted, otherwise the instance goes into error',

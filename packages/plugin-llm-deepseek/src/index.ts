@@ -61,7 +61,7 @@ const configSchema = defineConfig({
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
-    default: 8192,
+    default: 131072,
     min: 1,
     integer: true,
     onInvalid: 'error',
@@ -70,7 +70,7 @@ const configSchema = defineConfig({
   contextLength: {
     type: 'number',
     label: t('contextLengthLabel'),
-    default: 131072,
+    default: 1_000_000,
     description: t('contextLengthDescription'),
   },
   strictToolCalls: {

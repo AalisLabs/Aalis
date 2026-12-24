@@ -47,6 +47,10 @@ describe('输出上限字段取实例配置，不看模型名', () => {
     }
   });
 
+  it('实例没填最大 Token、请求也没带：发 16384', async () => {
+    for (const body of await bodiesOf('zz-chat', {}, {})) expect(body.max_tokens).toBe(16384);
+  });
+
   it('选 max_completion_tokens 时写进它，gpt-4o 也一样（chat 与 stream 两条路径）', async () => {
     for (const modelId of ['o3', 'gpt-4o']) {
       for (const body of await bodiesOf(modelId, { maxTokensParam: 'max_completion_tokens' }, { maxTokens: 128 })) {

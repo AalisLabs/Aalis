@@ -21,7 +21,6 @@ type Gate = ReturnType<typeof deferred<void>>;
 export class StepModel implements LLMModel {
   readonly id = 'step-model';
   readonly providerId = '@aalis/test-fixture-step-llm';
-  readonly maxOutputTokens = 1024;
   readonly requests: ChatModelRequest[] = [];
   readonly #holds = new Map<number, { entered: Gate; release: Gate }>();
 
@@ -34,6 +33,7 @@ export class StepModel implements LLMModel {
   constructor(
     private readonly decide: (request: ChatModelRequest, n: number) => ChatResponse,
     readonly contextLength = 32_768,
+    readonly maxOutputTokens = 1024,
   ) {}
 
   /** 阻塞第 n 次调用：entered 在它进来时落定，release 之后才作答 */

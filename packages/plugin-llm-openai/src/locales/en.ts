@@ -28,7 +28,7 @@ export default defineLocale<Source>()({
     "0-2; higher is more random. Left empty, no temperature is sent, not even one a background task puts in its own request, and the endpoint's default applies; once set, a request that carries its own temperature is sent with it and the others use this value. OpenAI's official reasoning models only accept the default temperature, so leave it empty.",
   maxTokensLabel: 'Max tokens',
   maxTokensDescription:
-    'Maximum tokens generated per reply, thinking included for models that think; must be a positive integer, otherwise the instance goes into error',
+    'Maximum tokens generated per reply, thinking included for models that think; at most a quarter of the context length. Must be a positive integer, otherwise the instance goes into error',
   maxTokensParamLabel: 'Output limit field',
   maxTokensParamDescription:
     "The field “Max tokens” is written to. Most compatible endpoints take max_tokens; OpenAI's official reasoning models only take max_completion_tokens.",

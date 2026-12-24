@@ -24,9 +24,10 @@ const SOURCE = {
   temperatureLabel: '温度',
   temperatureDescription: '0-2，越高越随机',
   maxTokensLabel: '最大 Token',
-  maxTokensDescription: '单次回复最大生成 token 数，会思考的模型把思考也算在内；须为正整数，否则实例转为出错',
+  maxTokensDescription:
+    '单次回复最大生成 token 数，会思考的模型把思考也算在内；至多用上下文长度的四分之一。所接端点的上限更低时要填小。须为正整数，否则实例转为出错',
   contextLengthLabel: '上下文长度',
-  contextLengthDescription: '模型上下文窗口大小',
+  contextLengthDescription: '模型上下文窗口大小。所接端点的窗口更小时要填小',
   strictToolCallsLabel: 'Strict 工具调用',
   strictToolCallsDescription: '开启后所有工具定义都用 strict 模式，模型给的参数严格符合 JSON Schema。',
   forceJsonOutputLabel: '强制 JSON 输出',

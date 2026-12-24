@@ -199,8 +199,9 @@ function withoutToolImages(message: Message): Message {
   return rest;
 }
 
-function getModelMaxOutput(llm: Pick<LLMModel, 'maxOutputTokens'>): number {
-  return llm.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+/** 一次回复的输出上限，至多为模型窗口的四分之一：它要从窗口里预留，占多了历史就留不下 */
+function getModelMaxOutput(llm: LLMModel): number {
+  return Math.min(llm.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(llm.contextLength / 4));
 }
 
 const attemptedTools = (reply: ChatResponse) => !!reply.toolCalls?.length || reply.finishReason === 'tool_calls';
@@ -500,7 +501,7 @@ class DefaultAgent implements AgentService {
     if (this.requestInvalid(sessionId, slot)) throw staleFollowUp();
     const messages = last?.reply ? [...last.messages, last.reply] : request.messages;
     const { tools } = request;
-    const outputCap = Math.min(getModelMaxOutput(llm), Math.floor(llm.contextLength / 4));
+    const outputCap = getModelMaxOutput(llm);
     const used = 'trimmed' in request ? inputTokens(request) : estimateTokens(messages) + estimateToolTokens(tools);
     const room = llm.contextLength - used - outputCap;
     const history = messages.flatMap(m => {
@@ -1993,7 +1994,7 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 消息和工具定义共用的额度 = 上下文长度 × trimThresholdRatio − 最大输出 token − 512 安全余量。
+   * 消息和工具定义共用的额度 = 上下文长度 × trimThresholdRatio − 一次回复的输出上限 − 512 安全余量。
    * trimThresholdRatio < 1 可提前触发裁剪，默认 1.0 = 用满扣除输出预留后的可用窗口。
    * 真实回合与 token:request 快照共用，两处的预算口径因此一致。
    */

@@ -302,8 +302,10 @@ export class CompatClient {
     const body: Record<string, unknown> = {
       model,
       messages,
-      // 输出上限：请求没带时取实例配置的 maxTokens。api-llm 的契约里 maxTokens 只是可选字段，没带时用什么由本包定
-      [this.dialect.maxTokensParam]: request.maxTokens ?? this.config.maxTokens,
+      // 输出上限：请求没带时取实例配置的 maxTokens，至多窗口的四分之一（只把上下文长度填小时，输入与它合计才放得下）。api-llm 的契约
+      // 里 maxTokens 只是可选字段，没带时用什么由本包定
+      [this.dialect.maxTokensParam]:
+        request.maxTokens ?? Math.min(this.config.maxTokens, Math.floor(this.config.contextLength / 4)),
       ...this.dialect.fields(level, request, { stream, tools: tools.length > 0 }),
     };
     if (stream) body.stream = true;

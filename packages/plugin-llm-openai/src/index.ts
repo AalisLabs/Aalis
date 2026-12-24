@@ -59,7 +59,7 @@ const configSchema = defineConfig({
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
-    default: 4096,
+    default: 16384,
     min: 1,
     integer: true,
     onInvalid: 'error',

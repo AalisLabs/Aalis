@@ -166,7 +166,7 @@ export interface LLMModel {
   readonly contextLength: number;
   /**
    * Provider 建议的最大输出 token（per-model 上限提示）。可选。
-   * Agent 用于计算 tokenBudget 预留：`tokenBudget ≈ contextLength - maxOutputTokens - safetyMargin`。
+   * Agent 用于计算 tokenBudget 预留：`tokenBudget ≈ contextLength - min(maxOutputTokens, contextLength / 4) - safetyMargin`。
    * 调用方未在 ChatModelRequest 显式指定时，Provider 会以此为默认。
    */
   readonly maxOutputTokens?: number;

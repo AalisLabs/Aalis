@@ -9,7 +9,7 @@ import { providerFixture, testToolChoice } from '../fixtures/llm-provider.js';
 // 消息里的思考写成 reasoning_content 交回去（工具调用循环里要带）；历史之后的 system 消息原样按 system 发、位置不变；流式不发
 // stream_options；模型发现与对话请求带同一组请求头。
 
-const { requestBoth } = providerFixture();
+const { requestBoth, start } = providerFixture();
 /** 桩 fetch 收到的每次请求（含模型发现）的网址与请求头 */
 const seen: Array<{ url: string; headers: Headers }> = [];
 afterEach(() => {
@@ -112,6 +112,17 @@ it('历史之后的 system 消息原样按 system 发，位置不变：不改写
   for (const body of await bodiesOf({}, { messages })) {
     expect(body.messages.map(m => [m.role, m.content])).toEqual(messages.map(m => [m.role, m.content]));
   }
+});
+
+it('没填上下文长度与最大 Token：条目报一百万的窗口，请求没带上限时按 131072 发', async () => {
+  for (const body of await bodiesOf({})) expect(body.max_tokens).toBe(131072);
+  const { model } = await start(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
+  const { contextLength, maxOutputTokens } = model('deepseek-chat');
+  expect({ contextLength, maxOutputTokens }).toEqual({ contextLength: 1_000_000, maxOutputTokens: 131072 });
+});
+
+it('只把上下文长度填小：请求没带上限时至多发窗口的四分之一', async () => {
+  for (const body of await bodiesOf({ contextLength: 65_536 })) expect(body.max_tokens).toBe(16_384);
 });
 
 it('流式不发 stream_options', async () => {

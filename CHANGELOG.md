@@ -170,6 +170,8 @@
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
 - @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
+- @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
 - @aalis/plugin-agent：模型写到输出上限（「最大 Token」，会思考的模型把思考也算在内）还没有正文时，这一轮按出错收尾，在聊天里写明原因与怎么调；子代理与工作流的节点同样报没做成。原先当成她不想说话，对方什么也收不到，派出去的活报做完了却没有内容。正文写到一半的，末尾标「（已在长度上限处截断）」。
 - @aalis/plugin-memory-summary：压缩因摘要模型停在输出上限而没成的，原因里写明该调哪一项。
@@ -371,7 +373,8 @@
 - @aalis/plugin-okx-trading：`okx_place_algo_order` 的计划委托（`trigger`）带了止盈止损时不下单，说明先不带它们下单、成交之后再用 `conditional` 或 `oco` 挂。原先放在请求的外层照发，而 OKX 计划委托的止盈止损要放在 `attachAlgoOrds` 里：回执里看不出没附上，触发后开出的仓位可能没有止损。
 - @aalis/plugin-okx-trading：`baseUrl` 末尾带斜杠时，请求的地址里不再多一个斜杠。原先拼成 `//api/v5/…`，与签名用的路径对不上，查询与下单全都发到错的地址。
 - @aalis/util-openai-compat、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic、@aalis/api-llm：对话请求碰上限速（429，Anthropic 流里报的 `rate_limit_error` 也算）时，等 2、4、8 秒各重发一次，与 5xx 一样；Anthropic 流里报的处理超时（`timeout_error`）与按 504 报的一样重发；OpenAI 兼容的端点应答头已是 200、错误写在流里或正文里的（中转站常这样报），限速与服务端出错都这样办。原先当场报错，隔一两秒就好的一次限速让她这一轮的回复没了。OpenAI 与 DeepSeek 都经 util-openai-compat。429 里写明是额度用完的（OpenAI 的 `insufficient_quota`、`billing_not_active` 与几种花费、用量到顶，Anthropic 的每月花费到顶）照旧当场报，不等不重发；没写明的多等 14 秒再报同一句。重试的两句提示改为「模型请求没成，N 秒后第 n 次重试」与「重试成功」，不再说连接断了又恢复：限速、5xx 时连接没断过。
-- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 131072、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。对话之外的请求（整理记忆、识图等）没指定输出上限时用它，至多上下文长度的四分之一。
+- @aalis/plugin-llm-deepseek：「上下文长度」（`contextLength`）没填时的缺省由 131072 改为 1000000，与 DeepSeek 现在的模型一致，长对话晚得多才压缩。所接端点的窗口更小的要在实例里填小，否则长对话会被端点拒绝。
 - @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-agent、@aalis/plugin-llm-anthropic：模型写到输出上限（「最大 Token」，会思考的模型把思考也算在内）还没有正文时，这一轮按出错收尾，在聊天里写明原因与怎么调；子代理与工作流的节点同样报没做成。原先当成她不想说话，对方什么也收不到，派出去的活报做完了却没有内容。正文写到一半的，末尾标「（已在长度上限处截断）」。工具参数写到一半的，告诉她是写太长断了、要分几次写；原先只说参数不合法，她照样再写一遍、再断一次。写出了工具名、参数一个字没写就断了的同样不执行（一次叫几个工具时只有最后一个会断，前面本来就不要参数的照常执行）；原先按空参数执行，参数都能省的工具（如撤回自己的消息）就照缺省做了。Anthropic 的严格工具断在这里时服务端不给参数收尾，同样这样告诉她；原先当成流不完整，整轮作废。
 - @aalis/plugin-memory-summary：压缩因摘要模型停在输出上限而没成的，原因里写明该调哪一项。

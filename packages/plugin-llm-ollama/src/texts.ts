@@ -35,10 +35,10 @@ const SOURCE = {
   temperatureDescription: '0-2，越高越随机',
   maxTokensLabel: '最大 Token',
   maxTokensDescription:
-    '单次回复最大生成 token 数（num_predict），会思考的模型把思考也算在内；须为正整数，否则实例转为出错。与系统提示、工具、历史共用上下文窗口，占得越多，留给它们的越少',
+    '单次回复最大生成 token 数（num_predict），会思考的模型把思考也算在内；对话里至多用上下文长度的四分之一。须为正整数，否则实例转为出错',
   contextLengthLabel: '上下文长度',
   contextLengthDescription:
-    '模型上下文窗口大小。插件仅在原生请求中发送 num_ctx，音频请求走兼容接口。窗口越大，模型载入时占的内存越多。内存不足时可调小窗口，回复上限需另调 maxTokens',
+    '模型上下文窗口大小。插件仅在原生请求中发送 num_ctx，音频请求走兼容接口。窗口越大，模型载入时占的内存越多。内存不足时可调小窗口，对话的回复上限随之变小（至多为窗口的四分之一）',
   keepAliveLabel: '模型保活时间',
   keepAliveDescription:
     '模型在显存中保留的时间，须带单位，如 5m、1h、1h30m；0 为立即卸载，负的时长（如 -1m）为一直留着。无单位的数（如 -1、3600）不收，写了实例转为出错',

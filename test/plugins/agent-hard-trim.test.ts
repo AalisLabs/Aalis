@@ -96,11 +96,12 @@ afterEach(async () => {
 
 async function boot(
   decide: (request: ChatModelRequest, n: number) => ChatResponse = (_r, n) => ({ content: `<答${n}>` }),
+  maxOutputTokens = 1024,
 ) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  const model = new StepModel(decide, 4096);
+  const model = new StepModel(decide, 4096, maxOutputTokens);
   await app.plugins.register(stepModelPlugin(model));
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(memoryInMemoryPlugin);
@@ -348,6 +349,15 @@ describe('先丢历史，头部的注入块不缩', () => {
     expect(turnShape(s.model.requests[0])).toEqual(['user']);
     expect(s.usages[0].trimmed).toBe(true);
     expect(s.usages[0].used + s.usages[0].maxTokens).toBe(4096);
+  });
+
+  it('模型的输出上限与窗口一样大：回复至多占窗口的四分之一，历史照样留得下，用量与请求报的是同一个数', async () => {
+    const s = await boot(undefined, 4096);
+    await s.seed(TEN.slice(0, 6));
+    await s.say('<问末>');
+    expect(turnShape(s.model.requests[0])).toContain('<答1>');
+    expect(s.model.requests[0].maxTokens).toBe(1024);
+    expect(s.usages[0]).toMatchObject({ maxTokens: 1024, trimmed: false });
   });
 
   it('历史超出时按单位成段丢，摘要一类的头部块原样发出', async () => {
