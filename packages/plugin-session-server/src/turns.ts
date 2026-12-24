@@ -20,12 +20,7 @@ import type { SessionInfo } from '@aalis/api-session-manager';
 import { RPC_ERROR_CODES, type SessionMethodParams, type SessionPeer } from '@aalis/api-session-protocol';
 import type { TodoListService } from '@aalis/api-todo-list';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import {
-  type IncomingMessage,
-  type Message,
-  type MessageAttachment,
-  WellKnownMetadataKeys,
-} from '@aalis/schema-message';
+import type { IncomingMessage, Message, MessageAttachment } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { respondOn } from './approvals.js';
 import { failure, type MethodHandlers, ProtocolError, type ServerConnection } from './connection.js';
@@ -284,16 +279,12 @@ export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandle
     'turn/rewind': async ({ sessionId, turnId, scope, expectedRevision }, conn) => {
       const run = async () => {
         const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
-        // 删掉的各条不上线，只交回其中 owner 发的话：群里的输入不带回合 id，客户端按回合认不出那一轮的输入
+        // 那一轮删掉的各条不上线，只交回其中 owner 发的话：进一轮之前就记下的输入不带回合 id，客户端按回合认不出
         const { removedMessages, ...result } =
           expectedRevision === undefined
             ? await checkpoint.rollback(sessionId, turnId, scope, credential)
             : await checkpoint.rollbackRange(sessionId, turnId, scope, expectedRevision, credential);
-        const draftMessages =
-          expectedRevision === undefined
-            ? removedMessages
-            : removedMessages.filter(message => message.metadata?.[WellKnownMetadataKeys.TurnId] === turnId);
-        const prompt = deps.ownerPrompt(sessionId, draftMessages);
+        const prompt = deps.ownerPrompt(sessionId, removedMessages);
         return prompt === undefined ? result : { ...result, prompt };
       };
       return withRewindGuard(sessionId, conn.peer, expectedRevision !== undefined, run);

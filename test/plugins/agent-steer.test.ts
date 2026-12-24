@@ -57,7 +57,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 是这几个人的名单。逐条处理是一轮的第一步（见「逐条处理是这一轮的第一步」那一组）。
 // 输入在进入一轮时归档。能停下一轮的只有停止与设成打断时新来的话（都只停在跑的一轮）、
 // 连同排队项的停止（禁言、停机、会话删除、清消息历史），放掉的输入在那一轮收尾时归档（会话删除与清消息历史不归档，也不等
-// 还在逐条处理的）；/clear
+// 还在逐条处理的；停机时照到的样子记下、交回给网关）；/clear
 // 经 agent 先停下并按住会话再跑整条清理，清的期间到的输入清完再处理，不看各家清理中间件在链上排在 agent 之前还是之后；停在等着
 // 别处的工具（subagent_wait、workflow_run）里的一轮随中止不再等。读历史时夹进工具调用组的别的消息挪到组后，结果没找齐的组与
 // 不在任何组里的结果不发给模型。
@@ -1613,14 +1613,9 @@ describe('能停下一轮的', () => {
     expect(s.model.requests).toEqual([]);
   });
 
-  it('停机：app.stop 时在跑的一轮以 interrupted 收尾，排着的 handleMessage 都落定、不开轮、已归档；停机之后才交来的那条（调用方之前取到了 agent 的实例）先做逐条处理，在这一轮落定之后带着处理的结果归档，同样不开轮', async () => {
+  it('停机：app.stop 时在跑的一轮以 interrupted 收尾，排着的 handleMessage 都交回、不开轮、已照到的样子记下；停机之后才交来的那条（调用方之前取到了 agent 的实例）在这一轮落定之后同样记下、交回', async () => {
     const s = await boot();
     const inner = s.host.services.use.get(memory) as MemoryService;
-    // 中间件换掉整条输入：归档的是换过的那一条
-    s.host.hooks.use.middleware('agent:input:before', async (data, next) => {
-      if (data.message.content === '<迟>') data.message = { ...data.message, _attachmentDescriptions: ['<迟的描述>'] };
-      await next();
-    });
     let late: Promise<unknown> | undefined;
     // 停机一开始 agent 就撤下服务，经服务找它的调用方这时找不到它；之前取到它的实例的照样交得进来
     const pinned = s.host.services.use.get(agentService);
@@ -1637,12 +1632,11 @@ describe('能停下一轮的', () => {
     await settle();
     apps.splice(apps.indexOf(s.app), 1);
     await s.app.stop();
-    await Promise.all([a, b, x, late]);
+    expect(await Promise.all([a, b, x, late])).toEqual([undefined, 'returned', 'returned', 'returned']);
 
     expect(s.outcomes()).toEqual([['<甲>', 'interrupted']]);
     const archived = await inner.getHistory(WEBUI.sessionId, 100);
     expect(archived.map(shape)).toEqual(['<甲>', '停下标记', '结局 interrupted', '<乙>', '<通知>', '<迟>']);
-    expect(text(archived[5])).toContain('<迟的描述>');
   });
 
   it('会话删除（会话管理换代号、叫停会话名下的事再发 session:deleted，不经 clearing）：在跑的一轮停下、排队项放掉不归档，删除等它落定；之后同一 id 再来的消息照常开轮', async () => {

@@ -29,8 +29,8 @@ import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 真的定时任务、网关、agent 与存档：agent 重载（改它的配置）时已经发出的宿主注入，不论在网关里还没交、还是交给了 agent 排在一轮后面，
-// 回来之后各开一轮、历史里只有一条，网关在它前后也停下过的一样；整个停机时排着的照样留在历史里。人说的话、被人连同排队一起停下的不再来。
+// 真的定时任务、网关、agent 与存档：agent 重载（改它的配置）时已经发出的宿主注入与人说的话，不论在网关里还没交、还是交给了 agent 排在
+// 一轮后面，回来之后照样答、历史里只有一条，网关在它前后也停下过的一样；整个停机时排着的照样留在历史里。被人连同排队一起停下的不再来。
 // ════════════════════════════════════════════════════════════
 
 const stops: Array<() => unknown> = [];
@@ -162,16 +162,20 @@ describe('交给了 agent、排在一轮后面的一次性提醒，网关也停�
     ],
     ['两者都靠的钩子插件重载', ({ app }) => app.plugins.reload(hooksPlugin.name) as Promise<boolean>],
     ['两者都靠的事件插件重载', ({ app }) => app.plugins.reload(eventsPlugin.name) as Promise<boolean>],
-  ])('%s：都回来之后开一轮，历史里只有一条', async (_name, restart) => {
+  ])('%s：都回来之后开一轮，它后面人说的话也一样，历史里各一条', async (_name, restart) => {
     const h = await setup();
     h.say('<先说的>');
     await h.held.entered;
     await h.remind();
-    await restart(h);
-    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', `${REMINDER} replied`]));
+    h.say('<后说的>');
     await quiet();
-    expect(h.turns).toHaveLength(2);
-    expect(count(await h.history(), REMINDER)).toBe(1);
+    await restart(h);
+    const turns = ['<先说的> interrupted', `${REMINDER} replied`, '<后说的> replied'];
+    await vi.waitFor(() => expect(h.turns).toEqual(turns));
+    await quiet();
+    expect(h.turns).toHaveLength(3);
+    const history = await h.history();
+    expect([count(history, REMINDER), count(history, '[console]: <后说的>')]).toEqual([1, 1]);
   });
 });
 
@@ -184,18 +188,21 @@ describe('agent 停下时排在一轮后面的注入', () => {
     hostNotice: { kind: 'background-task', id: 'bg_1', text: { i18n: 'test', key: 'done', source: '后台任务完成' } },
   };
 
-  it('整个停机：照样留在历史里', async () => {
+  it('整个停机：照样留在历史里，排着的人说的话也是，不往会话里说什么', async () => {
     const h = await setup();
     h.say('<先说的>');
     await h.held.entered;
     void h.send(notice);
+    h.say('<后说的>');
     await quiet();
     await h.app.stop();
-    expect(h.turns).toEqual(['<先说的> interrupted']);
-    expect(count(await h.history(), NOTICE)).toBe(1);
+    await quiet();
+    expect([h.turns, h.said]).toEqual([['<先说的> interrupted'], []]);
+    const history = await h.history();
+    expect([count(history, NOTICE), count(history, '[console]: <后说的>')]).toEqual([1, 1]);
   });
 
-  it('排着的里有人说的话：只写进历史，不再开一轮，也不回「没有 agent 服务」', async () => {
+  it('排着的里有人说的话：同样回来之后再答，与通知照到的先后，历史里各一条，不回「没有 agent 服务」', async () => {
     const h = await setup();
     h.say('<先说的>');
     await h.held.entered;
@@ -203,9 +210,10 @@ describe('agent 停下时排在一轮后面的注入', () => {
     void h.send(notice);
     await quiet();
     await h.app.plugins.reload(agentPlugin.name);
-    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', `${NOTICE} replied`]));
-    expect(h.said).toEqual(['<回复>']);
-    expect(count(await h.history(), '[console]: <后说的>')).toBe(1);
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', '<后说的> replied', `${NOTICE} replied`]));
+    expect(h.said).toEqual(['<回复>', '<回复>']);
+    const history = await h.history();
+    expect([count(history, '[console]: <后说的>'), count(history, NOTICE)]).toEqual([1, 1]);
   });
 
   it.each([
@@ -284,10 +292,129 @@ describe('agent 停下时排在一轮后面的注入', () => {
   });
 });
 
-describe('会话清空了消息历史（/clear）：之前到的注入不再来', () => {
-  it('agent 重载，在跑的一轮还没收尾时清的：等它收尾写完再清，历史里不留清空之前的，排着的提醒不再来', async () => {
+describe('agent 停下时排在一轮后面的、人说的话', () => {
+  /** 一轮停在调模型上，后面排着 contents 各句 */
+  const queued = async (...contents: string[]) => {
+    const h = await setup();
+    h.say('<先说的>');
+    await h.held.entered;
+    for (const content of contents) h.say(content);
+    await quiet();
+    return h;
+  };
+
+  it('停用了没再回来：各回一句「没有 agent 服务」，历史里照样各有一条', async () => {
+    const h = await queued('<甲>', '<乙>');
+    await h.app.plugins.disable(agentPlugin.name);
+    await quiet();
+    expect(h.turns).toEqual(['<先说的> interrupted']);
+    expect(h.said).toEqual(Array(2).fill(expect.stringContaining('没有 agent 服务')));
+    const history = await h.history();
+    expect([count(history, '[console]: <甲>'), count(history, '[console]: <乙>')]).toEqual([1, 1]);
+  });
+
+  it.each([
+    ['重载', ['<先说的> interrupted', '<后说的> replied'], ['<回复>', '<指令的回复>']],
+    ['停用', ['<先说的> interrupted'], [expect.stringContaining('没有 agent 服务'), '<指令的回复>']],
+  ])('后面跟着一条排队的指令，agent %s：前面那句有了下文才执行', async (how, turns, said) => {
     const h = await setup();
     const type = await typing(h);
+    h.app
+      .bind({ commands })
+      .commands.use.command('zz-probe', '探针', { policy: { level: 0, confirm: false } })
+      .action(async () => '<指令的回复>');
+    h.say('<先说的>');
+    await h.held.entered;
+    h.say('<后说的>');
+    const typed = type('/zz-probe');
+    await quiet();
+    await (how === '重载' ? h.app.plugins.reload(agentPlugin.name) : h.app.plugins.disable(agentPlugin.name));
+    await typed;
+    expect([h.turns, h.said]).toEqual([turns, said]);
+  });
+
+  it('归档的事件只在再交之后发一次', async () => {
+    const h = await queued('<后说的>');
+    const archived: string[] = [];
+    h.host.events.use.on('inbound:message:archived', ({ incoming }) => void archived.push(incoming.content));
+    await h.app.plugins.reload(agentPlugin.name);
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', '<后说的> replied']));
+    await quiet();
+    expect(archived).toEqual(['<后说的>']);
+  });
+
+  it('会话里新消息打断在跑的一轮：交回来的几句早于重载之后开的每一轮，彼此不打断', async () => {
+    const h = await queued('<甲>', '<乙>');
+    const second = h.model.hold(2);
+    await h.app.plugins.reload(agentPlugin.name, { config: { systemPrompt: 'test', whileBusy: 'interrupt' } });
+    await second.entered;
+    await quiet();
+    second.release();
+    await quiet();
+    expect(h.turns.join()).not.toContain('aborted');
+    expect(JSON.stringify(h.model.requests.at(-1)?.messages)).toMatch(/<甲>.*<乙>/);
+  });
+
+  it('逐条处理丢掉了的：不记，也不再来', async () => {
+    const h = await setup();
+    const judging = deferred();
+    h.host.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
+      if (message.content !== '<丢掉的>') return next();
+      await judging.promise;
+    });
+    h.say('<先说的>');
+    await h.held.entered;
+    h.say('<丢掉的>');
+    h.say('<后说的>');
+    await quiet();
+    const reloading = h.app.plugins.reload(agentPlugin.name);
+    await quiet();
+    judging.resolve();
+    await reloading;
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', '<后说的> replied']));
+    expect((await h.history()).join()).not.toContain('<丢掉的>');
+  });
+
+  it('停下时没能记进历史：照样再交，再交时归档', async () => {
+    const h = await queued('<后说的>');
+    const store = h.host.services.use.get(memory)!;
+    const save = store.saveMessage.bind(store);
+    let failed = 0;
+    vi.spyOn(store, 'saveMessage').mockImplementation(async (id, message) => {
+      if (String(message.content).includes('<后说的>') && failed++ === 0) throw new Error('<写不进>');
+      return save(id, message);
+    });
+    await h.app.plugins.reload(agentPlugin.name);
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', '<后说的> replied']));
+    expect([failed, count(await h.history(), '[console]: <后说的>')]).toEqual([2, 1]);
+  });
+
+  it('群里一到就记下的：再交时补那一条，历史里只有一条', async () => {
+    const h = await setup();
+    await h.app.plugins.register(adapterPlugin('zz-onebot', { platform: 'onebot' }));
+    const { id: room } = h.host.sessionManager.use.openRoom(roomAddress('onebot:10000:group:20001'));
+    const speak = (content: string) =>
+      void h.send({ content, sessionId: room, platform: 'onebot', userId: '30001', groupId: '20001' });
+    speak('<先说的>');
+    await h.held.entered;
+    speak('<后说的>');
+    await quiet();
+    await h.app.plugins.reload(agentPlugin.name);
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', '<后说的> replied']));
+    const stored = await h.host.services.use.get(memory)!.getHistory(room, Infinity);
+    const mine = stored.filter(({ content }) => String(content).includes('<后说的>'));
+    expect(mine.map(({ metadata }) => metadata?.arrived)).toEqual([undefined]);
+  });
+});
+
+describe('会话清空了消息历史（/clear）：之前到的注入不再来', () => {
+  it.each([
+    ['别的会话里敲 /clear all：排着的话与提醒都不再来', '/clear all', []],
+    ['这个会话里敲 /clear：先等排着的话与提醒回来答完', '/clear', ['<后说的> replied', `${REMINDER} replied`]],
+  ])('agent 重载，在跑的一轮还没收尾时清的，等它收尾写完再清，历史里不留清空之前的。%s', async (_name, line, turns) => {
+    const h = await setup();
+    const type = await typing(h);
+    const { id: other } = await h.host.sessionManager.use.createSession({ name: '<别的会话>' });
     const ending = deferred();
     h.host.hooks.use.middleware('agent:turn:after', async (_data, next) => {
       await ending.promise;
@@ -299,13 +426,13 @@ describe('会话清空了消息历史（/clear）：之前到的注入不再来'
     await h.remind();
     const reloading = h.app.plugins.reload(agentPlugin.name);
     await quiet();
-    const clearing = type('/clear');
+    const clearing = type(line, line === '/clear' ? h.sessionId : other);
     await quiet();
     ending.resolve();
     await Promise.all([clearing, reloading]);
-    expect(h.said.join()).toContain('当前会话消息历史已清空');
+    expect(h.said.join()).toMatch(/消息历史(和归档)?已清空/);
     await quiet();
-    expect(h.turns).toEqual(['<先说的> interrupted']);
+    expect(h.turns).toEqual(['<先说的> interrupted', ...turns]);
     expect(await h.history()).toEqual([]);
   });
 

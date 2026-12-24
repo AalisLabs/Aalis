@@ -147,6 +147,8 @@ export interface RangeRollbackResult extends RollbackResult {
   rangeId?: string;
   /** 牵涉的回合 */
   turnIds: string[];
+  /** 这一段删掉的里目标回合的各条，删之前的样子，按时间先后；没删成的为空，撤销的也为空 */
+  removedMessages: Message[];
 }
 
 /** 一轮检查点能回滚什么（{@link CheckpointService.turns} 的一项） */

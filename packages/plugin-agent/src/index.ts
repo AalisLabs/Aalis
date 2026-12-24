@@ -955,8 +955,9 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 交给通道，等这条落定（所在的一轮结束，或它被放掉、被丢掉）才返回。停机、清消息历史时还没归档进一轮的宿主注入（带 source）交回
-   * returned，由网关等 agent 回来、没清成时再交：停机时在通道里的照到的样子记下了（见 playTurn），停机之后才到这里的没有记
+   * 交给通道，等这条落定（所在的一轮结束，或它被放掉、被丢掉）才返回。停机时还没进一轮的照到的样子记下、交回 returned，由网关等
+   * agent 回来再交：在通道里的由在跑的一轮收尾时记（见 playTurn），停机之后才到这里的在它落定之后记。清消息历史时还没进一轮的宿主注入
+   * （带 source）也交回、不记，没清成时网关再交
    */
   async handleMessage(incoming: IncomingMessage): Promise<'returned' | undefined> {
     const { sessionId } = incoming;
@@ -985,14 +986,11 @@ class DefaultAgent implements AgentService {
     incoming.handedOver = Date.now();
     const placement = this.queues.place(incoming, whileBusy, prepare);
     if (placement.route === 'drop') {
-      if (incoming.source) return 'returned';
-      this.logRoute(incoming, '放掉');
-      // 停机之后到的：处理完、在这个会话在跑的一轮落定之后归档
-      const message = await prepare();
-      if (!message) return;
+      // 停机之后到的：在这个会话在跑的一轮落定之后记下
+      this.logRoute(incoming, '交回');
       await this.queues.settled(sessionId);
-      await this.archiveIncomingMessage(message);
-      return;
+      await this.recordArrival(incoming);
+      return 'returned';
     }
     if (placement.route !== 'open') this.logRoute(incoming, placement.route === 'join' ? '待插入' : '排队');
     // 等这条落定（它所在的一轮结束，或它被放掉、撤出）；轮到它开轮时由它跑这一轮
@@ -1078,9 +1076,10 @@ class DefaultAgent implements AgentService {
       for (let dropped = this.queues.drain(turn); dropped.length > 0; dropped = this.queues.drain(turn)) {
         for (const { message, returned, prepared, settle } of dropped) {
           if (returned) {
-            // 再交时补这一条，不另记（上一次交回时记过、还在的也不另记）；没有再交的（停机）留着它
+            // 再交时补这一条，不另记（上一次交回时记过、还在的也不另记）；没有再交的（停机）留着它。人说的等逐条处理做完，被丢掉的
+            // 不记、不交回；宿主注入的不等，再交之前才等（见 handleMessage）
             this.logRoute(returned, '交回');
-            await this.recordArrival(returned);
+            if (returned.source || (await prepared())) await this.recordArrival(returned);
           } else {
             this.logRoute(message, '放掉');
             const processed = await prepared();
@@ -2980,10 +2979,9 @@ function run(caps: Caps): void {
   const agentImpl = new DefaultAgent(caps, cfg, caps.lifecycle.use.id, caps.lifecycle.use.signal);
   caps.provide.use(agentService, agentImpl);
   // 清理时停下全部在跑的一轮、放掉排着与待插入的，等它们以 AbortError 收尾落定：被打断的一轮的被打断标记与回合记录、放掉的这些
-  // 输入经存档写进历史，都在清理返回之前写完；存档是 required，它的提供者等本插件关完才开始关，写的时候它还在。放掉的里宿主注入
-  // 的写完就交回给网关，它等 agent 回来再交。清理开始之后交给通道的输入，宿主注入的当场交回，人说的一律放掉、照样去归档，但清理
-  // 不等它们。清理开始时本插件已不对外发布服务，这些是开始关之前已进了 handleMessage、还在逐条处理或等按住的会话放开的；它们归档时
-  // 存档的提供者可能已开始关，写不进的由 archiveIncomingMessage 记一条告警，这条输入不进历史
+  // 输入经存档写进历史，都在清理返回之前写完；存档是 required，它的提供者等本插件关完才开始关，写的时候它还在。放掉的写完就交回给
+  // 网关，它等 agent 回来再交。清理开始之后交给通道的输入照样去记、交回，但清理不等它们。清理开始时本插件已不对外发布服务，这些是开始
+  // 关之前已进了 handleMessage、在等按住的会话放开的；记它们时存档的提供者可能已开始关，写不进的由 recordArrival 记一条告警、不进历史
   caps.lifecycle.use.onDispose(() => agentImpl.shutdown(), '停下在跑的回合');
   // 会话名下在跑的回合：删会话时由会话管理叫停，停掉在跑的一轮、放掉排着的（不归档，不等逐条处理）并等它收尾。这时已在 clearing
   // 之内停过，立即兑现；没有上限，不响应中止的工具会让它一直等到工具返回

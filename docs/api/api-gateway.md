@@ -12,7 +12,7 @@ Gateway 是 Aalis 的运行时编排中枢，负责：
   ```
   inbound:command → inbound:trigger → inbound:flow → inbound:dispatch
   ```
-  任一相位 handler 不调用 `next()` 即「吞掉」消息，后续相位不再触发。过了 `inbound:command`，网关先把这条交给 `agent.arrive`、等它返回（群里不带来源的话在这里一到就记进聊天记录），再进 `inbound:trigger`。`inbound:trigger` 判定要不要开口并写 `triggerType`（预设了 `immediate` 的真人消息是已定为点名她的，只有指令服务的接着走会这样预设，平台适配器仍不设：不再判要不要开口，禁言期与禁言关键词照查），`inbound:flow` 按禁言、冷却、限速把关（`immediate` 穿透冷却与限速）。`inbound:dispatch` 默认动作是调用 `agent.handleMessage(message)`；agent 不在时带 `source` 的注入留到它回来再交。默认实现 plugin-gateway 对房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 `inbound:trigger` 与 `inbound:flow`（插件页「结构性放行」）。
+  任一相位 handler 不调用 `next()` 即「吞掉」消息，后续相位不再触发。过了 `inbound:command`，网关先把这条交给 `agent.arrive`、等它返回（群里不带来源的话在这里一到就记进聊天记录），再进 `inbound:trigger`。`inbound:trigger` 判定要不要开口并写 `triggerType`（预设了 `immediate` 的真人消息是已定为点名她的，只有指令服务的接着走会这样预设，平台适配器仍不设：不再判要不要开口，禁言期与禁言关键词照查），`inbound:flow` 按禁言、冷却、限速把关（`immediate` 穿透冷却与限速）。`inbound:dispatch` 默认动作是调用 `agent.handleMessage(message)`；agent 不在时带 `source` 的注入留到它回来再交，人说的话在宿主里还有插件在关或在起时等它一阵；`handleMessage` 交回 `'returned'` 的（agent 停下时还没进一轮），等它回来再交同一条。默认实现 plugin-gateway 对房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 `inbound:trigger` 与 `inbound:flow`（插件页「结构性放行」）。
 - **出站**：提供 `dispatchOutbound()` 接口，运行 `outbound:dispatch` 钩子链；默认动作是 emit `outbound:message` 给平台 adapter。
 
 ## 关键类型
@@ -24,12 +24,15 @@ interface InboundPhaseData {
   readonly agent: AgentService | undefined;   // 每次读取时取当前的 agent 服务，不在时为 undefined
   chat?: ChatScope;   // 这条入站所在的聊天窗口；带 source 的内部注入没有
   preceding(): Promise<boolean>;
+  unknownCommand?: boolean;
 }
 ```
 
 四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。中间件就地改消息，不换成别的对象：交给 agent 的 `arrive` 与 `handleMessage` 的都是它（一到就记下的时间戳 `recordedAt` 写在它上面，见 [message-archive](../services/message-archive.md)）；网关在指令相位里处理掉的上面标 `takenAsCommand`，处理完时还没标交接完的标上 `handedOver`（[schema-message](./schema-message.md)）。
 
-`preceding` 让指令相位里处理掉这一条（不往下走）的一方在这个会话的入站先后里等前面的都处理完：排在这一条前面的都判完（交给了 agent，或被相位挡下、放掉），再等 agent 那里这个会话空闲（[api-agent](./api-agent.md) 的 `idle`）。交回这时会话是不是还是这一条到时的那一代（[api-session-manager](./api-session-manager.md) 的 `deletedSince`；删除开始了为假，这时会话管理不在的为真），为假时不该再做。调用即定下这一条的位置：它不记进聊天记录，后到的不再等它记；后到的照常记、照常判，到这一条的入站处理结束之后才交给 agent。排队的指令用它（[api-commands](./api-commands.md) 的 `immediate`）。
+`preceding` 让指令相位里处理掉这一条（不往下走）的一方在这个会话的入站先后里等前面的都处理完：排在这一条前面的都判完（交给了 agent，或被相位挡下、放掉），其中人说的都落定（所在的一轮结束；agent 停下时还没进一轮、交了回来的，等到它回来再交、答完，或回了没有 agent 服务的那句），再等 agent 那里这个会话空闲（[api-agent](./api-agent.md) 的 `idle`）。交回这时会话是不是还是这一条到时的那一代（[api-session-manager](./api-session-manager.md) 的 `deletedSince`；删除开始了为假，这时会话管理不在的为真），为假时不该再做。调用即定下这一条的位置：它不记进聊天记录，后到的不再等它记；后到的照常记、照常判，到这一条的入站处理结束之后才交给 agent。排队的指令用它（[api-commands](./api-commands.md) 的 `immediate`）。
+
+`unknownCommand` 由指令相位里认得出这是指令的写法、登记里却没有它的一方写上，照常调 `next`：agent 登记的指令随它停下撤回，它回来才又认得出。agent 不在、宿主里还有插件在关或在起（它在重载，或宿主刚启动）时，网关等它回来、排在这一条前面的话都交给了它，去掉这一项、把指令相位从头再走一遍；相位走着时它换过、走完时已经在了的也再走一遍。相位里谁处理掉了的、它一直在的、都落定了还没有它的、等满时限的（派发时等它也算在同一个时限里）、等的期间会话删过的，不再走，当普通的话。指令相位的中间件因此可能对同一条消息走两遍，只有写了这一项的才会。清空消息历史只放掉话（见下文 `clearing`），等着的指令照样认。
 
 `chat` 由网关对没有 `source` 的入站按这个平台适配器的类型声明算一次（`chatScopeOf`），平台服务缺席时按没声明类型算（`private` 与不带类型名的按一对一，其余按多方）；带 `source` 的内部注入没有。回复策略按它的多方标记判生效范围。
 
@@ -105,9 +108,11 @@ interface GatewayService {
 }
 ```
 
-`clearing` 由发起清理的一方在清消息历史时调（第一方是 plugin-commands 的 `/clear`），包着整条清理；`sessionId` 不给即全部会话，`clear` 交回消息历史清成了没有（[api-memory](./api-memory.md) 的 `historyCleared`），它抛的错照样交给调用方、算没清成。从调用到清完，这些会话里到的输入（除了指令相位里处理掉的）都先不往历史里写，清完再照到达的先后记、判、交给 agent，agent 在不在都一样；调用时已经在判的，判完也等清完才交。带 `source` 的注入清成了的，比发起清空的那条入站早到的放掉、不再交，走到哪一步的都一样；没清成的照常交。在处理入站时调的按那条入站认早晚，不在的（那条处理完之后才到点的定时器也算）把调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，整次清空包在它的 `clearing` 里（[api-session-manager](./api-session-manager.md)）：往历史里补写旧消息的一方、agent 停下时还在写的收尾（它的 `betweenClears`）据此与清空错开。在跑的一轮与已交给 agent 的由 agent 的 `clearing`（[api-agent](./api-agent.md)）停下、按住，两样都要调。删会话不用经它：删掉的会话按代号认。
+`clearing` 由发起清理的一方在清消息历史时调（第一方是 plugin-commands 的 `/clear`），包着整条清理；`sessionId` 不给即全部会话，`clear` 交回消息历史清成了没有（[api-memory](./api-memory.md) 的 `historyCleared`），它抛的错照样交给调用方、算没清成。从调用到清完，这些会话里还没交给 agent 的输入都先不往历史里写、不交，agent 在不在都一样；调用时已经在判的，判完也等清完。清成了的，比发起清空的那条入站早到的放掉、标上 `cleared`（[schema-message](./schema-message.md)，消息存档据此不把它写回来），不再往下走，也不回没有 agent 服务的那句：人说的与带 `source` 的注入、走到哪一步的都一样，排在没做完的指令后面的、等 agent 回来的、agent 停下时交回来的都算。晚到的与没清成的照到达的先后记、判、交。指令不是历史里的话，早到的也照样执行；它交回来接着走的那段话算话。在处理入站时调的按那条入站认早晚，不在的（那条处理完之后才到点的定时器也算）把调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，整次清空包在它的 `clearing` 里（[api-session-manager](./api-session-manager.md)）：往历史里补写旧消息的一方、agent 停下时还在写的收尾（它的 `betweenClears`）据此与清空错开。在跑的一轮与已交给 agent 的由 agent 的 `clearing`（[api-agent](./api-agent.md)）停下、按住，两样都要调。删会话不用经它：删掉的会话按代号认。
 
-`placed` 由往历史里补写旧消息的一方（第一方是 plugin-adapter-onebot 补漏收的消息）写之前调：此刻之前到这个会话的各条入站，记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在），才落定，先收到的才排得到补的前面。前面的指令跑多久、清空按住多久就等多久；不能在 `betweenClears` 的那一步里等：清空等那一步做完，按住的等清空。
+`abort` 由叫停一个会话、连排着的一起放掉的一方调（第一方是 plugin-session-server 的「全部停止」、plugin-subagent 的 `subagent_stop`、plugin-flow-control 的禁言）：调用时这个会话还没落定的话，人说的与带 `source` 的注入、走到哪一步的都一样，不再交给 agent，也不回没有 agent 服务的那句，经消息存档的 `archiveIncoming` 记进历史、不带回合 id。排在没做完的指令后面的、等 agent 回来的、agent 停下时交回来的都算。指令照样执行，它交回来接着走的那段话算话；调用之后到的照常。正在清消息历史的等清完，清成了的不记；消息存档也在重载的等它回来，从叫停起至多 30 秒；判下来不用回的由挡下它的一方照常记。在跑的一轮与已交给 agent 的由 agent 的 `abort`（[api-agent](./api-agent.md)）停下、放掉，两样都要调，agent 在不在都一样。返回这个会话里有没有这样的话，还没认出是不是指令的不算。
+
+`placed` 由往历史里补写旧消息的一方（第一方是 plugin-adapter-onebot 补漏收的消息）写之前调：此刻之前到这个会话的各条入站，记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在），才落定，先收到的才排得到补的前面。前面的指令跑多久、清空按住多久、等 agent 回来等多久，就等多久；不能在 `betweenClears` 的那一步里等：清空等那一步做完，按住的等清空。
 
 ## 事件（EventMap）
 

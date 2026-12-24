@@ -257,7 +257,7 @@ interface SettingLayerInfo {
 - **`session/resync`**：会话的历史被改写（如 `turn/rewind` 删了这一轮的对话（`chat`、`code-and-chat`）、`/clear` 清掉了消息历史），或会话服务在回合结束时没见过这一轮开始（如中途重载），客户端重新订阅取快照。
 - **`session/history`**：取更早的一页，`before` 取快照或上一页的 `before`，缺省是最新一页。`limit` 是这一页计划归并的存档消息条数（缺省 100、最大 200）；同一轮的消息即使隔着其他消息也不拆页，快照还涵盖在途回合的开头，因此实际条数可能超过 `limit`。往前找开头最多读到页尾之前 8 × (`limit` + 1) 条，开头在这之前的一轮拆在两页里；在途的一轮也一样，快照只给它在页首之后的条目，之前的由更早的一页按同样的位置给出，与快照同取实时的样子（同一个 `itemId`，翻出之后的变化按上面的 `replace` 原地换掉），这一轮收尾之后取的页照存档给出；开头在页首之前、已经结束的一轮，最新一页里只画调用在这一页里的那部分，之前的由更早的页画出。`before` 指向的消息已不在存档里（被回滚删掉）时回 `not-found`。
 
-条目（`SessionItemSchema`，按 `kind` 区分）统一带 `itemId`、`at`，多数带 `turnId`（所在回合的 id：进了某一轮的输入带它，群里一到就记下的输入、被触发判定或流控吞掉的、被放掉的输入与回合外的宿主事件没有）：
+条目（`SessionItemSchema`，按 `kind` 区分）统一带 `itemId`、`at`，多数带 `turnId`（所在回合的 id：进了某一轮的输入带它，进一轮之前就记下的（群里的话一到就记，agent 停下时还没进一轮的那时记）、被触发判定或流控吞掉的、被放掉的输入与回合外的宿主事件没有）：
 
 | kind | 内容 |
 |---|---|
@@ -336,7 +336,7 @@ interface ApprovalSettlement {
 
 **范围回滚**：从某一轮回滚到会话末尾。客户端先 `turn/rewind/preview`，`complete` 为真时把 `revision` 作为 `expectedRevision` 交给 `turn/rewind`；预览之后历史或检查点变了的不执行，`errors` 里写原因。结果另带 `turnIds`（牵涉的回合）与 `rangeId`（存下了恢复记录时），`ok` 要 `errors` 与 `conflicts` 都为空（文件有冲突时对话不删），`prompt` 只取目标那一轮的消息。把 `rangeId` 连同这一轮的 `turnId` 交给 `turn/rewind/undo` 撤销这次范围回滚：删掉的消息照原样放回，回滚过的文件撤销；没做完、恢复记录还在的，结果仍带 `rangeId`，可以拿它再撤销，接着做完。这三个方法只限 owner 在自己的会话（会话种类 `owner`）里用，别的回 `forbidden`；这个会话有回合在跑、有在跑的后台工作、有消息在发、接着做的那一条还没落定、经本服务发起的压缩（`session/compress`）还没压完或另一个回滚在做时回 `conflict`；回合结束后的后台压缩不经本服务，这时的范围回滚照常收下。不带 `expectedRevision`、`rangeId` 时 `turn/rewind`、`turn/rewind/undo` 按单轮执行。回滚、撤销与范围预览进行期间（单轮的也算），这个会话的 `turn/send`、`turn/continue`、`turn/resume`、`session/compress` 与别的回滚回 `conflict`。
 
-发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，服务端核对正文的字符、填充和长度。任一附件编码不合要求时整条请求回 `invalidParams`，不存附件。种类由会话服务按文件头判定，交给下游的类型是判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。附件先存下来，入站消息里带存储地址（见 [plugin-session-server 的「发来的附件」](../plugins/plugin-session-server.md#发来的附件)）。所需的服务不在时回 `unsupported`：`turn/send` 与 `turn/continue` 要网关，`turn/resume` 要网关与 agent，`turn/abort` 要 agent，`turn/rewind/preview`、`turn/rewind`、`turn/rewind/undo` 要检查点，`session/compress` 要压缩，`plan/clear` 要待办，`commands/list` 要指令。网关在、agent 不在时 `turn/send` 与 `turn/continue` 照收：指令照常执行，别的话由网关在会话里回一句没有 agent 服务。
+发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，服务端核对正文的字符、填充和长度。任一附件编码不合要求时整条请求回 `invalidParams`，不存附件。种类由会话服务按文件头判定，交给下游的类型是判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。附件先存下来，入站消息里带存储地址（见 [plugin-session-server 的「发来的附件」](../plugins/plugin-session-server.md#发来的附件)）。所需的服务不在时回 `unsupported`：`turn/send` 与 `turn/continue` 要网关，`turn/resume` 要网关与 agent，`turn/abort` 要 agent，`turn/rewind/preview`、`turn/rewind`、`turn/rewind/undo` 要检查点，`session/compress` 要压缩，`plan/clear` 要待办，`commands/list` 要指令。网关在、agent 不在时 `turn/send` 与 `turn/continue` 照收：指令照常执行，别的话由网关等它回来再交，等不到就在会话里回一句没有 agent 服务。
 
 ## 改动
 

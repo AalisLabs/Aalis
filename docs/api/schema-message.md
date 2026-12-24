@@ -28,7 +28,9 @@ interface IncomingMessage {
   source?: string;                     // 系统侧注入者标识；真人消息不设。带 source 即内部注入（不经触发策略、不过冷却、不过指令解析，不进长期记忆），各自成一轮、不与别的输入叠加
   arrival?: number;                    // 到达序号：网关在入站相位之前打的，这次运行内递增，用于日志关联，不落库、不进模型
   receivedAt?: number;                 // 收到的时刻：网关打到达序号时一起写，存档按它给时间戳；没一到就记的输入以它为位置（placeOf）；不进模型
-  recordedAt?: number;                 // 一到就记下的那一条的时间戳：存档的 recordArrival 写，读历史的一方据此认出这一轮的输入，agent 据此确定截断点；不落库、不进模型；存档补记的各条交给识别的那一份同样带着写下的时间戳
+  takenAsCommand?: true;               // 在指令相位里处理掉了（指令、审批的应答、意图确认的回复），不进会话历史：网关写，收件的平台适配器据此认得它收到过；不落库、不进模型
+  cleared?: true;                      // 到了之后，它所在的会话清掉了消息历史：网关写，不再开轮，消息存档不再写进历史；不落库、不进模型
+  recordedAt?: number;                 // 一到就记下的那一条的时间戳：存档的 recordArrival 写，读历史的一方据此认出这一轮的输入，agent 据此确定截断点；不落库、不进模型；存档补记的各条写进之后同样写上
   handedOver?: number;                 // 交接完的时刻：进了 agent 的通道（agent 写），或网关处理完没进通道（网关写）；之前还在路上，存了附件的写入方清理时不删；不落库、不进模型
   ownerApproved?: boolean;             // 注入方声明：文字算作 people（建立它的人）亲手写的，带 source 的注入只有它过指令解析，见下文
   groupName?: string;
@@ -234,6 +236,7 @@ oneSpeaker(inputs: readonly Pick<IncomingMessage, 'platform' | 'userId'>[]): boo
 onePerson(people: ReadonlyArray<{ platform: string; userId: string }>): { platform: string; userId: string } | undefined;
 wasAddressed(message: Pick<IncomingMessage, 'source' | 'triggerType'>): boolean;
 AT_SELF_PATTERN: RegExp;
+saidToSelf(message: Pick<IncomingMessage, 'content' | 'replyTo' | 'selfId'>): boolean;
 withoutAtSelf(text: string): string;            // 去掉正文里对她的各个 @，认审批的应答词时用
 AT_MARKUP: string;
 REPLY_MARKUP: string;
@@ -290,11 +293,11 @@ interface MessageUnit {
 | `Source` | `source` | 存档写入站消息的 `source`（内部注入的来源，真人发言没有）；出站消息记进历史的各条（文字的事件标记与发出的附件）写出站的 `source`（如指令回复的 `command`）；插件自己写的其余记录（投递失败）写插件的名字 | 字符串 | 会话服务标出提问是不是内部注入的、认出指令的回复，插件发的附件按它定通知的种类 |
 | `HostNoticeKind` | `hostNoticeKind` | 存档：宿主通知的子类（`hostNotice.kind`） | 字符串 | 会话服务给出通知条目的种类 |
 | `HostNoticeId`、`HostNoticeFacts` | `hostNoticeId`、`hostNoticeFacts` | 存档：宿主通知的 `id` 与给界面的事实（`hostNotice.id`、`hostNotice.facts`），有才写 | 字符串；扁平的键值（值是字符串或数） | 会话服务给出通知条目的 `noticeId` 与 `facts` |
-| `TurnId` | `turnId` | 存档按 agent 归档时交来的回合写在进了一轮的输入上（群里一到就记过的输入不写）；agent 写在这一轮落库的回复、工具结果与停下标记（`TurnStopped`）上；记投递失败的一方（平台适配器，没有适配器接手时网关）写在一轮回复的投递失败记录上；出站记进历史的各条由存档按出站消息的 `turnId` 记下（有才记） | 字符串 | 会话服务把存档归回回合、标出哪一轮的回复没发出；连对话回滚据此认这一轮的消息（输入另按这一轮收下的各条的时间戳认） |
-| `TurnEntry` | `turnEntry` | 存档与 `TurnId` 一起写在进了一轮的输入上（群里一到就记过的输入不写） | `'opened'`（开轮的）或 `'joined'`（插进在跑的一轮的） | 会话服务给出输入怎么进的这一轮 |
+| `TurnId` | `turnId` | 存档按 agent 归档时交来的回合写在进了一轮的输入上（进一轮之前就记过的不写，见 `Arrived`）；agent 写在这一轮落库的回复、工具结果与停下标记（`TurnStopped`）上；记投递失败的一方（平台适配器，没有适配器接手时网关）写在一轮回复的投递失败记录上；出站记进历史的各条由存档按出站消息的 `turnId` 记下（有才记） | 字符串 | 会话服务把存档归回回合、标出哪一轮的回复没发出；连对话回滚据此认这一轮的消息（输入另按这一轮收下的各条的时间戳认） |
+| `TurnEntry` | `turnEntry` | 存档与 `TurnId` 一起写在进了一轮的输入上（进一轮之前就记过的不写） | `'opened'`（开轮的）或 `'joined'`（插进在跑的一轮的） | 会话服务给出输入怎么进的这一轮 |
 | `TriggerType` | `triggerType` | 存档：入站消息的触发类型（`IncomingMessage.triggerType`），有才写 | 字符串 | 事后审计：区分真人消息与系统注入、看出触发判定放行它的理由（放行之后仍可能被流控吞掉；进没进一轮，带 `TurnId` 的看得出，群里一到就记的话不记回合，存档里看不出） |
 | `TurnRecord` | `turnRecord` | agent 写在这一轮最后落库的那条回复上；没有落库回复的一轮（静默、被停下、被打断、出错）另落一条只带 `TurnId` 与它的事件标记（`role: 'system'`、`kind: 'event-marker'`、正文为空，不进模型、不进摘要） | `TurnRecord`：`{ outcome: 'replied' \| 'silent' \| 'aborted' \| 'interrupted' \| 'error'; source?: string; from: number }`（aborted 是有人或规则让它停，interrupted 是处理消息的一方停下时还没做完，或模型请求瞬时失败而没能重试成），`source` 是这一轮的来源（输入的 `source`，真人消息开的没有），`from` 是 agent 定下的回合截断点，不早于第一条输入的位置和此前各轮的截断点 | 会话服务在历史里还原这一轮的结局与来源；会话摘要的压缩按最后一条的 `from` 定切分点（`settledBefore`）；连对话回滚随这一轮删 |
-| `Arrived` | `arrived` | 存档：群里一到就记下、还没判完的入站（`recordArrival` 写；交给 `archiveIncoming` 补成最终的样子、在它到的位置另记时不写） | `true` | 它在历史里的位置是到的时候：读历史的一方据此与截断点比（`afterCut`），截断点之后带着它的可能还没交给她 |
+| `Arrived` | `arrived` | 存档：照到的样子记下、还没判完的入站：群里的话一到就记，agent 停下时还没进一轮的那时记（`recordArrival` 写；交给 `archiveIncoming` 补成最终的样子、在它到的位置另记时不写） | `true` | 它在历史里的位置是到的时候：读历史的一方据此与截断点比（`afterCut`），截断点之后带着它的可能还没交给她 |
 | `Backfilled` | `backfilled` | 存档：事后补记进历史的入站（`backfillIncoming` 写），如平台适配器从平台取回的、断开期间或收到了却没能记下的消息 | `true` | 这一条没交给过她，也没经触发判定。`modelContent` 在时间标注里写「漏收」 |
 | `CallId` | `callId` | agent 写在工具结果上；记投递失败的一方写在经工具发出的消息的投递失败记录上；出站记进历史的各条由存档按出站消息的 `callId` 记下（有才记） | 字符串，即 `ToolCallContext.callId` | 会话服务把历史里的工具卡对回实时推送 |
 | `AgentStopped` | `agentStopped` | agent 写在工具结果上：这次调用返回时处理消息的一方已经停下（停用、重载、停机），它随这一轮一起被中止；有人让这一轮停下的不写 | `true` | 检查点在一轮途中停下过时，据此认出那之后这一轮还有没有工具在正常地做 |

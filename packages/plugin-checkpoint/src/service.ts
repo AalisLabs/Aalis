@@ -792,7 +792,8 @@ export class CheckpointServiceImpl implements CheckpointService {
         const memory = this._memory.use;
         const history = scope === 'code' ? [] : await memory.getFullHistory(sessionId, Infinity);
         const target = manifests.find(m => m.turnId === targetTurnId)!;
-        const start = this.rangeStart(history, targetTurnId, new Set(target.messageTimestamps));
+        const own = new Set(target.messageTimestamps);
+        const start = this.rangeStart(history, targetTurnId, own);
         const removed = start < 0 ? [] : history.slice(start);
         // New history invalidates the preview before any file or message mutation.
         if ((await this.previewRange(sessionId, targetTurnId, scope)).revision !== expectedRevision)
@@ -826,7 +827,7 @@ export class CheckpointServiceImpl implements CheckpointService {
             try {
               await this.writeStates(sessionId, states.before, handles);
               result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
-              result.removedMessages = removed;
+              result.removedMessages = removed.filter(m => own.has(m.timestamp!));
               if (result.deletedMessages !== timestamps.length)
                 result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
               this._emitMessagesDeleted(sessionId, timestamps);

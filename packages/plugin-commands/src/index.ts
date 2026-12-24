@@ -276,12 +276,17 @@ function registerCommands({
     const parsed = registry.parseCommand(text);
     if (!parsed) return next();
 
+    // 排队的指令等这个会话里排在前面的都处理完再执行（执行完之前后到的不交给 agent）；等的期间会话删了的不执行、不回话
+    const known = () => registry.hasMatch(parsed.name);
+    const queued = known() && !registry.immediate(parsed.name, parsed.args);
+    if (queued && !(await data.preceding())) return;
     // 解析到 "<prefix>foo" 但没有任何插件注册过该指令 → 当作普通消息处理
     // （归档、trigger、agent 等下游相位继续工作），避免对错字/打字噪音回显"未知指令"。
-    if (!registry.hasMatch(parsed.name)) return next();
-    // 排队的指令等这个会话里排在前面的都处理完再执行（执行完之前后到的不交给 agent）；等的期间会话删了的不执行、不回话
-    const queued = !registry.immediate(parsed.name, parsed.args);
-    if (queued && !(await data.preceding())) return;
+    // agent 登记的（如 /stop）随它停下撤回：写上认不出，它在重载的由网关等它回来再认一次
+    if (!known()) {
+      data.unknownCommand = true;
+      return next();
+    }
     // 人亲手输入的消息才问得到发出者；这次调用发完回复（或出错）时兑现 done
     let finish = () => {};
     const done = new Promise<void>(resolve => {
@@ -458,10 +463,18 @@ function registerCommands({
     // 各家清理之外，不看它们在清理链上的位置
     if (clearsMessages) {
       const sessionId = isGlobal ? undefined : cmdCtx.sessionId;
+      // 消息历史清成之后别家的清理才出错（如子会话没删成）的，早到的照样放掉，错误照样报
+      let failure: { error: unknown } | undefined;
       await gateway.use.clearing(sessionId, async () => {
-        await (agent.present ? agent.use.clearing(sessionId === undefined ? undefined : [sessionId], run) : run());
+        await (agent.present
+          ? agent.use.clearing(sessionId === undefined ? undefined : [sessionId], run)
+          : run()
+        ).catch(error => {
+          failure = { error };
+        });
         return historyCleared(clearData);
       });
+      if (failure) throw failure.error;
     } else await run();
 
     // 每行就是各家的说明，成败已写在说明里

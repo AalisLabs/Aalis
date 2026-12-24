@@ -246,6 +246,8 @@ export interface IncomingMessage {
    * 消息时不再补成一条记录。不落库、不进模型
    */
   takenAsCommand?: true;
+  /** 它到了之后，它所在的会话清掉了消息历史：网关写，不再开轮；消息存档不再写进历史。不落库、不进模型 */
+  cleared?: true;
   /**
    * 一到就记下的那一条在会话历史里的时间戳：消息存档的 recordArrival 记下之后写上，读历史的一方按它认出这一轮的输入
    * （见 {@link recordedStamps}），agent 据它确定截断点（见 {@link placeOf}）。不落库、
@@ -932,11 +934,11 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   会话服务据此标出提问是不是内部注入的、认出指令的回复。
  * - `HostNoticeKind`、`HostNoticeId`、`HostNoticeFacts`：宿主通知的子类（`hostNotice.kind`）、id（`hostNotice.id`）与给界面的
  *   事实（`hostNotice.facts`），存档写；会话服务据此给出通知条目的种类、id 与事实。
- * - `TurnId`：所在回合的 id（字符串）。进了一轮的输入由存档按 agent 归档时交来的回合记下（群里一到就记下的不带），agent 写在这一轮落库的回复、工具
+ * - `TurnId`：所在回合的 id（字符串）。进了一轮的输入由存档按 agent 归档时交来的回合记下（进一轮之前就记下的不带，见 `Arrived`），agent 写在这一轮落库的回复、工具
  *   结果与停下标记上，记投递失败的一方写在一轮回复的投递失败记录上，出站记进历史的各条由写方按出站消息的 turnId 记下（有才记）；
  *   会话服务据此把存档归回回合、标出哪一轮的回复没发出，连对话回滚据此认出这一轮落库的消息（这一轮收下的输入另按它们的时间戳认）。
  * - `TurnEntry`：输入怎么进的这一轮（字符串）：`opened` 是开轮的，`joined` 是插进在跑的一轮的。与 `TurnId` 一起由存档记下。
- * - `Arrived`：群里一到就记下、还没判完的入站（true），存档在一到就记下时写；补成最终的样子、在它到的位置另记时不写（交给存档的
+ * - `Arrived`：照到的样子记下、还没判完的入站（true）：群里的话一到就记，agent 停下时还没进一轮的那时记。存档的 recordArrival 写；补成最终的样子、在它到的位置另记时不写（交给存档的
  *   archiveIncoming 时已判完：交给了她，或定了不交）。它在历史里的位置是到的时候，不是进一轮的时候；在截断点之后带着它的可能还在
  *   判定、排着或要插进一轮（{@link afterCut}）。
  * - `Backfilled`：事后补记进历史的入站（true），存档的 backfillIncoming 写：平台适配器从平台取回的、断开期间或收到了却没能记下的

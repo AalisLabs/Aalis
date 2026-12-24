@@ -10,7 +10,8 @@
 // 这一批里入队最早那条的调用，回合跑在它的异步上下文里（注入方据此认出自己那一轮），其余各条等这一轮结束。停一轮可以连同排队与
 // 待插入的一起放掉；放掉的在这个会话在跑的一轮收尾时由 agent 按先后归档（各自等处理完才归档），agent 在一个会话里的写入因此
 // 不交错。清消息历史与删会话时不等逐条处理：开轮这一批与放掉的里还没开始归档的当场作废，归不归档由调用方在清完之后定。一轮被停下
-// 即不再收输入。关闭（停机）之后到的以放掉落定（要归档）。按住的会话（清消息历史期间）到的输入等放开再交。
+// 即不再收输入。关闭（停机）时放掉的与之后到的不归档：由 agent 照到的样子记下、交回给网关，等 agent 回来再交。按住的会话（清消息
+// 历史期间）到的输入等放开再交。
 // 等候的集合（排队与待插入的里处理完的，加上从这两处进了在跑的一轮、还没归档的）变了时报给 onWaiting：列进去的一直列到它归档
 // （一到就记下的是补完那一条）、被放掉或被丢掉。
 // ============================================================
@@ -149,14 +150,14 @@ export class SessionQueues {
   }
 
   /**
-   * 交一条刚到的输入，prepare 是它的逐条处理：交出处理后的那一条，被丢掉时没有，抛错同被丢掉。已关闭时放掉（要归档，处理由
-   * 调用方自己做）；会话空闲时由这次调用开轮，它的处理是这一轮的第一步（见 {@link opened}）；别的当场开始处理。在跑的一轮由真人消息开、
+   * 交一条刚到的输入，prepare 是它的逐条处理：交出处理后的那一条，被丢掉时没有，抛错同被丢掉。已关闭时放掉（由
+   * 调用方记下、交回）；会话空闲时由这次调用开轮，它的处理是这一轮的第一步（见 {@link opened}）；别的当场开始处理。在跑的一轮由真人消息开、
    * 这条也是真人消息时按 whileBusy：join 在这一轮还收输入时待插入；queue 排队；interrupt 把这条排到队首、由它开下一轮（先排着的
    * 注入在它之后；不然先开的是注入那一轮，而它不被打断），这一轮还停得下的先停下它（同 {@link stop}，停下它的人按这条输入的人算：
    * 恰好一个人时是他，几个人或没有人时不记）。queue 与 interrupt 只对这一轮开出之后才到的话起作用：这一轮开出之前就到了
    * agent（{@link arrived}）、交进通道晚的（在触发判定里、排在同一个会话前一条后面等过的），不是这一轮开出之后才说的话，照 join 走；
-   * 没经 arrived 的当作刚到。其余排队。待插入与排队的 ready 在它所在的一轮结束、或被放掉、撤出时交出 undefined，轮到它开轮时交出那一轮，
-   * agent 停下时交回给网关的（宿主注入）交出 returned
+   * 没经这里的 arrived 的，已经记进聊天记录的是交给过上一个实例的，早于这里开的每一轮，别的当作刚到。其余排队。待插入与排队的
+   * ready 在它所在的一轮结束、或被放掉、撤出时交出 undefined，轮到它开轮时交出那一轮，agent 停下时交回给网关的交出 returned
    */
   place(
     message: IncomingMessage,
@@ -176,7 +177,7 @@ export class SessionQueues {
     this.#start(entry);
     const human = running.turn.human && !message.source;
     const arrival = (message as IncomingMessage & Record<symbol, number | undefined>)[this.#arrival];
-    const late = arrival === undefined || arrival > running.horizon;
+    const late = arrival === undefined ? message.recordedAt === undefined : arrival > running.horizon;
     const interrupts = human && whileBusy === 'interrupt' && late;
     const route = human && running.accepting && (whileBusy === 'join' || !late) ? 'join' : 'queue';
     if (interrupts) {
@@ -256,8 +257,8 @@ export class SessionQueues {
 
   /**
    * 停下这个会话在跑的一轮（turnId 给了而对不上时什么也不停）：它不再收输入，待插入的转为排队、之后到的排队，开下一轮；queued
-   * 为真时连同排队与待插入的一起放掉。by 是停下它的人；interrupted 为真时（agent 停下时）这一轮记成被打断，这一次放掉的宿主注入
-   * 改为交回给网关。返回是否停下了在跑的一轮
+   * 为真时连同排队与待插入的一起放掉。by 是停下它的人；interrupted 为真时（agent 停下时）这一轮记成被打断，这一次放掉的改为交回给
+   * 网关。返回是否停下了在跑的一轮
    */
   stop(
     sessionId: string,
@@ -275,7 +276,7 @@ export class SessionQueues {
     const drop = queued && channel && channel.queue.length + channel.joining.length > 0;
     if (drop) {
       const dropped = [...channel.queue.splice(0), ...channel.joining.splice(0)].sort(bySeq);
-      if (interrupted) for (const entry of dropped) entry.returned = entry.incoming.source !== undefined;
+      if (interrupted) for (const entry of dropped) entry.returned = true;
       channel.dropped.push(...dropped);
     }
     if (running) this.close(running.turn);
@@ -332,7 +333,7 @@ export class SessionQueues {
   /**
    * 这一轮收尾：不再收输入、不再停得下。返回这期间放掉的（按先后），各带 prepared：agent 轮到这一条时调它，它的逐条处理有了结局时
    * 交出处理后的那一条（被丢掉、出错或作废的交出 undefined，不归档），交出了就算开始归档。agent 归档完调它的 settle。要交回给网关的
-   * （宿主注入）returned 是交进通道时的那一条，由 agent 照到的样子记下。处理期间又放掉的下一次再取，取空了再 {@link release}
+   * returned 是交进通道时的那一条，由 agent 照到的样子记下。处理期间又放掉的下一次再取，取空了再 {@link release}
    */
   drain(turn: Turn): Array<{
     message: IncomingMessage;
@@ -401,8 +402,7 @@ export class SessionQueues {
   }
 
   /**
-   * 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮（记成被打断）、放掉全部排队项（人说的归档，宿主注入的交回给网关），等它们与
-   * 还按着的清理都落定
+   * 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮（记成被打断）、放掉全部排队项（交回给网关），等它们与还按着的清理都落定
    */
   async shutdown(): Promise<void> {
     this.#closed = true;

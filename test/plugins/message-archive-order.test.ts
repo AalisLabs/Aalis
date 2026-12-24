@@ -1,6 +1,6 @@
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
@@ -72,6 +72,80 @@ it.each(['getFullHistory', 'getMessagesBySessionRange'] as const)('等 %s 时会
   gate.resolve();
   await done;
   expect(await history()).toEqual([]);
+});
+
+it.each([
+  'getFullHistory',
+  'saveMessage',
+] as const)('写着一条（停在 %s）时存档重载，之后写的排在它后面，通知也是', async key => {
+  const { app, host, inner, archive, history } = await setup();
+  const [entered, gate] = [deferred(), deferred()];
+  let calls = 0;
+  const held = async (...args: [string, never]) => {
+    if (calls++ === 0) {
+      entered.resolve();
+      await gate.promise;
+    }
+    return inner[key](...args);
+  };
+  host.provide.use(memory, wrapMemory(inner, { [key]: held }), { priority: 100 });
+  const seen: unknown[] = [];
+  host.events.use.on('message-archive:written', ({ message }) => void seen.push(message.content));
+  const notice = (content: string) => ({ sessionId: room, content, noticeType: 'zz' });
+  const first = archive.archiveNotice!(notice('先'));
+  await entered.promise;
+  await app.plugins.reload(archivePlugin.name);
+  const second = host.messageArchive.use.archiveNotice!(notice('后'));
+  await new Promise(resolve => setImmediate(resolve));
+  gate.resolve();
+  await Promise.all([first, second]);
+  expect([await history(), seen]).toEqual([
+    ['先', '后'],
+    ['先', '后'],
+  ]);
+});
+
+it('清空过消息历史的（cleared）不写，一到就记的、归档的都是；轮到写时才看', async () => {
+  const { archive, history } = await setup();
+  const [arriving, ending, turned] = ['一到就记', '归档', '进了一轮'].map(msg);
+  const written = [
+    archive.archiveIncoming(msg('先写的')),
+    archive.recordArrival(arriving),
+    archive.archiveIncoming(ending),
+    archive.archiveIncoming(turned, { turnId: 'zz-turn', entry: 'opened' }),
+  ];
+  for (const message of [arriving, ending, turned]) message.cleared = true;
+  expect((await Promise.all(written)).slice(1)).toEqual([undefined, undefined, undefined]);
+  expect([await history(), arriving.recordedAt]).toEqual([['先写的'], undefined]);
+});
+
+it('一到就记下的已随清空删掉、又标了 cleared 的：进了一轮的也不在原位另记', async () => {
+  const { inner, archive, history } = await setup();
+  const said = msg('话');
+  await archive.recordArrival(said);
+  await inner.clearSession(room);
+  said.cleared = true;
+  expect([await archive.archiveIncoming(said, { turnId: 'zz-turn', entry: 'opened' }), await history()]).toEqual([
+    undefined,
+    [],
+  ]);
+});
+
+it('写之前读存着的最后一条时清空过消息历史：不写', async () => {
+  const { host, inner, archive, history } = await setup();
+  const [entered, gate] = [deferred(), deferred()];
+  const getFullHistory = async (...args: Parameters<MemoryService['getFullHistory']>) => {
+    entered.resolve();
+    await gate.promise;
+    return inner.getFullHistory(...args);
+  };
+  host.provide.use(memory, wrapMemory(inner, { getFullHistory }), { priority: 100 });
+  const said = msg('话');
+  const written = archive.archiveIncoming(said);
+  await entered.promise;
+  said.cleared = true;
+  gate.resolve();
+  expect([await written, await history()]).toEqual([undefined, []]);
 });
 
 it('识别没新增描述，等待期间清掉原消息后不应再发已归档', async () => {
@@ -291,17 +365,91 @@ it.each(['原位定稿', '清空后原位补记'])('%s和补描述都用到达�
   ]);
 });
 
-it('到达时的记忆提供者撤回后，定稿报错，不在同名的新登记里补写', async () => {
+it('写下到达记录的登记还在、读那一条时出错：定稿报错，不换到此刻选中的另一家', async () => {
   const a = await setup();
   const b = await setup();
-  const off = a.host.provide.use(memory, b.inner, { priority: 100 });
+  const failing = wrapMemory(b.inner, {
+    getMessagesBySessionRange: async () => {
+      throw new Error('库连不上');
+    },
+  });
+  a.host.provide.use(memory, failing, { priority: 100 });
   const incoming = msg('到达');
   await a.archive.recordArrival(incoming);
-  off();
-  a.host.provide.use(memory, a.inner, { priority: 100 });
-  await expect(a.archive.archiveIncoming({ ...incoming, content: '定稿' })).rejects.toMatchObject({
-    name: 'ServiceUnavailableError',
+  a.host.provide.use(memory, a.inner, { priority: 200 });
+  await expect(
+    a.archive.archiveIncoming({ ...incoming, content: '定稿' }, { turnId: 't1', entry: 'opened' }),
+  ).rejects.toThrow('库连不上');
+  expect([await a.history(), await b.history()]).toEqual([[], ['到达']]);
+});
+
+describe('写下到达记录的那次登记撤回之后', () => {
+  const TURN = { turnId: 't1', entry: 'opened' } as const;
+  /** 到的一句记进 b 那一家，随后它的登记撤回；next 登记接着用的一家 */
+  async function withdrawn(extra: Partial<IncomingMessage> = {}) {
+    const a = await setup();
+    const b = await setup();
+    const off = a.host.provide.use(memory, b.inner, { priority: 100 });
+    const incoming = { ...msg('到达'), ...extra };
+    await a.archive.recordArrival(incoming);
+    off();
+    const archived: unknown[] = [];
+    a.host.events.use.on(
+      'inbound:message:archived',
+      ({ archivedMessage }) => void archived.push(archivedMessage.content),
+    );
+    const next = (store: MemoryService) => void a.host.provide.use(memory, store, { priority: 100 });
+    return { a, b, incoming, archived, next, at: incoming.recordedAt! };
+  }
+
+  it.each([
+    ['人说的', {}],
+    ['带来源的注入', { source: 'scheduler' }],
+  ])('同一家重新登记（提供者重载过），%s：在那一条上定稿，不另记', async (_name, extra) => {
+    const { b, a, incoming, archived, next, at } = await withdrawn(extra);
+    next(b.inner);
+    await a.archive.archiveIncoming({ ...incoming, content: '定稿' }, TURN);
+    expect(await b.inner.getFullHistory(room)).toMatchObject([{ content: '定稿', timestamp: at }]);
+    expect((await b.inner.getFullHistory(room))[0].metadata).not.toHaveProperty('arrived');
+    expect(archived).toEqual(['定稿']);
   });
-  expect(await a.history()).toEqual([]);
-  expect(await b.history()).toEqual(['到达']);
+
+  it('同一家重新登记，再停下一次：那一条还在，不另记', async () => {
+    const { b, a, incoming, next, at } = await withdrawn();
+    next(b.inner);
+    await a.archive.recordArrival(incoming);
+    expect(await b.inner.getFullHistory(room)).toMatchObject([{ content: '到达', timestamp: at }]);
+    expect(incoming.recordedAt).toBe(at);
+  });
+
+  it('真的换了一家，进了一轮的：在新的一家里它到的位置另记，原来那一家不动', async () => {
+    const { b, a, incoming, archived, next, at } = await withdrawn();
+    await a.inner.saveMessage(room, { timestamp: at + 1, role: 'assistant', content: '新的一家里的' });
+    next(a.inner);
+    await a.archive.archiveIncoming({ ...incoming, content: '定稿' }, TURN);
+    expect(await a.inner.getFullHistory(room)).toMatchObject([
+      { content: '定稿', timestamp: at },
+      { content: '新的一家里的', timestamp: at + 1 },
+    ]);
+    expect(await b.history()).toEqual(['到达']);
+    expect(archived).toEqual(['定稿']);
+  });
+
+  it('真的换了一家，没进一轮的：与清掉了的一样不写', async () => {
+    const { b, a, incoming, archived, next } = await withdrawn();
+    next(a.inner);
+    expect(await a.archive.archiveIncoming({ ...incoming, content: '定稿' })).toBeUndefined();
+    expect([await a.history(), await b.history(), archived]).toEqual([[], ['到达'], []]);
+  });
+
+  it('真的换了一家，同一时刻记着别的一条：定稿报错，两家都不动', async () => {
+    const { b, a, incoming, next, at } = await withdrawn();
+    await a.inner.saveMessage(room, { timestamp: at, role: 'user', content: '别的一条', metadata: { arrived: true } });
+    next(a.inner);
+    await expect(a.archive.archiveIncoming({ ...incoming, content: '定稿' }, TURN)).rejects.toThrow('别的一条');
+    expect(await a.inner.getFullHistory(room)).toMatchObject([
+      { content: '别的一条', timestamp: at, metadata: { arrived: true } },
+    ]);
+    expect(await b.history()).toEqual(['到达']);
+  });
 });

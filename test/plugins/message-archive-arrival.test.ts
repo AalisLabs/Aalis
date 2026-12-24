@@ -877,8 +877,8 @@ describe('一到就记的边角', () => {
     const { hosts } = Reflect.get(globalThis, Symbol.for('@aalis/plugin-message-archive.store')) as {
       hosts: WeakMap<object, { clocks: Map<string, number>; pending: Map<string, object> }>;
     };
-    const { clocks, pending, ...none } = hosts.get(s.host.services.use.get(pluginsService)!)!;
-    expect(none).toEqual({});
+    const { clocks, pending, ...rest } = hosts.get(s.host.services.use.get(pluginsService)!)!;
+    expect(rest).toEqual({ writing: new Map() });
     expect([...clocks.keys()]).toEqual([ROOM]);
     const [[slot, record]] = pending;
     expect(slot).toBe(`${ROOM}:${clocks.get(ROOM)}`);

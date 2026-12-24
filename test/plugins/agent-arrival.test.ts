@@ -715,7 +715,7 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     expect(s.vectors.filter(entry => String(entry.metadata.content).includes('<猫>'))).toHaveLength(indexed);
   });
 
-  it('存档与 agent 都关了之后才交给之前拿到的 agent 实例：调用照常兑现', async () => {
+  it('存档与 agent 都关了之后才交给之前拿到的 agent 实例：没记成也照样交回', async () => {
     const s = await boot();
     const instance = s.host.services.use.get(agent);
     if (!instance) throw new Error('agent 应已提供');
@@ -724,7 +724,7 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     expect(s.host.agent.present).toBe(false);
     await expect(
       instance.handleMessage({ sessionId: ROOM, platform: 'onebot', userId: '1', content: '<甲>' }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('returned');
   });
 });
 
