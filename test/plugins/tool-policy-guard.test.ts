@@ -578,7 +578,7 @@ describe('声明了 touches 的工具', () => {
     });
   });
 
-  it('办公文档的全部、别的改本机文件的（碰本机的写、不起命令）、运行工作流、改定时任务与撤回自己的消息声明按叫的先后做；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
+  it('办公文档的全部、别的改本机文件的（碰本机的写、不起命令）、运行工作流、派与删子代理、改定时任务、发布与下线网页、撤回自己的消息声明按叫的先后做；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
     const { registered: documents } = await plugins.boot(office);
     expect(documents.length).toBeGreaterThan(20);
     expect(documents.filter(tool => !tool.inOrder)).toEqual([]);
@@ -598,13 +598,19 @@ describe('声明了 touches 的工具', () => {
     await boot(mcpClient, MCP_CONFIG);
     await boot(toolOnebot, {}, onebotOnline);
     await boot(scheduler);
+    await boot(publishReview, {}, worksHost);
     expect(others.map(tool => tool.definition.function.name)).toEqual([
+      'subagent_delete',
+      'subagent_create',
       'workflow_run',
       'onebot_recall_self',
       'scheduler_create_job',
       'scheduler_remove_job',
       'scheduler_pause_job',
       'scheduler_resume_job',
+      'site_unpublish',
+      'site_publish',
+      'site_update',
     ]);
     expect(changing.length).toBeGreaterThan(20);
     expect(changing.filter(tool => !tool.inOrder).map(tool => tool.definition.function.name)).toEqual([

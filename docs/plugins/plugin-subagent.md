@@ -85,6 +85,8 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 `subagent_wait`、`subagent_set_setting`、`subagent_stop`、`subagent_delete` 只认调用所在会话的直接子代理（会话记录的 `parentId` 是调用所在会话）：孙代理、别的会话的子代理、根会话与不存在的 id 一律回「子代理不存在」，不交出状态、任务与结果，也不执行。
 
+`subagent_create` 与 `subagent_delete` 声明 `inOrder`（见 [api-tools](../api/api-tools.md#按叫的先后做)）：模型在同一步里先删掉再按同名派、先写好文件再派子代理去看的，前面的做完才派，还在等批时也等。派只送出任务、不等它做完，同一步里派的几个照样同时做事。
+
 `workflow_define`、`workflow_run`、`workflow_remove` 只有 owner、要确认：工作流存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话，与 `subagent_create` 同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（运行的原因带会话 id，私聊会话的 id 带对方账号，与 `scheduler_list_jobs` 同一档）。批了 `workflow_run` 只让这次运行启动，运行里的步骤照「定义者与运行身份」按运行身份判。
 
 `workflow_define` 与 `workflow_remove` 另在写、删之前按定义文件的真实路径交[触及](./plugin-reach.md)的判定：定义在本插件的内容目录里，整个内容目录在只有写要批的路径里，全机档放行，其余档要问，关闭档拒；不存在的定义删不了，图、`id` 或触发器写错的定义不了，都直接回错、不交判定。模型在同一步里叫的几次（连同 `workflow_run`）按叫的先后做（见 [api-tools](../api/api-tools.md#按叫的先后做)）：定义再运行，跑的是新定义的那份；定义再删、删再定义都成。前面还有没做完的时，删不存在的也交判定，轮到时再看在不在；定义文件名与 id 不同的，连同按 id 起名的文件一并判，前面的删掉它之后重新定义写的是那一个。判定不许的不定义、不删，回 `error`。判定在进工作流的编辑队列之前做完，等 owner 批时不挡别的工作流的定义、启停与删除；批过之后、轮到它时这个工作流的定义文件不在批过的里面（等确认期间删了又建）的不写，回 `error`。触及不在时这两个工具不可用。

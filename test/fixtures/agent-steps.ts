@@ -55,9 +55,10 @@ export async function playSteps(
   options.seed?.(work, self);
   const results: Args[] = [];
   let step = 0;
-  const model = new StepModel(({ tools: offered }) => {
-    // 会话标题也由它生成，那次不带工具
-    if (!offered || step >= steps.length) return { content: '好了' };
+  const model = new StepModel(({ tools: offered, messages }) => {
+    // 会话标题也由它生成，那次不带工具；派出的子代理也问它，那一轮直接收尾
+    const child = JSON.stringify(messages).includes('你是派来做一件事的子代理');
+    if (!offered || child || step >= steps.length) return { content: '好了' };
     const calls = steps[step++];
     return {
       content: null,

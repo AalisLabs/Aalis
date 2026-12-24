@@ -197,7 +197,7 @@ export default definePlugin({
       required: string[],
       policy: OperationPolicy,
       handler: RegisteredTool['handler'],
-      scope: { touches?: readonly [string, ...string[]] } = {},
+      scope: Pick<RegisteredTool, 'touches' | 'inOrder'> = {},
     ) {
       tools.use.register({
         definition: {
@@ -270,7 +270,7 @@ export default definePlugin({
         );
         return JSON.stringify({ removed: before.url });
       },
-      { touches: ['work:operate'] },
+      { touches: ['work:operate'], inOrder: true },
     );
 
     /** 新建与更新共用：读文件夹、交判定、核文件、发出去；更新另交作品的判定，发出去之后记录跟上新版本 */
@@ -286,7 +286,11 @@ export default definePlugin({
       await entry.use.urlOf(name, ctx.signal);
       const path = holdingPath(initialIdentity, name);
       if (mode === 'update') await waitForChange(path);
-      const before = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
+      // 新建的，前面还有没做完的时发之前才看重不重名：它们可能正在下线同名的那一件
+      const before =
+        mode === 'create' && ctx.queued
+          ? undefined
+          : await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
       if (mode === 'create' && before) throw new Error('作品已存在；更新用 site_update 并给当前版本');
       if (mode === 'update' && (!before || before.version !== expectedVersion))
         throw new Error('作品版本不匹配；请重新查询后更新');
@@ -359,7 +363,7 @@ export default definePlugin({
       ['path', 'name'],
       { level: 'owner', confirm: false },
       (args, ctx) => publishFolder(args, ctx, 'create'),
-      { touches: ['local:read'] },
+      { touches: ['local:read'], inOrder: true },
     );
     register(
       'site_update',
@@ -368,7 +372,7 @@ export default definePlugin({
       ['path', 'name', 'expectedVersion'],
       { level: 'owner', confirm: false },
       (args, ctx) => publishFolder(args, ctx, 'update'),
-      { touches: ['local:read', 'work:operate'] },
+      { touches: ['local:read', 'work:operate'], inOrder: true },
     );
   },
 });

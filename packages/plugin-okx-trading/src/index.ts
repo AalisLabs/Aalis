@@ -197,12 +197,15 @@ function registerOkxTools({ tools: baseTools, network, logger, config }: Caps): 
   // 中止信号，回合中止时请求随之停下。
   const reg: RegFn = tool => {
     const toolName = tool.definition.function.name;
+    const mutating = MUTATING_OKX_TOOLS.has(toolName);
     baseTools.use.register({
       ...tool,
       groups: ['okx'],
-      policy: MUTATING_OKX_TOOLS.has(toolName)
+      policy: mutating
         ? { level: 'owner', confirm: true }
         : { level: ACCOUNT_READ_OKX_TOOLS.has(toolName) ? 1 : 0, confirm: false },
+      // 同一步里先调杠杆或先撤单、再下单的，照叫的先后发给交易所
+      ...(mutating && { inOrder: true }),
       handler: (args, callCtx) => tool.handler(args, client.withSignal(callCtx.signal)),
     });
   };

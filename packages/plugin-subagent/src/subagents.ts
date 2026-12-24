@@ -977,6 +977,8 @@ export function registerSubagents(
       groups: ['subagent'],
       // 子代理替发起的人在后台接着做（每个是一条独立的模型会话链）：与工作流同一规则，只限 owner、要确认
       policy: { level: 'owner', confirm: true },
+      // 同一步里先删掉再按同名派的、先写好文件再派去看的，等前面的做完
+      inOrder: true,
       definition: {
         type: 'function',
         function: {
@@ -1342,6 +1344,7 @@ export function registerSubagents(
     groups: ['subagent'],
     // 销毁子代理连同它没做完的事：与 subagent_create 同一规则
     policy: { level: 'owner', confirm: true },
+    inOrder: true,
     definition: {
       type: 'function',
       function: {
