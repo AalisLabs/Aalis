@@ -26,8 +26,8 @@ async function setup() {
   const host = app.bind({ contributions, logger, memory });
   await app.plugins.register(memoryInMemory, {});
   if (!host.memory.present) throw new Error('no memory');
-  const service = new RelationService(new RelationStore(host.memory, silentLogger()), silentLogger());
-  return { host, service };
+  const store = new RelationStore(host.memory, silentLogger());
+  return { host, store, service: new RelationService(store, silentLogger()) };
 }
 
 type Host = Awaited<ReturnType<typeof setup>>['host'];
@@ -195,8 +195,7 @@ describe('plugin-user-relation: middleware', () => {
   });
 
   it('同一事件选本人最近强化的角色，列出其他参与者且按权重排序', async () => {
-    const { host, service } = await setup();
-    const store = new RelationStore(host.memory, silentLogger());
+    const { host, store, service } = await setup();
     const event = await service.createEvent({ title: '讨论', sessionScope: 'sess1', evidence: SEEN });
     const preceding = await service.createEvent({ title: '筹备', sessionScope: 'sess1', evidence: SEEN });
     await service.addEventEventEdge({

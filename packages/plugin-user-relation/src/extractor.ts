@@ -394,8 +394,7 @@ export class RelationExtractor {
     this.modelMissing = false;
 
     const platform = inferPlatform(userMsgs);
-    // 一次全图读喂候选、邻居与写入守卫的「图里已有的人」。它们之间只有纯函数调用、零写操作，共享同一份快照行为等价；
-    // 而单次 listMetadata 在生产图上中位 177ms（3352 文档 / 38.7MB），省一次就是省这么多。
+    // 候选、邻居与写入守卫的「图里已有的人」都从这一份里取
     const snapshot = await this.service.loadAll();
     const { candidateEvents, candidateEntities } = this.pickCandidates(snapshot, userMsgs);
     const senders = collectSenders(userMsgs);
@@ -790,7 +789,7 @@ export class RelationExtractor {
       for (const e of group) summary = e.summary ?? summary;
       return { target: group.find(e => e.id) ?? group[0], summary, evidence: group.flatMap(e => e.evidence) };
     }
-    // 每写一条读一遍全图，每条之间让出。在写入队列里，别的写入照样排着；停用、停机时照样写完这一批，停在半路会留下没有边的节点
+    // 每写一条都在全图里找一遍有没有同样的，每条之间让出。在写入队列里，别的写入照样排着；停用、停机时照样写完这一批，停在半路会留下没有边的节点
     const breathe = timeSlice(undefined);
     const refToEventId = new Map<string, string>();
     for (const group of events.groups) {

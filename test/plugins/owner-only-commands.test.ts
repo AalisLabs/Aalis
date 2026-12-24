@@ -150,15 +150,16 @@ describe('作用到整个实例或别的会话的指令只给 owner', () => {
 
   it('/relation cleanup all：2 级成员敲的与 owner 没确认的关系图不变，owner 确认后清空', async () => {
     const { run, mem } = await boot();
-    const store = new RelationStore(fixedRef(mem), silentLogger());
-    await new RelationService(store, silentLogger()).observePerson('onebot', '30002', '<名字>');
+    // 每次另起一份，读到的是库里的
+    const stored = () => new RelationStore(fixedRef(mem), silentLogger());
+    await new RelationService(stored(), silentLogger()).observePerson('onebot', '30002', '<名字>');
     await run(MEMBER, 'relation cleanup all');
     expect(await run(OWNER, 'relation cleanup all', false)).toBe(
       '操作已取消：/relation cleanup all 没有得到发出者确认',
     );
-    expect((await store.loadAll()).persons).toHaveLength(1);
+    expect((await stored().loadAll()).persons).toHaveLength(1);
     await run(OWNER, 'relation cleanup all');
-    expect((await store.loadAll()).persons).toHaveLength(0);
+    expect((await stored().loadAll()).persons).toHaveLength(0);
   });
 
   it('/profile clear nuke：2 级成员敲的档案都在，owner 确认后清空', async () => {

@@ -12,9 +12,11 @@
  * - `edge:{uuid}`                → RelationEdge
  *
  * listMetadata(namespace) 返回所有条目，按 key 前缀分类即可。
+ *
+ * **整张图常驻内存**：第一次用到时读出一份留着，写入落库之后照改这一份，不再整张重读（见 {@link RelationStore.loadAll}）。
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { clearMetadataNamespaces, type MemoryService, type MetadataEntry, type MetadataOp } from '@aalis/api-memory';
+import { clearMetadataNamespaces, type MemoryService, type MetadataOp, storedValue } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { identityKey } from '@aalis/schema-message';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot } from './types.js';
@@ -45,7 +47,13 @@ const PERSON_PREFIX = 'person:';
 const EVENT_PREFIX = 'event:';
 const ENTITY_PREFIX = 'entity:';
 const EDGE_PREFIX = 'edge:';
-const prefixes = [PERSON_PREFIX, EVENT_PREFIX, ENTITY_PREFIX, EDGE_PREFIX];
+/** 四种键的前缀与它们在图里的位置 */
+const SLOTS = [
+  [PERSON_PREFIX, 'persons'],
+  [EVENT_PREFIX, 'events'],
+  [ENTITY_PREFIX, 'entities'],
+  [EDGE_PREFIX, 'edges'],
+] as const;
 const MERGE_REJECT_PREFIX = 'merge-reject:';
 
 /** key 编码 / 解码 */
@@ -90,6 +98,41 @@ export interface MergeRejectRecord {
   decidedBy: 'strict-equiv' | 'wide-recall' | 'hierarchy';
   /** 决策时节点的种类（entity / event），主要为调试用 */
   kind: 'entity' | 'event';
+}
+
+type GraphItem = PersonNode | EventNode | EntityNode | RelationEdge;
+
+/** 图命名空间里的全部内容：图的四类各一份（id → 条目），与否决缓存（键 → 记录）。写入照改这几份 */
+interface Content {
+  items: Record<keyof RelationGraphSnapshot, Map<string, GraphItem>>;
+  /** 各类交给别处用的列表，按 id 升序，用到时才排。这一类有写入就作废，下次另排一份：已经交出去的不变，连着写许多条时不必每条都排 */
+  lists: Partial<Record<keyof RelationGraphSnapshot, readonly GraphItem[]>>;
+  rejects: Map<string, MergeRejectRecord>;
+}
+
+/** 一家记忆里的关系图。各家各记一份：一家在清空、读得慢、写到一半，都不影响另一家 */
+interface Graph {
+  /**
+   * 常驻内存的那份，还没读完时也在这里，同时来读的共用一次。没有时下次用到就重读：写入没写成、清空、读失败之后，与图空着时
+   * （`/memory copy` 往空着的一家里拷不经本插件）
+   */
+  content?: Promise<Content>;
+  /** 正在做的清空有几次 */
+  clearing: number;
+  /** 清空过几次，没清成的也算：开始得比清空早的操作不再写 */
+  generation: number;
+  /** 最近一次清成之后的 generation：开始得比它早的操作要删的已经不在，同键的是之后另建的 */
+  emptied: number;
+  /** 在途的增删。清空先等它们落定再列举删除，避免迟到的写入残留或删除同键新记录 */
+  readonly writes: Set<Promise<unknown>>;
+}
+
+/** 记进 set，落定时移出 */
+function tracked<T>(set: Set<Promise<unknown>>, work: Promise<T>) {
+  set.add(work);
+  const settle = () => set.delete(work);
+  work.then(settle, settle);
+  return work;
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string';
@@ -201,16 +244,15 @@ export class RelationStore {
     private readonly logger: Pick<Logger, 'warn'>,
   ) {}
 
-  private validPrefix(key: string, data: Record<string, unknown>) {
-    const prefix = prefixes.find(p => key.startsWith(p));
-    if (!prefix || validRecord(prefix, key, data)) return prefix;
-    this.logger.warn(`[user-relation] 跳过损坏的关系图记录 ${key}`);
-    return undefined;
+  private valid(prefix: string, key: string, data: Record<string, unknown>) {
+    const ok = validRecord(prefix, key, data);
+    if (!ok) this.logger.warn(`[user-relation] 跳过损坏的关系图记录 ${key}`);
+    return ok;
   }
 
-  private async read(key: string) {
+  private async read(prefix: string, key: string) {
     const data = await this.memory.getMetadata(RELATION_NAMESPACE, key);
-    return data && this.validPrefix(key, data) ? data : undefined;
+    return data && this.valid(prefix, key, data) ? data : undefined;
   }
 
   // 解析一次胜者。模型调用可以跨越多次异步读写，子操作仍在同一份图上完成。
@@ -230,18 +272,35 @@ export class RelationStore {
     return selected.use;
   }
 
+  /** 按记忆服务的句柄记：同一家重载后句柄是新的，图从头读；换走又换回来的还是原来那份，那家停用后随句柄放掉 */
+  private readonly graphs = new WeakMap<MemoryService, Graph>();
+
+  private graphOf(memory: MemoryService): Graph {
+    let graph = this.graphs.get(memory);
+    if (!graph) {
+      graph = { clearing: 0, generation: 0, emptied: 0, writes: new Set() };
+      this.graphs.set(memory, graph);
+    }
+    return graph;
+  }
+
   operation<T>(run: (memory: MemoryService) => Promise<T>, write = false, cancelled?: () => boolean): Promise<T> {
     const current = this.context.getStore();
     if (current && (!write || current.writing)) return run(current.memory);
+    if (write && this.closed) return Promise.reject(this.closed.reason);
+    const { memory } = this;
     const context = {
-      memory: this.memory,
+      memory,
       writing: write,
-      generation: current?.generation ?? this.clearGen,
+      generation: current?.generation ?? this.graphOf(memory).generation,
       cancelled: current?.cancelled ?? cancelled,
     };
     if (!write) return this.context.run(context, run, context.memory);
     // 串行化读改写，模型推理不占写入队列。失败交还调用方，后续写仍可继续。
-    const result = this.tail.then(() => this.context.run(context, run, context.memory));
+    const result = tracked(
+      this.working,
+      this.tail.then(() => this.context.run(context, run, context.memory)),
+    );
     this.tail = result.then(
       () => {},
       () => {},
@@ -261,35 +320,63 @@ export class RelationStore {
 
   get cleared(): boolean {
     const current = this.context.getStore();
-    return this.clearing > 0 || (!!current && (current.generation !== this.clearGen || current.cancelled?.() === true));
+    const { clearing, generation } = this.graphOf(this.memory);
+    return clearing > 0 || (!!current && (current.generation !== generation || current.cancelled?.() === true));
   }
 
-  private clearGen = 0;
-  private clearing = 0;
-  /** 清空先等在途增删落定再列举删除，避免迟到的写入残留或删除同键新记录。 */
-  private readonly inflightWrites = new Set<Promise<void>>();
-
-  private put(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
+  private async put(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
     if (this.cleared) throw new Error('关系图已清空或来源会话已删除，取消写入');
-    return this.trackWrite(this.memory.saveMetadata(namespace, key, data));
+    // 与存库一样在调用时规整：之后别处再改 data，库里与内存里的都不受影响
+    const stored = storedValue(data);
+    await this.write([{ op: 'put', namespace, key, data: stored }], memory =>
+      memory.saveMetadata(namespace, key, stored),
+    );
   }
 
-  private remove(namespace: string, key: string) {
-    if (this.cleared) return;
-    return this.trackWrite(this.memory.deleteMetadata(namespace, key));
+  /** 删一条。这一家正在清空也照删：清空可能做不成，回报删掉的要真的不在了 */
+  private async remove(namespace: string, key: string) {
+    const current = this.context.getStore();
+    if (current && (current.generation < this.graphOf(this.memory).emptied || current.cancelled?.())) return;
+    await this.write([{ op: 'del', namespace, key }], memory => memory.deleteMetadata(namespace, key));
   }
 
-  private trackWrite(p: Promise<void>) {
-    this.inflightWrites.add(p);
-    const settle = () => this.inflightWrites.delete(p);
-    p.then(settle, settle);
-    return p;
+  /**
+   * ops 经 run 落库，落库之后内存里的那份直接换成 ops 里的 data，不另拷：data 要是规整过的、别处不会再改的一份。没写成的说不准落了
+   * 哪几条，丢掉内存里的那份，下次用到时重读
+   */
+  private async write(ops: readonly MetadataOp[], run: (memory: MemoryService) => Promise<void>) {
+    const { memory } = this;
+    const graph = this.graphOf(memory);
+    const changes = ops.filter(op => op.namespace === RELATION_NAMESPACE);
+    try {
+      await tracked(graph.writes, run(memory));
+    } catch (err) {
+      graph.content = undefined;
+      throw err;
+    }
+    // 还没读完的，读完再改：读到没读到这几条都一样，同一条改两遍与改一遍结果相同
+    this.onceRead(graph, content => {
+      for (const op of changes) this.record(content, op.key, op.op === 'put' ? op.data : undefined);
+    });
+  }
+
+  /** 正在做的写操作（排着的也算）与清空：关闭时等它们 */
+  private readonly working = new Set<Promise<unknown>>();
+  private closed?: { reason: unknown };
+
+  /**
+   * 等正在做的写操作与清空都做完，之后再来的一律以 reason 拒绝：本插件关闭时由清理调。重载后的那一次激活从库里另读一份留着，
+   * 看不到这一次激活之后再写下的
+   */
+  async close(reason: unknown): Promise<void> {
+    while (this.working.size > 0) await Promise.allSettled(this.working);
+    this.closed = { reason };
   }
 
   // ----- Person -----
 
   async getPerson(platform: string, userId: string): Promise<PersonNode | undefined> {
-    const data = await this.read(personKey(platform, userId));
+    const data = await this.read(PERSON_PREFIX, personKey(platform, userId));
     return data as PersonNode | undefined;
   }
 
@@ -308,7 +395,7 @@ export class RelationStore {
   // ----- Event -----
 
   async getEvent(eventId: string): Promise<EventNode | undefined> {
-    const data = await this.read(eventKey(eventId));
+    const data = await this.read(EVENT_PREFIX, eventKey(eventId));
     return data ? (stripInlineVector(data) as unknown as EventNode) : undefined;
   }
 
@@ -324,7 +411,7 @@ export class RelationStore {
   // ----- Entity -----
 
   async getEntity(entityId: string): Promise<EntityNode | undefined> {
-    const data = await this.read(entityKey(entityId));
+    const data = await this.read(ENTITY_PREFIX, entityKey(entityId));
     return data ? (stripInlineVector(data) as unknown as EntityNode) : undefined;
   }
 
@@ -337,7 +424,10 @@ export class RelationStore {
     await this.remove(RELATION_VECTOR_NAMESPACE, vectorKey('entity', entityId));
   }
 
-  /** 一次提交三类节点（原子性按后端分档，见 MemoryService.commitMetadata）；图已清空的不写 */
+  /**
+   * 一次提交三类节点（原子性按后端分档，见 MemoryService.commitMetadata）；图已清空的不写。交来的要是刚从库里取回、只有自己拿着的，
+   * 直接换进内存里的那份
+   */
   async upsertNodes({ persons, events, entities }: Omit<RelationGraphSnapshot, 'edges'>): Promise<void> {
     if (this.cleared) return;
     const put = (key: string, node: unknown): MetadataOp => ({
@@ -346,19 +436,18 @@ export class RelationStore {
       key,
       data: node as Record<string, unknown>,
     });
-    await this.trackWrite(
-      this.memory.commitMetadata([
-        ...persons.map(node => put(personKey(node.platform, node.userId), node)),
-        ...events.map(node => put(eventKey(node.id), node)),
-        ...entities.map(node => put(entityKey(node.id), node)),
-      ]),
-    );
+    const ops = [
+      ...persons.map(node => put(personKey(node.platform, node.userId), node)),
+      ...events.map(node => put(eventKey(node.id), node)),
+      ...entities.map(node => put(entityKey(node.id), node)),
+    ];
+    await this.write(ops, memory => memory.commitMetadata(ops));
   }
 
   // ----- Edge -----
 
   async getEdge(edgeId: string): Promise<RelationEdge | undefined> {
-    const data = await this.read(edgeKey(edgeId));
+    const data = await this.read(EDGE_PREFIX, edgeKey(edgeId));
     return data as RelationEdge | undefined;
   }
 
@@ -390,38 +479,68 @@ export class RelationStore {
   }
 
   /** 当某个节点被合并/删除时，清理所有涉及它的 MergeReject 缓存（旧 id 不再有效）。 */
-  async deleteMergeRejects(ids: ReadonlySet<string>, known?: MetadataEntry[]): Promise<void> {
-    const entries = known ?? (await this.memory.listMetadata(RELATION_NAMESPACE));
-    for (const { key, data } of entries) {
-      if (!key.startsWith(MERGE_REJECT_PREFIX)) continue;
-      const r = data as unknown as MergeRejectRecord;
-      if (ids.has(r.aId) || ids.has(r.bId)) {
-        await this.remove(RELATION_NAMESPACE, key);
-      }
+  async deleteMergeRejects(ids: ReadonlySet<string>): Promise<void> {
+    const { rejects } = await this.content();
+    for (const [key, r] of rejects) {
+      if (ids.has(r.aId) || ids.has(r.bId)) await this.remove(RELATION_NAMESPACE, key);
     }
   }
 
-  // ----- 全量加载（webui / 注入用） -----
+  // ----- 整张图：常驻内存 -----
 
-  /** 清理时顺带收集否决记录，避免为了删除缓存再扫全图。 */
-  async loadAll(rejects?: MetadataEntry[]): Promise<RelationGraphSnapshot> {
-    const entries = await this.memory.listMetadata(RELATION_NAMESPACE);
-    const graph: RelationGraphSnapshot = { persons: [], events: [], entities: [], edges: [] };
-    for (const entry of entries) {
-      const { key, data } = entry;
-      if (rejects && key.startsWith(MERGE_REJECT_PREFIX)) {
-        rejects.push(entry);
-        continue;
-      }
-      const prefix = this.validPrefix(key, data);
-      if (!prefix) continue;
-      if (prefix === PERSON_PREFIX) graph.persons.push(data as unknown as PersonNode);
-      else if (prefix === EVENT_PREFIX) graph.events.push(stripInlineVector(data) as unknown as EventNode);
-      else if (prefix === ENTITY_PREFIX) graph.entities.push(stripInlineVector(data) as unknown as EntityNode);
-      else graph.edges.push(data as unknown as RelationEdge);
+  /**
+   * 整张图：第一次从选中的那家记忆读，读回的留在内存里，之后的写入落库之后照改，不再重读，与此刻重读一遍逐条相同。别处直接改库里的
+   * 记录，要等本插件重载才保证看得到。
+   *
+   * 交回的是大家共用的一份，只读：之后的写入不改已经交出去的
+   */
+  async loadAll(): Promise<RelationGraphSnapshot> {
+    const { items, lists } = await this.content();
+    for (const [, name] of SLOTS) lists[name] ??= [...items[name].values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+    const { persons, events, entities, edges } = lists;
+    return { persons, events, entities, edges } as RelationGraphSnapshot;
+  }
+
+  private content(): Promise<Content> {
+    const { memory } = this;
+    const graph = this.graphOf(memory);
+    if (!graph.content) {
+      graph.content = this.readContent(memory);
+      this.onceRead(graph);
     }
+    return graph.content;
+  }
 
-    return graph;
+  /** 留着的那份读完时对它做 run；读失败的、做完图是空的不再留着 */
+  private onceRead(graph: Graph, run?: (content: Content) => void) {
+    const reading = graph.content;
+    const drop = () => {
+      if (graph.content === reading) graph.content = undefined;
+    };
+    reading?.then(content => {
+      run?.(content);
+      if (Object.values(content.items).every(items => items.size === 0)) drop();
+    }, drop);
+  }
+
+  private async readContent(memory: MemoryService): Promise<Content> {
+    const items = { persons: new Map(), events: new Map(), entities: new Map(), edges: new Map() };
+    const content: Content = { items, lists: {}, rejects: new Map() };
+    for (const { key, data } of await memory.listMetadata(RELATION_NAMESPACE)) this.record(content, key, data);
+    return content;
+  }
+
+  /** 内存里键为 key 的那条换成库里的 data（没有时为 undefined）；损坏的跳过，与没有一样 */
+  private record({ items, lists, rejects }: Content, key: string, data: Record<string, unknown> | undefined) {
+    const slot = SLOTS.find(([prefix]) => key.startsWith(prefix));
+    if (slot) {
+      const [prefix, name] = slot;
+      const id = key.slice(prefix.length);
+      lists[name] = undefined;
+      if (data && this.valid(prefix, key, data)) items[name].set(id, stripInlineVector(data) as unknown as GraphItem);
+      else items[name].delete(id);
+    } else if (data && key.startsWith(MERGE_REJECT_PREFIX)) rejects.set(key, data as unknown as MergeRejectRecord);
+    else rejects.delete(key);
   }
 
   /**
@@ -431,24 +550,31 @@ export class RelationStore {
    * mongodb 只保证按序执行遇错即停。不够原子时的兜底是幂等——再清一次即可，图本来就是要清空的。
    *
    * 列举前先等清空开始时已发出的写入落定：mongodb 上晚到的写入可能落在提交删除之后，被删的键就复活了。
-   * 清空期间拒绝写入，结束时推进代次，作废清空期间取得的快照。
+   * 清空期间拒绝写入，删除照做；结束时推进代次，作废清空期间取得的快照。
    *
    * 读不出的条目一并删除，计入返回的条数；logger 记下它们（见 clearMetadataNamespaces）。
    */
   async clearAll(logger: Pick<Logger, 'info'>): Promise<number> {
-    const memory = this.memory;
-    this.clearing++;
+    if (this.closed) throw this.closed.reason;
+    return tracked(this.working, this.clear(this.memory, logger));
+  }
+
+  private async clear(memory: MemoryService, logger: Pick<Logger, 'info'>) {
+    const graph = this.graphOf(memory);
+    graph.clearing++;
     try {
-      await Promise.allSettled(this.inflightWrites);
+      await Promise.allSettled(graph.writes);
       const [graphKeys] = await clearMetadataNamespaces(
         memory,
         [RELATION_NAMESPACE, RELATION_VECTOR_NAMESPACE],
         logger,
       );
+      graph.emptied = graph.generation + 1;
       return graphKeys.length;
     } finally {
-      this.clearing--;
-      this.clearGen++;
+      graph.clearing--;
+      graph.generation++;
+      graph.content = undefined;
     }
   }
 

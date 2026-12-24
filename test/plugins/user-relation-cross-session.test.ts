@@ -19,7 +19,7 @@ import userRelationPlugin, {
   RelationStore,
 } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EventNode, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
-import { takenGraph } from '../../packages/plugin-user-relation/src/utils.js';
+import { takenGraph, takenView } from '../../packages/plugin-user-relation/src/utils.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
@@ -380,25 +380,13 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
   });
 });
 
-describe('plugin-user-relation：takenGraph', () => {
-  it('留下的事件与实体各记过得了的证据里最晚的提取时间，过不了的证据不算', () => {
+describe('plugin-user-relation：取得到的那部分图', () => {
+  it('事件与实体各按过得了的证据里最晚的提取时间算，过不了的证据不算，一条也过不了的没有', () => {
     const node = (id: string, evidence: EvidenceRef[]) => ({ id, evidence }) as unknown as EventNode & EntityNode;
-    const seenAt = new Map<string, number>();
-    const graph = takenGraph(
-      {
-        persons: [],
-        events: [node('e1', [ev(G1, 100), ev(X1, 900), ev(G1, 300)]), node('e2', [ev(X1, 800)])],
-        entities: [node('n1', [ev(G2, 700), ev(G1, 200)])],
-        edges: [],
-      },
-      sessionId => sessionId !== X1,
-      seenAt,
-    );
-    expect(graph.events.map(event => event.id)).toEqual(['e1']);
-    expect([...seenAt]).toEqual([
-      ['e1', 300],
-      ['n1', 700],
-    ]);
+    const events = [node('e1', [ev(G1, 100), ev(X1, 900), ev(G1, 300)]), node('e2', [ev(X1, 800)])];
+    const entities = [node('n1', [ev(G2, 700), ev(G1, 200)])];
+    const view = takenView({ persons: [], events, entities, edges: [] }, sessionId => sessionId !== X1);
+    expect([...events, ...entities].map(view.seenAt)).toEqual([300, undefined, 700]);
   });
 
   it('本会话提过的实体，之后别处再提多少次，本会话照样取得到它与连着它的边', async () => {

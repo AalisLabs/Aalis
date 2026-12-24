@@ -265,7 +265,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
               rowActions: [{ action: 'deletePerson' }],
               data: async (): Promise<TableRow[]> =>
                 (await service.loadAll()).persons
-                  .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+                  .toSorted((a, b) => b.lastSeenAt - a.lastSeenAt)
                   .map(p => ({
                     id: p.id,
                     displayName: p.displayName ?? '',
@@ -297,7 +297,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
               ],
               rowActions: [{ action: 'deleteEvent' }],
               data: async (): Promise<TableRow[]> =>
-                (await service.loadAll()).events.sort(byRecent).map(e => ({
+                (await service.loadAll()).events.toSorted(byRecent).map(e => ({
                   id: e.id,
                   title: e.title,
                   category: e.category ? EVENT_CATEGORY_NAMES[e.category] : '',
@@ -329,7 +329,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
               ],
               rowActions: [{ action: 'deleteEntity' }],
               data: async (): Promise<TableRow[]> =>
-                (await service.loadAll()).entities.sort(byRecent).map(e => ({
+                (await service.loadAll()).entities.toSorted(byRecent).map(e => ({
                   id: e.id,
                   name: e.name,
                   entityKind: ENTITY_KIND_NAMES[e.entityKind],

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type TableRow, webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
@@ -174,6 +174,40 @@ describe('关系图原始数据页', () => {
       'Work',
       '三角洲行动, 三角',
     ]);
+  });
+
+  it('三张表都是最近的在前；读过之后，各处共用的那张图次序不变', async () => {
+    const { pages, service, alice, event } = await boot();
+    const now = vi.spyOn(Date, 'now');
+    onTestFinished(() => now.mockRestore());
+    await service.observePerson('onebot', 'u2');
+    await service.createEvent({ title: '聚餐', sessionScope: 's1', evidence: [] });
+    for (const name of ['山', '海']) await service.createEntity({ name, entityKind: 'place', evidence: [] });
+    // 照图里的次序再提一遍，越往后越新
+    const { persons, events, entities } = await service.loadAll();
+    let at = Date.now();
+    const later = () => now.mockReturnValue(++at);
+    for (const { userId } of persons) {
+      later();
+      await service.observePerson('onebot', userId);
+    }
+    for (const { title } of events) {
+      later();
+      await service.createEvent({ title, sessionScope: 's1', evidence: [] });
+    }
+    for (const { name } of entities) {
+      later();
+      await service.createEntity({ name, entityKind: 'place', evidence: [] });
+    }
+    const ids = (list: ReadonlyArray<{ id: string }>) => list.map(({ id }) => id);
+    expect(ids(persons)).toEqual([alice.id, 'onebot:u2']);
+    expect(ids(events)).toContain(event.id);
+    for (const [table, list] of Object.entries({ persons, events, entities }))
+      expect(ids(await pages.data<Array<{ id: string }>>('user-relation-raw', table)), table).toEqual(
+        ids(list).toReversed(),
+      );
+    const graph = await service.loadAll();
+    expect([graph.persons, graph.events, graph.entities].map(ids)).toEqual([persons, events, entities].map(ids));
   });
 
   it('来源会话多、留下的证据超过 10 条时，两页的证据条数都显示 10', async () => {

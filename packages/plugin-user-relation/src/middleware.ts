@@ -20,14 +20,16 @@ import type { ServiceSelection } from '@aalis/core';
 import { getSenderLabel, identityKey, parseIdentityKey, wasAddressed } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import type {
+  EntityNode,
   EventEventEdge,
+  EventNode,
   PersonEntityEdge,
   PersonEventEdge,
   PersonNode,
   PersonPersonEdge,
   RelationGraphSnapshot,
 } from './types.js';
-import { indexNodes, takenGraph, truncate } from './utils.js';
+import { indexNodes, takenView, truncate } from './utils.js';
 
 interface MiddlewareConfig {
   /** BFS 最大深度（0=仅起点，1=直接邻居，2=同事件其他参与者 / 朋友的朋友） */
@@ -99,12 +101,12 @@ async function buildBlock(
   ];
   if (personIds.length === 0) return null;
 
-  // 一次读图，所有发言者的子图、社群和热点共用同一份可见快照。
-  const seenAt = cfg.maxGlobalHotEvents > 0 || cfg.maxGlobalHotEntities > 0 ? new Map<string, number>() : undefined;
-  const graph = takenGraph(await service.loadAll(), takes, seenAt);
+  // 一次读图，所有发言者的子图、社群和热点共用同一份；取不取得到走到哪里判到哪里，只看发言者周围的边，不扫全图
+  const graph = await service.loadAll();
+  const view = takenView(graph, takes);
   const sections: string[][] = [];
   for (const personId of personIds) {
-    const section = personSection(service, graph, personId, cfg, personIds.length > 1);
+    const section = personSection(service, graph, view, personId, cfg, personIds.length > 1);
     if (section) sections.push(section);
   }
   if (sections.length === 0) return null;
@@ -116,23 +118,29 @@ async function buildBlock(
     ...sections.flat(),
   ];
 
-  // ---- 全局热点（与当前用户子图无关）：取得到的事件与实体，按取得到的证据里最晚的提取时间排 ----
-  if (seenAt) {
-    const latestFirst = (a: { id: string }, b: { id: string }) => seenAt.get(b.id)! - seenAt.get(a.id)!;
-    const hotEvents = cfg.maxGlobalHotEvents > 0 ? graph.events.sort(latestFirst).slice(0, cfg.maxGlobalHotEvents) : [];
-    const hotEntities =
-      cfg.maxGlobalHotEntities > 0 ? graph.entities.sort(latestFirst).slice(0, cfg.maxGlobalHotEntities) : [];
-    if (hotEvents.length > 0 || hotEntities.length > 0) {
-      lines.push('');
-      lines.push('## 最近热点（全局）');
-      for (const ev of hotEvents) {
-        const sum = ev.summary ? ` — ${truncate(ev.summary, 40)}` : '';
-        lines.push(`- 事件：${ev.title}${sum}`);
-      }
-      for (const ent of hotEntities) {
-        const sum = ent.summary ? ` — ${truncate(ent.summary, 40)}` : '';
-        lines.push(`- 实体：${ent.name} [${ent.entityKind}]${sum}`);
-      }
+  // ---- 全局热点（与当前用户子图无关）：取得到的事件与实体，按取得到的证据里最晚的提取时间排，要看完全部事件与实体 ----
+  const hottest = <T extends EventNode | EntityNode>(nodes: readonly T[], limit: number) =>
+    limit > 0
+      ? nodes
+          .flatMap(node => {
+            const at = view.seenAt(node);
+            return at === undefined ? [] : [{ node, at }];
+          })
+          .sort((a, b) => b.at - a.at)
+          .slice(0, limit)
+      : [];
+  const hotEvents = hottest(graph.events, cfg.maxGlobalHotEvents);
+  const hotEntities = hottest(graph.entities, cfg.maxGlobalHotEntities);
+  if (hotEvents.length > 0 || hotEntities.length > 0) {
+    lines.push('');
+    lines.push('## 最近热点（全局）');
+    for (const { node: ev } of hotEvents) {
+      const sum = ev.summary ? ` — ${truncate(ev.summary, 40)}` : '';
+      lines.push(`- 事件：${ev.title}${sum}`);
+    }
+    for (const { node: ent } of hotEntities) {
+      const sum = ent.summary ? ` — ${truncate(ent.summary, 40)}` : '';
+      lines.push(`- 实体：${ent.name} [${ent.entityKind}]${sum}`);
     }
   }
 
@@ -140,12 +148,13 @@ async function buildBlock(
 }
 
 /**
- * 一位主发言者的几个小节（近期事件、人际关系、关注的事物、共现伙伴、同社群活跃成员）；他在关系图里什么都没有时为 undefined。labeled 为真时
- * 各小节标题注明是谁的（这一轮有几个主发言者）
+ * 一位主发言者的几个小节（近期事件、人际关系、关注的事物、共现伙伴、同社群活跃成员），只用 view 判为取得到的；他在取得到的那部分图里
+ * 什么都没有时为 undefined。labeled 为真时各小节标题注明是谁的（这一轮有几个主发言者）
  */
 function personSection(
   service: RelationService,
   graph: RelationGraphSnapshot,
+  view: ReturnType<typeof takenView>,
   personId: string,
   cfg: MiddlewareConfig,
   labeled: boolean,
@@ -155,10 +164,8 @@ function personSection(
     maxDepth: cfg.maxDepth,
     maxBreadth: cfg.maxBreadth,
     graph,
+    visible: view.edge,
   });
-
-  const self = subgraph.persons.find(p => p.id === personId);
-  if (!self && subgraph.events.length === 0) return undefined;
 
   const { person: personById, event: eventById, entity: entityById } = indexNodes(subgraph);
   const selfPpEdges: PersonPersonEdge[] = [];
@@ -187,8 +194,10 @@ function personSection(
   }
   const selfEvents = subgraph.events.filter(e => roleByEventId.has(e.id));
 
-  // 同社群活跃成员（社群标签与 PageRank 由按配额清理按全图写进节点）：只在取得到的那部分图的人物里找
-  const community = service.getCommunityPeers(personId, graph);
+  // 同社群活跃成员（社群标签与 PageRank 由按配额清理按全图写进节点）：只在取得到的人物里找
+  const self = graph.persons.find(p => p.id === personId);
+  const mates = graph.persons.filter(p => p.communityId && p.communityId === self?.communityId && view.person(p.id));
+  const community = service.getCommunityPeers(personId, { persons: mates });
 
   if (selfEvents.length === 0 && selfPpEdges.length === 0 && selfPentEdges.length === 0 && community.peers.length === 0)
     return undefined;
@@ -312,7 +321,7 @@ function personSection(
     lines.push(heading('同社群活跃成员'));
     const peers = community.peers.map(({ id }) =>
       displayLabel(
-        graph.persons.find(p => p.id === id),
+        mates.find(p => p.id === id),
         id,
       ),
     );

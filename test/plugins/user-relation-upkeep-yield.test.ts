@@ -3,6 +3,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { services } from '../../packages/core/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import type { RelationEdge } from '../../packages/plugin-user-relation/src/types.js';
+import * as graphUtils from '../../packages/plugin-user-relation/src/utils.js';
 import { makeStore } from '../fixtures/user-relation.js';
 import { busyClock, turnsDuring } from '../helpers/event-loop.js';
 import { stream } from '../helpers/interleave.js';
@@ -114,6 +115,50 @@ describe.each(Object.entries(maintenance))('%s', (_, run) => {
     }
     expect(clearedDuring).toBeGreaterThan(1);
   });
+});
+
+it('按配额挑要删的：每件事、每条边只算一次分，占满 50 毫秒的每条之间都让出', async () => {
+  const { service } = await world();
+  let turn = 0;
+  const scored: number[] = [];
+  const weigh = graphUtils.effectiveWeight;
+  vi.spyOn(graphUtils, 'effectiveWeight').mockImplementation((...args) => {
+    scored.push(turn);
+    return weigh(...args);
+  });
+  busyClock(50);
+  const cap = { hysteresisPct: 0, targetPct: 0.5 };
+  await turnsDuring(
+    () => service.evictByQuota({ maxEvents: 6, maxEntities: 0, maxEdges: 6, ...cap }),
+    now => (turn = now),
+  );
+  // 没人参与的事先按孤儿删；六件事删三件，连着的三条边跟着删，剩下九条边
+  expect(scored).toHaveLength(6 + 9);
+  expect(new Set(scored).size).toBe(scored.length);
+});
+
+it('找参与人直接相连的事件：每对直接相连的人之间都让得出；不按事件配额删时不找', async () => {
+  const turnsWith = async (friends: number, maxEvents: number) => {
+    const { store, service } = await world();
+    for (let i = 1; i <= friends; i++)
+      await store.upsertEdge({
+        ...old,
+        id: `f${i}`,
+        kind: 'person-person',
+        fromPersonId: 'p:0',
+        toPersonId: `p:${i}`,
+        relationType: 'friend',
+        directed: true,
+      });
+    busyClock(50);
+    const { turns } = await turnsDuring(() =>
+      service.evictByQuota({ maxEvents, maxEntities: 0, maxEdges: 0, hysteresisPct: 0, targetPct: 0.5 }),
+    );
+    vi.restoreAllMocks();
+    return turns;
+  };
+  expect(await turnsWith(5, 0)).toBe(await turnsWith(1, 0));
+  expect(await turnsWith(5, 3)).toBeGreaterThan(await turnsWith(1, 3));
 });
 
 it('淘汰写回排名与社群时，读图的看到的要么都是上一次的、要么都是这一次的', async () => {

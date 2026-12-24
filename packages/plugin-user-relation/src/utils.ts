@@ -33,8 +33,8 @@ const MAX_ALIASES_PER_ENTITY = 20; // 单实体保留的 aliases 上限，防 pr
  * 返回值长度为 0 时返回 undefined（避免落库一个空数组）。
  */
 export function mergeAliases(
-  existing: string[] | undefined,
-  incoming: string[] | undefined,
+  existing: readonly string[] | undefined,
+  incoming: readonly string[] | undefined,
   primaryName?: string,
   mergedName?: string,
 ): string[] | undefined {
@@ -126,8 +126,7 @@ export function foldRoleEdges<E extends RoleEdge>(
     let merged = keeper.role === role ? keeper : ({ ...keeper, role } as E);
     for (const e of group) {
       if (e === keeper) continue;
-      merged = mergeTwoEdges(merged, e);
-      merged.sentiment ??= e.sentiment;
+      merged = { ...mergeTwoEdges(merged, e), sentiment: merged.sentiment ?? e.sentiment };
       absorbed.push(e);
     }
     kept.push(merged);
@@ -232,56 +231,39 @@ export function roleDefaultWeight(kind: RelationEdge['kind'], key: string): numb
   return kind === 'person-person' ? 0.4 : 0.3;
 }
 
-/** 边邻接索引：供 BFS 复用，避免每次扫全表 */
-export function buildAdjacency(edges: RelationEdge[]) {
-  const peByPerson = new Map<string, PersonEventEdge[]>();
-  const ppByPerson = new Map<string, PersonPersonEdge[]>();
-  const peByEvent = new Map<string, PersonEventEdge[]>();
-  const pentByPerson = new Map<string, PersonEntityEdge[]>();
-  const pentByEntity = new Map<string, PersonEntityEdge[]>();
-  const eeByEvent = new Map<string, EventEventEdge[]>();
-  // event-entity 双向索引（事件节点 / 实体节点都可能作为 BFS 起点）
-  const eentByEvent = new Map<string, EventEntityEdge[]>();
-  const eentByEntity = new Map<string, EventEntityEdge[]>();
-  // entity-entity 索引：无向边两端均插入
-  const ententByEntity = new Map<string, EntityEntityEdge[]>();
-  const push = <K, V>(map: Map<K, V[]>, k: K, v: V) => {
-    const arr = map.get(k);
-    if (arr) arr.push(v);
-    else map.set(k, [v]);
-  };
+const incidentEdges = new WeakMap<readonly RelationEdge[], ReadonlyMap<string, readonly RelationEdge[]>>();
+
+/** 每个节点连着的边，两端都查得到，各照边表的次序。边表只读，同一份只排一次：写入不碰边的，之后接着用；边表没人用了随它放掉 */
+export function edgesByNode(edges: readonly RelationEdge[]): ReadonlyMap<string, readonly RelationEdge[]> {
+  const known = incidentEdges.get(edges);
+  if (known) return known;
+  const index = new Map<string, RelationEdge[]>();
   for (const e of edges) {
-    if (e.kind === 'person-event') {
-      push(peByPerson, e.fromPersonId, e);
-      push(peByEvent, e.toEventId, e);
-    } else if (e.kind === 'person-entity') {
-      push(pentByPerson, e.fromPersonId, e);
-      push(pentByEntity, e.toEntityId, e);
-    } else if (e.kind === 'event-event') {
-      push(eeByEvent, e.fromEventId, e);
-      if (!e.directed) push(eeByEvent, e.toEventId, e);
-    } else if (e.kind === 'event-entity') {
-      push(eentByEvent, e.fromEventId, e);
-      push(eentByEntity, e.toEntityId, e);
-    } else if (e.kind === 'entity-entity') {
-      push(ententByEntity, e.fromEntityId, e);
-      if (!e.directed) push(ententByEntity, e.toEntityId, e);
-    } else {
-      push(ppByPerson, e.fromPersonId, e);
-      if (!e.directed) push(ppByPerson, e.toPersonId, e);
+    for (const id of edgeEndpoints(e)) {
+      const list = index.get(id);
+      if (list) list.push(e);
+      else index.set(id, [e]);
     }
   }
-  return {
-    peByPerson,
-    ppByPerson,
-    peByEvent,
-    pentByPerson,
-    pentByEntity,
-    eeByEvent,
-    eentByEvent,
-    eentByEntity,
-    ententByEntity,
-  };
+  incidentEdges.set(edges, index);
+  return index;
+}
+
+/** 这条边从 to 端也走得到 from 端：人与事件、人与实体、事件与实体的边两头都走得，同类之间的只有无向的才行 */
+export const isTwoWay = (edge: RelationEdge) => !('directed' in edge) || edge.kind === 'event-entity' || !edge.directed;
+
+/** 从节点 id 沿连着它的 edges 走一步能到的节点，按边权从大到小；同样重的先人、再事件、后实体，再照 edges 的次序 */
+export function neighborsOf(id: string, edges: readonly RelationEdge[]): string[] {
+  const steps: Array<{ next: string; weight: number; order: number }> = [];
+  const order = (kind: NodeKind) => ['person', 'event', 'entity'].indexOf(kind);
+  for (const edge of edges) {
+    const { weight } = edge;
+    const [from, to] = edgeEndpoints(edge);
+    const [fromKind, toKind] = EDGE_ENDPOINT_KINDS[edge.kind];
+    if (from === id) steps.push({ next: to, weight, order: order(toKind) });
+    else if (isTwoWay(edge)) steps.push({ next: from, weight, order: order(fromKind) });
+  }
+  return steps.sort((a, b) => b.weight - a.weight || a.order - b.order).map(({ next }) => next);
 }
 
 // ----- 辅助函数 -----
@@ -347,9 +329,10 @@ export const countEvidence = (list: readonly unknown[]) => Math.min(list.length,
  *       （messageIds 取并集，extractedAt 取较新者）。这覆盖「滑动窗口对同句重复抽取」场景，
  *       但不会把完全不相交的同句条目（可能是不同时段不同人重复说）错误合并。
  */
-export function trimEvidence(list: EvidenceRef[]): EvidenceRef[] {
-  // 1) 按 sessionId|quote 分桶，桶内按 messageIds 是否相交进行合并
-  const buckets = new Map<string, EvidenceRef[]>(); // key = sessionId|q:quote
+export function trimEvidence(list: readonly EvidenceRef[]): EvidenceRef[] {
+  // 1) 按 sessionId|quote 分桶，桶内按 messageIds 是否相交进行合并。桶里的是拷贝，合并时改它们
+  type Merging = { -readonly [K in keyof EvidenceRef]: EvidenceRef[K] };
+  const buckets = new Map<string, Merging[]>(); // key = sessionId|q:quote
   const passthrough: EvidenceRef[] = []; // 无 quote → 不参与内容合并，仅走 evidenceKey 兜底
   for (const e of list) {
     const qk = quoteKey(e);
@@ -361,7 +344,7 @@ export function trimEvidence(list: EvidenceRef[]): EvidenceRef[] {
     if (!arr.length) buckets.set(qk, arr);
     // 桶内各组已经两两不交。新证据可能同时连通多组，保留最先命中的位置。
     const ids = new Set(e.messageIds);
-    let merged: EvidenceRef | undefined;
+    let merged: Merging | undefined;
     for (let i = 0; i < arr.length; i++) {
       const cur = arr[i];
       if (!cur.messageIds.some(id => ids.has(id))) continue;
@@ -409,7 +392,7 @@ function quoteKey(e: EvidenceRef): string | undefined {
  *   - 内容：存在同 sessionId+quote 的 existing 条目，且 messageIds 有交集
  *  incoming 为空时返回 false（保留原有「无 evidence 仍允许动作」语义）。
  */
-export function isEvidenceFullyCovered(incoming: EvidenceRef[], existing: EvidenceRef[]): boolean {
+export function isEvidenceFullyCovered(incoming: readonly EvidenceRef[], existing: readonly EvidenceRef[]): boolean {
   if (incoming.length === 0) return false;
   const evKeys = new Set(existing.map(evidenceKey));
   const byQuote = new Map<string, EvidenceRef[]>();
@@ -502,10 +485,7 @@ export function edgeEndpoints(e: RelationIdentity | RoleEdge): [string, string] 
 }
 
 /** 只留一个会话作用域的事件：别的会话作用域的事件与连着它们的边都去掉，人与实体照留；不给作用域时原样返回 */
-export function withinScope<T extends { events: EventNode[]; edges: RelationEdge[] }>(
-  graph: T,
-  sessionScope: string | undefined,
-): T {
+export function withinScope(graph: RelationGraphSnapshot, sessionScope: string | undefined): RelationGraphSnapshot {
   if (!sessionScope) return graph;
   const dropped = new Set(graph.events.filter(e => e.sessionScope !== sessionScope).map(e => e.id));
   return {
@@ -515,17 +495,10 @@ export function withinScope<T extends { events: EventNode[]; edges: RelationEdge
   };
 }
 
-/**
- * 事件、实体与边按证据来源筛选，同一会话只判一次：证据只留过得了的（都过得了的原样留下，原图不动），一条也不剩的不留。删除缺端点
- * 的边与没有可见边的人物。需要排热点时，seenAt 收集各事件和实体最近一条可见证据的提取时间。
- */
-export function takenGraph(
-  snapshot: RelationGraphSnapshot,
-  takes: (sourceSessionId: string) => boolean,
-  seenAt?: Map<string, number>,
-): RelationGraphSnapshot {
+/** 一条证据取不取得到：按它记在哪个会话里判，同一会话只判一次 */
+function evidenceJudge(takes: (sourceSessionId: string) => boolean) {
   const verdicts = new Map<string, boolean>();
-  const taken = ({ sessionId }: EvidenceRef) => {
+  return ({ sessionId }: EvidenceRef) => {
     let allowed = verdicts.get(sessionId);
     if (allowed === undefined) {
       allowed = takes(sessionId);
@@ -533,25 +506,56 @@ export function takenGraph(
     }
     return allowed;
   };
-  function keep<T extends { id: string; evidence: EvidenceRef[] }>(items: readonly T[], seen?: Map<string, number>) {
+}
+
+/**
+ * 事件、实体与边按证据来源筛选：证据只留过得了的（都过得了的原样留下，原图不动），一条也不剩的不留。删除缺端点的边与没有可见边的
+ * 人物。只看一个人周围时用 {@link takenView}，不必先筛整张图
+ */
+export function takenGraph(
+  snapshot: RelationGraphSnapshot,
+  takes: (sourceSessionId: string) => boolean,
+): RelationGraphSnapshot {
+  const taken = evidenceJudge(takes);
+  function keep<T extends { evidence: readonly EvidenceRef[] }>(items: readonly T[]) {
     const kept: T[] = [];
     for (const item of items) {
       const evidence = item.evidence.filter(taken);
       if (evidence.length === 0) continue;
       kept.push(evidence.length === item.evidence.length ? item : { ...item, evidence });
-      if (!seen) continue;
-      let latest = evidence[0].extractedAt;
-      for (const { extractedAt } of evidence) if (extractedAt > latest) latest = extractedAt;
-      seen.set(item.id, latest);
     }
     return kept;
   }
-  const events = keep(snapshot.events, seenAt);
-  const entities = keep(snapshot.entities, seenAt);
+  const events = keep(snapshot.events);
+  const entities = keep(snapshot.entities);
   const nodes = indexNodes({ persons: snapshot.persons, events, entities });
   const linked = { person: new Set<string>() };
   const edges = keep(snapshot.edges).filter(e => markLiveEndpoints(e, nodes, linked));
   return { persons: snapshot.persons.filter(p => linked.person.has(p.id)), events, entities, edges };
+}
+
+/** 图里取得到哪些，用到哪一条才判哪一条，判出来的与 {@link takenGraph} 留下的一样 */
+export function takenView(graph: RelationGraphSnapshot, takes: (sourceSessionId: string) => boolean) {
+  const taken = evidenceJudge(takes);
+  const nodes = indexNodes(graph);
+  const incident = edgesByNode(graph.edges);
+  /** 事件、实体与边取得到的证据里最晚的提取时间，一条也取不到的为 undefined */
+  const seenAt = ({ evidence }: { evidence: readonly EvidenceRef[] }) => {
+    let latest: number | undefined;
+    for (const e of evidence) if (taken(e) && (latest === undefined || e.extractedAt > latest)) latest = e.extractedAt;
+    return latest;
+  };
+  const edge = (e: RelationEdge) => {
+    if (!e.evidence.some(taken)) return false;
+    const kinds = EDGE_ENDPOINT_KINDS[e.kind];
+    return edgeEndpoints(e).every((id, i) => {
+      const kind = kinds[i];
+      return kind === 'person' ? nodes.person.has(id) : !!nodes[kind].get(id)?.evidence.some(taken);
+    });
+  };
+  /** 人物没有自己的证据，看有没有取得到的边连着他 */
+  const person = (id: string) => !!incident.get(id)?.some(edge);
+  return { seenAt, edge, person };
 }
 
 export type NodeKind = 'person' | 'event' | 'entity';
@@ -566,7 +570,7 @@ export const EDGE_ENDPOINT_KINDS: Record<RelationEdge['kind'], readonly [NodeKin
   'entity-entity': ['entity', 'entity'],
 };
 
-export function indexNodes(snap: Pick<RelationGraphSnapshot, 'persons' | 'events' | 'entities'>) {
+export function indexNodes(snap: Omit<RelationGraphSnapshot, 'edges'>) {
   return {
     person: new Map(snap.persons.map(p => [p.id, p])),
     event: new Map(snap.events.map(e => [e.id, e])),

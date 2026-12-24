@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SCORE_EXPANSION_LIMIT } from '../../packages/plugin-user-relation/src/service.js';
-import type { RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
+import type { RelationEdge, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import { edgeEndpoints } from '../../packages/plugin-user-relation/src/utils.js';
 import { makeService } from '../fixtures/user-relation.js';
 
@@ -129,6 +129,159 @@ describe('plugin-user-relation: 多层遍历', () => {
       });
       expect(sub.persons.length).toBe(2);
     });
+
+    const at = { firstSeenAt: 1, lastReinforcedAt: 1, lastMentionedAt: 1, mentionCount: 1, weight: 0.5, evidence: [] };
+    const nodes: Omit<RelationGraphSnapshot, 'edges'> = {
+      persons: ['a', 'b', 'c'].map(userId => ({
+        ...at,
+        id: `onebot:${userId}`,
+        platform: 'onebot',
+        userId,
+        lastSeenAt: 1,
+      })),
+      events: ['ev1', 'ev2'].map(id => ({ ...at, id, title: id, sessionScope: 's' })),
+      entities: ['en1', 'en2'].map(id => ({ ...at, id, name: id, entityKind: 'thing' as const })),
+    };
+    /** 从 start 走一步，最多 maxBreadth 个邻居：到了哪些节点 */
+    const step = async (edges: RelationEdge[], start: string, maxBreadth = 0) => {
+      const graph = { ...nodes, edges };
+      const sub = (await setup()).traverseSubgraph({ startNodeIds: [start], maxDepth: 1, maxBreadth, graph });
+      return [...sub.persons, ...sub.events, ...sub.entities].map(({ id }) => id).filter(id => id !== start);
+    };
+
+    it.each<[string, RelationEdge, forward: string[], backward: string[]]>([
+      [
+        '人与人，有向',
+        {
+          ...at,
+          id: 'x',
+          kind: 'person-person',
+          fromPersonId: 'onebot:a',
+          toPersonId: 'onebot:b',
+          relationType: 'admirer',
+          directed: true,
+        },
+        ['onebot:b'],
+        [],
+      ],
+      [
+        '人与人，无向',
+        {
+          ...at,
+          id: 'x',
+          kind: 'person-person',
+          fromPersonId: 'onebot:a',
+          toPersonId: 'onebot:b',
+          relationType: 'friend',
+          directed: false,
+        },
+        ['onebot:b'],
+        ['onebot:a'],
+      ],
+      [
+        '事件与事件，有向',
+        {
+          ...at,
+          id: 'x',
+          kind: 'event-event',
+          fromEventId: 'ev1',
+          toEventId: 'ev2',
+          relationType: 'follows',
+          directed: true,
+        },
+        ['ev2'],
+        [],
+      ],
+      [
+        '实体与实体，有向',
+        {
+          ...at,
+          id: 'x',
+          kind: 'entity-entity',
+          fromEntityId: 'en1',
+          toEntityId: 'en2',
+          relationType: 'part-of',
+          directed: true,
+        },
+        ['en2'],
+        [],
+      ],
+      [
+        '事件与实体，记成有向的',
+        {
+          ...at,
+          id: 'x',
+          kind: 'event-entity',
+          fromEventId: 'ev1',
+          toEntityId: 'en1',
+          relationType: 'about',
+          directed: true,
+        },
+        ['en1'],
+        ['ev1'],
+      ],
+      [
+        '人与事件',
+        { ...at, id: 'x', kind: 'person-event', fromPersonId: 'onebot:a', toEventId: 'ev1', role: 'participant' },
+        ['ev1'],
+        ['onebot:a'],
+      ],
+    ])('同类之间的有向边只从 from 走到 to，其余两头都走得：%s', async (_, edge, forward, backward) => {
+      const [from, to] = edgeEndpoints(edge);
+      expect(await step([edge], from)).toEqual(forward);
+      expect(await step([edge], to)).toEqual(backward);
+    });
+
+    it('起点不在图里：事件与实体不收，人照收（他的边可能先入库）', async () => {
+      const edges: RelationEdge[] = [
+        { ...at, id: 'x1', kind: 'person-event', fromPersonId: 'onebot:z', toEventId: 'ev1', role: 'participant' },
+        { ...at, id: 'x2', kind: 'person-event', fromPersonId: 'onebot:a', toEventId: 'gone', role: 'participant' },
+      ];
+      expect(await step(edges, 'onebot:z')).toEqual(['ev1']);
+      expect(await step(edges, 'gone')).toEqual([]);
+    });
+
+    it('同样重的边先走到人、再事件、后实体；同一类的照图里的次序', async () => {
+      const from = { fromPersonId: 'onebot:a' };
+      const edges: RelationEdge[] = [
+        { ...at, ...from, id: 'x1', kind: 'person-entity', toEntityId: 'en1', role: 'mentioned' },
+        { ...at, ...from, id: 'x2', kind: 'person-event', toEventId: 'ev2', role: 'participant' },
+        { ...at, ...from, id: 'x3', kind: 'person-event', toEventId: 'ev1', role: 'participant' },
+        {
+          ...at,
+          ...from,
+          id: 'x4',
+          kind: 'person-person',
+          toPersonId: 'onebot:b',
+          relationType: 'friend',
+          directed: false,
+        },
+      ];
+      expect(await step(edges, 'onebot:a', 1)).toEqual(['onebot:b']);
+      expect(await step(edges, 'onebot:a', 2)).toEqual(['onebot:b', 'ev2']);
+      expect(await step(edges, 'onebot:a', 3)).toEqual(['onebot:b', 'ev1', 'ev2']);
+    });
+
+    it('交回的边照图里的次序，不照走到的次序', async () => {
+      const friend = (id: string, from: string, to: string, weight: number): RelationEdge => ({
+        ...at,
+        id,
+        weight,
+        kind: 'person-person',
+        fromPersonId: `onebot:${from}`,
+        toPersonId: `onebot:${to}`,
+        relationType: 'friend',
+        directed: false,
+      });
+      const edges = [friend('x1', 'b', 'c', 0.5), friend('x2', 'a', 'c', 0.9), friend('x3', 'a', 'b', 0.2)];
+      const sub = (await setup()).traverseSubgraph({
+        startNodeIds: ['onebot:a'],
+        maxDepth: 2,
+        maxBreadth: 0,
+        graph: { ...nodes, edges },
+      });
+      expect(sub.edges.map(({ id }) => id)).toEqual(['x1', 'x2', 'x3']);
+    });
   });
 
   describe('findPath', () => {
@@ -219,13 +372,15 @@ describe('plugin-user-relation: 多层遍历', () => {
       const [a, b, c] = await Promise.all(['a', 'b', 'c'].map(id => svc.observePerson('p', id)));
       const direct = await svc.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
       await svc.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: c.id, relationType: 'friend' });
-      const snapshot = await svc.loadAll();
-      snapshot.edges.push(
+      const stored = await svc.loadAll();
+      const edges = [
+        ...stored.edges,
         { ...direct, toPersonId: a.id },
         { ...direct, fromPersonId: b.id },
         { ...direct, toPersonId: 'p:missing' },
         { ...direct, fromPersonId: b.id, toPersonId: 'p:missing' },
-      );
+      ];
+      const snapshot = { ...stored, edges };
       expect(svc.pairNeighbors(snapshot, a.id, b.id).commonNeighbors).toEqual([]);
     });
 
@@ -363,9 +518,10 @@ describe('plugin-user-relation: 多层遍历', () => {
         });
       for (const [i, x] of ring.entries()) for (const y of ['a', ...ring.slice(i + 1), 'b']) await link(x, y);
       const direct = await link('a', 'b');
-      const graph = await svc.loadAll();
+      const stored = await svc.loadAll();
       // a、b 直连的边排在最后：顺着邻接表一路深搜的话，上限在回到这条边之前就用完了
-      graph.edges.sort((x, y) => Number(x.id === direct.id) - Number(y.id === direct.id));
+      const edges = stored.edges.toSorted((x, y) => Number(x.id === direct.id) - Number(y.id === direct.id));
+      const graph = { ...stored, edges };
       const score = (expansionLimit?: number) =>
         svc.scoreBetween('onebot:a', 'onebot:b', { maxDepth: 6, mode: 'directed', graph, expansionLimit });
       const full = score();

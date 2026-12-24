@@ -12,7 +12,7 @@ import {
   type PersonEventEdge,
   type PersonPersonEdge,
   RelationService,
-  type RelationStore,
+  RelationStore,
 } from '../../packages/plugin-user-relation/src/index.js';
 import { startRenameWatcher } from '../../packages/plugin-user-relation/src/rename-watcher.js';
 import { SCORE_EXPANSION_LIMIT } from '../../packages/plugin-user-relation/src/service.js';
@@ -42,7 +42,7 @@ import {
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
-import { ref } from '../fixtures/service-ref.js';
+import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { ev, makeService, makeStore } from '../fixtures/user-relation.js';
 import { mulberry32, stream } from '../helpers/interleave.js';
@@ -141,7 +141,7 @@ describe('关系方向和层级', () => {
     for (const edge of previous) {
       const stored = await store.getEdge(edge.id);
       expect(stored?.evidence).toHaveLength(1);
-      expect(stored?.evidence[0].messageIds.sort()).toEqual(['m1', 'm2']);
+      expect(stored?.evidence[0].messageIds.toSorted()).toEqual(['m1', 'm2']);
       expect(stored?.weight).toBe(edge.weight);
       expect(stored?.lastReinforcedAt).toBe(edge.lastReinforcedAt);
     }
@@ -746,7 +746,7 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     }
     const start = Date.now();
     expect(await service.consolidate()).toMatchObject({ eventEdgesNormalized: 3 });
-    const edges = (await store.loadAll()).edges.sort((a, b) => a.id.localeCompare(b.id));
+    const edges = (await store.loadAll()).edges.toSorted((a, b) => a.id.localeCompare(b.id));
     expect(edges.map(({ id, weight }) => [id, weight])).toEqual([
       ['g01', 0.8],
       ['g10', 0.8],
@@ -777,11 +777,17 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     expect((await store.loadAll()).edges).toMatchObject([{ relationType: 'part-of' }]);
   });
 
-  it('合并事件：witness 并入同一人在合并后的事件上别的角色；留下的那条没有态度时带上被并的那条的', async () => {
+  it('合并事件：witness 并入同一人在合并后的事件上别的角色；留下的那条的态度照旧，没有时带上被并的那条的', async () => {
     const { service, store } = await makeService();
     const kept = await service.createEvent({ title: '<占位事件甲>', sessionScope: 'sess1', evidence: [ev()] });
     const gone = await service.createEvent({ title: '<占位事件乙>', sessionScope: 'sess1', evidence: [ev()] });
-    await service.addPersonEventEdge({ fromPersonId: P, toEventId: kept.id, role: 'witness', evidence: evs('m1') });
+    await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: kept.id,
+      role: 'witness',
+      sentiment: 'negative',
+      evidence: evs('m1'),
+    });
     const p = await service.addPersonEventEdge({
       fromPersonId: P,
       toEventId: gone.id,
@@ -1122,7 +1128,7 @@ describe('plugin-user-relation: helpers', () => {
     ];
     const result = trimEvidence(list);
     expect(result).toHaveLength(2);
-    expect(result[0].messageIds.sort()).toEqual(['1', '2', '3', '4']);
+    expect(result[0].messageIds.toSorted()).toEqual(['1', '2', '3', '4']);
     expect(result[0].extractedAt).toBe(5);
     expect(result[1]).toEqual(list[3]);
     expect(list[0].messageIds).toEqual(['1']);
@@ -2746,8 +2752,8 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
 
   it('推荐给了会话作用域时，分数与共同邻居只经这个作用域里的事件', async () => {
     const graph = crowd(2, 2);
-    graph.events[1] = { ...graph.events[1], sessionScope: 'other' };
-    const { call } = await graphTools(graph);
+    const events = graph.events.with(1, { ...graph.events[1], sessionScope: 'other' });
+    const { call } = await graphTools({ ...graph, events });
     const recommend = async (args: Record<string, unknown>) =>
       (await call('recommend_persons', { node_id: 'onebot:0', ...args })).recommendations[0];
     const scoped = await recommend({ session_scope: 's' });
@@ -2867,16 +2873,15 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     ['community_peers', 'peers', { person_id: 'onebot:0' }],
   ])('%s 一页放不进单条结果的上限时少给几条，照写明的位置接着取，拼起来与放得下时一条不差', async (name, list, args) => {
     const graph = crowd(16, 16);
-    for (const person of graph.persons)
-      Object.assign(person, { communityId: 'c', displayName: `<占位称呼${person.id}>` });
-    graph.entities = graph.events.map(({ title, sessionScope, ...node }, i) => ({
+    const persons = graph.persons.map(p => ({ ...p, communityId: 'c', displayName: `<占位称呼${p.id}>` }));
+    const entities = graph.events.map(({ title, sessionScope, ...node }, i) => ({
       ...node,
       id: `en${i}`,
       name: `<占位实体${i}>`,
       summary: '一段占位的摘要。'.repeat(i),
-      entityKind: 'thing',
+      entityKind: 'thing' as const,
     }));
-    const { call } = await graphTools(graph);
+    const { call } = await graphTools({ ...graph, persons, entities });
     const page = { ...args, limit: 100 };
     const tokens = (out: unknown) => estimateTextTokens(JSON.stringify(out, null, 2));
     const whole = await call(name, page);
@@ -2909,8 +2914,8 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
   it('上限一点一点放宽时，一页给的条数一条一条加上去，放得下的都给', async () => {
     const graph = crowd(7, 1);
     // 一条比翻页说明长，多给一条总比少给一条占得多
-    for (const person of graph.persons) person.displayName = '占位称呼'.repeat(20);
-    const { call } = await graphTools(graph);
+    const long = graph.persons.map(person => ({ ...person, displayName: '占位称呼'.repeat(20) }));
+    const { call } = await graphTools({ ...graph, persons: long });
     const whole = estimateTextTokens(JSON.stringify(await call('search_persons'), null, 2));
     const counts: number[] = [];
     for (let bound = 1; bound <= whole; bound++) {
@@ -3434,7 +3439,7 @@ it('未知种类的实体不进入节点表，按范围读图时同编号事件�
   const en = await service.createEntity({ name: '春游', entityKind: 'topic', evidence: [ev()] });
   await service.addPersonEntityEdge({ fromPersonId: p.id, toEntityId: en.id, role: 'mentioned', evidence: [ev()] });
   await mem.saveMetadata(RELATION_NAMESPACE, `entity:${en.id}`, { ...en, entityKind: 'invalid' });
-  const snap = await service.loadAll();
+  const snap = await new RelationStore(fixedRef(mem), silentLogger()).loadAll();
   expect(snap.entities).toEqual([]);
   const other = await service.createEvent({ title: '同编号事件', sessionScope: 'sess1', evidence: [ev()] });
   const graph = takenGraph({ ...snap, events: [{ ...other, id: en.id }] }, () => true);

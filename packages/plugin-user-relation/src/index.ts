@@ -360,6 +360,8 @@ function start(caps: Caps): void {
     consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
   };
   const store = new RelationStore(caps.memory, caps.logger.use);
+  // 最先登记、最后做：下面各项清理等的事还要写图
+  caps.lifecycle.use.onDispose(() => store.close(caps.lifecycle.use.signal.reason), '等在途的关系图写入');
   const service = new RelationService(store, caps.logger.use, caps.embedding, caps.lifecycle.use.signal);
   caps.lifecycle.use.onDispose(() => service.settled(), '等在途的关系图整理');
 

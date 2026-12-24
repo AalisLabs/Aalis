@@ -188,16 +188,15 @@ describe('user-relation: deleteNode 守门', () => {
   it('weight ≥ 0.8 的节点禁止删除', async () => {
     const { service, store } = await makeService();
     const e = await service.createEvent({ title: '重要事件', sessionScope: 'sessA', evidence: [ev()] });
-    e.weight = 0.85;
-    await store.upsertEvent(e);
+    await store.upsertEvent({ ...e, weight: 0.85 });
     await expect(service.deleteNode({ kind: 'event', id: e.id, reason: 'test', by: 'agent' })).rejects.toThrow();
   });
 
   it('evidence ≥ 5 的节点禁止删除', async () => {
     const { service, store } = await makeService();
     const e = await service.createEvent({ title: '富证据事件', sessionScope: 'sessA', evidence: [ev()] });
-    e.evidence = Array.from({ length: 6 }, (_, i) => ev({ messageIds: [`m${i}`] }));
-    await store.upsertEvent(e);
+    const evidence = Array.from({ length: 6 }, (_, i) => ev({ messageIds: [`m${i}`] }));
+    await store.upsertEvent({ ...e, evidence });
     await expect(service.deleteNode({ kind: 'event', id: e.id, reason: 'test', by: 'agent' })).rejects.toThrow();
   });
 
@@ -356,8 +355,9 @@ describe('user-relation: computeNodeScore', () => {
       relationType: 'caused-by',
       weight: 0.2,
     });
-    const graph = await service.loadAll();
-    graph.edges.push({ ...why, id: 'loop', fromEventId: toEventId, weight: 1 } as (typeof graph.edges)[number]);
+    const stored = await service.loadAll();
+    const loop = { ...why, id: 'loop', fromEventId: toEventId, weight: 1 } as (typeof stored.edges)[number];
+    const graph = { ...stored, edges: [...stored.edges, loop] };
     const score = (id: string) => service.computeNodeScore(id, graph);
     expect(score(toEventId)).toMatchObject({
       relatedPeople: 2,
@@ -636,20 +636,21 @@ describe('user-relation: removeNode（清理指令与原始数据页删节点）
   });
 });
 
-describe('user-relation: 全图读次数', () => {
+describe('user-relation: 图在内存里，写入与整理都不再整张读库', () => {
   function countGraphReads(app: App) {
     const mem = app.bind({ services }).services.use.get(memory)!;
     const reads = vi.spyOn(mem, 'listMetadata');
     return () => reads.mock.calls.filter(([ns]) => ns === 'user-relation').length;
   }
 
-  it('addPersonPersonEdge 一次读走完（防孤儿 + 查重复用同一份快照）', async () => {
+  it('addPersonPersonEdge：头一次用到图时读一次，之后不再读', async () => {
     const { app, service } = await makeService();
     await service.observePerson('onebot', 'a', 'A');
     await service.observePerson('onebot', 'b', 'B');
     const reads = countGraphReads(app);
     await service.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
-    // 精确值：防孤儿一次、查重复用同一份。写入本身走单点 upsert，不读全图。
+    expect(reads()).toBe(1);
+    await service.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'mentor' });
     expect(reads()).toBe(1);
   });
 
@@ -658,9 +659,12 @@ describe('user-relation: 全图读次数', () => {
     const e1 = await service.createEntity({ name: '甲', entityKind: 'work', evidence: [ev()] });
     const e2 = await service.createEntity({ name: '乙', entityKind: 'work', evidence: [ev()] });
     const reads = countGraphReads(app);
+    const deleted = vi.spyOn(app.bind({ services }).services.use.get(memory)!, 'deleteMetadata');
     await service.mergeNodes({ kind: 'entity', canonicalId: e1.id, aliasIds: [e2.id], reason: 't' });
-    // mergeAlias 已级联删除别名节点，mergeNodes 无需再次读图删除。
-    expect(reads()).toBeLessThanOrEqual(5);
+    expect(reads()).toBe(0);
+    expect(deleted.mock.calls.filter(([ns, key]) => ns === 'user-relation' && key === `entity:${e2.id}`)).toHaveLength(
+      1,
+    );
     expect(await service.getEntity(e2.id), 'alias 必须真的被删掉').toBeUndefined();
   });
 
@@ -687,27 +691,26 @@ describe('user-relation: 全图读次数', () => {
     return { ...ctx, asked, consolidate };
   }
 
-  it('整理没有模型时只读两次图：开头一次，折叠在写入队列里一次', async () => {
+  it('整理没有模型时一次也不读库', async () => {
     const { app, service } = await families(['三角洲', '方舟行'], 2, () => ({}));
     const reads = countGraphReads(app);
     const result = await service.consolidate({ autoLink: true });
     expect(result.lateralParentCandidates).toBe(2);
-    expect(reads()).toBe(2);
+    expect(reads()).toBe(0);
   });
 
-  it('推断共同父实体：判否的簇不读图，判是的每簇只读一次，读几次与簇里几个成员无关', async () => {
-    const readsWith = async (prefixes: string[], size: number, accept: boolean) => {
-      const { app, asked, consolidate } = await families(prefixes, size, () => ({ accept }));
-      const reads = countGraphReads(app);
-      const result = await consolidate();
-      expect(new Set(asked)).toEqual(new Set(prefixes));
-      expect(result.lateralEdgesCreated).toBe(accept ? prefixes.length * size : 0);
-      return reads();
-    };
-    const one = await readsWith(['三角洲'], 2, false);
-    expect(await readsWith(['三角洲', '方舟行', '星海图'], 2, false)).toBe(one);
-    expect(await readsWith(['三角洲', '方舟行', '星海图'], 2, true)).toBe(one + 3);
-    expect(await readsWith(['三角洲', '方舟行', '星海图'], 5, true)).toBe(one + 3);
+  it.each([
+    [2, false],
+    [2, true],
+    [5, true],
+  ])('推断共同父实体（每簇 %i 个，模型答是否成立：%s）：各簇各问一次，不读库', async (size, accept) => {
+    const prefixes = ['三角洲', '方舟行', '星海图'];
+    const { app, asked, consolidate } = await families(prefixes, size, () => ({ accept }));
+    const reads = countGraphReads(app);
+    const result = await consolidate();
+    expect(asked.toSorted()).toEqual(prefixes.toSorted());
+    expect(result.lateralEdgesCreated).toBe(accept ? prefixes.length * size : 0);
+    expect(reads()).toBe(0);
   });
 
   it('推断共同父实体：前一簇建出的父实体正是后一簇的前缀时，后一簇不再问', async () => {

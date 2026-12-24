@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EmbeddingService } from '../../packages/api-embedding/src/index.js';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -224,6 +224,106 @@ describe('user-relation: 批量回写期间清空关系图，不得部分复活'
     expect(await clearing).toBeGreaterThan(0);
     expect(await graphSize(service)).toEqual(EMPTY);
   });
+});
+
+describe('user-relation: 清空着时来的删除照做，回报删掉的确实删掉了', () => {
+  /** 建好图之后的服务。clear 起一次清空、停在提交上，release 放行；fails 时那次清空报错，什么都没删成 */
+  async function world() {
+    const { app, service, store } = await makeService();
+    const mem = app.bind({ services }).services.use.get(memory)!;
+    await seedGraph(service, store);
+    const commit = mem.commitMetadata.bind(mem);
+    const commits = vi.spyOn(mem, 'commitMetadata');
+    const clear = async (fails: boolean) => {
+      const [reached, release] = [deferred(), deferred()];
+      commits.mockImplementationOnce(async ops => {
+        reached.resolve();
+        await release.promise;
+        if (fails) throw new Error('存储出错');
+        await commit(ops);
+      });
+      const cleared = service.clearAll({ info() {} }).then(
+        () => true,
+        () => false,
+      );
+      await reached.promise;
+      return { release: release.resolve, cleared };
+    };
+    const keys = () => mem.listMetadataKeys('user-relation');
+    return { mem, service, clear, keys };
+  }
+
+  it('没清成：人物、事件、实体与边都照删，连着的边一条不剩', async () => {
+    const { service, clear, keys } = await world();
+    const { events, entities, edges } = await service.loadAll();
+    const [event, entity] = [events[0], entities[0]];
+    // 别的几次删除带不走的一条
+    const edge = edges.find(
+      e => e.kind === 'person-event' && e.fromPersonId === 'onebot:u2' && e.toEventId !== event.id,
+    )!;
+    const { release, cleared } = await clear(true);
+    const reason = '记错了';
+    await Promise.all([
+      service.deleteEdgeWithGuard({ edgeId: edge.id, reason, by: 'owner' }),
+      service.deleteNode({ kind: 'event', id: event.id, reason }),
+      service.removeNode('entity', entity.id),
+      service.removeNode('person', 'onebot:u1'),
+    ]);
+    release();
+    expect(await cleared).toBe(false);
+    const graph = await service.loadAll();
+    expect(graph).toMatchObject({ persons: [{ userId: 'u2' }], events: [{}, {}], entities: [{}, {}] });
+    expect(graph.edges.every(e => 'fromPersonId' in e && e.fromPersonId === 'onebot:u2')).toBe(true);
+    expect(graph.edges).toHaveLength(3);
+    expect(await keys()).toHaveLength(1 + 2 + 2 + 3);
+  });
+
+  it('删到一半才来的清空没清成：剩下的照删', async () => {
+    const { mem, service, clear, keys } = await world();
+    const [reached, release] = [deferred(), deferred()];
+    const remove = mem.deleteMetadata.bind(mem);
+    vi.spyOn(mem, 'deleteMetadata').mockImplementationOnce(async (ns, key) => {
+      reached.resolve();
+      await release.promise;
+      await remove(ns, key);
+    });
+    const removal = service.removeNode('person', 'onebot:u1');
+    await reached.promise;
+    const clearing = clear(true);
+    release.resolve();
+    const { release: giveUp, cleared } = await clearing;
+    expect(await removal).toEqual({ name: 'Alice', deletedEdges: 6 });
+    giveUp();
+    expect(await cleared).toBe(false);
+    expect((await keys()).filter(key => key.startsWith('person:'))).toEqual(['person:onebot:u2']);
+    expect((await service.loadAll()).edges).toHaveLength(6);
+  });
+
+  it.each([
+    ['都没清成', true, true],
+    ['先没清成、后清成', true, false],
+    ['先清成、后没清成', false, true],
+  ])('两次清空叠着（%s）：回报删掉的人真的不在了', async (_, first, second) => {
+    const { service, clear, keys } = await world();
+    const clears = [await clear(first), await clear(second)];
+    expect(await service.removeNode('person', 'onebot:u1')).toEqual({ name: 'Alice', deletedEdges: 6 });
+    clears[0].release();
+    expect(await clears[0].cleared).toBe(!first);
+    clears[1].release();
+    expect(await clears[1].cleared).toBe(!second);
+    expect(await keys()).not.toContain('person:onebot:u1');
+  });
+});
+
+it('user-relation: 取消了的操作（如会话删掉之后还在跑的提取）里的删除不再做', async () => {
+  const { service, store } = await makeService();
+  await service.observePerson('onebot', 'u1');
+  await store.operation(
+    () => store.deletePerson('onebot', 'u1'),
+    true,
+    () => true,
+  );
+  expect((await service.loadAll()).persons).toHaveLength(1);
 });
 
 describe('user-relation: 整理与事件查重途中清空了关系图：照常收尾，不再写入，也不再问模型', () => {

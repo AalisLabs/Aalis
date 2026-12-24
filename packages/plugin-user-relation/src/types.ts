@@ -30,54 +30,54 @@ export interface CommunityMembership {
 /** 通用：可溯源的证据条目 */
 export interface EvidenceRef {
   /** 来源会话 ID */
-  sessionId: string;
+  readonly sessionId: string;
   /** 引用的原平台消息 ID 列表 */
-  messageIds: string[];
+  readonly messageIds: readonly string[];
   /** 关键原文片段（截断后保存，便于无需回查原会话即可解释） */
-  quote?: string;
+  readonly quote?: string;
   /** 提取时间戳（毫秒） */
-  extractedAt: number;
+  readonly extractedAt: number;
 }
 
 /** 人物节点 —— 与 plugin-user-profile 的身份体系对齐 */
 export interface PersonNode {
   /** 复合 ID：`${platform}:${userId}` */
-  id: string;
-  platform: string;
-  userId: string;
+  readonly id: string;
+  readonly platform: string;
+  readonly userId: string;
   /** 显示名（昵称），提取只补空名，已有名字由平台昵称同步（rename-watcher） */
-  displayName?: string;
+  readonly displayName?: string;
   /** 节点首次出现时间 */
-  firstSeenAt: number;
+  readonly firstSeenAt: number;
   /** 最近一次被强化（提到 / 参与事件）时间 */
-  lastSeenAt: number;
+  readonly lastSeenAt: number;
   /**
    * displayName 取自的那一句的时间戳，有值时 displayName 就是这一句带的昵称。时间戳是存档把这句记进会话历史时取的，一到就记的话
    * 取它到达的时刻，附件识别完才发归档事件的那一句带的仍是这个时刻。改名同步每认下一句就记下这一句的；提取写上名字时记他这批里
    * 带昵称的最晚一句。改名同步不认时间戳早于它的一句：等附件识别的旧话，归档事件会在新话之后才到，它带的昵称已经过时。
    * 还没有名字，或名字是模型给的（这批里他没说过带昵称的话）时没有
    */
-  nicknameSeenAt?: number;
+  readonly nicknameSeenAt?: number;
   /** 最近一次在对话中被提及的时间（含本人发言）。用于「最近发烫」排序 */
-  lastMentionedAt: number;
+  readonly lastMentionedAt: number;
   /** 总共被提及次数（每次 extractor 命中该节点 +1） */
-  mentionCount: number;
+  readonly mentionCount: number;
   /**
    * 最近一次 evictByQuota 计算出的全图 PageRank 分数。
    * 个性化向量按 kind 偏置（人>物>事），反映该节点在关系网中的结构性重要性。
    * 由 `evictByQuota` 写入，注入的重要度标记、`user_relation_node_score` 与同社群成员、社群概览的排序读它。
    * **未跑过淘汰的实例可能为 undefined**。
    */
-  lastPageRank?: number;
+  readonly lastPageRank?: number;
   /** lastPageRank 的写入时间戳 */
-  lastPageRankAt?: number;
+  readonly lastPageRankAt?: number;
   /**
    * 最近一次社群发现得到的**主社群**标签（字符串 id，跨重算不稳定，只在同一批节点间可比）。
    * 由 `evictByQuota` 运行完 PageRank 后随即计算并写入。
    * 主社群查询使用此字段，社群概览按查询快照重新计算隶属度。
    * 未跑过的实例为 undefined。
    */
-  communityId?: string;
+  readonly communityId?: string;
 }
 
 /** 事件类别（粗分类，仅供 UI 上色与过滤） */
@@ -93,15 +93,15 @@ export type EventCategory = (typeof EventCategories)[number];
 
 interface DecayingWeight {
   /** 首次衰减前的权重，每次强化或手动调整后重新取基准 */
-  decayBase?: number;
+  readonly decayBase?: number;
 }
 
 /** 事件节点（时间性事件：发生过一次的事） */
 export interface EventNode extends DecayingWeight {
   /** UUID */
-  id: string;
+  readonly id: string;
   /** 事件简称（LLM 提取生成，限长，便于图上显示） */
-  title: string;
+  readonly title: string;
   /**
    * 会话作用域（取值 = 提取它的会话，建事件时由调用方给出）。
    * 作用：同名事件去重 / 强化匹配时的「硬隔离」键——
@@ -109,37 +109,37 @@ export interface EventNode extends DecayingWeight {
    * - 同 title + 不同 scope → 独立节点（避免「约定下周活动」跨群串线）
    * - 整理时模型确认同一件事后，同名会话事件并入 global 事件。涉及 global 的别名边也允许跨作用域合并。
    */
-  sessionScope: string;
+  readonly sessionScope: string;
   /** 别名 / 历史 title，rename 时原 title 自动落到此处供检索 */
-  aliases?: string[];
+  readonly aliases?: readonly string[];
   /** 一两句话的事件摘要 */
-  summary?: string;
-  category?: EventCategory;
-  firstSeenAt: number;
-  lastReinforcedAt: number;
+  readonly summary?: string;
+  readonly category?: EventCategory;
+  readonly firstSeenAt: number;
+  readonly lastReinforcedAt: number;
   /** 提取该事件的证据列表 */
-  evidence: EvidenceRef[];
+  readonly evidence: readonly EvidenceRef[];
   /**
    * 节点合并强度 0~1。按编号或标题强化时 += 0.3（clamp 到 1.0），用于淘汰排序。
    * **语义 = 被强化次数累计，不是"重要性"**；真正的结构性重要性看 `lastPageRank`。
    */
-  weight: number;
+  readonly weight: number;
   /** 最近一次在对话窗口中被提及的时间 */
-  lastMentionedAt: number;
+  readonly lastMentionedAt: number;
   /** 总共被提及次数 */
-  mentionCount: number;
+  readonly mentionCount: number;
   /** rename 审计：每次改名追加一条 */
-  nameHistory?: NodeNameAudit[];
+  readonly nameHistory?: readonly NodeNameAudit[];
   /** 最近一次 evictByQuota 计算出的 PageRank 分数（结构性重要性）。 */
-  lastPageRank?: number;
-  lastPageRankAt?: number;
+  readonly lastPageRank?: number;
+  readonly lastPageRankAt?: number;
   /** 最近一次社群发现的主社群标签（同批可比，跨重算不稳定）。 */
-  communityId?: string;
+  readonly communityId?: string;
   /**
    * fnv1a-64 + djb2-64(title + '\n' + summary)，32 位 hex；embedding 提供者声明了 modelId 时后缀 `@<modelId>`。
    * title/summary 变更或换模型后值变 → 触发重 embed。
    */
-  embeddingHash?: string;
+  readonly embeddingHash?: string;
 }
 
 /**
@@ -157,40 +157,40 @@ export type EntityKind = (typeof EntityKinds)[number];
 
 export interface EntityNode extends DecayingWeight {
   /** UUID */
-  id: string;
-  entityKind: EntityKind;
+  readonly id: string;
+  readonly entityKind: EntityKind;
   /** 实体名（图上显示，<=20字） */
-  name: string;
+  readonly name: string;
   /** 别名 / 同义词，用于去重匹配 */
-  aliases?: string[];
+  readonly aliases?: readonly string[];
   /** 一两句话的描述 */
-  summary?: string;
-  firstSeenAt: number;
-  lastReinforcedAt: number;
-  evidence: EvidenceRef[];
+  readonly summary?: string;
+  readonly firstSeenAt: number;
+  readonly lastReinforcedAt: number;
+  readonly evidence: readonly EvidenceRef[];
   /**
    * 节点合并强度 0~1。按编号或类别与名称强化时 += 0.3（clamp 到 1.0），用于淘汰排序。
    * **语义 = 被强化次数累计，不是"重要性"**；真正的结构性重要性看 `lastPageRank`。
    */
-  weight: number;
+  readonly weight: number;
   /** 最近一次 evictByQuota 计算出的 PageRank 分数（结构性重要性）。 */
-  lastPageRank?: number;
-  lastPageRankAt?: number;
+  readonly lastPageRank?: number;
+  readonly lastPageRankAt?: number;
   /** 最近一次社群发现的主社群标签（同批可比，跨重算不稳定）。 */
-  communityId?: string;
+  readonly communityId?: string;
   /** 最近一次在对话窗口中被提及的时间 */
-  lastMentionedAt: number;
+  readonly lastMentionedAt: number;
   /** 总共被提及次数 */
-  mentionCount: number;
+  readonly mentionCount: number;
   /** rename 审计：每次改名追加一条 */
-  nameHistory?: NodeNameAudit[];
+  readonly nameHistory?: readonly NodeNameAudit[];
   /**
    * fnv1a-64 + djb2-64(entityKind + '\n' + name + '\n' + (summary ?? ''))，32 位 hex；embedding 提供者声明了
    * modelId 时后缀 `@<modelId>`。任一文本字段变更或换模型后值变 → 触发重 embed。
    */
-  embeddingHash?: string;
+  readonly embeddingHash?: string;
   /** 整理里经模型核验真合并后留下、摘要待重写：重写写成时去掉；没写成的（中止、模型失败或回空）留着，下次整理补写 */
-  summaryStale?: true;
+  readonly summaryStale?: true;
 }
 
 /**
@@ -200,15 +200,15 @@ export interface EntityNode extends DecayingWeight {
  */
 export interface NodeNameAudit {
   /** 改名前的 name / title */
-  from: string;
+  readonly from: string;
   /** 改名后的 name / title */
-  to: string;
+  readonly to: string;
   /** 时间戳 ms */
-  at: number;
+  readonly at: number;
   /** 触发来源标识：'llm' / 'manual' / 'consolidate' / 系统其它 */
-  by?: string;
+  readonly by?: string;
   /** 改名理由（≤80 字，由 LLM 或调用方提供） */
-  reason?: string;
+  readonly reason?: string;
 }
 
 /**
@@ -216,12 +216,12 @@ export interface NodeNameAudit {
  * 物理删除的边随边一起销毁，不留 audit（避免脏数据堆积）。
  */
 export interface EdgeWeightAudit {
-  from: number;
-  to: number;
-  action: 'weaken' | 'strengthen';
-  at: number;
-  by?: string;
-  reason?: string;
+  readonly from: number;
+  readonly to: number;
+  readonly action: 'weaken' | 'strengthen';
+  readonly at: number;
+  readonly by?: string;
+  readonly reason?: string;
 }
 
 /** 人 → 事件 的参与角色 */
@@ -234,22 +234,22 @@ export type Sentiment = (typeof Sentiments)[number];
 /** 人 → 事件 边 */
 export interface PersonEventEdge extends DecayingWeight {
   /** UUID */
-  id: string;
-  kind: 'person-event';
-  fromPersonId: string;
-  toEventId: string;
-  role: PersonEventRole;
+  readonly id: string;
+  readonly kind: 'person-event';
+  readonly fromPersonId: string;
+  readonly toEventId: string;
+  readonly role: PersonEventRole;
   /** 该人对该事件的态度倾向（如有可识别） */
-  sentiment?: Sentiment;
+  readonly sentiment?: Sentiment;
   /** 强度 0~1，反复强化累积：`reinforceWeight(prev, delta) = prev + (1-prev) × delta`，并受 weightDecayHalfLifeDays 时间衰减回写 */
-  weight: number;
+  readonly weight: number;
   /** 可选人可读注释（LLM 提取时输出，<=40 字）。例：「发起讨论后被反驳」 */
-  description?: string;
-  firstSeenAt: number;
-  lastReinforcedAt: number;
-  evidence: EvidenceRef[];
+  readonly description?: string;
+  readonly firstSeenAt: number;
+  readonly lastReinforcedAt: number;
+  readonly evidence: readonly EvidenceRef[];
   /** weight 调整审计（correctEdge 写入） */
-  weightHistory?: EdgeWeightAudit[];
+  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -286,29 +286,29 @@ export type PersonHierarchy = (typeof PersonHierarchyValues)[number];
 /** 人 → 人 边 */
 export interface PersonPersonEdge extends DecayingWeight {
   /** UUID */
-  id: string;
-  kind: 'person-person';
-  fromPersonId: string;
-  toPersonId: string;
+  readonly id: string;
+  readonly kind: 'person-person';
+  readonly fromPersonId: string;
+  readonly toPersonId: string;
   /** 关系类型；推荐使用 RecommendedPersonRelationTypes 之一，但允许自创 */
-  relationType: string;
+  readonly relationType: string;
   /** 是否有向：默认 true（单向声明）；仅调用方显式传 false 时视为对称 */
-  directed: boolean;
+  readonly directed: boolean;
   /**
    * 人际层级（与 directed 正交）。未填视为 'unknown'。
    *
    * 注意：取值是 **from 视角**。例如 from 是徒、to 是师时填 `superior`，
    * from 是师、to 是徒时填 `subordinate`。
    */
-  hierarchy?: PersonHierarchy;
-  weight: number;
+  readonly hierarchy?: PersonHierarchy;
+  readonly weight: number;
   /** 可选人可读注释（<=40 字） */
-  description?: string;
-  firstSeenAt: number;
-  lastReinforcedAt: number;
-  evidence: EvidenceRef[];
+  readonly description?: string;
+  readonly firstSeenAt: number;
+  readonly lastReinforcedAt: number;
+  readonly evidence: readonly EvidenceRef[];
   /** weight 调整审计（correctEdge 写入） */
-  weightHistory?: EdgeWeightAudit[];
+  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 export type RelationEdge =
@@ -353,20 +353,20 @@ export type PersonEntityRole = (typeof RecommendedPersonEntityRoles)[number];
 
 /** 人 → 实体 边 */
 export interface PersonEntityEdge extends DecayingWeight {
-  id: string;
-  kind: 'person-entity';
-  fromPersonId: string;
-  toEntityId: string;
-  role: PersonEntityRole;
-  sentiment?: Sentiment;
-  weight: number;
+  readonly id: string;
+  readonly kind: 'person-entity';
+  readonly fromPersonId: string;
+  readonly toEntityId: string;
+  readonly role: PersonEntityRole;
+  readonly sentiment?: Sentiment;
+  readonly weight: number;
   /** 可选人可读注释（<=40 字）。例：「主机玩家，每晚直播」 */
-  description?: string;
-  firstSeenAt: number;
-  lastReinforcedAt: number;
-  evidence: EvidenceRef[];
+  readonly description?: string;
+  readonly firstSeenAt: number;
+  readonly lastReinforcedAt: number;
+  readonly evidence: readonly EvidenceRef[];
   /** weight 调整审计（correctEdge 写入） */
-  weightHistory?: EdgeWeightAudit[];
+  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -387,20 +387,20 @@ export const RecommendedEventEventRelationTypes = [
 ] as const;
 
 export interface EventEventEdge extends DecayingWeight {
-  id: string;
-  kind: 'event-event';
-  fromEventId: string;
-  toEventId: string;
-  relationType: string;
-  directed: boolean;
-  weight: number;
+  readonly id: string;
+  readonly kind: 'event-event';
+  readonly fromEventId: string;
+  readonly toEventId: string;
+  readonly relationType: string;
+  readonly directed: boolean;
+  readonly weight: number;
   /** 可选人可读注释（<=40 字） */
-  description?: string;
-  firstSeenAt: number;
-  lastReinforcedAt: number;
-  evidence: EvidenceRef[];
+  readonly description?: string;
+  readonly firstSeenAt: number;
+  readonly lastReinforcedAt: number;
+  readonly evidence: readonly EvidenceRef[];
   /** weight 调整审计（correctEdge 写入） */
-  weightHistory?: EdgeWeightAudit[];
+  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -414,21 +414,21 @@ export interface EventEventEdge extends DecayingWeight {
 export const RecommendedEventEntityRelationTypes = ['about', 'uses', 'located-at', 'produced', 'part-of'] as const;
 
 export interface EventEntityEdge extends DecayingWeight {
-  id: string;
-  kind: 'event-entity';
-  fromEventId: string;
-  toEntityId: string;
-  relationType: string;
+  readonly id: string;
+  readonly kind: 'event-entity';
+  readonly fromEventId: string;
+  readonly toEntityId: string;
+  readonly relationType: string;
   /** 事件→实体 始终有向（directed=true），保留字段以便与其他边签名一致 */
-  directed: boolean;
-  weight: number;
+  readonly directed: boolean;
+  readonly weight: number;
   /** 可选人可读注释（<=40 字） */
-  description?: string;
-  firstSeenAt: number;
-  lastReinforcedAt: number;
-  evidence: EvidenceRef[];
+  readonly description?: string;
+  readonly firstSeenAt: number;
+  readonly lastReinforcedAt: number;
+  readonly evidence: readonly EvidenceRef[];
   /** weight 调整审计（correctEdge 写入） */
-  weightHistory?: EdgeWeightAudit[];
+  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -450,20 +450,20 @@ export const RecommendedEntityEntityRelationTypes = [
 ] as const;
 
 export interface EntityEntityEdge extends DecayingWeight {
-  id: string;
-  kind: 'entity-entity';
-  fromEntityId: string;
-  toEntityId: string;
-  relationType: string;
-  directed: boolean;
-  weight: number;
+  readonly id: string;
+  readonly kind: 'entity-entity';
+  readonly fromEntityId: string;
+  readonly toEntityId: string;
+  readonly relationType: string;
+  readonly directed: boolean;
+  readonly weight: number;
   /** 可选人可读注释（<=40 字）。例：「绝巴是三角洲的高难度关卡」 */
-  description?: string;
-  firstSeenAt: number;
-  lastReinforcedAt: number;
-  evidence: EvidenceRef[];
+  readonly description?: string;
+  readonly firstSeenAt: number;
+  readonly lastReinforcedAt: number;
+  readonly evidence: readonly EvidenceRef[];
   /** weight 调整审计（correctEdge 写入） */
-  weightHistory?: EdgeWeightAudit[];
+  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -480,12 +480,12 @@ export interface EntityEntityEdge extends DecayingWeight {
  */
 export type ScoreMode = 'symmetric' | 'directed';
 
-/** 完整关系图快照（供 webui 渲染） */
+/** 关系图：整张，或其中一部分。各类都按 id 升序。整张的那份各处共用，只读 */
 export interface RelationGraphSnapshot {
-  persons: PersonNode[];
-  events: EventNode[];
-  entities: EntityNode[];
-  edges: RelationEdge[];
+  readonly persons: readonly PersonNode[];
+  readonly events: readonly EventNode[];
+  readonly entities: readonly EntityNode[];
+  readonly edges: readonly RelationEdge[];
 }
 
 /** 一次 consolidate() 的各项计数；带 LLM 增强时另有 llm 一项 */

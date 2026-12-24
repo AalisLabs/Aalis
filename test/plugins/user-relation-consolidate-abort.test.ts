@@ -147,7 +147,9 @@ async function boot(opts: {
     consolidationSkipLowScorePairs: false,
   });
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active') throw new Error('关系图插件没有激活');
-  const store = new RelationStore(app.bind({ memory }).memory, silentLogger());
+  /** 不经插件读写库里的图：每次另起一份存储，读到的是当时库里的 */
+  const stored = () => new RelationStore(app.bind({ memory }).memory, silentLogger());
+  const store = stored();
   for (const node of opts.entities ?? []) await store.upsertEntity(node);
   for (const node of opts.events ?? []) await store.upsertEvent(node);
   const consolidate = () =>
@@ -166,7 +168,7 @@ async function boot(opts: {
   const respond = (next: typeof answer) => {
     answer = next;
   };
-  return { app, store, signals, warns, run, consolidate, respond };
+  return { app, loadStored: () => stored().loadAll(), signals, warns, run, consolidate, respond };
 }
 
 const ABORTED = '指令 /relation.consolidate 已中止';
@@ -218,7 +220,7 @@ describe('关系图整理随停用中止', () => {
     await t.app.plugins.disable(userRelationPlugin.name);
     expect(t.signals[0]?.aborted).toBe(true);
     expect(await t.run).toBe(ABORTED);
-    expect((await t.store.loadAll()).entities.map(e => e.name)).toEqual(['三角洲行动']);
+    expect((await t.loadStored()).entities.map(e => e.name)).toEqual(['三角洲行动']);
     expect(t.warns).toEqual([]);
 
     await t.app.plugins.enable(userRelationPlugin.name);
@@ -230,7 +232,7 @@ describe('关系图整理随停用中止', () => {
     });
     expect(await t.consolidate()).toContain('摘要重写 1 条');
     expect(rewrites).toEqual(['summary']);
-    expect((await t.store.loadAll()).entities.map(e => e.summary)).toEqual(['一款战术射击游戏']);
+    expect((await t.loadStored()).entities.map(e => e.summary)).toEqual(['一款战术射击游戏']);
     await t.consolidate();
     expect(rewrites, '写成之后去掉了待重写标记').toEqual(['summary']);
   });

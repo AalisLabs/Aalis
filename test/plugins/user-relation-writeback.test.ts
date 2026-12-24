@@ -486,21 +486,6 @@ it('淘汰一条边产生的孤儿也算入删除统计', async () => {
   expect(report).toMatchObject({ deletedPersons: 1, deletedEvents: 1, deletedEdges: 1 });
 });
 
-it('只给人物设上限时不为裸事件淘汰建立人物对索引', async () => {
-  const { app, service } = await setup();
-  const a = await service.observePerson('p', 'a');
-  const b = await service.observePerson('p', 'b');
-  await service.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
-  const key = vi.spyOn(graphUtils, 'pairKeyOf');
-  try {
-    await service.evictByQuota({ maxPersons: 3, maxEvents: 0, maxEntities: 0, maxEdges: 0 });
-    expect(key).not.toHaveBeenCalled();
-  } finally {
-    key.mockRestore();
-    await app.stop();
-  }
-});
-
 it('清理全是孤儿的人物图只遍历一遍记录', async () => {
   const { app, service, mem } = await setup();
   for (const n of [100, 200, 400]) {
@@ -1047,7 +1032,7 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
         warn.mockClear();
         await mem.saveMetadata('user-relation', key, { ...base, ...patch });
         expect(await get(), JSON.stringify(patch)).toBeUndefined();
-        const graph = await service.loadAll();
+        const graph = await new RelationStore(fixedRef(mem), { warn }).loadAll();
         expect(Object.values(graph).flat()).toHaveLength(4);
         expect(warn).toHaveBeenCalledTimes(2);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining(key));
@@ -1171,6 +1156,34 @@ it('裸事件优先淘汰，即使有归属的事件更久未强化', async () =
     now.mockRestore();
     await app.stop();
   }
+});
+
+it('参与的人里有两个直接相连的才不算裸事件：与没参与的人相连、自己连自己的都还是裸事件，先淘汰', async () => {
+  const { service, store, app } = await setup();
+  const at = { firstSeenAt: 1, lastReinforcedAt: 1, weight: 0.5, evidence: [] };
+  const join = async (event: string, userId: string) => {
+    const { id } = await service.observePerson('p', userId);
+    const edge = { ...at, id: `${event}-${userId}`, kind: 'person-event', role: 'participant' } as const;
+    await store.upsertEdge({ ...edge, fromPersonId: id, toEventId: event });
+  };
+  const link = (id: string, from: string, to: string) => {
+    const edge = { ...at, id, kind: 'person-person', relationType: 'friend', directed: true } as const;
+    return store.upsertEdge({ ...edge, fromPersonId: from, toPersonId: to });
+  };
+  // a 最久没强化：不看裸不裸时先删它
+  for (const id of ['a', 'b', 'c']) {
+    const seen = { lastReinforcedAt: id === 'a' ? 1 : Date.now() - 1000, lastMentionedAt: 1, mentionCount: 1 };
+    await store.upsertEvent({ ...at, ...seen, id, title: id, sessionScope: 'global' });
+    for (const n of [0, 1]) await join(id, `${id}${n}`);
+  }
+  await join('a', 'a2');
+  await link('l1', 'p:a0', 'p:a1');
+  await link('l2', 'p:b0', 'p:a2');
+  await link('l3', 'p:c0', 'p:c0');
+  await service.evictByQuota({ ...unlimited, maxEvents: 3, targetPct: 0.34, hysteresisPct: 0 });
+  const left = (await service.loadAll()).events.map(e => e.id);
+  await app.stop();
+  expect(left).toEqual(['a']);
 });
 
 it('淘汰分里的证据条数最多按 10 条算：别的都相同时，12 个来源会话的事件不比 10 个的留得久', async () => {
@@ -1477,13 +1490,9 @@ it('淘汰不把快照里的衰减、排名或社群写到同编号的替换记�
   await store.upsertEvent({ ...event, lastReinforcedAt: 1 });
   const nextEvent = { ...event, lastReinforcedAt: 1, firstSeenAt: event.firstSeenAt + 1 };
   const nextPerson = { ...person, firstSeenAt: person.firstSeenAt + 1 };
-  const load = store.loadAll.bind(store);
-  vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
-    const snapshot = await load(...args);
-    await store.upsertEvent(nextEvent);
-    await store.upsertPerson(nextPerson);
-    return snapshot;
-  });
+  vi.spyOn(store, 'loadAll').mockResolvedValue(await store.loadAll());
+  await store.upsertEvent(nextEvent);
+  await store.upsertPerson(nextPerson);
   await service.evictByQuota({ ...unlimited, decay: { halfLifeDays: 1, floor: 0.3 } });
   expect(await store.getEvent(event.id)).toEqual(nextEvent);
   expect(await store.getPerson(person.platform, person.userId)).toEqual(nextPerson);
@@ -1500,7 +1509,7 @@ it('并发淘汰的回执只计实际删除的人物和边', async () => {
   await app.stop();
 });
 
-it.each([50, 100, 200])('一次遍历完成 %i 人的衰减、配额淘汰、孤儿清理与社群写回', async n => {
+it.each([50, 100, 200])('%i 人的衰减、配额淘汰、孤儿清理与社群写回都在内存里的那份图上做，不整张读库', async n => {
   const { app, service, mem, store } = await sharedEvent(n);
   const orphan = await service.createEntity({ name: '孤立', entityKind: 'thing', evidence: [] });
   await store.upsertEntity({ ...orphan, lastReinforcedAt: 1 });
@@ -1510,7 +1519,7 @@ it.each([50, 100, 200])('一次遍历完成 %i 人的衰减、配额淘汰、孤
     maxPersons: n / 2,
     decay: { halfLifeDays: 1, floor: 0.3 },
   });
-  expect(scans.mock.calls.filter(([ns]) => ns === 'user-relation')).toHaveLength(1);
+  expect(scans).not.toHaveBeenCalled();
   scans.mockRestore();
   expect(result).toEqual({ deletedPersons: n / 2, deletedEdges: n / 2, deletedEntities: 1, deletedEvents: 0 });
   const graph = await service.loadAll();
@@ -1542,7 +1551,7 @@ it.each(['清空', '重建'] as const)('读图后%s人物时淘汰不能删除�
   });
   const result = await service.evictByQuota({ ...personQuota, hysteresisPct: 0.2 });
   expect(result.deletedPersons).toBe(0);
-  const graph = await load();
+  const graph = await new RelationStore(fixedRef(mem), silentLogger()).loadAll();
   expect(graph.persons.map(p => p.displayName)).toEqual(expect.arrayContaining(['重建甲', '重建乙']));
   expect(graph.edges).toMatchObject([base]);
   await app.stop();

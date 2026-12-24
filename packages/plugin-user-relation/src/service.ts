@@ -15,7 +15,7 @@ import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import type { EmbeddingService } from '@aalis/api-embedding';
 import type { LLMModel, ModelRef } from '@aalis/api-llm';
-import type { MemoryService, MetadataEntry } from '@aalis/api-memory';
+import type { MemoryService } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { getSenderLabel, identityKey, parseIdentityKey } from '@aalis/schema-message';
 
@@ -53,7 +53,6 @@ import type {
 } from './types.js';
 
 import {
-  buildAdjacency,
   clamp01,
   clusterEntitiesByPairs,
   commonPrefix,
@@ -72,6 +71,7 @@ import {
   edgeDedupKey,
   edgeEndpoints,
   edgeReferences,
+  edgesByNode,
   effectiveWeight,
   embeddingHashFor,
   eventJaccard,
@@ -87,9 +87,11 @@ import {
   isDirectedEventEventRelation,
   isEdgeSelfLoop,
   isEvidenceFullyCovered,
+  isTwoWay,
   mergeAliases,
   mergeTwoEdges,
   type NodeKind,
+  neighborsOf,
   normalizeName,
   normalizeRelationType,
   pairKeyOf,
@@ -253,7 +255,7 @@ function nodeLookup(snapshot: RelationGraphSnapshot) {
   return (id: string) => person.get(id) ?? event.get(id) ?? entity.get(id);
 }
 
-function pathAdjacency(edges: RelationEdge[]) {
+function pathAdjacency(edges: readonly RelationEdge[]) {
   const adj = new Map<string, Array<{ next: string; edge: RelationEdge }>>();
   const add = (from: string, next: string, edge: RelationEdge) => {
     const list = adj.get(from);
@@ -263,22 +265,14 @@ function pathAdjacency(edges: RelationEdge[]) {
   for (const edge of edges) {
     const [from, to] = edgeEndpoints(edge);
     add(from, to, edge);
-    if (!('directed' in edge) || edge.kind === 'event-entity' || !edge.directed) add(to, from, edge);
+    if (isTwoWay(edge)) add(to, from, edge);
   }
   return adj;
 }
 
 /** 节点综合分用的图索引：节点按类别与 id 查，边按两端的 id 查、照图里的次序。只读，同一张图上评多个节点时建一次、共用 */
 function nodeScoreIndex(snapshot: RelationGraphSnapshot) {
-  const edges = new Map<string, RelationEdge[]>();
-  for (const edge of snapshot.edges) {
-    for (const id of edgeEndpoints(edge)) {
-      const list = edges.get(id);
-      if (list) list.push(edge);
-      else edges.set(id, [edge]);
-    }
-  }
-  return { nodes: indexNodes(snapshot), edges };
+  return { nodes: indexNodes(snapshot), edges: edgesByNode(snapshot.edges) };
 }
 
 /** 联系评分用的图索引：节点查找、路径邻接，与算共同邻居用的无向邻居集。只读，同一张图上评多对节点时建一次、共用 */
@@ -339,7 +333,7 @@ export const SCORE_EXPANSION_LIMIT = 1_000_000;
 const SLICE_MS = 50;
 
 /**
- * 整张图上的循环（两两比、合并、逐条回写与删除）里反复调：离上次让出满 SLICE_MS 时让出 SLICE_MS，别的会话的收发与定时器先跑；
+ * 整张图上的循环（两两比、合并、逐条回写、算分与删除）里反复调：离上次让出满 SLICE_MS 时让出 SLICE_MS，别的会话的收发与定时器先跑；
  * 没满时没有要等的。让出一段而不是只转一圈：收一条消息要十几次磁盘来回，每转一圈只够走一次。占住多久看事件循环忙了多久，等向量
  * 服务与存储回来的时间不算。在写入队列里的，让出期间别的写入照样排着，清空图不排队、读图的看得到写到一半的。
  * signal 在让出时已断开的（停用、停机）抛中止原因，循环停在这里；不给 signal 的不停：停在半路会留下半截的那几步
@@ -375,9 +369,9 @@ function discoverCommunities(
   return { memberships, primary, effectiveResolution };
 }
 
-/** 节点上记的 PageRank 与主社群：取算出时的值，记下算出的时刻 */
+/** 节点上记的 PageRank 与主社群：取算出时的值，记下算出的时刻。算的那张图上每个节点两样都有 */
 function rankFields(pr: Map<string, number>, primary: Map<string, string>, at: number) {
-  return (id: string) => ({ lastPageRank: pr.get(id)!, lastPageRankAt: at, communityId: primary.get(id) });
+  return (id: string) => ({ lastPageRank: pr.get(id)!, lastPageRankAt: at, communityId: primary.get(id)! });
 }
 
 /**
@@ -1252,9 +1246,7 @@ export class RelationService {
    * 查找等价的人-人边。对于对称关系 (directed=false)，(A→B, friend) 与 (B→A, friend)
    * 视为同一条边；只看其中一种方向即可命中。
    *
-   * @param snap 调用方已有的全图快照。给了就复用，不再自己读一次——`addPersonPersonEdge`
-   *   为「防孤儿」本就刚读过一遍，同一方法里再读一次是纯浪费（生产图上单次 listMetadata
-   *   中位 177ms）。**只在调用方能保证两次读之间无写操作时传**。
+   * @param snap 调用方已有的全图快照，在这一份里找；不给时在当前的全图里找
    */
   async findPersonPersonEdge(
     fromPersonId: string,
@@ -1327,17 +1319,15 @@ export class RelationService {
 
   @graphWrite
   private async runPruneOrphans() {
-    const rejects: MetadataEntry[] = [];
-    const orphans = findOrphans(await this.store.loadAll(rejects));
     const {
       counts: { deletedEdges, ...nodes },
-    } = await this.removeBatch(orphans, rejects);
+    } = await this.removeBatch(findOrphans(await this.store.loadAll()));
     return { ...nodes, deletedDanglingEdges: deletedEdges };
   }
 
   // 在写队列内核对整批，端点已变时不能只删它的边。清空独立于队列，逐次提交前仍要检查代次。停用、停机时照样删完：停在半路，有的
   // 节点没了边、自己还在。
-  private async removeBatch(batch: ReturnType<typeof findOrphans>, rejects: MetadataEntry[]) {
+  private async removeBatch(batch: ReturnType<typeof findOrphans>) {
     const breathe = timeSlice(undefined);
     const counts = { deletedPersons: 0, deletedEvents: 0, deletedEntities: 0, deletedEdges: 0 };
     const skipped = { counts, complete: false };
@@ -1383,7 +1373,7 @@ export class RelationService {
       counts.deletedEntities++;
     }
     const removed = new Set([...events, ...entities].map(e => e.id));
-    if (removed.size) await this.store.deleteMergeRejects(removed, rejects);
+    if (removed.size) await this.store.deleteMergeRejects(removed);
     return { counts, complete: true };
   }
 
@@ -1392,19 +1382,15 @@ export class RelationService {
     return this.track(() => this.rewriteSnapshot(decay));
   }
 
-  private async rewriteSnapshot(
-    decay: WeightDecayCfg,
-    breathe = timeSlice(this.signal),
-    snapshot?: RelationGraphSnapshot,
-  ) {
+  private async rewriteSnapshot(decay: WeightDecayCfg, breathe = timeSlice(this.signal)) {
     if (decay.halfLifeDays <= 0) {
       return { events: 0, entities: 0, edges: 0 };
     }
     const now = Date.now();
-    const snap = snapshot ?? (await this.store.loadAll());
+    const snap = await this.store.loadAll();
     // 快照只决定衰减基准。写入时保留并发编辑，跳过已删除或已重新强化的记录。
     const rewrite = async <T extends EventNode | EntityNode | RelationEdge>(
-      items: T[],
+      items: readonly T[],
       get: (id: string) => Promise<T | null | undefined>,
       put: (item: T) => Promise<void>,
     ) => {
@@ -1422,9 +1408,7 @@ export class RelationService {
             live.weight !== item.weight
           )
             return;
-          const updated = { ...live, weight, decayBase: live.decayBase ?? live.weight };
-          await put(updated);
-          Object.assign(item, updated);
+          await put({ ...live, weight, decayBase: live.decayBase ?? live.weight });
           count++;
         }, true);
       }
@@ -1515,12 +1499,13 @@ export class RelationService {
     const targetPct = quota.targetPct ?? 0.8;
     const decayCfg: WeightDecayCfg = quota.decay ?? { halfLifeDays: 0, floor: 0.3 };
     const breathe = timeSlice(this.signal);
-    // 从同一张图扣掉两轮孤儿、配额节点和它们的关联边，每条记录只进入一次删除清单。
-    const rejects: MetadataEntry[] = [];
-    const snap = await this.store.loadAll(rejects);
-    await this.rewriteSnapshot(decayCfg, breathe, snap);
+    await this.rewriteSnapshot(decayCfg, breathe);
+    // 从同一张图扣掉两轮孤儿、配额节点和它们的关联边，每条记录只进入一次删除清单。扣的是自己这份，换掉的是各类的整个列表
+    const snap: { -readonly [K in keyof RelationGraphSnapshot]: RelationGraphSnapshot[K] } = {
+      ...(await this.store.loadAll()),
+    };
     const removed: ReturnType<typeof findOrphans> = { persons: [], events: [], entities: [], danglingEdges: [] };
-    const drop = <T>(items: T[], batch: T[], deleted: T[]) => {
+    const drop = <T>(items: readonly T[], batch: readonly T[], deleted: T[]) => {
       if (!batch.length) return items;
       for (const item of batch) deleted.push(item);
       const set = new Set(batch);
@@ -1558,66 +1543,73 @@ export class RelationService {
       return (now - p.lastMentionedAt) / (mc * pr0);
     };
 
-    const eventOrder = () => {
-      // 仅淘汰事件时建索引。无实体锚点且参与人之间没有直连边的事件优先淘汰。
+    /** 事件的淘汰分。没有实体锚点、参与的人之间也没有直接相连的（裸事件）优先淘汰；这张索引只在要淘汰事件时建 */
+    const eventScore = async () => {
       const nakedTier = Number.MAX_SAFE_INTEGER / 2;
-      const anchoredEvents = new Set<string>();
-      const personPersonPairs = new Set<string>();
-      const eventParticipants = new Map<string, Set<string>>();
+      const anchored = new Set<string>();
+      const eventsOf = new Map<string, Set<string>>();
       for (const e of snap.edges) {
-        if (e.kind === 'event-entity' && e.relationType === 'part-of') {
-          anchoredEvents.add(e.fromEventId);
-        } else if (e.kind === 'person-event') {
-          if (!eventParticipants.has(e.toEventId)) eventParticipants.set(e.toEventId, new Set());
-          eventParticipants.get(e.toEventId)!.add(e.fromPersonId);
-        } else if (e.kind === 'person-person') {
-          personPersonPairs.add(pairKeyOf(e.fromPersonId, e.toPersonId));
+        if (e.kind === 'event-entity' && e.relationType === 'part-of') anchored.add(e.fromEventId);
+        else if (e.kind === 'person-event') {
+          if (!eventsOf.has(e.fromPersonId)) eventsOf.set(e.fromPersonId, new Set());
+          eventsOf.get(e.fromPersonId)!.add(e.toEventId);
         }
       }
-      const isNakedEvent = (ev: EventNode): boolean => {
-        if (anchoredEvents.has(ev.id)) return false;
-        const parts = [...(eventParticipants.get(ev.id) ?? [])];
-        for (let i = 0; i < parts.length; i++) {
-          for (let j = i + 1; j < parts.length; j++) {
-            if (personPersonPairs.has(pairKeyOf(parts[i], parts[j]))) return false;
-          }
-        }
-        return true;
-      };
-      return oldest((ev: EventNode) => ageScore(ev) + (isNakedEvent(ev) ? nakedTier : 0));
+      // 拿直接相连的人物对去查两人都参与的事件：一件事有许多人参与时，把参与的人两两组合要多得多
+      for (const e of snap.edges) {
+        if (e.kind !== 'person-person' || e.fromPersonId === e.toPersonId) continue;
+        await breathe();
+        const [few, many] = [e.fromPersonId, e.toPersonId]
+          .map(id => eventsOf.get(id) ?? new Set<string>())
+          .sort((a, b) => a.size - b.size);
+        for (const id of few) if (many.has(id)) anchored.add(id);
+      }
+      return (ev: EventNode) => ageScore(ev) + (anchored.has(ev.id) ? 0 : nakedTier);
     };
 
     let changed = false;
-    const evict = <T>(items: T[], cap: number, deleted: T[], order: () => (a: T, b: T) => number) => {
+    /** 超出配额的删分最高的几条，一样高的先删 id 靠前的 */
+    const evict = async <T>(
+      items: readonly T[],
+      cap: number,
+      deleted: T[],
+      scoring: () => ((item: T) => number) | Promise<(item: T) => number>,
+    ) => {
       const count = items.length - Math.floor(cap * targetPct);
       if (cap <= 0 || items.length < triggerCount(cap) || count === 0) return items;
       changed = true;
-      return drop(items, [...items].sort(order()).slice(0, count), deleted);
+      const score = await scoring();
+      const scored: Array<[number, T]> = [];
+      for (const item of items) {
+        await breathe();
+        scored.push([score(item), item]);
+      }
+      scored.sort(([a], [b]) => b - a);
+      return drop(
+        items,
+        scored.slice(0, count).map(([, item]) => item),
+        deleted,
+      );
     };
-    const oldest =
-      <T extends { id: string }>(score: (item: T) => number) =>
-      (a: T, b: T) =>
-        score(b) - score(a) || a.id.localeCompare(b.id);
-    snap.persons = evict(snap.persons, quota.maxPersons ?? 0, removed.persons, () => oldest(personAgeScore));
-    snap.events = evict(snap.events, quota.maxEvents, removed.events, eventOrder);
-    snap.entities = evict(snap.entities, quota.maxEntities, removed.entities, () => oldest(ageScore));
+    snap.persons = await evict(snap.persons, quota.maxPersons ?? 0, removed.persons, () => personAgeScore);
+    snap.events = await evict(snap.events, quota.maxEvents, removed.events, eventScore);
+    snap.entities = await evict(snap.entities, quota.maxEntities, removed.entities, () => ageScore);
     if (changed) snap.edges = drop(snap.edges, findOrphans(snap).danglingEdges, removed.danglingEdges);
 
-    // 关联边不再参与边配额，剩下的按有效权重与端点排名均值的乘积从低到高删除。
+    // 关联边不再参与边配额，剩下的按有效权重与端点排名均值的乘积（取负作分）从低到高删除。
     const edgeScore = (e: RelationEdge) => {
       const [a, b] = edgeEndpoints(e);
       const prAvg = (pr.get(a)! + pr.get(b)!) / 2;
-      return effectiveWeight(e.weight, e.lastReinforcedAt, now, decayCfg, e.decayBase) * Math.max(prAvg, 1e-6);
+      return -effectiveWeight(e.weight, e.lastReinforcedAt, now, decayCfg, e.decayBase) * Math.max(prAvg, 1e-6);
     };
-    snap.edges = evict(snap.edges, quota.maxEdges, removed.danglingEdges, () => (a, b) => edgeScore(a) - edgeScore(b));
+    snap.edges = await evict(snap.edges, quota.maxEdges, removed.danglingEdges, () => edgeScore);
     if (changed) prune();
-    const { counts, complete } = await this.removeBatch(removed, rejects);
+    const { counts, complete } = await this.removeBatch(removed);
     if (!complete || this.cleared) return counts;
 
     // 4) 把 PageRank 写回三类节点；同时运行社群发现（Louvain / Leiden / SLPA 可切换），把主社群 communityId 一并写回
     //    （同一批 snapshot 保证可比）。逐条核对完一次提交：标签只在同一批内可比，写到一半就让出，读图的会把两批的混在一起。
-    //    sqlite、inmemory 上一次提交对读图的是一下子换上的；mongodb、files 按序一条条写，写的那一段里仍读得到混着的
-    //    （见 MemoryService.commitMetadata）。
+    //    整批落库之后内存里的图才换上；mongodb、files 写到一半出错的，重读到的是混着的（见 MemoryService.commitMetadata）。
     {
       const alg: 'louvain' | 'leiden' | 'slpa' = quota.communityAlgorithm ?? 'louvain';
       const { memberships, primary } = discoverCommunities(snap, alg);
@@ -1629,7 +1621,7 @@ export class RelationService {
       );
       const fields = rankFields(pr, primary, now);
       const ranked = async <T extends { id: string; firstSeenAt: number }>(
-        nodes: T[],
+        nodes: readonly T[],
         get: (node: T) => Promise<T | undefined>,
       ) => {
         const written: T[] = [];
@@ -1693,92 +1685,34 @@ export class RelationService {
     sessionScope?: string;
     /** 在这张图上展开：全图，或这一轮取得到的那部分 */
     graph: RelationGraphSnapshot;
-  }): { persons: PersonNode[]; events: EventNode[]; entities: EntityNode[]; edges: RelationEdge[] } {
-    const empty = { persons: [], events: [], entities: [], edges: [] };
+    /** 只走、只收过得了的边（见 takenView）；不传时全过 */
+    visible?: (edge: RelationEdge) => boolean;
+  }): RelationGraphSnapshot {
     const starts = opts.startNodeIds;
-    if (opts.maxDepth < 0 || opts.maxBreadth < 0 || starts.length === 0) return empty;
+    if (opts.maxDepth < 0 || opts.maxBreadth < 0 || starts.length === 0)
+      return { persons: [], events: [], entities: [], edges: [] };
     const effectiveBreadth = opts.maxBreadth === 0 ? Number.MAX_SAFE_INTEGER : opts.maxBreadth;
 
     const snapshot = withinScope(opts.graph, opts.sessionScope);
-    const {
-      peByPerson,
-      ppByPerson,
-      peByEvent,
-      pentByPerson,
-      pentByEntity,
-      eeByEvent,
-      eentByEvent,
-      eentByEntity,
-      ententByEntity,
-    } = buildAdjacency(snapshot.edges);
-
-    // 起点 kind 推断：先查 persons/events/entities 集合
-    const personIdSet0 = new Set(snapshot.persons.map(p => p.id));
-    const eventIdSet0 = new Set(snapshot.events.map(e => e.id));
-    const entityIdSet0 = new Set(snapshot.entities.map(e => e.id));
-    const inferKind = (id: string): NodeKind | undefined => {
-      if (personIdSet0.has(id)) return 'person';
-      if (eventIdSet0.has(id)) return 'event';
-      if (entityIdSet0.has(id)) return 'entity';
-      // 兜底：含冒号当 person（兼容 platform:userId 即便尚未入库）
-      return id.includes(':') ? 'person' : undefined;
+    const incident = edgesByNode(snapshot.edges);
+    const edgesOf = (id: string) => {
+      const edges = incident.get(id) ?? [];
+      return opts.visible ? edges.filter(opts.visible) : edges;
     };
 
-    const visited = new Set<string>();
-    const queue: Array<{ id: string; kind: NodeKind; depth: number }> = [];
-    for (const sid of starts) {
-      if (visited.has(sid)) continue;
-      const k = inferKind(sid);
-      if (!k) continue;
-      visited.add(sid);
-      queue.push({ id: sid, kind: k, depth: 0 });
-    }
+    // 起点要在图里；含冒号的是人，尚未入库也收下
+    const nodeOf = nodeLookup(snapshot);
+    const visited = new Set(starts.filter(id => id.includes(':') || nodeOf(id)));
+    const queue = [...visited].map(id => ({ id, depth: 0 }));
 
     while (queue.length > 0) {
       const cur = queue.shift()!;
       if (cur.depth >= opts.maxDepth) continue;
-      const neighbors: Array<{ id: string; kind: NodeKind; weight: number }> = [];
-      if (cur.kind === 'person') {
-        for (const e of ppByPerson.get(cur.id) ?? []) {
-          const other = e.fromPersonId === cur.id ? e.toPersonId : e.fromPersonId;
-          neighbors.push({ id: other, kind: 'person', weight: e.weight });
-        }
-        for (const e of peByPerson.get(cur.id) ?? []) {
-          neighbors.push({ id: e.toEventId, kind: 'event', weight: e.weight });
-        }
-        for (const e of pentByPerson.get(cur.id) ?? []) {
-          neighbors.push({ id: e.toEntityId, kind: 'entity', weight: e.weight });
-        }
-      } else if (cur.kind === 'event') {
-        for (const e of peByEvent.get(cur.id) ?? []) {
-          neighbors.push({ id: e.fromPersonId, kind: 'person', weight: e.weight });
-        }
-        for (const e of eeByEvent.get(cur.id) ?? []) {
-          const other = e.fromEventId === cur.id ? e.toEventId : e.fromEventId;
-          neighbors.push({ id: other, kind: 'event', weight: e.weight });
-        }
-        for (const e of eentByEvent.get(cur.id) ?? []) {
-          neighbors.push({ id: e.toEntityId, kind: 'entity', weight: e.weight });
-        }
-      } else {
-        // entity
-        for (const e of pentByEntity.get(cur.id) ?? []) {
-          neighbors.push({ id: e.fromPersonId, kind: 'person', weight: e.weight });
-        }
-        for (const e of eentByEntity.get(cur.id) ?? []) {
-          neighbors.push({ id: e.fromEventId, kind: 'event', weight: e.weight });
-        }
-        for (const e of ententByEntity.get(cur.id) ?? []) {
-          const other = e.fromEntityId === cur.id ? e.toEntityId : e.fromEntityId;
-          neighbors.push({ id: other, kind: 'entity', weight: e.weight });
-        }
-      }
-      neighbors.sort((a, b) => b.weight - a.weight);
       let added = 0;
-      for (const n of neighbors) {
-        if (visited.has(n.id)) continue;
-        visited.add(n.id);
-        queue.push({ id: n.id, kind: n.kind, depth: cur.depth + 1 });
+      for (const id of neighborsOf(cur.id, edgesOf(cur.id))) {
+        if (visited.has(id)) continue;
+        visited.add(id);
+        queue.push({ id, depth: cur.depth + 1 });
         added++;
         if (added >= effectiveBreadth) break;
       }
@@ -1787,8 +1721,11 @@ export class RelationService {
     const persons = snapshot.persons.filter(p => visited.has(p.id));
     const events = snapshot.events.filter(e => visited.has(e.id));
     const entities = snapshot.entities.filter(e => visited.has(e.id));
-    const edges = snapshot.edges.filter(e => edgeEndpoints(e).every(id => visited.has(id)));
-    return { persons, events, entities, edges };
+    const edges = new Set<RelationEdge>();
+    // 照图里的次序（按 id 升序）
+    for (const id of visited)
+      for (const e of edgesOf(id)) if (edgeEndpoints(e).every(end => visited.has(end))) edges.add(e);
+    return { persons, events, entities, edges: [...edges].sort((a, b) => (a.id < b.id ? -1 : 1)) };
   }
 
   /**
@@ -2302,7 +2239,7 @@ export class RelationService {
       summariesRewritten?: number;
     }
   > {
-    // 满图读一次占住进程 0.1 到 0.5 秒：各步共用一份，改过图或等过模型的一步之后才重读，读之前先让出
+    // 各步共用一份，改过图或等过模型的一步之后才重读，读之前先让出：每一步都要把图从头过一遍
     const breathe = timeSlice(this.signal);
     const reread = async () => {
       await breathe();
@@ -2531,7 +2468,7 @@ export class RelationService {
         // 向量只对生成它的名称、类别和摘要有效。
         return hashOf(left) === embedCache.get(a.id)!.hash && hashOf(right) === embedCache.get(b.id)!.hash;
       };
-      const collect = async (list: EntityNode[], crossKind: boolean) => {
+      const collect = async (list: readonly EntityNode[], crossKind: boolean) => {
         const threshold = crossKind ? 0.9 : 0.86;
         for (let i = 0; i + 1 < list.length; i++) {
           await breathe();
@@ -2958,7 +2895,7 @@ export class RelationService {
                 live,
               ));
             if (!dup) lateralParentsCreated++;
-            graph.entities.push(parentEntity);
+            graph = { ...graph, entities: [...graph.entities, parentEntity] };
             for (const child of cluster.members) {
               if (child.id === parentEntity.id) continue;
               await this.addEntityEntityEdge(
@@ -3522,7 +3459,7 @@ export class RelationService {
 
     const snapshot = await this.store.loadAll();
     // 两端都要是活节点：一端已被删（本 pass 前面的合并删掉的、调用方拿着旧 id 的）时什么都不改，免得把活节点的边改指到死 id 上
-    const findPair = <T extends EntityNode | EventNode>(nodes: T[]) => ({
+    const findPair = <T extends EntityNode | EventNode>(nodes: readonly T[]) => ({
       alias: nodes.find(n => n.id === aliasId),
       canonical: nodes.find(n => n.id === canonicalId),
     });
@@ -3925,7 +3862,7 @@ export class RelationService {
    */
   _scoreAllNodes(snap: RelationGraphSnapshot, index: ReturnType<typeof nodeScoreIndex>) {
     const all: Array<{ id: string; kind: NodeKind; score: number }> = [];
-    const add = (nodes: { id: string }[], kind: NodeKind) => {
+    const add = (nodes: ReadonlyArray<{ id: string }>, kind: NodeKind) => {
       for (const { id } of nodes)
         all.push({ id, kind, score: this._computeSingleNodeScore(id, index)!.compositeScore });
     };
@@ -4226,8 +4163,8 @@ export class RelationService {
    */
   getCommunityPeers(
     personId: string,
-    /** 在这张图上找：全图，或这一轮取得到的那部分 */
-    snap: RelationGraphSnapshot,
+    /** 在这些人里找：全图的，或这一轮取得到的那部分 */
+    snap: Pick<RelationGraphSnapshot, 'persons'>,
     limit = 5,
   ): {
     personId: string;
@@ -4389,9 +4326,9 @@ export class RelationService {
       personsInScope = snap.persons.filter(p => scopePersonIds.has(p.id));
     }
     // 按 community 分组（用 primary 主社群，避免一节点重复列在多社群）
-    const personsByCom = new Map<string, typeof personsInScope>();
-    const eventsByCom = new Map<string, typeof eventsInScope>();
-    const entitiesByCom = new Map<string, typeof entitiesInScope>();
+    const personsByCom = new Map<string, PersonNode[]>();
+    const eventsByCom = new Map<string, EventNode[]>();
+    const entitiesByCom = new Map<string, EntityNode[]>();
     for (const p of personsInScope) {
       const c = primary.get(p.id);
       if (!c) continue;
