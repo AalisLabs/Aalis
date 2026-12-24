@@ -1,7 +1,9 @@
+import { describeError } from '@aalis/api-llm';
 import type { Network } from '@aalis/api-network';
+import { withoutLocations } from '@aalis/api-storage';
 import { IMAGE_PROXY_HEADER } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
-import { textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, toSource } from '@aalis/schema-i18n';
 import { FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import type express from 'express';
 import { clientGone, route } from '../route.js';
@@ -70,8 +72,14 @@ export function registerProxyRoutes(
       return;
     }
 
+    /** 告警与应答里网址只写主机名：查询串里可能有签名，前面可能带账号密码 */
+    const failed = (reason: string | TextRef) =>
+      logger.warn(`图片代理失败（${URL.parse(raw)?.hostname ?? '网址写错'}）：${toSource(reason)}`);
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => ac.abort(new TextError(t('proxyTimedOut', { seconds: FETCH_TIMEOUT_MS / 1000 }))),
+      FETCH_TIMEOUT_MS,
+    );
     // 客户端断开时连上游、读文件头与转发都随之停下
     const gone = clientGone(res);
 
@@ -88,7 +96,7 @@ export function registerProxyRoutes(
       if (!upstream.ok) {
         await upstream.body?.cancel().catch(() => {});
         const error = t('upstreamStatus', { status: upstream.status });
-        logger.warn(`图片代理失败 url=${raw} err=${toSource(error)}`);
+        failed(error);
         res.status(upstream.status).json({ error });
         return;
       }
@@ -168,8 +176,8 @@ export function registerProxyRoutes(
     } catch (err) {
       // 客户端已断开：没有谁等这条应答，不是代理失败，不记告警
       if (gone.aborted) return;
-      const reason = textOf(err);
-      logger.warn(`图片代理失败 url=${raw} err=${toSource(reason)}`);
+      const reason = withoutLocations(describeError(err), raw);
+      failed(reason);
       if (!res.headersSent) res.status(502).json({ error: t('proxyFailed', { error: reason }) });
       else res.end();
     } finally {

@@ -54,6 +54,51 @@ describe('forwardedChat：信封与给界面的事实', () => {
     expect(forwardedChat(expanded('x'.repeat(601)), null).content).toContain(`${'x'.repeat(600)}${SUFFIX}\n</forward>`);
   });
 
+  it.each([
+    ['地址', 580],
+    ['描述', 592],
+    ['种类', 597],
+    ['种类的第一个字', 598],
+    ['开头的括号', 599],
+    ['最后的括号', 600 - '[图片: 一只猫 | ref:attachments:/zz/a.png'.length],
+  ])('截断边界落在附件引用里（%s）：这条引用整条不要，前面的照留', (_where, before) => {
+    const head = '[图片 | ref:attachments:/zz/0.png]'.padEnd(before, 'x');
+    const chat = forwardedChat(expanded(`${head}[图片: 一只猫 | ref:attachments:/zz/a.png] 之后`), null);
+    expect(chat.facts?.text).toBe(head);
+    expect(chat.content).toContain(`${head}${SUFFIX}`);
+  });
+
+  it.each([
+    ['短的', '在吗\n[文件太大了发不出来，晚点再说'],
+    ['正好到上限', `${'x'.repeat(590)}[图片1和2都好看`.padEnd(600, '。')],
+  ])('没截断、最后一句里手打的「[文件」「[图片」没有右括号（%s）：原样放入，不标截断', (_length, text) => {
+    const chat = forwardedChat(expanded(text), null);
+    expect(chat.facts).toEqual({ count: 1, participants: ['甲(10001)'], text });
+    expect(chat.content).toContain(`\n${text}\n</forward>`);
+  });
+
+  it('同一行里手打的「[文件」不算引用：切点落在后面的引用里，只去掉那一条', () => {
+    const head = '在吗\n[文件清单如下：'.padEnd(590, 'x');
+    const chat = forwardedChat(expanded(`${head}[图片 | ref:attachments:/zz/a.png] 之后`), null);
+    expect(chat.facts?.text).toBe(head);
+  });
+
+  it('附件引用在切点之后：照 600 字截', () => {
+    const text = `${'x'.repeat(610)}[图片 | ref:attachments:/zz/a.png]`;
+    expect(forwardedChat(expanded(text), null).facts?.text).toBe('x'.repeat(600));
+  });
+
+  it('切点正好在一条引用的后面：这条引用照留', () => {
+    const image = '[图片: 一只猫 | ref:attachments:/zz/a.png]';
+    const head = `${'x'.repeat(600 - image.length)}${image}`;
+    expect(forwardedChat(expanded(`${head}${image}`), null).facts?.text).toBe(head);
+  });
+
+  it('更早的一行里没写完的「[文件」不算：后面的行照留', () => {
+    const text = `[文件清单\n${'x'.repeat(700)}`;
+    expect(forwardedChat(expanded(text), null).facts?.text).toBe(text.slice(0, 600));
+  });
+
   it('事实：条数、参与者与原文；原文超过上限时是截断处之前的那段并标出截断', () => {
     const short = forwardedChat(expanded('短原文'), null);
     expect(short.id).toBe('f1');
@@ -66,10 +111,10 @@ describe('forwardedChat：信封与给界面的事实', () => {
     });
   });
 
-  it('有摘要：信封正文写「摘要：」加摘要，事实的文字只是摘要', () => {
-    const chat = forwardedChat(expanded('原文'), '说了三件事');
+  it('有摘要：信封正文写「摘要：」加摘要，事实的文字只是摘要，原文再长也不标截断', () => {
+    const chat = forwardedChat(expanded('原文'.repeat(400)), '说了三件事');
     expect(chat.content).toBe('<forward id="f1" count=1 participants="甲(10001)">\n摘要：说了三件事\n</forward>');
-    expect(chat.facts?.text).toBe('说了三件事');
+    expect(chat.facts).toEqual({ count: 1, participants: ['甲(10001)'], text: '说了三件事' });
   });
 
   it('参与者多于 8 个：信封头一行末尾照旧写没列出的人数，事实另记人数', () => {

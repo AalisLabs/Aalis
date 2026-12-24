@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Network } from '../../packages/api-network/src/index.js';
@@ -304,6 +305,25 @@ describe('cacheOneAttachment 没存下时交出原因', () => {
     const broken = new ReadableStream({ pull: controller => controller.error(new Error('zz-断流')) });
     expect(await from(async () => new Response(broken))).toBeNull();
     expect(reasons).toEqual(['附件下载失败：zz-断流']);
+  });
+
+  it('连不上：写底下的原因', async () => {
+    const refused = new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 192.0.2.1:443') });
+    expect(await from(() => Promise.reject(refused))).toBeNull();
+    expect(reasons).toEqual(['附件下载失败：fetch failed ← connect ECONNREFUSED 192.0.2.1:443']);
+  });
+
+  it('网址写坏了，网络服务的原话里带着整个网址：整个去掉', async () => {
+    const fetchUntrusted = (address: string) => Promise.reject(new Error(`${address} 不是网址。`));
+    const broken = 'https://bad host.invalid/a?rkey=zz-secret';
+    expect(await cache({}, {}, 'file', broken, 1000, never, undefined, { fetchUntrusted })).toBeNull();
+    expect(reasons).toEqual(['附件下载失败：… 不是网址。']);
+  });
+
+  it('实现端给的本机路径读不到：只写文件名，不写在哪个目录', async () => {
+    const proc = { readExternalFile: (path: string) => readFile(path) };
+    expect(await cache({}, proc, 'audio', '/zz-someone/App Data/zz-voice.mp3', 1000, never)).toBeNull();
+    expect(reasons).toEqual(["附件下载失败：ENOENT: no such file or directory, open 'zz-voice.mp3'"]);
   });
 
   it('data URL 解不开：按下载失败报', async () => {

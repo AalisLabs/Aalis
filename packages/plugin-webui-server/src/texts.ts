@@ -166,6 +166,7 @@ const SOURCE = {
   imageTooLarge: '图片过大 ({size} > {max})',
   noUpstreamBody: '上游无响应体',
   proxyFailed: '代理失败：{error}',
+  proxyTimedOut: '{seconds} 秒没取完，已停下',
   invalidHandle: '文件句柄无效',
   fileGone: '文件已不在',
   readFailed: '读取文件失败',

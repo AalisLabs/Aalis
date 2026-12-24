@@ -125,7 +125,7 @@ memory / vectorstore / persona 等后端消费者复用它。四条规则：
 
 | 输入 | 输出 | 说明 |
 |---|---|---|
-| 本机路径：宿主机绝对路径（`/abs`、`C:\path`、`C:/path`，判据是 `isHostAbsolutePath`）与数据目录简写 `~/…` | 抛配置错误 | 写明要填 storage URI，并按 fallbackRoot 与路径末段举例（`/private/tmp/aalis.db` → 如 `data:/aalis.db`）；不带堆栈 |
+| 本机路径：宿主机绝对路径（`/abs`、`C:\path`、`C:/path`、`\\host\share`，判据是 `isHostAbsolutePath`）与数据目录简写 `~/…` | 抛配置错误 | 写明要填 storage URI，并按 fallbackRoot 与路径末段举例（`/private/tmp/aalis.db` → 如 `data:/aalis.db`）；不带堆栈 |
 | 已含 `:/`（如 `data:/x`） | 原样返回 | 已是 URI |
 | `foo/bar`（含 `/`） | `foo:/bar` | 首段当根名 |
 | `name`（单段裸名，无 `/`） | `data:/name` | **裸名归到 fallbackRoot 的相对路径，不当成根名** |

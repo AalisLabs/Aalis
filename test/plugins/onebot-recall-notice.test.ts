@@ -91,6 +91,22 @@ describe('buildRecallNoticeContent', () => {
     );
   });
 
+  it('带附件的：引用只留种类与描述，地址不占摘录的字、不断在一半', () => {
+    const photo = `[图片: 一只橘猫趴在键盘上 | ref:attachments:/zz/${'a'.repeat(60)}.png]`;
+    const video = `[视频]\n[视频 | ref:https://h.invalid/v.mp4?rkey=${'k'.repeat(60)}] [画面] 海边日落`;
+    const said = (content: string) =>
+      buildRecallNoticeContent({ isGroup: true, userLabel: '甲(1)', original: { content } });
+    expect(said(`看\n${photo}\n${photo}`)).toBe(
+      '[notice/group_recall] 甲(1) 撤回了一条消息（原文：「看 [图片: 一只橘猫趴在键盘上] [图片: 一只橘猫趴在键盘上]」）',
+    );
+    expect(said(video)).toBe('[notice/group_recall] 甲(1) 撤回了一条消息（原文：「[视频] [视频] [画面] 海边日落」）');
+    // 描述照原样留着；种类不对的不是附件引用
+    const plain = '[branch:main | ref:release-12]';
+    expect(said(`${plain}[文件: $& $1.txt | ref:data:/甲 | ref:乙.txt]`)).toBe(
+      `[notice/group_recall] 甲(1) 撤回了一条消息（原文：「${plain}[文件: $& $1.txt]」）`,
+    );
+  });
+
   it('存档没记标签（没加前缀）：正文自己以「[公告]: 」开头时原样摘录', () => {
     const out = buildRecallNoticeContent({
       isGroup: true,

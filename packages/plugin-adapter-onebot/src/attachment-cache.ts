@@ -15,12 +15,13 @@
 // ============================================================
 
 import { Buffer } from 'node:buffer';
+import { describeError } from '@aalis/api-llm';
 import { type AttachmentInput, inlineBase64 } from '@aalis/api-media';
 import { type Network, readCapped } from '@aalis/api-network';
 import type { ProcessService } from '@aalis/api-process';
-import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
+import { isStorageUri, isWebUrl, type StorageService, withoutLocations } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
-import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
+import { type TextRef, toSource } from '@aalis/schema-i18n';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { t } from './texts.js';
 import { ATTACHMENT_LABELS } from './types.js';
@@ -121,7 +122,7 @@ export async function cacheOneAttachment(
   } catch (err) {
     // 中止不是取不到：抛中止原因，调用方停下
     signal.throwIfAborted();
-    return fail(t('attachmentNotFetched', { error: textOf(err) }));
+    return fail(t('attachmentNotFetched', { error: withoutLocations(describeError(err), String(source)) }));
   }
   if (!buf || buf.byteLength > maxBytes) return fail(t('attachmentTooLarge', { max: maxBytes }));
   if (kind === 'audio') {

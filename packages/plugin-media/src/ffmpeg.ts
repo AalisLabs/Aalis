@@ -8,7 +8,7 @@
 import { Buffer } from 'node:buffer';
 import { describeError } from '@aalis/api-llm';
 import { inlineBase64 } from '@aalis/api-media';
-import { isStorageUri, isWebUrl } from '@aalis/api-storage';
+import { isStorageUri, isWebUrl, withoutLocations } from '@aalis/api-storage';
 import { toSource } from '@aalis/schema-i18n';
 import { detectMediaFormat, FILE_HEAD_BYTES, isAnimatedImage, type MediaFormatName } from '@aalis/util-file-signature';
 import { getMediaRuntime } from './runtime.js';
@@ -36,14 +36,13 @@ export function staticImageSource(
 }
 
 /**
- * 来源的字节没取到：what 是取的什么，data 是来源，cause 是底下的错。这句话进日志，也写进给她看的正文、群里她可能照着说：网址只写
- * 主机名（路径与查询串里有签名，前面可能带账号密码），原因里已经有它的不重复；系统报错末尾的本机路径去掉；折成一行、去掉句号，
- * 好接进别的句子
+ * 来源的字节没取到：what 是取的什么，data 是来源，cause 是底下的错。这句话进日志，也写进给她看的正文、群里她可能照着说：不写签名与
+ * 本机的目录（见 withoutLocations），网址只写主机名，原因里已经有它的不重复；系统报错末尾的那个文件去掉；折成一行、去掉句号，好接进
+ * 别的句子
  */
 export class SourceUnread extends Error {
   constructor(what: string, data: string, cause: unknown) {
-    const reason = toSource(describeError(cause))
-      .replace(/https?:\/\/\S+/gi, url => URL.parse(url)?.hostname ?? '…')
+    const reason = toSource(withoutLocations(describeError(cause), data))
       .replace(/\s+/g, ' ')
       .replace(/, \w+ '.*'/, '')
       .replace(/。$/, '');

@@ -77,7 +77,7 @@ private asrProcessors(): MediaProcessor[] {
       capability: 'audio',
       displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
       priority: e.priority,
-      // data：音频先由 media 读成的 base64 data URL，已是内联的原样
+      // data：音频先由 media 读成的 base64 data URL，类型按文件头写，内联的也重写
       transcribe: async input => (await asr.transcribe({ ...input, attachment: { ...input.attachment, data } })).text,
     };
   });

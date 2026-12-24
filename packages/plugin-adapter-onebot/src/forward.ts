@@ -18,12 +18,14 @@ import { forwardSender, forwardSenderId, participantsForModel, segmentSource } f
 
 import {
   ATTACHMENT_REF_KINDS,
+  buildAttachmentRefMatcher,
   escapeMarkup,
   type ForwardedChat,
   type ForwardFacts,
   formatAttachmentRef,
   joinRendered,
   labelName,
+  parseAttachmentRefs,
   type RenderedPart,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
@@ -379,15 +381,28 @@ export async function expandForward(
   };
 }
 
+/** 正文截到哪里：至多 600 字（代理安全），落在一条附件引用里时截到它前面，断开的取不到东西 */
+function cutAt(full: string): number {
+  const end = truncateChars(full, 600).length;
+  // 引用里没有换行：切点后面的行不必看
+  const lines = full.slice(0, `${full}\n`.indexOf('\n', end));
+  for (const { kind, ref } of parseAttachmentRefs(lines))
+    for (const { index, 0: written } of lines.matchAll(buildAttachmentRefMatcher(kind, ref)))
+      if (index < end && index + written.length > end) return index;
+  return end;
+}
+
 /**
  * 一段展开交出的转发：给界面的事实与给模型的信封出自同一份事实，信封的写法逐字不变（存档正文因此不变）。有摘要时文字是摘要，
- * 摘要是模型写的字，与用户写的字同样转义；没有时是截到 600 字的原文。「摘要：」、没列出的人数与截断说明是给模型的字，只在信封里
+ * 摘要是模型写的字，与用户写的字同样转义；没有时是截到 600 字的原文（见 {@link cutAt}）。
+ * 「摘要：」、没列出的人数与截断说明是给模型的字，只在信封里
  */
 export function forwardedChat(expanded: ExpandedForward, summary: string | null): ForwardedChat {
   const summarized = summary?.trim();
   // 代理安全截断：信封随消息归档、进 agent 与 Laya 的请求，截在 emoji 中间留下的孤代理会让严格的 JSON 解析器或分词器拒收
-  const text = summarized ? escapeMarkup(summarized) : truncateChars(expanded.fullText, 600);
-  const cutOff = !summarized && text.length < expanded.fullText.length;
+  const cut = expanded.fullText.slice(0, cutAt(expanded.fullText));
+  const cutOff = !summarized && cut.length < expanded.fullText.length;
+  const text = summarized ? escapeMarkup(summarized) : cut;
   const facts: ForwardFacts = {
     count: expanded.count,
     participants: expanded.participants,

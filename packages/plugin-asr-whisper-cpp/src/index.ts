@@ -14,11 +14,11 @@ import { type Network, network, readCapped } from '@aalis/api-network';
 import type { ProcessService, TempDirHandle } from '@aalis/api-process';
 import { processService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
-import { isStorageUri, isWebUrl, storage as storageService } from '@aalis/api-storage';
+import { isStorageUri, isWebUrl, storage as storageService, withoutLocations } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError } from '@aalis/schema-i18n';
+import { TextError, toSource } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -124,27 +124,36 @@ function deadline(ms: number): () => boolean {
   return () => limit?.aborted === true;
 }
 
-/** 用 ffmpeg 把任意音频转成 whisper 需要的 16kHz mono wav，写到 outLocal。中止时抛中止原因，不按转码失败报 */
+/**
+ * 子进程为什么没成：它最后说的 200 字，什么都没说的（如被信号停掉）写进程服务的报错。这句话进日志，也回给模型：文件只写名字，不写
+ * 在本机哪个目录，paths 是交给它的各个路径与临时目录。先去掉目录再截，截在路径中间的认不出是绝对路径
+ */
+const lastWords = (err: Error & { result?: { stderr: string } }, ...paths: string[]) =>
+  toSource(withoutLocations(err.result?.stderr.trim() || err.message, ...paths)).slice(-200);
+
+/** 用 ffmpeg 把任意音频转成 whisper 需要的 16kHz mono wav，写进 work，交回它的路径。中止时抛中止原因，不按转码失败报 */
 async function toWav16k(
   proc: ProcessService,
   input: string,
-  outLocal: string,
+  work: TempDirHandle,
   timeoutMs: number,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<string> {
   const timedOut = deadline(timeoutMs);
+  const wav = `${work.path}/audio.16k.wav`;
   await proc
     // 必须给超时：process-local 的 spawn 只在 opts.timeout>0 时才武装 killTree，
     // 否则子进程不退就永不 settle——调用方不中止时整轮 agent 一直阻塞。中止信号另交给它，中止时按进程组停掉
-    .execFile('ffmpeg', ['-y', '-i', input, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', outLocal], {
+    .execFile('ffmpeg', ['-y', '-i', input, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav], {
       timeout: timeoutMs,
       signal,
     })
-    .catch((err: Error & { result?: { stderr: string } }) => {
+    .catch(err => {
       signal.throwIfAborted();
       if (timedOut()) throw new TextError(t('convertTimedOut', { seconds: timeoutMs / 1000 }));
-      throw new Error(`ffmpeg 转码失败：${(err.result?.stderr ?? err.message).slice(-200)}`);
+      throw new Error(`ffmpeg 转码失败：${lastWords(err, input, work.path)}`);
     });
+  return wav;
 }
 
 const uses = { logger, config, lifecycle, provide, network, proc: processService, storage: storageService };
@@ -186,9 +195,8 @@ function buildAsrService(
       const work = await proc.makeTempDir('whisper');
       try {
         const source = await materializeAudio(work, storage, network, input.attachment.data, signal);
-        const wavLocal = `${work.path}/audio.16k.wav`;
         // 转码给一半预算，识别拿完整预算：两段子进程都卡住时上界是 1.5 × timeoutMs（远程下载另有 15 秒上限）
-        await toWav16k(proc, source, wavLocal, Math.max(0, Math.floor(cfg.timeoutMs / 2)), signal);
+        const wavLocal = await toWav16k(proc, source, work, Math.max(0, Math.floor(cfg.timeoutMs / 2)), signal);
         const lang = input.language ?? cfg.language;
         const args = [
           '-m',
@@ -203,14 +211,12 @@ function buildAsrService(
           '--output-txt',
         ];
         const timedOut = deadline(cfg.timeoutMs);
-        const r = await proc
-          .execFile(cfg.binaryPath, args, { timeout: cfg.timeoutMs, signal })
-          .catch((err: Error & { result?: { stderr: string } }) => {
-            // 中止不是识别失败：抛中止原因
-            signal.throwIfAborted();
-            if (timedOut()) throw new TextError(t('transcribeTimedOut', { seconds: cfg.timeoutMs / 1000 }));
-            throw new Error(`whisper-cli 失败：${(err.result?.stderr ?? err.message).slice(-200)}`);
-          });
+        const r = await proc.execFile(cfg.binaryPath, args, { timeout: cfg.timeoutMs, signal }).catch(err => {
+          // 中止不是识别失败：抛中止原因
+          signal.throwIfAborted();
+          if (timedOut()) throw new TextError(t('transcribeTimedOut', { seconds: cfg.timeoutMs / 1000 }));
+          throw new Error(`whisper-cli 失败：${lastWords(err, cfg.binaryPath, cfg.modelPath, work.path)}`);
+        });
         // whisper-cli 在 wav 旁生成 <wav>.txt（即 work 目录内）；读不到时回退 stdout
         let text = '';
         try {

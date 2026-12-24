@@ -244,6 +244,7 @@ export interface StorageService {
 
 import { defineService } from '@aalis/core';
 import { configError, parseInstanceId } from '@aalis/schema-config';
+import { type TextRef, toSource } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 /** 存储 URI 的 scheme 文法：`<root>:/<path>`，root 以字母开头 + 字母/数字/下划线/连字符。 */
@@ -302,11 +303,63 @@ export function canIssueFileHandle(uri: string): boolean {
 }
 
 /**
- * 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`）：不是存储地址。
+ * 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`、Windows 共享目录的 `\\host\share`）：不是存储地址。
  * Windows 盘符文法与单字母根名冲突，一律按盘符认（根名文法见 docs/concepts/storage-uri-grammar.md）
  */
 export function isHostAbsolutePath(input: string): boolean {
-  return /^(?:\/|[a-zA-Z]:[\\/])/.test(input);
+  return /^(?:\/|\\\\|[a-zA-Z]:[\\/])/.test(input);
+}
+
+/**
+ * 一句话里本机绝对路径从哪里起：`/` 与 `\\` 前面是句首、空白、引号、左括号、等号、冒号、逗号这类分隔的才是，接在别的字后面的是相对路径
+ * 或存储地址里的一层；盘符与 `file://` 不会是相对路径，前面不是英文字母就是
+ */
+const PATH_START = String.raw`(?:(?<![a-z])(?:(?:file:\/{2,3})?[a-z]:[\\/]|file:\/\/)|(?<=^|[\s'"\x60(\[{<>=:,;|]|(?![!-~\p{Pe}\p{Pf}])\p{P})(?:\/|\\\\))`;
+/** 名字里的一个字：不是空白、引号、尖括号、圆括号、中文标点与 stops 里的 */
+const nameChar = (stops: string) => String.raw`(?!(?![!-~])\p{P})[^\s'"\x60<>()${stops}]`;
+/** 没引号的一段到哪里止。名字里的撇号（`it's`）、里面没有斜杠而后面还接着名字的一对括号（`资料(1)/a`）不断开 */
+const nameRun = (stops = '') =>
+  String.raw`(?:${nameChar(stops)}|'(?=\w)|\p{Ps}(?:${nameChar(String.raw`${stops}\\/`)})*\p{Pe}(?=[\w.?&=\\/%#-]))*`;
+/** 引号里的一整段。后面还接着字的不是配对的引号，是名字里的撇号 */
+const QUOTED_PATHS = ["''", '""', '``', '“”', '‘’', '「」', '『』'].map(([open, close]) => {
+  const end = String.raw`${close}(?![\p{Script=Latin}\d_])`;
+  return `(?<=${open})${PATH_START}(?:(?!${end}|${open}${PATH_START})[^\n])*(?=${end})`;
+});
+/** 报错里的位置：网址、本机绝对路径，以及要原样留着的存储地址与别的协议的网址 */
+const LOCATION = [
+  String.raw`https?:\/\/${nameRun()}`,
+  ...QUOTED_PATHS,
+  PATH_START + nameRun(',;:'),
+  String.raw`(?<![\w-])(?:[a-z][\w-]*:\/\/|(?:${STORAGE_ROOTS.join('|')}):\/)${nameRun(',;:')}`,
+].join('|');
+
+/** 本机绝对路径的末段；没有目录的（`/stop`、`C:\`）原样 */
+function lastSegment(path: string): string {
+  const segments = path.split(/[\\/]/).filter(Boolean);
+  return segments.length > 1 ? segments[segments.length - 1] : path;
+}
+
+/**
+ * 报错的原因写给模型、群里或网页看时，去掉里面的位置：网址只留主机名（路径与查询串里可能有签名，前面可能带账号密码；写错的写成 …），
+ * 本机的绝对路径（至少有一层目录的）只留末段，存储地址与相对路径不动。路径从哪里起见 PATH_START；引号里的到配对的引号为止，没引号的
+ * 到空白、引号、括号、中文标点为止（路径另加英文的逗号、分号、冒号）。手里有出错的地址的（文件本身，或它所在的目录）都交给 addresses，
+ * 照它们认：里面有空格的，只看这句话分不出它到哪里为止。没有要去的原样交回，文字对象照旧可译；有的交回去掉之后的原文
+ */
+export function withoutLocations(reason: string | TextRef, ...addresses: string[]): string | TextRef {
+  const source = toSource(reason);
+  // 手里的地址先认，后面还接着的一截算在它里面
+  const known = addresses
+    .map(address => address.replace(/^file:\/\/(?:\/(?=[a-z]:))?/i, ''))
+    .filter(a => isWebUrl(a) || isStorageUri(a) || (isHostAbsolutePath(a) && lastSegment(a) !== a))
+    .map(a => {
+      const literal = a.replace(/[\\^$.*+?()[\]{}|/]/g, String.raw`\$&`);
+      return String.raw`(?:file:\/{2,3})?${literal}${nameRun(isWebUrl(a) ? '' : ',;:')}`;
+    });
+  const shown = source.replace(new RegExp([...known, LOCATION].join('|'), 'giu'), found => {
+    if (isWebUrl(found)) return URL.parse(found)?.hostname ?? '…';
+    return isHostAbsolutePath(found) || /^file:\/\//i.test(found) ? lastSegment(found) : found;
+  });
+  return shown === source ? reason : shown;
 }
 
 /**

@@ -145,8 +145,9 @@
 - @aalis/plugin-network：经代理出口没建成隧道的当场失败，报错写明是哪个出口、到哪里、为什么。原先代理正常断开（代理地址填成了 SOCKS 端口就会）或应答不对时，两道 fetch 不停地重连代理，直到请求的时限；`http_request` 报的只有一句 `fetch failed`，连接时才判出目标不许访问的也是。
 - @aalis/plugin-tools：「受限工具执行」的日志里，参数至多写 2000 字，超出的截掉、写明一共多少字。原先整份写，画图的标记、写文件的正文可以有几百 KB，日志很快被占满。
 - @aalis/plugin-adapter-onebot：撤回通知的摘录里，附件引用只写种类与描述，不写地址；没有摘要的合并转发截到 600 字时，截在一条附件引用里的，那条整条不要。原先引用断在地址中间记进历史，她照着取不到，撤回的是哪张图、哪段视频也看不出。
-- @aalis/plugin-asr-whisper-cpp：转码、识别没成时的原因不写临时目录的本机路径，它进日志，也回给模型。
-- @aalis/plugin-webui-server：网页里的外链图取不到时，告警只写主机名。原先写整个网址，里面带的签名也留在日志里。
+- @aalis/plugin-asr-whisper-cpp：转码、识别没成时的原因里，文件只写名字，不写在本机哪个目录：它进日志，也回给模型。模型文件不在、程序路径写错时也一样。子进程被信号停掉、什么都没说的，写明是哪个信号，原先原因是空的。
+- @aalis/plugin-webui-server：网页里的外链图取不到时，告警与应答里的网址只写主机名，连不上的、15 秒没取完的都写明原因。原先告警写整个网址，里面带的签名、账号密码也留在日志里，连不上只写 `fetch failed`。
+- @aalis/api-storage：新增 `withoutLocations`，把报错的原因写给模型、群里或网页看时用：里面的网址只留主机名，本机的绝对路径只留文件名。手里有出错的地址的（文件本身或所在的目录，可以有几个）一并交给它，里面有空格的也去得全。`isHostAbsolutePath` 另认 Windows 的共享目录（`\\host\share`）：配置里的存储路径写成它的，同样报要填 storage URI；原先当成存储根里的一个文件名。
 - @aalis/plugin-image-generation：新插件「图像生成」。工具 `generate_image` 给了会话里的图就照要求改（换背景、换画风、加减东西），没给就从零画，走 OpenAI 的图像接口（`images/edits` 与 `images/generations`）。要填 `apiKey`，没填时插件不启用、她看不到这个工具；模型缺省 `gpt-image-2.6-flare`，画质缺省 `low`。改图要装 ffmpeg，从零画不用。能用哪些图与 `draw_image` 同一个判据。一次调用只发一次请求，没成时写明是没有生成、可以再试，还是可能已经收费、不要自己再试。花的 token 进用量统计，也算进会话与子代理的 token 数。
 - create-aalis：`full` 档的离线表加上图像生成插件，配置骨架与结尾的「下一步」点名填它的 `apiKey`。
 - @aalis/api-media：新增 `readImages`（连同 `MAX_IMAGES` 与 `SourceImage`）：拿会话里的图做事的工具用它把参数里引用的图判过、读齐、核对过才交回，有一张不行就抛错、点名第几张。@aalis/plugin-draw 换用它，行为不变。
@@ -477,6 +478,9 @@
 - @aalis/plugin-agent、@aalis/api-agent、@aalis/api-memory、@aalis/plugin-memory-summary：整份请求放得进窗口时，历史一条不丢，放不放得下按模型服务实报的用量算。原先按字估算，历史又只许占可用空间的四分之三：中文的实报常不到估算的一半，窗口才用了两三成，早先的对话没进摘要就从她眼前没了，界面上还离压缩线很远；代码、JSON 多的会话实报的比估算多，快满时每句话都被模型服务以太长拒绝，不清空就回不了话。现在请求被拒、一个字都没回时，丢掉早先的一段再发，至多两次。自动压缩线至多取裁剪预算的十六分之十五（原先可以等于裁剪预算），算上这一轮最后的回复；到线的那一轮还放得下，回合结束后先压成摘要。历史已经在丢的，可压的够线的四分之一就压（原先要一半）。缺省的八成在一百万的窗口里照样是八成，在 32768 的窗口（Ollama 的缺省）里由七成三提前到六成九。
 - @aalis/plugin-agent：会话该用的模型所在的插件正在重载（改了它的配置、换了代码）时来的话，先等它起来（至多 30 秒）再答。原先回一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答。
 - @aalis/api-llm、@aalis/plugin-media、@aalis/plugin-agent、@aalis/plugin-webui-client：选识图模型、后台识图模型时，没登记看图能力的模型在下拉里标「没登记看图能力」，选上之后写明这一项用不上它、去哪加（提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 `vision`）；照样选得上。原先只有登记了的标「能看图」，选错了要等来了图才在日志里报。看不了图的原因里也写到这一栏，原先只说「在模型服务里标上看图」。声明模型字段的插件用新的 `modelCapability` 写明要哪种能力。
+- @aalis/plugin-adapter-onebot：撤回通知的摘录里，附件引用只写种类与描述，不写地址；没有摘要的合并转发截到 600 字时，截在一条附件引用里的，那条整条不要。原先引用断在地址中间记进历史，她照着取不到，撤回的是哪张图、哪段视频也看不出。
+- @aalis/plugin-asr-whisper-cpp：转码、识别没成时的原因不写临时目录的本机路径，它进日志，也回给模型。
+- @aalis/plugin-webui-server：网页里的外链图取不到时，告警只写主机名。原先写整个网址，里面带的签名也留在日志里。
 - @aalis/plugin-image-generation：新插件「图像生成」。工具 `generate_image` 给了会话里的图就照要求改（换背景、换画风、加减东西），没给就从零画，走 OpenAI 的图像接口（`images/edits` 与 `images/generations`）。要填 `apiKey`，没填时插件不启用、她看不到这个工具；模型缺省 `gpt-image-2.6-flare`，画质缺省 `low`。改图要装 ffmpeg，从零画不用。能用哪些图与 `draw_image` 同一个判据。一次调用只发一次请求，没成时写明是没有生成、可以再试，还是可能已经收费、不要自己再试。花的 token 进用量统计，也算进会话与子代理的 token 数。
 - create-aalis：`full` 档的离线表加上图像生成插件，配置骨架与结尾的「下一步」点名填它的 `apiKey`。
 - @aalis/api-media：新增 `readImages`（连同 `MAX_IMAGES` 与 `SourceImage`）：拿会话里的图做事的工具用它把参数里引用的图判过、读齐、核对过才交回，有一张不行就抛错、点名第几张。@aalis/plugin-draw 换用它，行为不变。
@@ -1519,7 +1523,7 @@
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-mcp-client、@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-tool-onebot（破坏性）：工具没做成的一律交回带 `error` 的 JSON，工具卡与后台任务据此记为失败。`custom_tool_*`、`skill_*` 找不到目标时原先回 `{ ok: false, message }`；`mcp_set_server_enabled` 原先不论成败都回一句文字，改成时与没有变化时现在回 `{ ok: true, message }`；`update_image_description` 找不到这张图时原先回一句文字，描述本来就是这样的现在单独说明、不算失败；`preview_image` 一张都没看成时原先仍回 `ok: true`，现在 `error` 里逐张写原因，看成一部分的照旧。`onebot_list_self_mutes` 结果里的 `hasMore` 改名 `has_more`，与别的 OneBot 工具一致。
 - @aalis/plugin-media、@aalis/plugin-skills、@aalis/plugin-custom-skills（破坏性）：工具参数统一叫法：`update_image_description` 的 `image_ref` 改名 `ref`；`skill_list_files`、`skill_read_file`、`skill_add_file`、`skill_remove_file` 的 `skill` 改名 `name`，前两个结果里的 `skill` 同样改名 `name`。
 - @aalis/plugin-tool-system、@aalis/plugin-mcp-client：改对方状态的请求可能已经发出而没等到应答时，报错写明可能已经执行，先查再决定要不要重发：`http_request` 的方法不是 GET、HEAD、OPTIONS，到时、被停、连接中途断开、对方答了跳转而下一跳没去成、读应答时出错或应答超过上限；MCP 工具的调用被中止、到时或等的时候连接断了。没有发出就失败的（第一跳就被出口拒绝、域名解析不了、连接没建立成）照旧。原先只写失败的原因，照着再调一次会做成两份。
-- @aalis/plugin-adapter-onebot：QQ 附件没存下时说出原因：按需取回的报错分成下载失败与超过上限两句，下载失败的带出网络服务拒绝的原话、对方回的状态码等；收到的附件自动保存没成的每个记一条 warn，写明种类与原因。原先按需取回只写「附件下载失败，或超过按需取回上限」，自动保存的除语音转码外什么都不记。
+- @aalis/plugin-adapter-onebot：QQ 附件没存下时说出原因：按需取回的报错分成下载失败与超过上限两句，下载失败的带出网络服务拒绝的原话、对方回的状态码、连不上的原因等，网址只写主机名，实现端给的本机路径只写文件名；收到的附件自动保存没成的每个记一条 warn，写明种类与原因。原先按需取回只写「附件下载失败，或超过按需取回上限」，自动保存的除语音转码外什么都不记。
 - @aalis/plugin-file-reader：`read_uploaded_file` 读出的正文按不可信内容标注，来源写「上传的文件」与文件名，原先不标。
 - @aalis/plugin-adapter-onebot：禁言通知给模型的解禁时刻写本机时间，写法与消息的时间标注一样，原先是协调世界时的 ISO 时刻。
 - @aalis/plugin-tool-system、@aalis/plugin-tool-onebot：`file_take` 的说明不再写「owner 不限」，`onebot_download_group_file` 的说明不再写配置键与缺省上限。

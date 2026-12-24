@@ -190,7 +190,8 @@ function refuseLinks(
 
 - `isStorageUri` / `isWebUrl` / `toStorageUri` / `parseStorageUri` — 契约级路径文法
 - `storageRootOf(value)` — 是存储地址、且根名在 `STORAGE_ROOTS` 里时回根名，否则回 `undefined`，不抛错
-- `isHostAbsolutePath(input)` — 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`）判据：不是存储地址，`toStorageUri` 抛配置错误
+- `isHostAbsolutePath(input)` — 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`、`\\host\share`）判据：不是存储地址，`toStorageUri` 抛配置错误
+- `withoutLocations(reason, ...addresses)` — 报错的原因写给模型、群里或网页看时用：里面的网址只留主机名，本机的绝对路径只留末段；手里有出错的地址的（文件本身或所在的目录）都交给 `addresses`，照它们认（规则见 [services/storage.md](../services/storage.md)）
 - `isStorageNotFound(err)` — 「目标不存在」判据：只认 `code` 为 `ENOENT`，文案不看
 - `canIssueFileHandle(uri)` — 能不能给这个存储地址签发界面下载用的句柄：根是存储根，且不是 `data`（插件状态，里面有 WebUI 的登录口令与审计）、`pluginData` 或 `logs`（里面写着聊天内容与调用记录）。按根名判、不按路径。会话条目的文件句柄（plugin-session-server）与页面单元格的文件句柄（plugin-webui-server）共用这一条
 

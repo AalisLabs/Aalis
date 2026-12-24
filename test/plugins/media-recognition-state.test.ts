@@ -399,6 +399,12 @@ it.each<[what: string, data: string, failure: () => unknown, reason: string]>([
     () => new Error('https://img.invalid:99999/a.png?sig=zz-secret 不是网址。'),
     '图片没取到：… 不是网址',
   ],
+  [
+    '网址里有空格：整个去掉',
+    'https://bad host.invalid/a.png?sig=zz-secret',
+    () => new Error('https://bad host.invalid/a.png?sig=zz-secret 不是网址。'),
+    '图片没取到：… 不是网址',
+  ],
   ['不是能读的地址：不照写它', 'zz-secret', () => undefined, '图片没取到：来源不是能读的地址或内联数据'],
 ])('图片取不到的原因：%s', async (_what, data, failure, reason) => {
   const fetchUntrusted = async () => {

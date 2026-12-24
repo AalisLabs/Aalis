@@ -177,6 +177,7 @@ export default defineLocale<Source>()({
   imageTooLarge: 'Image too large ({size} > {max})',
   noUpstreamBody: 'Upstream sent no response body',
   proxyFailed: 'Proxy failed: {error}',
+  proxyTimedOut: 'Stopped after {seconds} seconds because the download had not finished',
   invalidHandle: 'Invalid file handle',
   fileGone: 'The file is gone',
   readFailed: 'Failed to read the file',

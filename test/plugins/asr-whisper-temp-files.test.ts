@@ -25,7 +25,8 @@ let base: string;
 let disks: App;
 let app: App;
 beforeEach(() => {
-  base = mkdtempSync(join(tmpdir(), 'aalis-asr-temp-'));
+  // 目录名里带空格：没引号的报错里只看那句话分不出路径到哪里为止
+  base = mkdtempSync(join(tmpdir(), 'aalis asr temp-'));
   disks = new App({ logger: silentLogger() });
   app = new App({ logger: silentLogger() });
 });
@@ -40,7 +41,7 @@ let gone: boolean;
 
 const leftovers = () => readdirSync(join(base, 'tmp'));
 
-/** 从第 fullFrom 次写盘起盘就满了；exec 是 ffmpeg 与 whisper-cli 的替身 */
+/** 从第 fullFrom 次写盘起盘就满了；exec 是 ffmpeg 与 whisper-cli 的替身，fetchUntrusted 是网络服务的，paths 是配置里的两个路径 */
 async function boot(
   fullFrom = Number.POSITIVE_INFINITY,
   exec: (cmd: string, args: readonly string[]) => Promise<ExecResult> = async () => ({
@@ -49,6 +50,7 @@ async function boot(
     code: 0,
     signal: null,
   }),
+  paths: { modelPath?: string; binaryPath?: string } = {},
 ): Promise<ASRService> {
   provideHostPaths(disks, base);
   await disks.plugins.register(storageLocal);
@@ -74,7 +76,7 @@ async function boot(
   host.provide.use(storage, filling);
   host.provide.use(processService, new Tools(filling));
   await registerNetwork(app);
-  await app.plugins.register(whisper, { modelPath: '/models/ggml.bin' });
+  await app.plugins.register(whisper, { modelPath: '/models/ggml.bin', ...paths });
   return app.bind({ asr }).asr.use;
 }
 
@@ -103,6 +105,85 @@ describe('plugin-asr-whisper-cpp：临时文件用完即清', () => {
     await expect(transcribe(service)).rejects.toThrow(`${broken} 起不来`);
     expect(leftovers()).toEqual([]);
   });
+});
+
+it.each(['ffmpeg', 'whisper-cli'])('%s 没成：原因是它最后说的 200 字，里面没有本机路径', async broken => {
+  const told = 'x'.repeat(180);
+  const service = await boot(undefined, async (cmd, args) => {
+    if (cmd !== broken) return { stdout: '', stderr: '', code: 0, signal: null };
+    const input = args[args.indexOf(cmd === 'ffmpeg' ? '-i' : '-f') + 1];
+    throw Object.assign(new Error('zz'), { result: { stderr: `${'前'.repeat(200)} ${input}${told}` } });
+  });
+  await expect(transcribe(service)).rejects.toThrow(/失败：前{0,20} audio\.\w+(\.wav)?x{180}$/);
+});
+
+it.each([
+  [
+    '模型文件不在',
+    "whisper_init_from_file_with_params_no_state: failed to open '/Users/zz-someone/App Data/ggml-base.bin'\n",
+    "failed to open 'ggml-base.bin'",
+  ],
+  [
+    '动态库不在',
+    "Referenced from: <0> /Users/zz-someone/whisper.cpp/bin/whisper-cli\n  Reason: tried: '/Users/zz-someone/whisper.cpp/src/libwhisper.dylib' (no such file)\n",
+    "Referenced from: <0> whisper-cli\n  Reason: tried: 'libwhisper.dylib' (no such file)",
+  ],
+])('whisper-cli %s：原因里认得出是哪个文件，不写在哪个目录', async (_what, stderr, shown) => {
+  const service = await boot(undefined, async cmd => {
+    if (cmd === 'ffmpeg') return { stdout: '', stderr: '', code: 0, signal: null };
+    throw Object.assign(new Error('zz'), { result: { stderr } });
+  });
+  const said = transcribe(service).catch((err: Error) => err.message);
+  expect(await said).toContain(shown);
+  expect(await said).not.toContain('zz-someone');
+});
+
+it.each([
+  [
+    'whisper-cli 的路径写错、起不来',
+    (cmd: string) => Object.assign(new Error(`spawn ${cmd} ENOENT`), { code: 'ENOENT' }),
+    'spawn whisper-cli ENOENT',
+  ],
+  [
+    '模型文件的路径写错',
+    (_cmd: string, args: readonly string[]) =>
+      Object.assign(new Error('zz'), { result: { stderr: `failed to open ${args[args.indexOf('-m') + 1]}` } }),
+    'failed to open ggml.bin',
+  ],
+])('%s，目录名里有空格：原因里只写文件名', async (_what, failure, shown) => {
+  const service = await boot(
+    undefined,
+    async (cmd, args) => {
+      if (cmd === 'ffmpeg') return { stdout: '', stderr: '', code: 0, signal: null };
+      throw failure(cmd, args);
+    },
+    undefined,
+    { binaryPath: '/Users/zz someone/My Tools/whisper-cli', modelPath: '/Users/zz someone/my models/ggml.bin' },
+  );
+  await expect(transcribe(service)).rejects.toThrow(new Error(`whisper-cli 失败：${shown}`));
+});
+
+it.each([
+  ['读不了 file:// 指的那个文件', (args: readonly string[]) => args[args.indexOf('-i') + 1], 'a b.mp3'],
+  ['写不进临时目录', (args: readonly string[]) => args.at(-1), 'audio.16k.wav'],
+])('ffmpeg %s，目录名里有空格：原因里只写文件名', async (_what, file, shown) => {
+  const service = await boot(undefined, async (_cmd, args) => {
+    const stderr = `Error opening ${file(args)}.\nConversion failed`;
+    throw Object.assign(new Error('zz'), { result: { stderr } });
+  });
+  await expect(transcribe(service, 'file:///Users/zz someone/App Data/a b.mp3')).rejects.toThrow(
+    new Error(`ffmpeg 转码失败：Error opening ${shown}.\nConversion failed`),
+  );
+});
+
+it('子进程被信号停掉、标准错误是空的：原因写进程服务的报错', async () => {
+  const service = await boot(undefined, async cmd => {
+    if (cmd === 'ffmpeg') return { stdout: '', stderr: '', code: 0, signal: null };
+    throw Object.assign(new Error('execFile whisper-cli 退出码 null (signal SIGKILL)：'), { result: { stderr: '\n' } });
+  });
+  await expect(transcribe(service)).rejects.toThrow(
+    'whisper-cli 失败：execFile whisper-cli 退出码 null (signal SIGKILL)',
+  );
 });
 
 it('清理时存储已经不在（停机时它先关了）：清理不抛错，转写报的仍是原来的原因', async () => {

@@ -598,9 +598,7 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     const h = makeHarness({}, { nodes: [node('甲', '1', [img('https://example.invalid/a.jpg')])] });
     h.releaseDescribe();
     await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
-    expect(h.warnLogs).toEqual([
-      'OneBot 收到的图片没有存下: 附件下载失败：zz-no-network: https://example.invalid/a.jpg',
-    ]);
+    expect(h.warnLogs).toEqual(['OneBot 收到的图片没有存下: 附件下载失败：zz-no-network: example.invalid']);
     expect(h.describeCalls).toEqual(['https://example.invalid/a.jpg']);
   });
 

@@ -57,6 +57,7 @@ import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/sc
 import { TextError, type TextRef, textClauses, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import {
   ATTACHMENT_REF_KINDS,
+  buildAttachmentRefMatcher,
   escapeMarkup,
   type ForwardedChat,
   formatAttachmentRef,
@@ -491,8 +492,8 @@ function who(nick: string | undefined, id: string | undefined, fallback: TextRef
  * 而不是只看到一个对它毫无意义的平台 msg id（历史消息呈现给 LLM 时不带 messageId，
  * 只给 id 它对应不上）。查不到原文时退回旧文案（msg id 便于人工排查）。
  *
- * 摘录规则：按存档记下的标签（senderLabel，存档元数据的 SenderLabel）去掉与通知重复的发送者前缀、压平空白、
- * truncateChars 截断（不切碎代理对——见 llm-lone-surrogate 教训）。
+ * 摘录规则：按存档记下的标签（senderLabel，存档元数据的 SenderLabel）去掉与通知重复的发送者前缀，附件引用去掉地址、只留种类与描述
+ * （地址占满这几十个字，断在一半的又取不到东西），压平空白、truncateChars 截断（不切碎代理对——见 llm-lone-surrogate 教训）。
  */
 export function buildRecallNoticeContent(opts: {
   isGroup: boolean;
@@ -504,7 +505,15 @@ export function buildRecallNoticeContent(opts: {
   const { isGroup, userLabel, opLabel, messageId, original } = opts;
   let detail = messageId ? `（msg=${messageId}）` : '';
   if (original?.content) {
-    const bare = stripSenderPrefix(original.content, original.senderLabel).replace(/\s+/g, ' ').trim();
+    const said = stripSenderPrefix(original.content, original.senderLabel);
+    const bare = parseAttachmentRefs(said)
+      .reduce(
+        (text, { kind, ref }) =>
+          text.replace(buildAttachmentRefMatcher(kind, ref), it => `${it.slice(0, it.indexOf(' | ref:'))}]`),
+        said,
+      )
+      .replace(/\s+/g, ' ')
+      .trim();
     if (bare) {
       const clock = original.timestamp ? formatRecallClock(original.timestamp, Date.now()) : '';
       detail = `（${clock ? `${clock} 发送` : '原文'}：${quoted(truncateChars(bare, 60, '…'))}）`;
