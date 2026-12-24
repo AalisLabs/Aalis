@@ -287,9 +287,8 @@ export class Ledger {
   }
 
   /** 一件改动做完了：记下留在那里的，移动的连里面的各处一起换到新的路径上 */
-  private async keep(files: MutationReader, path: string, op: string, toPath = path): Promise<void> {
-    const now = op === 'delete' || op === 'rmdir' ? undefined : await look(files, toPath).catch(() => undefined);
-    const to = now?.path ?? toPath;
+  private async keep(files: MutationReader, path: string, op: string, to = path): Promise<void> {
+    const now = op === 'delete' || op === 'rmdir' ? undefined : await look(files, to).catch(() => undefined);
     const inside = (dir: string) => this.left.under(folded(dir)).filter(each => isInside(dir, each.path));
     const drop = (each: Left) => this.left.delete(folded(each.path), each);
     const put = (one: Left) => {
@@ -298,8 +297,7 @@ export class Ledger {
     };
     if (path !== to) {
       // 换了写法的上级里删掉、移走过的，也不再作数
-      for (const each of this.left.under(folded(to)))
-        if (isInside(to, each.path) || isInside(to, await this.onDisk(each.path))) drop(each);
+      for (const each of this.left.under(folded(to))) if (isInside(to, await this.onDisk(each.path))) drop(each);
       for (const each of inside(path)) {
         drop(each);
         put({ path: to + each.path.slice(path.length), now: each.now });
