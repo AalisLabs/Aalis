@@ -5,6 +5,7 @@ import type { GatewayService, InboundPhase, InboundPhaseData } from '@aalis/api-
 import { chatScopeOf, gateway, INBOUND_PHASE, INBOUND_PHASE_ORDER } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { i18n, localizeFor } from '@aalis/api-i18n';
+import { historyCleared } from '@aalis/api-memory';
 import { messageArchive } from '@aalis/api-message-archive';
 import { getPlatformAdapters, platform, sessionTypesOf } from '@aalis/api-platform';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
@@ -65,8 +66,8 @@ interface InLine {
 interface Inbound {
   /** 各会话的队尾（会话 id → 这个会话最后排进来、还没判完的一条） */
   readonly lines: Map<string, InLine>;
-  /** agent 不在时留着的注入，go 让它接着交 */
-  readonly held: Array<{ readonly message: IncomingMessage; go(): void }>;
+  /** agent 不在时留着的注入，settle 让它接着交（true）或放掉（false） */
+  readonly held: Set<{ readonly message: IncomingMessage; settle(kept: boolean): void }>;
   /** 到达序号记到几：每条入站在所有相位之前加一，留着的注入按它排先后，日志按它关联 */
   arrivals: number;
 }
@@ -118,7 +119,7 @@ function runGateway({
 
   // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
   const host = services.use.get(pluginsService);
-  const inbound: Inbound = (host && hosts.get(host)) ?? { lines: new Map(), held: [], arrivals: 0 };
+  const inbound: Inbound = (host && hosts.get(host)) ?? { lines: new Map(), held: new Set(), arrivals: 0 };
   if (host) hosts.set(host, inbound);
   const { lines, held } = inbound;
 
@@ -148,7 +149,20 @@ function runGateway({
 
   // 放行全部留着的，按到达的先后：agent 停下时交回来的到得早，却可能晚一步才留下
   agent.follow(() => {
-    for (const { go } of held.splice(0).sort((a, b) => a.message.arrival! - b.message.arrival!)) go();
+    const waiting = [...held].sort((a, b) => a.message.arrival! - b.message.arrival!);
+    held.clear();
+    for (const { settle } of waiting) settle(true);
+  });
+
+  // 清了消息历史的会话，之前留着的随之放掉：agent 在时它们排在 agent 那里，同样随清空放掉。正在清时才到的照样留着
+  hooks.use.middleware('memory:clear', async (data, next) => {
+    const before = [...held].filter(({ message }) => data.scope === 'all' || message.sessionId === data.sessionId);
+    await next();
+    if (!historyCleared(data)) return;
+    for (const entry of before) {
+      held.delete(entry);
+      entry.settle(false);
+    }
   });
 
   /**
@@ -156,7 +170,7 @@ function runGateway({
    * 没有谁会再说一遍，留到 agent 回来再交，它停下时还没进一轮、交回来的一样。不设时限：按时会来的不会在 agent 停着时越攒越多（定时
    * 任务随它停下，工作流的节点当场失败，闲置触发等上一条落定才有下一条），留着的是已到点的提醒、做完的结果、好友申请这类，晚到也要到。
    * 本插件停下时照样留着：分不清是停用还是重载，靠的服务重载时也会与 agent 先后停下，由接着的那次激活放行。期间会话删过的
-   * （superseded）不交
+   * （superseded）、清了消息历史的不交
    */
   async function handOver(message: IncomingMessage, superseded: () => boolean): Promise<void> {
     while (!superseded()) {
@@ -168,7 +182,11 @@ function runGateway({
         logger.use.info(
           `agent 不在，留着这条注入等它回来${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
         );
-        await new Promise<void>(go => held.push({ message, go }));
+        if (await new Promise<boolean>(settle => held.add({ message, settle }))) continue;
+        logger.use.info(
+          `消息历史清空了，放掉之前留着的注入${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
+        );
+        return;
       }
     }
   }

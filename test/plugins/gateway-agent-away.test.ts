@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
+import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -15,7 +15,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主注入的话（带 source）没有谁会再说一遍：派发时 agent 不在的、它停下时还没进一轮交回来的，网关留着，agent 回来时按到达的先后
-// 再交，网关自己停下过的也一样；期间会话删过的不交。留着的不挡后到的。人说的话照旧当场回一句「没有 agent 服务」。
+// 再交，网关自己停下过的也一样；期间会话删过的、清了消息历史的不交。留着的不挡后到的。人说的话照旧当场回一句「没有 agent 服务」。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';
@@ -92,6 +92,57 @@ describe('宿主注入的话到时 agent 不在', () => {
     s.agentUp();
     await vi.waitFor(() => expect(state.settled).toBe(true));
     expect(s.calls).toEqual([]);
+  });
+
+  /** 清会话 sessionId 的消息历史：指令与界面都经这个钩子 */
+  const clear = (
+    s: Awaited<ReturnType<typeof setup>>,
+    data: Partial<HookContextMap['memory:clear']>,
+    { success = true, during = () => {} }: { success?: boolean; during?(): void } = {},
+  ) => {
+    const results: HookContextMap['memory:clear']['results'] = [];
+    return s.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: ROOM, results, ...data }, async () => {
+      during();
+      await tick();
+      results.push({ source: 'memory', type: 'context', success, message: '' });
+    });
+  };
+
+  it.each<[string, Partial<HookContextMap['memory:clear']>]>([
+    ['清了这个会话', {}],
+    ['清了全部会话', { scope: 'all', sessionId: undefined }],
+  ])('期间%s的消息历史：随之放掉，当场落定，回来也不交', async (_name, data) => {
+    const s = await setup();
+    const state = s.inject('<提醒>');
+    await tick();
+    await clear(s, data);
+    await tick();
+    expect(state.settled).toBe(true);
+    s.agentUp();
+    await tick();
+    expect(s.calls).toEqual([]);
+  });
+
+  it.each<[string, (s: Awaited<ReturnType<typeof setup>>) => Promise<unknown>]>([
+    ['清的是别的会话', s => clear(s, { sessionId: 'onebot:10000:group:20002' })],
+    ['没清消息历史', s => clear(s, { types: ['summary'] })],
+    ['消息历史没清成', s => clear(s, {}, { success: false })],
+  ])('期间%s：回来照样交', async (_name, act) => {
+    const s = await setup();
+    s.inject('<提醒>');
+    await tick();
+    await act(s);
+    s.agentUp();
+    await vi.waitFor(() => expect(s.calls).toEqual(['她:<提醒>']));
+  });
+
+  it('正在清时才到的：回来照样交，与 agent 在时清空期间到的一样', async () => {
+    const s = await setup();
+    s.inject('<清之前的>');
+    await tick();
+    await clear(s, {}, { during: () => void s.inject('<正在清时的>') });
+    s.agentUp();
+    await vi.waitFor(() => expect(s.calls).toEqual(['她:<正在清时的>']));
   });
 
   it.each(['在等的时候', '之后才到派发的'])('网关停用，%s：照样留着，它与 agent 都回来时交', async when => {
