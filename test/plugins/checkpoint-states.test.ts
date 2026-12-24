@@ -220,6 +220,28 @@ describe('只回滚一轮', () => {
     expect(log).toEqual(['changed 写回 0', 'summary 写回 0', '删 10']);
   });
 
+  it('检查点途中停下、之后又叫过工具：那之后变了的不写回、报一条；从消息算出来的照样写回，不另报', async () => {
+    const { states, turn, svc, messages, log } = world({ id: 'todo' }, { id: 'summary', derived: true });
+    const [todo, summary] = states;
+    const cut = (n: number, after: () => void) =>
+      turn(n, async () => {
+        await svc.flushAll();
+        const toolCalls = [{ id: 'c', type: 'function' as const, function: { name: 'x', arguments: '{}' } }];
+        const metadata = { turnId: `t${n}` };
+        messages.push({ role: 'assistant', content: '', toolCalls, timestamp: Date.now(), metadata });
+        after();
+      });
+    await cut(1, () => void summary.set('s', 1));
+    log.length = 0;
+    expect(await svc.rollback('s', 't1', 'chat')).toMatchObject({ ok: true, deletedMessages: 2 });
+    expect(log).toEqual(['summary 写回 undefined', expect.stringMatching(/^删 10 /)]);
+
+    await cut(2, () => void todo.set('s', 1));
+    const { errors, deletedMessages } = await svc.rollback('s', 't2', 'chat');
+    expect(toSource(errors)).toEqual([{ path: '', reason: expect.stringContaining('没有记下，没有写回') }]);
+    expect([todo.get('s'), deletedMessages]).toEqual([1, 2]);
+  });
+
   it('动手之后有一项停用了，再读已经没有值：报错、不删消息，不当成之后又变过的跳过', async () => {
     const { states, turn, svc, stopMidway, messages, log } = world({ id: 'todo' });
     await turn(1, () => void states[0].set('s', ['甲']));

@@ -82,14 +82,17 @@ describe('checkpoint 能回滚的回合', () => {
     expect(changed).toEqual(['s', 's', 's', 's', 's2', undefined]);
   });
 
-  it('只有对话时检查点停用过，之后这一轮又改了几次文件：列成改过文件，checkpoint:changed 再发一次', async () => {
+  it('只有对话时检查点停用过，之后这一轮又叫工具改了几次文件：列成改过文件，checkpoint:changed 再发一次', async () => {
     const { svc, files } = makeCheckpointService();
-    const changed = withDeps(svc);
+    const stored: Message[] = [];
+    const changed = withDeps(svc, stored);
     const turn = { turnId: 't1', chat: true, undo: false };
     const run = async () => {
       await svc.flushAll();
       await vi.waitFor(() => expect(changed).toEqual(['s']));
       expect(await svc.turns('s')).toEqual([{ ...turn, files: false }]);
+      const toolCalls = [{ id: 'c', type: 'function' as const, function: { name: 'file_write', arguments: '{}' } }];
+      stored.push({ role: 'assistant', content: '', toolCalls, timestamp: Date.now(), metadata: { turnId: 't1' } });
       await files.writeFile('/w/a.txt', 'a');
       await files.writeFile('/w/b.txt', 'b');
     };

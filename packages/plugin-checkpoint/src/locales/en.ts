@@ -50,7 +50,9 @@ export default defineLocale<Source>()({
   alreadyRewound: "This turn's files have already been rewound; undo the last rewind first",
   rewinding: 'This turn is already being rewound or undone',
   missedFiles:
-    'The checkpoint plugin was reloaded during this turn; files changed after that were not recorded and were not rewound',
+    'The checkpoint plugin was disabled or reloaded during this turn; files that tools changed after that were not recorded and were not rewound',
+  missedStates:
+    'The checkpoint plugin was disabled or reloaded during this turn; state changed after that, such as the to-do list, was not recorded and was not rewound',
   noUndo: 'There is no rewind to undo',
   undoNotSaved: 'The files were rewound, but the undo record was not saved, so this rewind cannot be undone: {error}',
   undoNotCleared: 'The rewind was undone, but its undo record was not removed from the manifest: {error}',

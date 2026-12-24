@@ -34,10 +34,8 @@ afterEach(async () => {
 const FILES = 30;
 const TODO = '@aalis/plugin-todo-list';
 
-/**
- * 一轮：改 FILES 个文件（原样 → 改过）、改待办（之前 → 之后）、记一条消息。写过 at 个文件时先做 midway，做了的再记一条回复
- */
-async function scene(midway?: (app: App) => unknown, at = FILES / 2) {
+/** 一轮：改 FILES 个文件（原样 → 改过）、改待办（之前 → 之后）、记一条消息 */
+async function scene() {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-stop-')));
   const work = join(base, 'work');
   mkdirSync(work);
@@ -75,17 +73,7 @@ async function scene(midway?: (app: App) => unknown, at = FILES / 2) {
   await hook.use.run('agent:turn:before', { turnId: 't1', sessionId: 's', inputs } as never, async () => {
     await store.saveMessage('s', { role: 'user', content: '改', timestamp: Date.now(), metadata: { turnId: 't1' } });
     await store.saveMetadata('todo-list', 's', todos('之后'));
-    for (const path of paths.slice(0, at)) await view.writeFile(path, '改过');
-    if (midway) {
-      await midway(app);
-      await store.saveMessage('s', {
-        role: 'assistant',
-        content: '好',
-        timestamp: Date.now(),
-        metadata: { turnId: 't1' },
-      });
-    }
-    for (const path of paths.slice(at)) await view.writeFile(path, '改过');
+    for (const path of paths) await view.writeFile(path, '改过');
   });
   const cp = service.use;
   const credential = fullCredential();
@@ -93,7 +81,6 @@ async function scene(midway?: (app: App) => unknown, at = FILES / 2) {
     app,
     store,
     told,
-    preview: (scope: RollbackScope) => cp.previewRange('s', 't1', scope),
     rollback: (scope: RollbackScope = 'code-and-chat') => cp.rollback('s', 't1', scope, credential),
     async rollbackRange(scope: RollbackScope = 'code-and-chat') {
       const { revision } = await cp.previewRange('s', 't1', scope);
@@ -187,31 +174,5 @@ describe('撤销到会话末尾的回滚', () => {
     await app.plugins.enable(TODO);
     expect(await undoRange(rangeId!)).toMatchObject({ ok: true, errors: [] });
     expect(await now()).toEqual({ files: ['改过'], todo: '之后', messages: 1, records: 0 });
-  });
-});
-
-describe('一轮途中检查点重载过', () => {
-  const reload = (app: App) => app.plugins.reload('@aalis/plugin-checkpoint');
-  const MISSED = '这一轮途中检查点重载过，那之后改的文件没有记下，没有回滚';
-
-  it('之后又改过文件的：记下的回去，没记下的写明；对话连重载之后的回复一起删', async () => {
-    const { rollback, now } = await scene(reload);
-    const { ok, errors } = await rollback();
-    expect([ok, toSource(errors)]).toEqual([false, [{ path: '', reason: MISSED }]]);
-    expect(await now()).toMatchObject({ files: ['原样', '改过'], todo: '之前', messages: 0 });
-  });
-
-  it('之后又改过文件的：回滚到会话末尾时，带文件的预览就说不能执行，只回对话照常', async () => {
-    const { preview, rollbackRange, now } = await scene(reload);
-    expect([(await preview('code')).complete, (await preview('code-and-chat')).complete]).toEqual([false, false]);
-    expect((await rollbackRange('chat')).ok).toBe(true);
-    expect(await now()).toMatchObject({ files: ['改过'], messages: 0 });
-  });
-
-  it('之后没再改文件的：照常回滚', async () => {
-    const { preview, rollback, now } = await scene(reload, FILES);
-    expect((await preview('code')).complete).toBe(true);
-    expect((await rollback()).ok).toBe(true);
-    expect(await now()).toMatchObject({ files: ['原样'], todo: '之前', messages: 0 });
   });
 });
