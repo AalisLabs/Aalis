@@ -579,7 +579,6 @@ export function createProgress(deps: ProgressDeps) {
         s.deleted.clear();
         reset(s);
       }
-      await discard(job => (id === undefined || job.session.id === id) && !job.work);
     },
     // 清向量与清历史可能在同一次调用里进行，直到两者都结束才重新读取。
     pause(id: string | undefined, withHistory: boolean) {

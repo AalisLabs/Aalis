@@ -107,6 +107,13 @@ async function start() {
       await host.hooks.use.run('memory:clear', { scope, sessionId: S, types: ['vector'], results });
       return results.map(({ success, message }) => ({ success, message: toSource(message) }));
     },
+    async clearHistory(scope: 'all' | 'session') {
+      const results: HookContextMap['memory:clear']['results'] = [];
+      await host.hooks.use.run('memory:clear', { scope, sessionId: S, types: ['context'], results }, async () => {
+        await (scope === 'all' ? mem.clearAll() : mem.clearSession(S));
+        results.push({ source: 'memory', type: 'context', success: true, message: '已清理' });
+      });
+    },
     redos: async () => (await mem.listMetadata(REWRITES)).map(({ data }) => data),
     async stop() {
       await app.stop();
@@ -211,6 +218,24 @@ it('盘写满时回滚的一条：停下、腾出空间再启动，盘上也没�
   expect(await again.redos()).toEqual([]);
 });
 
+it.each([
+  'all',
+  'session',
+] as const)('盘写满时回滚、随后只清消息历史（%s）：停下、腾出空间再启动，回滚的照样删掉，别的向量留着', async scope => {
+  const w = await start();
+  await w.say(2, '留着的');
+  await w.say(3, '回滚的');
+  disk.full = true;
+  await w.rollback(3);
+  await w.clearHistory(scope);
+  await w.stop();
+
+  disk.full = false;
+  const again = await start();
+  expect(saved()).toEqual(['留着的']);
+  expect(await again.redos()).toEqual([]);
+});
+
 it.each(['停下', '重载'])('回滚之后还在写盘就%s、这次又没写成：腾出空间再启动，盘上也没有它了', async action => {
   const w = await start();
   await w.say(2, '留着的');
@@ -249,9 +274,13 @@ it('回滚之后还在写盘时崩溃：再启动，盘上也没有它了', asyn
   expect(saved()).toEqual(['留着的']);
 });
 
-it('数据文件读不懂期间回滚的旧消息：修好文件重载之后，它的向量一并删掉', async () => {
+it.each([
+  '',
+  '、随后只清消息历史',
+])('数据文件读不懂期间回滚旧消息%s：修好文件重载之后，它的向量一并删掉', async cleared => {
   const { w, repair } = await unreadable();
   await w.rollback(3);
+  if (cleared) await w.clearHistory('session');
   await repair();
   expect(saved()).toEqual(['原有的']);
 });

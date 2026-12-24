@@ -582,12 +582,13 @@ it('嵌入服务一直拒收的一条：每次运行至多试两次，不挡别�
 });
 
 for (const tried of [1, 2]) {
+  // 只清历史时记录留着：等着删的也记成这个样子。再做时历史里已没有这一条，收不到什么，记录随之去掉
   it.each([
-    '清空向量',
-    '清历史',
-    '回滚',
-    '删会话',
-  ])(`失败过 ${tried} 次的一条，%s之后重做记录一起去掉，恢复之后与重启之后都不再收录`, async action => {
+    ['清空向量', 0],
+    ['清历史', 1],
+    ['回滚', 0],
+    ['删会话', 0],
+  ])(`失败过 ${tried} 次的一条，%s之后当场留 %i 条重做记录，恢复之后与重启之后都不再收录、不留记录`, async (action, left) => {
     const { start, mem, contents } = await setup();
     let down = true;
     const w = await start({ reject: text => down && text === '失败的' });
@@ -599,7 +600,7 @@ for (const tried of [1, 2]) {
     else if (action === '回滚') await w.rollback(2);
     else await w.bus.emit('session:deleted', sessionId);
     await flush();
-    expect(await mem.listMetadata(REWRITES)).toEqual([]);
+    expect(await mem.listMetadata(REWRITES)).toHaveLength(left);
 
     down = false;
     if (action === '删会话') await mem.clearSession(sessionId);
@@ -609,6 +610,7 @@ for (const tried of [1, 2]) {
     await flush();
     expect(contents()).not.toContain('失败的');
     expect(contents()).toContain('之后');
+    expect(await mem.listMetadata(REWRITES)).toEqual([]);
   });
 }
 
