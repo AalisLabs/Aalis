@@ -112,6 +112,16 @@ function withoutEdgeMentions(content: string): string {
   return content.slice(start, end);
 }
 
+/**
+ * 正文从指令原文 raw 换成 rest 之后，发言人亲手写的字（IncomingMessage.said）剩下哪些：rest 是 raw 的末段时，said 里去掉同一截
+ * 指令。别的情形认不出（rest 不是照原文截的、指令那一截里夹着适配器写的字），不给：rest 整段都算他写的
+ */
+function saidAfterCommand(said: string | undefined, raw: string, rest: string): string | undefined {
+  if (!raw.endsWith(rest)) return undefined;
+  const head = raw.slice(0, raw.length - rest.length);
+  return said?.includes(head) ? said.slice(said.indexOf(head) + head.length) : undefined;
+}
+
 export default definePlugin({
   name: '@aalis/plugin-commands',
   displayName: t('displayName'),
@@ -323,6 +333,7 @@ function registerCommands({
     }
     // 接着走：同一条消息换成交回的那段话往下走，人、发言者、来源与平台不变，之后记下、交给她的都是这段话。真人敲的预设为
     // 点名她：触发插件不再判要不要开口，流控不查冷却与限速；注入的保持注入方自带的触发类型
+    message.said = saidAfterCommand(message.said, parsed.raw, result.continueWith);
     message.content = result.continueWith;
     if (!injected) message.triggerType = 'immediate';
     return next();

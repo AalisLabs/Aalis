@@ -110,7 +110,8 @@ async function boot({
     model,
     turns,
     /** 经网关入站一条：等它落定（指令回了话，或它所在的一轮结束） */
-    say: (content: string) => host.gateway.use.ingressMessage({ content, ...where } as IncomingMessage),
+    say: (content: string, said?: string) =>
+      host.gateway.use.ingressMessage({ content, said, ...where } as IncomingMessage),
     replies: () => outbound.filter(m => m.source === 'command').map(m => m.content),
     history: async () => (await host.memory.use.getHistory(where.sessionId, 100)).map(text),
     /** 第 n 次调用模型时 system 消息的全文 */
@@ -162,5 +163,31 @@ describe('/skills 名字 后面的话', () => {
       [['帮我看看', '30001', 'immediate']],
     ]);
     expect(h.system(1)).toContain('ALPHA-BODY');
+  });
+
+  // 技能名与被 @ 的人的名片里都有禁言关键词
+  const herself = '<at self id="10000">她</at>';
+  const other = '<at id="30002">alpha 猫</at>';
+  it.each([
+    ['只在技能名里', '/skills alpha 讲一个短的', '/skills alpha 讲一个短的', '讲一个短的'],
+    [
+      '在技能名与后面 @ 的人的名片里',
+      `${`${herself} `.repeat(4)}/skills alpha 讲给 ${other} 听 ${herself}`,
+      ' \n \n \n /skills alpha 讲给 \n 听 ',
+      `讲给 ${other} 听`,
+    ],
+  ])('禁言关键词%s：不是后面的话里他写的，照样开一轮', async (_where, content, said, words) => {
+    const h = await boot({ where: GROUP, policy: { muteKeywords: 'alpha' } });
+    await h.say(content, said);
+    expect(h.turns.map(inputs => inputs.map(m => m.content))).toEqual([[words]]);
+  });
+
+  it.each([
+    ['', '/skills alpha 说 alpha 吧', '/skills alpha 说 alpha 吧'],
+    ['，适配器没分出他写的字', '/skills alpha 说 alpha 吧', undefined],
+  ])('禁言关键词在后面他写的话里%s：不开轮', async (_what, content, said) => {
+    const h = await boot({ where: GROUP, policy: { muteKeywords: 'alpha' } });
+    await h.say(content, said);
+    expect(h.turns).toEqual([]);
   });
 });

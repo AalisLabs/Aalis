@@ -116,13 +116,16 @@ async function boot(trigger?: TriggerChoice) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
-  // 不排队、交回接着走的指令；排队、交回接着走的指令；只回一句话的指令
+  // 不排队、交回接着走的指令（照原文截的与另写的）；排队、交回接着走的指令；只回一句话的指令
   host.commands.use
     .command('go [words:raw]', '接着走', { policy: { level: 0, confirm: false }, immediate: true })
     .action((_argv, words) => ({ continueWith: String(words) }));
   host.commands.use
     .command('late [words:raw]', '排队又接着走', { policy: { level: 0, confirm: false } })
     .action((_argv, words) => ({ continueWith: String(words) }));
+  host.commands.use
+    .command('brief [words:raw]', '只留开头两个字接着走', { policy: { level: 0, confirm: false }, immediate: true })
+    .action((_argv, words) => ({ continueWith: `${String(words).slice(0, 2)}！` }));
   host.commands.use.command('plain', '只回一句', { policy: { level: 0, confirm: false } }).action(() => 'ok');
   const replies: string[] = [];
   host.events.use.on('outbound:message', (message: OutgoingMessage) => void replies.push(message.content));
@@ -217,6 +220,15 @@ describe('群里经触发插件', () => {
     const s = await boot({ kind, config: { muteKeywords: '闭嘴' } });
     await s.send({ ...GROUP, content: '/go 你闭嘴吧' });
     expect(s.handled).toEqual([]);
+    expect(s.host.flowControl.use.isMuted(GROUP.sessionId)).toBe(true);
+  });
+
+  it('分不出后面哪些是他写的（交回的不是照原文截的，或指令那一截拆在两段文字里）：查的是交回的整段，不再查指令', async () => {
+    const s = await boot({ kind: 'policy', config: { muteKeywords: '闭嘴、go' } });
+    await s.send({ ...GROUP, content: '/go 你好', said: '/go\n 你好' });
+    expect(s.handled.map(m => m.content)).toEqual(['你好']);
+    await s.send({ ...GROUP, content: '/brief 闭嘴，别说了', said: '/brief 闭嘴，别说了' });
+    expect(s.handled).toHaveLength(1);
     expect(s.host.flowControl.use.isMuted(GROUP.sessionId)).toBe(true);
   });
 
