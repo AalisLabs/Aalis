@@ -155,7 +155,8 @@
 - @aalis/plugin-scheduler：`scheduler_create_job` 与「定时任务」页里，一次性运行时间或「X 秒后执行一次」填错时，报错写明是哪一项、该怎么写：运行时间给一个例子，年月日用连字符、月日时分各两位、带时区；秒数要大于 0。原先只说「必须是 ISO 8601 绝对时间」或「一次性运行时间无效」：没写时区的本身也合 ISO 8601，照着改不对；秒数填错的也说成运行时间无效。
 - @aalis/plugin-commands：QQ 群里敲 `/skills 名字 后面的话`，禁言关键词只查后面的话里发言人写的字。原先查的是整条指令原文：技能名里有禁言关键词时，这句话没交给她，群也跟着禁言。别的交回 `continueWith` 的指令同样。
 - @aalis/plugin-adapter-onebot：清空历史之前漏收的消息不再补回来，不论什么时候清的：正在补、还没轮到、适配器停用着或正在重载。清空之后漏收的从清空的时刻往后照补。原先补存档靠适配器自己听到清空：停用着时清空的，再启用后刚清空的历史里又冒出清空之前别人说的话；清空之后只收到一条就又掉线的，漏收的补不回来，也没有提示。
-- @aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：`SessionInfo` 加 `historyClearedAt`（最近一次清成消息历史的时刻，随会话落盘，不收调用方传值），`SessionManagerService` 加必需方法 `betweenClears(sessionId, step)`：在两次清消息历史之间做一步，正在清的等清完再做，做着时开始的清空等它落定才清。往历史里写旧消息的一方据它们与清空错开。
+- @aalis/plugin-session-manager、@aalis/api-session-manager、@aalis/plugin-gateway、@aalis/plugin-adapter-onebot：清空一个 QQ 群、历史已经清掉、还在等它的子代理停下时，号上线补漏收的消息等到整次清空做完再写。原先历史一清掉就写：这期间收到、还被按着没记的一条，之后才记进历史，先说的排到了后说的后面。
+- @aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：`SessionInfo` 加 `historyClearedAt`（最近一次清成消息历史的时刻，随会话落盘，不收调用方传值），`SessionManagerService` 加必需方法 `clearing(sessionId, clear)` 与 `betweenClears(sessionId, step)`：前者包着整次清空，后者在两次清消息历史之间做一步，正在清的等整次清空做完再做，做着时开始的清空等它落定才清。往历史里写旧消息的一方据它们与清空错开。
 - @aalis/plugin-user-relation：`user_relation_merge_nodes` 一次合并几个节点时，每并完一个就让出，别的会话的收发照常；途中停用的停在两个之间，报错写明并完了哪几个、还没并的哪几个。原先一口气并完：图到缺省上限时，一次并十个，整个进程停住约 2 秒。
 - @aalis/plugin-tools、@aalis/api-tools：可转后台的工具返回之后，结束的任务的输出不再变。命令自己放到后台的子进程（命令里写了 `&`、`nohup`）在这次调用结束之后写的字不再收进来，要留日志就让它写进文件。原先照收：任务已经结束，输出还在变长，最后一行与最后输出时间却停着。
 - @aalis/plugin-session-server：agent 停着（停用、在重载）时点「继续」，当场提示没有 agent 服务。原先受理了却没有任何回音，再点报「上一次接着做还没结束」。

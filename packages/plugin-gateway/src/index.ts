@@ -215,14 +215,15 @@ function runGateway({
 
   /**
    * 清消息历史（契约见 api-gateway 的 clearing）。早不早按发起清空的那条指令的到达序号认，不是由入站发起的取此刻。状态按宿主记，
-   * 期间网关重载过也由接着的那次激活放行；这里只等清理做完，不等哪一条注入：它们等清空，清空不等它们
+   * 期间网关重载过也由接着的那次激活放行；这里只等清理做完，不等哪一条注入：它们等清空，清空不等它们。会话管理在时同时经它的
+   * clearing：往历史里补写旧消息的一方经 betweenClears 等整次清空
    */
   async function clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void> {
     const before = processing.getStore() ?? inbound.arrivals + 1;
     const scope = { sessionId };
     clears.add(scope);
     try {
-      if (!(await clear())) return;
+      if (!(await (sessionManager.present ? sessionManager.use.clearing(sessionId, clear) : clear()))) return;
       for (const injection of injections) {
         const { message } = injection;
         if (message.arrival! >= before || !covers(sessionId, message.sessionId)) continue;

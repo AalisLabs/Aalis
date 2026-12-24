@@ -2508,7 +2508,7 @@ function runAdapter(caps: Caps): void {
     const last = await lastReceived.read(sessionId);
     /** 上次清空历史的时刻 */
     const lastCleared = () => rooms.getSession(sessionId)?.historyClearedAt;
-    // 正在清的等清完再取历史：没清成时，清着时收到、由代理按住的先记进历史，补的才排得到它后面
+    // 正在清的等整次清空做完再取历史：清着时收到、由代理按住的先放开，补的才排得到它后面
     const clearedAt = await rooms.betweenClears(sessionId, async () => lastCleared());
     if (known.size === 0 && !last && clearedAt === undefined) return true;
     /** 发送时间比它早的是收到过的，或清掉了的 */
@@ -2700,7 +2700,7 @@ function runAdapter(caps: Caps): void {
         platform: PLATFORM,
       };
       const written = await rooms.betweenClears(sessionId, async () => {
-        if (!going() || lastCleared() !== clearedAt) return false;
+        if (!going() || rooms.isRetired(sessionId) || lastCleared() !== clearedAt) return false;
         for (const { message } of fresh) rememberId(backfilled, messageKey(sessionId, message.messageId!));
         try {
           if (fresh.length) await archive.backfillIncoming!(sessionId, fresh, notice);
@@ -2722,7 +2722,7 @@ function runAdapter(caps: Caps): void {
         finish();
         return true;
       });
-      // 取着的途中清空过：取到的里有清掉了的，重新取一遍
+      // 取着的途中清空过：取到的里有清掉了的，重新取一遍；会话删了的也重来，认出删过就停
       if (!written) return going() && backfillRoom(run, sessionId, room);
       // 取历史中途失败、被实时收件取代或未能写入的消息不登记。
       for (const { message } of fresh)

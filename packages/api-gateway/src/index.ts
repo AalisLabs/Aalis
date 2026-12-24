@@ -119,8 +119,8 @@ export interface GatewayService {
    * 清一个会话（sessionId 不给即全部会话）的消息历史时，由发起清理的一方包着整条清理调；clear 交回消息历史清成了没有，抛的错照样
    * 交给调用方、算没清成。清完之前，这些会话的宿主注入（带 source）都先留着、不交给 agent。清成了的，比发起清空的那条入站早到的
    * 注入放掉、不再交，走到哪一步的都一样；其余的与没清成的，清完按到达的先后照常交。在处理入站时调的按那条入站认早晚，不在的把
-   * 调用时已经到了的都算早到。清空途中网关重载过也一样。
-   * 注入以外的由 agent 自己按住（AgentService 的 clearing），两样都要调。删会话不用经它：删掉的会话按代号认
+   * 调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，往历史里补写旧消息的一方（它的 betweenClears）也等这整次清空做完。
+   * 别的输入与在跑的一轮由 agent 自己按住、停下（AgentService 的 clearing），两样都要调。删会话不用经它：删掉的会话按代号认
    */
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;
 }

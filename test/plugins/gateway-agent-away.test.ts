@@ -34,7 +34,7 @@ async function setup() {
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, gateway });
   let generation: number | undefined = 0;
-  host.provide.use(sessionManager, {
+  const sessionsDown = host.provide.use(sessionManager, {
     ...sessionTableManager([storedRoom(ROOM)]),
     recordInbound: async () => true,
     generationOf: () => generation,
@@ -69,6 +69,7 @@ async function setup() {
     calls,
     replies,
     agentUp,
+    sessionsDown,
     inject,
     say,
     /** 会话管理此刻记的删过的次数；读不出会话表时没有 */
@@ -202,6 +203,15 @@ describe('宿主注入的话到时 agent 不在', () => {
     judging.resolve();
     await vi.waitFor(() => expect(state.settled).toBe(true));
     expect(s.calls).toEqual([]);
+  });
+
+  it('会话管理不在时照样清', async () => {
+    const s = await setup();
+    s.sessionsDown();
+    const state = s.inject('<提醒>');
+    await tick();
+    await clear(s, ROOM);
+    await vi.waitFor(() => expect(state.settled).toBe(true));
   });
 
   it('正在清时才到的：回来照样交，与 agent 在时清空期间到的一样', async () => {

@@ -666,7 +666,10 @@ describe('清空连带删除子会话', () => {
 });
 
 describe('上次清空消息历史的时刻与两次清空之间的一步', () => {
-  /** 像 /clear 那样清会话 id 的消息历史（没给时清全部）；清掉（wiped 为假时没清成）之后停住，交回的函数放开它，链落定才返回 */
+  /**
+   * 像 /clear 那样清会话 id 的消息历史（没给时清全部），清的是别的类型时不经 clearing；清掉（wiped 为假时没清成）之后停住，交回的
+   * 函数放开它，整次清完才返回
+   */
   async function clearing(
     { host, order }: Awaited<ReturnType<typeof setup>>,
     id?: string,
@@ -674,14 +677,14 @@ describe('上次清空消息历史的时刻与两次清空之间的一步', () =
   ) {
     const held = deferred<void>();
     const run: Clear = { scope: id === undefined ? 'all' : 'session', sessionId: id, types, results: [] };
-    const chain = host.hooks.use
-      .run('memory:clear', run, async () => {
+    const clear = () =>
+      host.hooks.use.run('memory:clear', run, async () => {
         order.push('清');
         if (!types) run.results.push({ source: 'memory', type: 'context', success: wiped, message: '<消息历史>' });
         await held.promise;
         if (broken) throw new Error('清理链断了');
-      })
-      .catch(() => {});
+      });
+    const chain = (types ? clear() : host.sessionManager.use.clearing(id, clear)).catch(() => {});
     await macrotask();
     return async () => {
       held.resolve();
@@ -750,6 +753,40 @@ describe('上次清空消息历史的时刻与两次清空之间的一步', () =
       ['b', undefined],
       ['a', 3_000],
     ]);
+  });
+
+  it('历史清掉了、整次清空还没做完（还在停子会话，agent 还按着）：betweenClears 接着等', async () => {
+    const { sm, host } = await setup({}, { a: stored('a') });
+    const released = deferred<void>();
+    const seen: string[] = [];
+    const clearing = sm.clearing('a', async () => {
+      const run: Clear = { scope: 'session', sessionId: 'a', results: [] };
+      await host.hooks.use.run('memory:clear', run, async () => {
+        run.results.push({ source: 'memory', type: 'context', success: true, message: '<消息历史>' });
+      });
+      await released.promise;
+      seen.push('放开');
+    });
+    const step = sm.betweenClears('a', async () => void seen.push('补写'));
+    await macrotask();
+    expect(sm.getSession('a')?.historyClearedAt).toBe(1_000);
+    released.resolve();
+    await Promise.all([clearing, step]);
+    expect(seen).toEqual(['放开', '补写']);
+  });
+
+  it('删会话清它的数据，等在做的一步落定', async () => {
+    const { sm, order } = await setup({}, { a: stored('a') });
+    const held = deferred<void>();
+    const step = sm.betweenClears('a', async () => {
+      await held.promise;
+      order.push('做完');
+    });
+    const deleting = sm.deleteSession('a');
+    await macrotask();
+    held.resolve();
+    await Promise.all([step, deleting]);
+    expect(order.filter(each => each === '做完' || each === 'clear')).toEqual(['做完', 'clear']);
   });
 
   it('betweenClears 的一步在跑时开始的清空，等它落定才清（成败都算）；别的会话的不等，不清消息历史的也不等', async () => {

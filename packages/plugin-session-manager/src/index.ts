@@ -1256,15 +1256,17 @@ class SessionManager implements SessionManagerService {
     const type = () => (memory === this.caps.memory.list()[0]?.use ? 'context' : undefined);
 
     try {
-      await this.caps.hooks.use.run('memory:clear', clearData, async () => {
-        try {
-          await memory.clearSession(id);
-          clearData.results.push({ source: 'memory', type: type(), success: true, message: '会话消息历史已清空' });
-        } catch (err) {
-          const message = t('historyClearFailed', { error: textOf(err) });
-          clearData.results.push({ source: 'memory', type: type(), success: false, message });
-        }
-      });
+      await this.clearing(id, () =>
+        this.caps.hooks.use.run('memory:clear', clearData, async () => {
+          try {
+            await memory.clearSession(id);
+            clearData.results.push({ source: 'memory', type: type(), success: true, message: '会话消息历史已清空' });
+          } catch (err) {
+            const message = t('historyClearFailed', { error: textOf(err) });
+            clearData.results.push({ source: 'memory', type: type(), success: false, message });
+          }
+        }),
+      );
     } finally {
       for (const { source, success, message } of clearData.results) {
         if (success) continue;
@@ -1294,27 +1296,20 @@ class SessionManager implements SessionManagerService {
     }
   }
 
+  clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T> {
+    const steps = [...this.steps].filter(step => sessionId === undefined || step.sessionId === sessionId);
+    return track(this.clears, sessionId, Promise.all(steps.map(({ done }) => done)).then(clear));
+  }
+
   /**
-   * memory:clear 的一次（next 是链上余下的）：清消息历史的，等管到的会话在做的各步（{@link betweenClears}）落定再清，清成了给这些会话
-   * 记下此刻，清掉之后链上别处才出错的照样记。取清完时的不取开始时的：清空期间收到的由 agent 按住、放开才进历史，据它补旧消息的一方
-   * 不会把它们当成漏收的再补一份。只清别的类型的不登记也不等：写历史的一步可能正等着那次清空放开（如向量收录）
+   * memory:clear 清成了消息历史的，给清到的会话记下此刻。取清完时的不取开始时的：清空期间收到的由 agent 按住、放开才进历史，据它
+   * 补旧消息的一方不会把它们当成漏收的再补一份
    */
-  async clearHistory(data: HookContextMap['memory:clear'], next: () => Promise<void>): Promise<void> {
-    if (data.types && !data.types.includes('context')) return next();
-    const covers = (id: string | undefined) => data.scope === 'all' || id === data.sessionId;
-    const steps = [...this.steps].filter(({ sessionId }) => covers(sessionId)).map(({ done }) => done);
-    const work = async () => {
-      await Promise.all(steps);
-      try {
-        await next();
-      } finally {
-        if (historyCleared(data)) {
-          for (const session of this.sessions.values()) if (covers(session.id)) session.historyClearedAt = Date.now();
-          this.markDirty();
-        }
-      }
-    };
-    await track(this.clears, data.scope === 'all' ? undefined : data.sessionId, work());
+  markCleared(data: HookContextMap['memory:clear']): void {
+    if (!historyCleared(data)) return;
+    for (const session of this.sessions.values())
+      if (data.scope === 'all' || session.id === data.sessionId) session.historyClearedAt = Date.now();
+    this.markDirty();
   }
 
   // ---- 树形操作 ----
@@ -2119,7 +2114,12 @@ async function run(caps: Caps): Promise<void> {
   // 删全部子会话，删了的在结果里加一行。只清别的类型、消息历史没清成时不删；会话不在表里（删除会话自己触发的那次清理，会话已
   // 先从表里摘掉）时什么都不做
   hooks.use.middleware('memory:clear', async (data, next) => {
-    await manager.clearHistory(data, next);
+    try {
+      await next();
+    } finally {
+      // 清掉之后链上别处才出错的照样记
+      manager.markCleared(data);
+    }
     if (!historyCleared(data)) return;
     const deleted = await manager.deleteChildren(data.scope === 'all' ? undefined : data.sessionId);
     if (deleted > 0) {

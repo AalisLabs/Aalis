@@ -126,6 +126,14 @@ describe('agent 重载时已经发出的一次性提醒', () => {
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
+/** 装上指令插件，交回在会话里敲一条指令的函数：从网关进，与人敲的一样 */
+const typing = async ({ app, send }: Setup) => {
+  await app.plugins.register(commandsPlugin, {});
+  const registry = app.bind({ commands }).commands.use as unknown as CommandRegistry;
+  registry.setExecutionGuard(async () => ({ ok: true }));
+  return (content: string, sessionId?: string) => send({ content, userId: 'console', ...(sessionId && { sessionId }) });
+};
+
 describe('交给了 agent、排在一轮后面的一次性提醒，网关也停下过', () => {
   it.each<[string, (h: Setup) => Promise<unknown>]>([
     [
@@ -258,15 +266,6 @@ describe('agent 停下时排在一轮后面的注入', () => {
 });
 
 describe('会话清空了消息历史（/clear）：之前到的注入不再来', () => {
-  /** 装上指令插件，交回在会话里敲一条指令的函数：从网关进，与人敲的一样 */
-  const typing = async ({ app, send }: Setup) => {
-    await app.plugins.register(commandsPlugin, {});
-    const registry = app.bind({ commands }).commands.use as unknown as CommandRegistry;
-    registry.setExecutionGuard(async () => ({ ok: true }));
-    return (content: string, sessionId?: string) =>
-      send({ content, userId: 'console', ...(sessionId && { sessionId }) });
-  };
-
   it('agent 重载，在跑的一轮还没收尾、排着的没交回来时清的', async () => {
     const h = await setup();
     const type = await typing(h);
@@ -361,4 +360,28 @@ describe('会话清空了消息历史（/clear）：之前到的注入不再来'
     images.release();
     await clearing;
   });
+});
+
+it('/clear 清掉了历史、还在停子会话里的一轮：往这个会话补写旧消息的等到整次清空做完，别的会话不等', async () => {
+  const h = await setup();
+  const type = await typing(h);
+  const { sessionManager } = h.host;
+  const child = await sessionManager.use.createChildSession(h.sessionId);
+  const ending = deferred();
+  h.host.hooks.use.middleware('agent:turn:after', async (_data, next) => {
+    await ending.promise;
+    await next();
+  });
+  void h.send({ content: '<任务>', source: 'subagent', sessionId: child.id });
+  await h.held.entered;
+  const clearing = type('/clear');
+  const step = vi.fn(async () => {});
+  await vi.waitFor(() => expect(sessionManager.use.getSession(h.sessionId)?.historyClearedAt).toBeDefined());
+  const writing = sessionManager.use.betweenClears(h.sessionId, step);
+  await sessionManager.use.betweenClears(child.id, async () => {});
+  await quiet();
+  expect(step).not.toHaveBeenCalled();
+  ending.resolve();
+  await Promise.all([clearing, writing]);
+  expect(step).toHaveBeenCalledOnce();
 });

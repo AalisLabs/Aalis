@@ -2387,13 +2387,15 @@ describe('补存档进行中清空历史', () => {
     });
     await reached.promise;
     const room = await roomId();
-    /** 跑一遍清理链；cleared 为假时消息历史没清成 */
+    /** 像 /clear 那样跑一遍清理链，只清别的类型时不经会话管理的 clearing；cleared 为假时消息历史没清成 */
     const clear = (data: { scope: 'session' | 'all'; sessionId?: string; types?: string[] }, cleared = true) => {
-      const run = { ...data, results: [] as HookContextMap['memory:clear']['results'] };
-      return second.host.hooks.use.run('memory:clear', run, async () => {
-        if (cleared) await store.clearSession(room);
-        run.results.push({ source: 'memory', type: 'context', success: cleared, message: '' });
-      });
+      const results: HookContextMap['memory:clear']['results'] = [];
+      const run = () =>
+        second.host.hooks.use.run('memory:clear', { ...data, results }, async () => {
+          if (cleared) await store.clearSession(room);
+          results.push({ source: 'memory', type: 'context', success: cleared, message: '' });
+        });
+      return data.types ? run() : second.host.sessionManager.use.clearing(data.sessionId, run);
     };
     return { ...second, room, clear, go: () => go.resolve() };
   }
@@ -2451,7 +2453,7 @@ describe('补存档进行中清空历史', () => {
 describe('清空历史还没做完时，补存档才轮到这个房间', () => {
   type Boot = Awaited<ReturnType<typeof boot>>;
   /**
-   * 跑一遍清理链，历史清掉（wiped 为假时没清）之后停在链上；交回的函数放开它（broken 时链抛错），落定才返回。viaAgent 为真时像 /clear
+   * 清一次，历史清掉（wiped 为假时没清）之后停在链上；交回的函数放开它（broken 时链抛错），落定才返回。viaAgent 为真时像 /clear
    * 那样经代理按住会话
    */
   async function clearing(
@@ -2472,12 +2474,15 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
         await held.promise;
         if (broken) throw new Error('清理链断了');
       });
-    const chain = (
-      viaAgent ? t.host.agent.use.clearing(data.sessionId ? [data.sessionId] : undefined, run) : run()
-    ).then(
-      () => '清完',
-      () => '断了',
-    );
+    const { agent, sessionManager } = t.host;
+    const chain = sessionManager.use
+      .clearing<unknown>(data.sessionId, () =>
+        viaAgent ? agent.use.clearing(data.sessionId ? [data.sessionId] : undefined, run) : run(),
+      )
+      .then(
+        () => '清完',
+        () => '断了',
+      );
     await reached.promise;
     return async () => {
       held.resolve();
@@ -2698,10 +2703,12 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     await at.read.promise;
     const room = await roomId();
     const results: HookContextMap['memory:clear']['results'] = [];
-    const cleared = t.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: room, results }, async () => {
-      await store.clearSession(room);
-      results.push({ source: 'memory', type: 'context', success: true, message: '' });
-    });
+    const cleared = t.host.sessionManager.use.clearing(room, () =>
+      t.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: room, results }, async () => {
+        await store.clearSession(room);
+        results.push({ source: 'memory', type: 'context', success: true, message: '' });
+      }),
+    );
     await at.chain.promise;
     go.read.resolve();
     await settle();
@@ -2713,7 +2720,8 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     expect(await heard(room)).toEqual([]);
   });
 
-  it('补存档在下附件时清空：清空不等它；下完重来一遍，清掉之前漏收的不写回来，之后的照补', async () => {
+  /** 离线时漏了一张带图的，再起来补存档时停在下那张图上 */
+  async function downloading() {
     const first = await boot();
     await say('早');
     await first.stop();
@@ -2727,6 +2735,11 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     });
     const t = await boot({ download });
     await started.promise;
+    return { t, download, go };
+  }
+
+  it('补存档在下附件时清空：清空不等它；下完重来一遍，清掉之前漏收的不写回来，之后的照补', async () => {
+    const { t, download, go } = await downloading();
     const room = await roomId();
     const finish = await clearing(t, { scope: 'session', sessionId: room });
     await finish();
@@ -2737,21 +2750,22 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     expect(download).toHaveBeenCalledTimes(1);
   });
 
+  it('漏收的取好了、等清空做完才写，这时会话删了：删掉的会话不留最后收到的一条', async () => {
+    const { t, go } = await downloading();
+    const room = await roomId();
+    const finish = await clearing(t, { scope: 'session', sessionId: room });
+    go.resolve();
+    await settle();
+    const deleted = t.host.sessionManager.use.deleteSession(room);
+    await finish();
+    await deleted;
+    await settle();
+    await t.stop();
+    expect(await store.listMetadataKeys(NS)).toEqual([]);
+  });
+
   it('补存档在下附件时停用：停下之后不往历史里写', async () => {
-    const first = await boot();
-    await say('早');
-    await first.stop();
-    (post('带图的').message as unknown[]).push({ type: 'image', data: { url: 'https://example.invalid/a.png' } });
-    const started = deferred<void>();
-    const go = deferred<void>();
-    const t = await boot({
-      download: async () => {
-        started.resolve();
-        await go.promise;
-        return new Response('<图>', { headers: { 'content-type': 'image/png' } });
-      },
-    });
-    await started.promise;
+    const { t, go } = await downloading();
     const disabled = t.app.plugins.disable(onebotPlugin.name);
     go.resolve();
     await disabled;
