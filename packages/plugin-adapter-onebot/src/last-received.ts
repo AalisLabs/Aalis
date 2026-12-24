@@ -70,6 +70,8 @@ interface Room {
   /** 盘上的那一份：点，与逐条记着的 */
   saved?: Point & { readonly landed: readonly Received[] };
 }
+/** 各房间（会话 id）的，由宿主记着、跨重载的同一份 */
+export type LastRooms = Map<string, Room>;
 
 /** 入站记录记下的消息 id，别的记录（她的话、工具调用与结果、通知）没有 */
 export function inboundId(m: Message): string | undefined {
@@ -93,6 +95,7 @@ interface LastReceived {
  * refill 排一个房间补一次：写它那一份时（又有一条有了着落）它还有缺口就调。signal 在插件开始停用时断开
  */
 export function createLastReceived({
+  rooms,
   memory,
   logger,
   session,
@@ -100,6 +103,7 @@ export function createLastReceived({
   refill,
   signal,
 }: {
+  rooms: LastRooms;
   memory: { readonly use: MemoryService };
   logger: { info(...args: unknown[]): void; warn(...args: unknown[]): void };
   session: (sessionId: string) => SessionInfo | undefined;

@@ -42,7 +42,17 @@ import {
 } from '@aalis/api-session-manager';
 import { isWebUrl, storage } from '@aalis/api-storage';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  logger,
+  optional,
+  pluginsService,
+  provide,
+  services,
+} from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import {
@@ -798,6 +808,7 @@ const uses = {
   config,
   contributions,
   provide,
+  services,
   llm: optional(llm),
   /**
    * 缺席即降级：不登记落盘附件的描述别名，引用里的图不查描述，转发里的图、语音与视频不识别（照常存成附件、写引用），
@@ -818,6 +829,23 @@ const uses = {
   webui: optional(webuiServer),
 };
 type Caps = BoundOf<typeof uses>;
+
+/** 一个实例收下了什么，只在内存里 */
+interface Inbox {
+  /** 收到过的与补进历史的各条（{@link messageKey}）：平台再推来同一条时不再交给网关 */
+  readonly received: Set<string>;
+  /** 各房间收到过哪些（见 last-received.ts） */
+  readonly rooms: LastRooms;
+}
+/**
+ * 各宿主上各实例的 {@link Inbox}，按宿主身份记，弱引用不延长宿主寿命：重载本插件与没重载一样，已经交给网关、还没记进历史的不会当成漏收的
+ * 再补一份，没补完的缺口接着补；宿主重启重新算。进程内本模块的各份共用一张表（经全局符号表取同一个对象）：从市场更新本插件时换上的新代码
+ * 是另起的一份模块，照样认得。Inbox 的形状变了，符号名一起换：新代码接上旧形状的会读错
+ */
+const INBOXES = Symbol.for('@aalis/plugin-adapter-onebot.inboxes');
+const kept = globalThis as Record<symbol, WeakMap<object, Map<string, Inbox>> | undefined>;
+kept[INBOXES] ??= new WeakMap();
+const inboxes = kept[INBOXES];
 
 function runAdapter(caps: Caps): void {
   const { contributions, events, lifecycle, logger, media, messageArchive, flowControl } = caps;
@@ -2339,10 +2367,19 @@ function runAdapter(caps: Caps): void {
     }
   }
 
+  // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
+  const host = caps.services.use.get(pluginsService);
+  const inboxesHere = (host && inboxes.get(host)) ?? new Map<string, Inbox>();
+  if (host) inboxes.set(host, inboxesHere);
+  // 换了一家记忆的另记一份：换来的那一家里没有的都算漏收，照补
+  const owner = `${lifecycle.use.id}\n${caps.memory.list()[0]?.id}`;
+  const inbox = inboxesHere.get(owner) ?? { received: new Set(), rooms: new Map() };
+  inboxesHere.set(owner, inbox);
   // 会话只属于一个账号。连接交接时，实时与补记共用去重记录。
   const { received } = inbox;
   /** 各房间收到过哪些，落盘记着：重启之后补存档取到点就停，逐条记着的跳过（见 last-received.ts） */
   const lastReceived = createLastReceived({
+    rooms: inbox.rooms,
     memory: caps.memory,
     logger: logger.use,
     session: sessionId => rooms.getSession(sessionId),

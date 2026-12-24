@@ -2891,6 +2891,18 @@ const unsettled: Array<[string, () => Promise<Unsettled>]> = [
 ];
 
 describe.each(unsettled)('群里还有没落定的（%s）', (_what, start) => {
+  it('这时收到一条、重载适配器：历史里只有一份', async () => {
+    const { t, before, release } = await start();
+    expect(await heard(await roomId())).toEqual(before);
+    await say('接着说的');
+    const again = reload(t);
+    await settle();
+    release();
+    await again;
+    await settle();
+    expect(await heard(await roomId())).toEqual([...before, '接着说的']);
+  });
+
   it('这时收到一条，随后掉线漏收一条、又连上：先后不乱', async () => {
     const { before, release } = await start();
     await say('先说的');
@@ -2899,6 +2911,35 @@ describe.each(unsettled)('群里还有没落定的（%s）', (_what, start) => {
     post('后说的');
     online(true);
     await settle();
+    release();
+    await settle();
+    expect(await heard(await roomId())).toEqual([...before, '先说的', '后说的']);
+  });
+
+  it('这时收到一条，随后掉线漏收一条、又连上，再收到一条：漏收的夹在中间', async () => {
+    const { before, release } = await start();
+    await say('先说的');
+    online(false);
+    await settle();
+    post('漏掉的');
+    online(true);
+    await settle();
+    await say('后说的');
+    release();
+    await settle();
+    expect(await heard(await roomId())).toEqual([...before, '先说的', '漏掉的', '后说的']);
+  });
+
+  it('这时重载适配器、又收到一条（与清空同一秒），随后掉线漏收一条、又连上：先后不乱', async () => {
+    const { t, before, release } = await start();
+    await reload(t);
+    await say('先说的', { sameSecond: true });
+    online(false);
+    await settle();
+    post('后说的');
+    online(true);
+    await settle();
+    vi.setSystemTime(Date.now() + 1000);
     release();
     await settle();
     expect(await heard(await roomId())).toEqual([...before, '先说的', '后说的']);
@@ -3330,4 +3371,161 @@ it('收到一条带图的、还在下图时掉线漏收一条、又连上：先�
   image.resolve(new Response('<图>', { headers: { 'content-type': 'image/png' } }));
   await settle();
   expect(await heard(await roomId())).toEqual(['早', expect.stringContaining('先说的'), '后说的']);
+});
+
+describe('重载适配器与没重载一样', () => {
+  it('还没补完的缺口，重载之后照补；这期间收到的不重复', async () => {
+    const first = await boot();
+    await say('早');
+    await first.stop();
+    post('漏掉的');
+    onHistory = () => ({ status: 'failed', retcode: 200, data: null });
+    const t = await boot();
+    await say('说了一句');
+    onHistory = undefined;
+    await reload(t);
+    expect(await heard(await roomId())).toEqual(['早', '漏掉的', '说了一句']);
+  });
+
+  it('重载之前补进来的，实现端之后才把它推来：不再交一次', async () => {
+    const first = await boot();
+    await say('早');
+    await first.stop();
+    const late = post('漏掉的');
+    const t = await boot();
+    await reload(t);
+    push(late);
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早', '漏掉的']);
+  });
+
+  it('重载时还在跑的指令：不当成漏收补进来', async () => {
+    const t = await boot({ hold: '/慢指令' });
+    await say('早');
+    await say('/慢指令');
+    await reload(t);
+    t.release();
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早']);
+  });
+
+  it('重载之前敲的指令，重载之后才跑完：再重启宿主，不当成漏收补进来', async () => {
+    const first = await boot({ hold: '/慢指令' });
+    await say('早');
+    await say('/慢指令');
+    await reload(first);
+    first.release();
+    await settle();
+    await first.stop();
+    await boot();
+    expect(await heard(await roomId())).toEqual(['早']);
+  });
+
+  it('一条指令还在跑、后一条当场执行完了，这时重载适配器：重启之后两条都不当成漏收', async () => {
+    const first = await boot({ hold: '/慢指令' });
+    await say('早');
+    await say('/慢指令');
+    await say('/stop');
+    await reload(first);
+    first.release();
+    await settle();
+    await first.stop();
+    post('离线时说的');
+    await boot();
+    expect(await heard(await roomId())).toEqual(['早', '离线时说的']);
+  });
+
+  it('敲了 /clear、还在等子会话停下时重载过，清完又敲了一条指令：重启之后都不当成漏收', async () => {
+    const start = unsettled[0][1];
+    const { t, release } = await start();
+    await reload(t);
+    release();
+    await settle();
+    await say('/status', { user: OWNER });
+    await t.stop();
+    await boot();
+    expect(await heard(await roomId())).toEqual([]);
+  });
+
+  it('代理不在时说的、之后重载过又敲了一条指令：重启之后照补', async () => {
+    const first = await boot({ agent: false });
+    await say('有人吗');
+    await reload(first);
+    await say('/help');
+    await first.stop();
+    const room = await roomId();
+    await seed(room);
+    await boot();
+    expect(await heard(room)).toEqual(['早', '有人吗']);
+  });
+
+  it.each<[string, boolean]>([
+    ['排在一条指令后面，停着时才判完', false],
+    ['还在判定里，重载之后才判完', true],
+  ])('停用时%s的一句，代理不在、没记进历史：之后敲过指令，重启之后照补', async (_what, judging) => {
+    const first = await boot({ agent: false, hold: '/慢指令' });
+    const judged = deferred<void>();
+    // 判下来不回、也没归档
+    if (judging) first.host.hooks.use.middleware(INBOUND_PHASE.FLOW, () => judged.promise);
+    else await say('/慢指令');
+    await say('有人吗');
+    await first.app.plugins.unload(onebotPlugin.name);
+    first.release();
+    await settle();
+    await first.install();
+    await first.connect();
+    judged.resolve();
+    await say('/help');
+    await first.stop();
+    const room = await roomId();
+    await seed(room);
+    await boot();
+    expect(await heard(room)).toEqual(['早', '有人吗']);
+  });
+
+  it('收到了、还在取资料时会话管理重载，交出去没人记：重载之后补进来', async () => {
+    const t = await boot();
+    unanswered.add('get_group_info');
+    await say('刚好这时说的');
+    unanswered.clear();
+    const room = await roomId();
+    await seed(room);
+    await t.app.plugins.reload(sessionManagerPlugin.name);
+    await settle();
+    await t.connect();
+    expect(await heard(room)).toEqual(['早', '刚好这时说的']);
+  });
+
+  it('各实例各记各的：刚敲过指令时另一个实例起来，之后重启宿主，指令不补', async () => {
+    const t = await boot();
+    await say('早');
+    await say('/help');
+    const connections = [{ url: 'ws://example.invalid', protocol: 'v11', selfId: '10001' }];
+    await t.app.plugins.register(onebotPlugin, { connections }, `${onebotPlugin.name}#b`);
+    await t.stop();
+    await boot();
+    expect(await heard(await roomId())).toEqual(['早']);
+  });
+
+  it('换了一家记忆、里面是早些时候拷过去的：拷过去之后收到的照补', async () => {
+    const t = await boot();
+    await say('早');
+    const room = await roomId();
+    const disk = new App({ logger: silentLogger() });
+    stops.push(() => disk.stop());
+    await disk.plugins.register(memoryInMemoryPlugin);
+    const copy = disk.bind({ services }).services.use.get(memory) as MemoryService;
+    for (const { key, data } of await store.listMetadata('sessions')) await copy.saveMetadata('sessions', key, data);
+    for (const message of await store.getFullHistory(room, Infinity)) await copy.saveMessage(room, message);
+    await say('拷了之后说的');
+    store = copy;
+    t.retractMemory();
+    await settle();
+    await t.app.plugins.register(
+      definePlugin({ name: 'zz-copy', uses: { provide }, apply: ({ provide }) => void provide.use(memory, copy) }),
+    );
+    await settle();
+    await t.connect();
+    expect(await heard(room)).toEqual(['早', '拷了之后说的']);
+  });
 });
