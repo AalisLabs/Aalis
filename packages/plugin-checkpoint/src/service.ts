@@ -138,7 +138,7 @@ export class CheckpointServiceImpl implements CheckpointService {
    * 已结束、提交还没返回的回合（提交途中），列改动与回收时照样算它们：会话管理记下这一轮结束、客户端据此重取改动，可能先于清单
    * 落盘（两边在 agent:turn:before 上的中间件谁在外层不定）
    */
-  private readonly committing = new Set<TurnManifest>();
+  private readonly committing = new Set<ActiveTurn>();
   /** 正在回滚或撤销的，按检查点目录：一轮的，范围的是整个会话的 */
   private readonly rewinding = new Map<string, Promise<unknown>>();
   /** 正在删的检查点目录：会话的与一轮的 */
@@ -214,11 +214,11 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /** 提交一个回合（{@link persistTurn}），途中记在 {@link committing} 里 */
   private async commitTurn(turn: ActiveTurn): Promise<void> {
-    this.committing.add(turn.manifest);
+    this.committing.add(turn);
     try {
       await this.persistTurn(turn);
     } finally {
-      this.committing.delete(turn.manifest);
+      this.committing.delete(turn);
     }
   }
 
@@ -420,7 +420,7 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /** 还在跑的与提交途中的回合（各在一张表里，同一轮不会两边都有） */
   private live(): TurnManifest[] {
-    return [...[...this.running.values()].map(turn => turn.manifest), ...this.committing];
+    return [...this.running.values(), ...this.committing].map(turn => turn.manifest);
   }
 
   /** 某会话已提交回合的清单，读不出来的回合跳过（并留痕）；没有收尾时刻的是旧格式的，同样跳过，由 {@link gc} 按保留数清掉 */
@@ -516,12 +516,12 @@ export class CheckpointServiceImpl implements CheckpointService {
    * 做的。每次从清单现读，各会话一起读
    */
   async history(): Promise<Change[]> {
-    const live = this.live();
+    const live = [...this.running.values(), ...this.committing];
     const committed = await Promise.all((await this.sessionDirs()).map(dir => this.manifestsIn(dir)));
-    const turns = new Map([...live, ...committed.flat()].map(m => [m.turnId, m]));
+    const turns = new Map([...live.map(({ manifest }) => manifest), ...committed.flat()].map(m => [m.turnId, m]));
     const records = [...turns.values()].flatMap(({ turnId: id, sessionId, undo, ...turn }): ChangeRecord[] => {
       const dir = this.turnDir(sessionId, id);
-      const messages = turn.messageTimestamps ?? this.running.get(id)?.received() ?? [];
+      const messages = turn.messageTimestamps ?? live.find(each => each.manifest.turnId === id)?.received() ?? [];
       const own = { ...turn, id, sessionId, dir, messages };
       if (!undo) return [own];
       const undone = { id: `${id}/undo`, sessionId, dir: joinUri(dir, 'undo'), messages: [], settledAt: undo.rolledAt };

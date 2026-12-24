@@ -36,7 +36,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 每次交来的判定）。检查点的上限是 1024 字节。
 // ════════════════════════════════════════════════════════════
 
-const { VisibleContent } = WellKnownMetadataKeys;
+const { Forwards, SpokenContent } = WellKnownMetadataKeys;
 const GROUP = 'onebot:10000:group:20001';
 const NO_VERSION = '这个文件没有这一份旧版本：写错了，或已经清理掉。用 file_versions 重新列';
 const CHANGED =
@@ -67,11 +67,11 @@ type Spec = Omit<RegisteredTool, 'pluginName'>;
 
 /** 起检查点插件，工具表先不提供；建一个项目会话（主目录 proj），群预置在会话表里 */
 async function start(maxFileSize = 1024) {
-  const { app, host, memory } = await startReach(dirs, { rooms: { [GROUP]: undefined } });
+  const { app, host, memory: kept } = await startReach(dirs, { rooms: { [GROUP]: undefined } });
   apps.push(app);
   const history = new Map<string, Message[]>();
   const said = (id: string) => history.get(id) ?? [];
-  Object.assign(memory, {
+  const memory = Object.assign(kept, {
     readEntries: (id: string, page: { after?: number; limit: number }) => readEntriesOf(said(id))(id, page),
     getMessagesBySessionRange: async (id: string, from: number, to: number) => {
       expect([from, to]).toEqual([expect.any(Number), expect.any(Number)]);
@@ -111,7 +111,7 @@ async function start(maxFileSize = 1024) {
       role: 'user',
       content: `[说话人] ${text}`,
       timestamp,
-      metadata: { [VisibleContent]: text },
+      metadata: { [SpokenContent]: text },
     } as const;
     history.set(id, [...said(id), { role: 'assistant', content: '同一毫秒的另一条', timestamp }, input]);
     let out!: T;
@@ -155,6 +155,7 @@ async function start(maxFileSize = 1024) {
     app,
     host,
     sm,
+    memory,
     history,
     registered,
     provideTools,
@@ -583,6 +584,61 @@ describe('列出旧版本', () => {
     expect(await merged('m2', [long, '把标题换成三'], '三')).toBe(`${long} 把…`);
     const full = '长'.repeat(60);
     expect(await merged('m3', [full, '把标题换成四'], '四')).toBe(`${full}…`);
+  });
+
+  it('正在收尾的一轮（这一轮的消息还在取），照样写它说了什么', async () => {
+    const { session, memory, files, turn, at, put, inTurn } = await ready();
+    put('a', '一');
+    const { readEntries } = memory;
+    let finish!: () => void;
+    const reading = new Promise<void>(started => {
+      const released = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      Object.assign(memory, {
+        readEntries: async (...args: Parameters<typeof readEntries>) => {
+          Object.assign(memory, { readEntries });
+          started();
+          await released;
+          return readEntries(...args);
+        },
+      });
+    });
+    const ending = turn(session, '改成二', () => files.writeFile(at('a'), '二'));
+    await reading;
+    const listed = await turn(session, '看看', () => inTurn('file_versions', { path: 'a' }));
+    finish();
+    await ending;
+    expect(listed.versions).toMatchObject([{ asked: '改成二' }]);
+  });
+
+  it('写的是发言人自己写的话：引用、图片与文件的描述、转发都不占那么长，后一条说的看得到', async () => {
+    const { app, session, history, files, at, put, versions } = await ready();
+    put('a', '一');
+    const long = '很长的原话'.repeat(20);
+    const picture = `[图片 | ref:data:/attachments/${'x'.repeat(60)}.png]`;
+    const forward = '<forward id="7000000000000000001">[合并转发消息]</forward>';
+    const said = [
+      { content: `[说话人] 看这个\n[引用 张三 的消息: ${long}]`, metadata: { [SpokenContent]: '看这个' } },
+      { content: `[说话人] ${picture}\n[图片: ${long}]`, metadata: { [SpokenContent]: picture } },
+      { content: long, metadata: { [SpokenContent]: `${forward}照这个`, [Forwards]: [{ id: '7000000000000000001' }] } },
+      { content: '<at self id="10000">小羽</at> 把标题换成二' },
+    ];
+    const from = Date.now();
+    history.set(
+      session,
+      said.map((each, i) => ({ role: 'user', ...each, timestamp: from + i })),
+    );
+    const inputs = said.map(({ content }, i) => ({
+      message: { content, sessionId: session, platform: 'webui', userId: 'console' },
+      archived: { timestamp: from + i },
+    }));
+    await app
+      .bind({ hooks })
+      .hooks.use.run('agent:turn:before', { turnId: 'm1', sessionId: session, inputs } as never, async () => {
+        await files.writeFile(at('a'), '二');
+      });
+    expect((await versions('a')).versions[0].asked).toBe('看这个 照这个 @小羽 把标题换成二');
   });
 
   it('现在的内容读不出时照样列，不说改没改过', async () => {

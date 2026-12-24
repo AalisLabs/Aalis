@@ -9,13 +9,22 @@ import { isUtf8 } from 'node:buffer';
 import { dirname, relative } from 'node:path';
 import type { Judgment } from '@aalis/api-authority';
 import { fitPage, largestFitting } from '@aalis/api-llm';
-import { type MemoryService, visibleText } from '@aalis/api-memory';
+import type { MemoryService } from '@aalis/api-memory';
 import type { ReachCredential, ReachRequest } from '@aalis/api-reach';
 import { type AccessVerdict, accessOf, type SessionManagerService } from '@aalis/api-session-manager';
 import { type LocalFiles, type LocalItem, localCall } from '@aalis/api-storage';
 import type { BoundTools, ToolCallContext } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
-import { formatTimeLabel } from '@aalis/schema-message';
+import {
+  type ArchivedForward,
+  buildAttachmentRefMatcher,
+  formatTimeLabel,
+  type Message,
+  parseAttachmentRefs,
+  readableMentions,
+  WellKnownMetadataKeys,
+  withForwards,
+} from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { look, type PathState } from './path-state.js';
 import type { CheckpointServiceImpl } from './service.js';
@@ -68,6 +77,21 @@ const aboutOf = ({ id, at, saved, moved }: Backup) => ({
   to: moved ? '改名或移动之后还在用，用到什么时候说不准' : label(at),
   size: saved.size,
 });
+
+/** 一条输入里发言人自己写的话：存档另记了的用那一份（引用与附件的描述不在里面），附件与转发的占位去掉，@ 写成名字 */
+function spokenIn({ content, metadata }: Message): string {
+  const { SpokenContent, Forwards } = WellKnownMetadataKeys;
+  const spoken = metadata?.[SpokenContent];
+  const forwards = metadata?.[Forwards] as readonly ArchivedForward[] | undefined;
+  const said = withForwards(
+    readableMentions(typeof spoken === 'string' ? spoken : (content ?? '')),
+    forwards?.map(({ id }) => ({ id, content: '' })),
+  );
+  return parseAttachmentRefs(said).reduce(
+    (rest, { kind, ref }) => rest.replace(buildAttachmentRefMatcher(kind, ref), ''),
+    said,
+  );
+}
 
 /** 一份旧版本的内容，从 startLine 到 endLine：整个结果不超过 maxTokens 个 token，给到放得下的最后一整行，写明从哪接着看 */
 function contentOf(
@@ -175,7 +199,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
       const said = await memory.use.getMessagesBySessionRange(sessionId, at, at);
       const input = said.find(({ role }) => role === 'user');
       if (!input) break;
-      asked = `${asked} ${visibleText(input)}`.replace(/\s+/g, ' ').trim();
+      asked = `${asked} ${spokenIn(input)}`.replace(/\s+/g, ' ').trim();
     }
     return {
       asked: truncateChars(asked, ASKED_CHARS, '…') || undefined,
