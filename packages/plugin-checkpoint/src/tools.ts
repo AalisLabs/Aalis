@@ -6,7 +6,6 @@
 // ════════════════════════════════════════════════════════════
 
 import { isUtf8 } from 'node:buffer';
-import { dirname, relative } from 'node:path';
 import { join } from 'node:path';
 import type { Judgment } from '@aalis/api-authority';
 import { fitPage, largestFitting } from '@aalis/api-llm';
@@ -65,7 +64,7 @@ const HONEST = '照实告诉对方恢复不了，有 git 的可以看提交过�
 const UNREAD = '有的旧版本记录读不出，原因在日志里：没列出来的说不准有没有，照实告诉对方。';
 const CHANGED =
   '与最近一次记下的改动之后不一样：有人手改过、被命令改过、在网页上撤销过回滚，或那次改动没有记录（改它的会话已经删了、不留备份）';
-/** 最近一次改动的那一轮还没结束的，随目录移走之后还没单独动过的 */
+/** 最近一次改动的那一轮还没结束的，随目录移走之后还没单独动过的，改之前那一份没有备份的（如太大） */
 const UNSURE = '说不准有没有被手改过：最近一次改动之后的样子没有记下';
 const LINK = '现在在那里的是链接';
 /** 读不得的路径换成的话 */
@@ -81,6 +80,9 @@ const aboutOf = ({ id, at, saved, moved }: Backup) => ({
   to: moved ? '改名或移动之后还在用，用到什么时候说不准' : label(at),
   size: saved.size,
 });
+
+/** 有没有能用的 */
+const hasBackup = (versions: ReturnType<typeof distinct>) => versions.some(each => 'saved' in each);
 
 /** 一条输入里发言人自己写的话：存档另记了的用那一份（引用与附件的描述不在里面），附件与转发的占位去掉，@ 写成名字 */
 function spokenIn({ content, metadata }: Message): string {
@@ -236,7 +238,7 @@ export function registerVersionTools(
     callCtx: ToolCallContext,
   ) {
     const changes = await service.history();
-    const { versions, movedTo, after } = lineage(changes, path);
+    const { versions, movedTo, after, near, versionsAt } = lineage(changes, path);
     const now = await look(view, path);
     const readable = (at: string) => credential.permitted('read', at, true);
     // 移到的地方读不得的，不说在那里
@@ -255,9 +257,15 @@ export function registerVersionTools(
     );
 
     const nearby: string[] = [];
-    if (!versions.some(each => 'saved' in each))
-      for (const each of savedNear(changes, path))
-        if (nearby.length < NEARBY && (await readable(each))) nearby.push(relative(dirname(path), each));
+    if (!hasBackup(rows))
+      for (const group of near()) {
+        if (nearby.length > 0) break;
+        for (const at of group) {
+          if (nearby.length === NEARBY) break;
+          if (!(await readable(at))) continue;
+          if (hasBackup(distinct(versionsAt(at), await look(view, at).catch(() => undefined)))) nearby.push(at);
+        }
+      }
     // 链接指到的地方：读不得的、解析不出的不说
     const target =
       now?.link === undefined ? undefined : await credential.permitted('read', path).catch(() => undefined);
@@ -267,11 +275,11 @@ export function registerVersionTools(
       movedTo: there || moved?.more ? moved?.path : undefined,
       nearby: nearby.length > 0 ? nearby : undefined,
       note: [
-        rows.some(each => 'saved' in each)
+        hasBackup(rows)
           ? `from 到 to 是这份内容在用的时间，asked 是换掉它、给它改名的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。${service.unread ? UNREAD : ''}`
           : noneOf(rows.length, path, [
               ...(target ? ['要链接指到的那个文件的，path 写 now 里的那个路径；'] : []),
-              ...(nearby.length > 0 ? ['nearby 里的有旧版本（路径从上级目录写起），看要的是不是其中一个；'] : []),
+              ...(nearby.length > 0 ? ['nearby 里的有旧版本，看要的是不是其中一个；'] : []),
             ]),
         ...(there ? ['文件现在在 movedTo，要改它就把 path 写成它；照旧名恢复会另建一份。'] : []),
         ...(!there && moved?.more

@@ -63,8 +63,8 @@ interface Tracked {
   /** 在哪；删掉了的，是它最后在的那里，在那里又写的还算它 */
   path: string;
   gone?: boolean;
-  /** 它这一份内容，here 为在要找的路径上待过。写过、删掉之后是另一份 */
-  content: { here: boolean };
+  /** 它这一份内容待过的各处（{@link key}）。写过、删掉之后是另一份 */
+  content: Set<string>;
 }
 
 /** 一次改动新存下的那一份 */
@@ -99,6 +99,13 @@ interface Lineage {
   movedTo?: { path: string; gone: boolean; more: boolean };
   /** 动过这里的记录里最后收尾的那份看到的样子；还有没收尾的、没有记这里的为 undefined */
   after?: PathState;
+  /**
+   * 记着备份的各个文件此刻的路径（不在了的是最后在的），新动过的在前：在 path 与它里面的一组，与它同一个目录里的一组。path 自己、上级目录
+   * 搬走过的，搬到的地方也算。备份的可能就是现在那一份，列给人看之前再比（{@link distinct}）
+   */
+  near(): string[][];
+  /** at 那里的旧版本，同 versions 的算法 */
+  versionsAt(at: string): Array<Backup | Missing>;
 }
 
 /** path（真实路径）的来历，changes 是各份记录的改动，按先后 */
@@ -106,25 +113,24 @@ export function lineage(changes: readonly Change[], path: string): Lineage {
   const asked = key(path);
   const files = new PathTree<Tracked>();
   /** 最近在这里的那个文件。起头当这里有一个 */
-  let latest: Tracked = { path, content: { here: true } };
+  let latest: Tracked = { path, content: new Set([asked]) };
   files.add(asked, latest);
   /** 它移走的时刻 */
   let left = 0;
+  /** path，与它自己、上级目录搬走过的各次搬到的地方（{@link key}） */
+  const homes = new Set([asked]);
   const put = (file: Tracked, at: string): Tracked => {
     file.path = at;
-    if (key(at) === asked) {
-      latest = file;
-      file.content.here = true;
-    }
+    file.content.add(key(at));
+    if (key(at) === asked) latest = file;
     files.add(key(at), file);
     return file;
   };
-  const add = (at: string) => put({ path: at, content: { here: false } }, at);
+  const add = (at: string) => put({ path: at, content: new Set() }, at);
   /** 在 at 与它下面的 */
   const under = (at: string) => files.under(key(at)).filter(({ gone }) => !gone);
   /** file 换了一份内容，或没了 */
-  const renew = (file: Tracked, gone: boolean) =>
-    Object.assign(file, { gone, content: { here: key(file.path) === asked } });
+  const renew = (file: Tracked, gone: boolean) => Object.assign(file, { gone, content: new Set([key(file.path)]) });
 
   const rows: Array<{ row: Backup | Missing; file: Tracked; content: Tracked['content'] }> = [];
   /** 动过这里的 */
@@ -135,11 +141,14 @@ export function lineage(changes: readonly Change[], path: string): Lineage {
     const arrives = toPath !== undefined && isInside(key(toPath), asked);
     if (arrives || isInside(key(from), asked)) records.add(record);
     const file = files.at(key(from))[0] ?? add(from);
+    // 命令可能改过它的大小写
+    file.path = from;
     const none = missingFrom(change);
     const row = backupOf(change) ?? (none === undefined ? undefined : { path: from, at, record, none });
     if (row) rows.push({ row, file, content: file.content });
     if (toPath !== undefined) {
       file.gone = false;
+      for (const at of [...homes]) if (isInside(key(from), at)) homes.add(key(follow(at, from, toPath)));
       const moving = under(from);
       for (const each of moving) files.delete(key(each.path), each);
       // 移到的地方先前有的，被命令拿走了
@@ -168,22 +177,38 @@ export function lineage(changes: readonly Change[], path: string): Lineage {
     const idOf = (was: string, { at, renewed }: Change) => (at >= row.at && renewed![was]) || was;
     return { ...row, saved: { ...row.saved, id: renewals.reduce(idOf, row.saved.id) } };
   };
-  const [current] = files.at(asked);
+  const versionsAt = (path: string): Array<Backup | Missing> => {
+    const at = key(path);
+    const [current] = files.at(at);
+    return rows
+      .filter(({ file, content }) => content.has(at) || file === current)
+      .map(({ row }) => renumbered(row))
+      .reverse();
+  };
+  const near = (): string[][] => {
+    const found = new Map<string, string>();
+    for (const { row, file } of rows.toReversed()) if ('saved' in row) found.set(key(file.path), file.path);
+    const all = [...found];
+    const spots = [...homes];
+    return [
+      all.filter(([at]) => spots.some(spot => isInside(spot, at))),
+      all.filter(([at]) => spots.some(spot => dirname(at) === dirname(spot))),
+    ].map(group => group.map(([, spelled]) => spelled));
+  };
   /** 收尾得最晚的，没收尾的算最晚 */
   const [last] = [...records].sort((a, b) => (b.settledAt ?? Infinity) - (a.settledAt ?? Infinity) || 0);
   return {
-    versions: rows
-      .filter(({ file, content }) => content.here || file === current)
-      .map(({ row }) => renumbered(row))
-      .reverse(),
+    versions: versionsAt(path),
     ...(key(latest.path) !== asked && {
       movedTo: {
         path: latest.path,
         gone: latest.gone === true || !files.at(key(latest.path)).includes(latest),
-        more: rows.some(({ row, file, content }) => file === latest && !content.here && row.at > left),
+        more: rows.some(({ row, file, content }) => file === latest && !content.has(asked) && row.at > left),
       },
     }),
     after: Object.entries(last?.after ?? {}).find(([at]) => key(at) === asked)?.[1],
+    near,
+    versionsAt,
   };
 }
 
@@ -212,13 +237,3 @@ export const isChanged = async (
   now: LocalItem | undefined,
   after: PathState | undefined,
 ): Promise<boolean> => after !== undefined && !(await unchanged(view, path, now, after).catch(() => true));
-
-/** path 自己没有旧版本时，附近有旧版本的文件的路径，新动过的在前：path 是目录的给它里面的，里面没有的、不是目录的给同一个目录里的 */
-export function savedNear(changes: readonly Change[], path: string): string[] {
-  const asked = key(path);
-  const found = new Map<string, string>();
-  for (const { path: at, saved } of changes.toReversed()) if (saved && !found.has(key(at))) found.set(key(at), at);
-  const all = [...found];
-  const inside = all.filter(([at]) => isInside(asked, at));
-  return (inside.length > 0 ? inside : all.filter(([at]) => dirname(at) === dirname(asked))).map(([, at]) => at);
-}

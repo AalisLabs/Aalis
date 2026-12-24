@@ -58,7 +58,8 @@ const ELSEWHERE = '在别处时（这里读不得那个路径）';
 const HIDDEN = '这一份当时在别处，这里读不得那个路径，看不了也恢复不了。对方知道它原来在哪的，path 写那个路径再来';
 const UNREAD = '有的旧版本记录读不出，原因在日志里：没列出来的说不准有没有，照实告诉对方。';
 const HONEST = '照实告诉对方恢复不了，有 git 的可以看提交过的；要重写一份，先说明是重写的，不是恢复。';
-const NEARBY = `nearby 里的有旧版本（路径从上级目录写起），看要的是不是其中一个；都不是的，${HONEST}`;
+const NEARBY = `nearby 里的有旧版本，看要的是不是其中一个；都不是的，${HONEST}`;
+const STILL_USED = '改名或移动之后还在用，用到什么时候说不准';
 
 let dirs: ReachDirs;
 let savedHome: string | undefined;
@@ -298,7 +299,7 @@ describe('列出旧版本', () => {
     await turn(session, '改成定稿', () => files.move(at('草稿.md'), at('定稿.md')));
     put('定稿.md', '命令改的');
     const { versions: rows } = await versions('定稿.md');
-    const to = '改名或移动之后还在用，用到什么时候说不准';
+    const to = STILL_USED;
     expect(rows).toMatchObject([{ from: expect.stringMatching(LABEL), to, asked: '改成定稿', path: at('草稿.md') }]);
     const { version } = rows[0];
     expect(await call('file_versions', { path: '定稿.md', version })).toMatchObject({ to, content: '1\t一' });
@@ -308,6 +309,14 @@ describe('列出旧版本', () => {
     await turn(session, '改名', () => files.move(at('甲'), at('乙')));
     await turn(session, '改', () => files.writeFile(at('乙'), '二'));
     expect((await versions('乙')).versions).toMatchObject([{ to: expect.stringMatching(LABEL), asked: '改' }]);
+    // 同一轮里换掉、再删掉的，中间换掉的那次没有记录，不写成用到删掉那一刻
+    put('丙', '一');
+    await turn(session, '不要了', async () => {
+      await files.move(at('丙'), at('丁'));
+      await files.writeFile(at('丁'), '二');
+      await files.delete(at('丁'));
+    });
+    expect((await versions('丁')).versions).toMatchObject([{ to, asked: '不要了' }]);
   });
 
   it('改名之后又改过、现在哪都不在了的：写旧名也说改名之后的旧版本去哪里列；没有另外的、读不得的不说', async () => {
@@ -494,7 +503,7 @@ describe('列出旧版本', () => {
     });
   });
 
-  it('同一目录下有旧版本的文件名只列读得了的，至多十个', async () => {
+  it('同一目录下有旧版本的文件只列读得了的，至多十个', async () => {
     const { session, files, turn, at, put, versions } = await ready();
     const names = Array.from({ length: 12 }, (_, i) => `计划${i}.md`);
     for (const name of ['.env', 'sub/别处.md', '预算.md', ...names]) put(name, '一');
@@ -502,12 +511,12 @@ describe('列出旧版本', () => {
       for (const name of ['.env', 'sub/别处.md', '预算.md', '新建的.md']) await files.writeFile(at(name), '二');
     });
     const few = await versions('计画.md');
-    expect(few.nearby).toEqual(['预算.md']);
+    expect(few.nearby).toEqual([at('预算.md')]);
     expect(few.note).toContain(NEARBY);
     await turn(session, '改', async () => {
       for (const name of names) await files.writeFile(at(name), '二');
     });
-    expect((await versions('计画.md')).nearby).toEqual(names.toReversed().slice(0, 10));
+    expect((await versions('计画.md')).nearby).toEqual(names.toReversed().slice(0, 10).map(at));
     // 有旧版本的不列
     expect((await versions('计划0.md')).nearby).toBeUndefined();
   });
@@ -519,19 +528,101 @@ describe('列出旧版本', () => {
       for (const name of ['旧项目/附/表.csv', '旧项目/方案.md', '旧项目/.env', '别的.md'])
         await files.writeFile(at(name), '二');
     });
-    const inside = ['旧项目/方案.md', '旧项目/附/表.csv'];
+    const inside = ['旧项目/方案.md', '旧项目/附/表.csv'].map(at);
     const there = await versions('旧项目');
     expect(there).toMatchObject({ now: '现在在那里的是目录', nearby: inside });
     expect(there.note).toContain(NEARBY);
+    // 有一处现在看不了的照样给
+    chmodSync(at('旧项目/附'), 0);
+    expect((await versions('旧项目')).nearby).toEqual(inside);
+    chmodSync(at('旧项目/附'), 0o755);
     await turn(session, '不要了', () => files.delete(at('旧项目')));
     expect(await versions('旧项目')).toMatchObject({ now: '没有这个文件了', nearby: inside });
     // 这个文件从来没有过，看不出来，当它随目录删了
     const missed = await versions('旧项目/计划.md');
-    expect(missed).toMatchObject({ versions: [{ none: expect.stringContaining('整个删掉') }], nearby: ['方案.md'] });
+    expect(missed).toMatchObject({ versions: [{ none: expect.stringContaining('整个删掉') }], nearby: [inside[0]] });
     expect(missed.note).toBe(`这几份都没有备份。${NEARBY}`);
-    // 里面没有的，给同一个目录里的
+    // 里面没有的，只有读不得的，给同一个目录里的
     mkdirSync(at('空目录'));
-    expect((await versions('空目录')).nearby).toEqual(['别的.md']);
+    expect((await versions('空目录')).nearby).toEqual([at('别的.md')]);
+    put('私/.env', '一');
+    await turn(session, '改', () => files.writeFile(at('私/.env'), '二'));
+    expect((await versions('私')).nearby).toEqual([at('别的.md')]);
+  });
+
+  it('附近的给它此刻的路径：随目录改名的、从别处移进来的都在；删掉了的给最后在的。原样写进 path 列得出', async () => {
+    const { session, files, turn, at, put, versions } = await ready();
+    put('旧/方案.md', '一');
+    put('草稿.md', '一');
+    await turn(session, '改', async () => {
+      await files.writeFile(at('旧/方案.md'), '二');
+      await files.writeFile(at('草稿.md'), '二');
+    });
+    await turn(session, '改目录名', () => files.move(at('旧'), at('新')));
+    await turn(session, '收进去', () => files.move(at('草稿.md'), at('新/附/定稿.md')));
+    const inside = ['新/附/定稿.md', '新/方案.md'].map(at);
+    expect((await versions('新')).nearby).toEqual(inside);
+    expect((await versions('新/方桉.md')).nearby).toEqual([at('新/方案.md')]);
+    for (const path of inside) expect(await versions(path)).toMatchObject({ path, matched: 1 });
+    // 移走之后，原来的地方没有了
+    expect(await versions('草搞.md')).not.toHaveProperty('nearby');
+    await turn(session, '不要了', () => files.delete(at('新/方案.md')));
+    expect((await versions('新')).nearby).toEqual(inside.toReversed());
+  });
+
+  it('给的目录、它的上级目录搬走过的，附近的连搬到的地方一起找；原来的地方现在有的也给，搬走过几次的都算', async () => {
+    const { session, files, turn, at, put, versions } = await ready();
+    for (const name of ['旧/方案.md', '另/计划.md']) {
+      put(name, '一');
+      await turn(session, '改', () => files.writeFile(at(name), '二'));
+    }
+    const move = (from: string, to: string) => turn(session, '搬', () => files.move(at(from), at(to)));
+    /** 写目录的旧名与里面记错的名字，都给这几个 */
+    const given = async (...names: string[]) => {
+      for (const path of ['旧', '旧/方桉.md']) expect((await versions(path)).nearby, path).toEqual(names.map(at));
+    };
+    put('旧/图.md', '图');
+    await move('旧', '新');
+    await given('新/方案.md');
+    // 之后从里面单独移开的，那个目录里的照样找
+    await move('新/图.md', '图/图.md');
+    expect((await versions('旧/图.md')).nearby).toEqual([at('新/方案.md')]);
+    await move('另', '旧');
+    await given('旧/计划.md', '新/方案.md');
+    await move('旧', '老');
+    await move('新', '归档');
+    await given('老/计划.md', '归档/方案.md');
+    await move('归档', '旧');
+    await given('老/计划.md', '旧/方案.md');
+  });
+
+  it('只改过名、内容没变过的不算有旧版本：列它照样给附近的，附近的里没有它；改名之后手改过的有', async () => {
+    const { session, files, turn, at, put, versions } = await ready();
+    for (const name of ['甲.md', '计划.md', 'd/子.md']) put(name, '一');
+    await turn(session, '改', () => files.writeFile(at('计划.md'), '二'));
+    await turn(session, '改名', async () => {
+      await files.move(at('甲.md'), at('计画.md'));
+      await files.move(at('d/子.md'), at('d/孙.md'));
+    });
+    // 目录里面只有这样的，也给同一个目录里的
+    for (const path of ['计画.md', 'd', '没有的.md']) {
+      const listed = await versions(path);
+      expect(listed, path).toMatchObject({ matched: 0, nearby: [at('计划.md')] });
+      expect(listed.note, path).toContain(NEARBY);
+    }
+    put('计画.md', '手改过');
+    expect((await versions('没有的.md')).nearby).toEqual([at('计画.md'), at('计划.md')]);
+  });
+
+  it('附近一处先前的文件被命令拿走、又移来别的占着：先前那个的旧版本仍算那里的', async () => {
+    const { session, files, turn, at, put, versions } = await ready();
+    put('计划.md', '先前的');
+    put('甲.md', '一');
+    await turn(session, '改', () => files.writeFile(at('计划.md'), '先前的二'));
+    rmSync(at('计划.md'));
+    await turn(session, '改名', () => files.move(at('甲.md'), at('计划.md')));
+    expect((await versions('没有的.md')).nearby).toEqual([at('计划.md')]);
+    expect(await versions('计划.md')).toMatchObject({ matched: 1, versions: [{ size: 9 }] });
   });
 
   it('翻页：每页至多二十份，放不进结果上限时少给几份，照 next_offset 接得上', async () => {

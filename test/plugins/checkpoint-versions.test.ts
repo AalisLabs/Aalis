@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { foldsCase } from '../../packages/api-reach/src/index.js';
 import type { MutationReader } from '../../packages/api-storage/src/index.js';
 import { Ledger } from '../../packages/plugin-checkpoint/src/ledger.js';
-import { type Backup, distinct, lineage, savedNear } from '../../packages/plugin-checkpoint/src/versions.js';
+import { type Backup, distinct, lineage } from '../../packages/plugin-checkpoint/src/versions.js';
 import { makeCheckpointService } from '../fixtures/checkpoint-disk.js';
 import { realDiskCheckpoint } from '../fixtures/real-disk-checkpoint.js';
 
@@ -54,6 +54,12 @@ async function movedTo(path: string): Promise<string | undefined> {
   const { movedTo: to } = await versionsOf(path);
   return to && !to.gone ? to.path : undefined;
 }
+/** path 与附近记着备份的，path 与它里面的排在前面 */
+const near = async (path: string) =>
+  lineage(await disk.svc.history(), disk.at(path))
+    .near()
+    .flat()
+    .map(relative);
 /** 恢复 path 的那一份，交回回执说没说现在的内容改过 */
 async function changed(path: string, to: Backup): Promise<boolean> {
   let done!: Awaited<ReturnType<typeof restore>>;
@@ -621,15 +627,15 @@ describe('列出旧版本', () => {
     await turn(() => disk.files.move('dir', 'e'));
     expect(await list('dir/note.md')).toEqual(['Dir/Note.md=一']);
     expect(await list('E/note.MD')).toEqual(['Dir/Note.md=一']);
-    expect(await movedTo('dir/note.md')).toBe('e/note.md');
+    expect(await movedTo('dir/note.md')).toBe('e/Note.md');
+    expect(await near('E')).toEqual(['e/Note.md']);
     // 只改了大小写的，手改过的看得出；同一目录下只算一个，写现在的名字
     disk.put('读我.txt', '一');
     await turn(() => disk.files.write('读我.txt', '二'));
     renameSync(disk.at('读我.txt'), disk.at('读我.TXT'));
     writeFileSync(disk.at('读我.TXT'), '手改的');
     expect(await changed('读我.TXT', await version('读我.TXT', '一'))).toBe(true);
-    expect(savedNear(await disk.svc.history(), disk.at('没有的'))).toEqual([disk.at('读我.TXT')]);
-    expect(savedNear(await disk.svc.history(), disk.at('DIR'))).toEqual([disk.at('Dir/Note.md')]);
+    expect(await near('没有的')).toEqual(['读我.TXT']);
   });
 });
 
