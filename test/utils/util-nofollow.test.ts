@@ -266,7 +266,7 @@ describe('列一个目录，文件系统不给各项的类型', () => {
     await expect(entriesOf('/dev/fd')).rejects.toMatchObject({ code: 'EBADF' });
   });
 
-  it('Windows 上同步盘里的占位文件与目录报成了链接：自己逐项查，是什么报什么', async () => {
+  it('Windows 上带重分析点的（同步盘的根文件夹）报成了链接：自己逐项查，是什么报什么', async () => {
     mkdirSync(join(dir, 'd'));
     symlinkSync('x', join(dir, 'l'));
     const kinds = async () =>

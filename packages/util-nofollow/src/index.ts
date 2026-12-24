@@ -140,7 +140,7 @@ export async function entriesOf(
     const raw = await readdir(at, { withFileTypes: true, encoding: 'buffer' });
     entries = raw.map(entry => Object.assign(entry, { name: nameOf(entry.name) }));
     if (process.platform !== 'win32') return entries;
-    // 带重分析点的一律报成链接，同步盘里的占位文件与目录也带着
+    // 带重分析点的一律报成链接，同步盘的根文件夹（主目录下的 OneDrive）也带着；里面的，系统不让 Node 看到（Windows 11 上量过）
     untyped = entries.filter(entry => entry.isSymbolicLink()).map(({ name }) => name);
     entries = entries.filter(entry => !entry.isSymbolicLink());
   } catch {

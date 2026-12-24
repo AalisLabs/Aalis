@@ -3645,6 +3645,9 @@ importers:
       '@aalis/util-file-signature':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-file-signature
+      '@aalis/util-nofollow':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-nofollow
       '@aalis/util-text-normalize':
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize

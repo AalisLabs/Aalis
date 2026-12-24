@@ -4,11 +4,12 @@
 // ════════════════════════════════════════════════════════════
 
 // biome-ignore lint/style/noRestrictedImports: 界面逐层选的是本机任意文件夹，不在存储根里，要取真实路径、列子文件夹
-import { readdir, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 不给路径时从操作系统用户的主目录列起
 import { homedir } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import { RPC_ERROR_CODES, type SessionMethodParams, type SessionMethodResult } from '@aalis/api-session-protocol';
+import { entriesOf } from '@aalis/util-nofollow';
 import { ProtocolError } from './connection.js';
 import { t } from './texts.js';
 
@@ -26,10 +27,10 @@ export async function listDirs({
   let names: string[];
   try {
     real = await realpath(path);
-    // 带类型的目录项按 lstat 认：指向文件夹的符号链接不算文件夹
-    names = (await readdir(real, { withFileTypes: true }))
-      .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && !/[\r\n]/.test(entry.name))
-      .map(entry => entry.name);
+    // 按各项自己算：指向文件夹的符号链接不算文件夹；查不到属性的一项不列，别的照列
+    names = (await entriesOf(real, async () => undefined)).flatMap(entry =>
+      typeof entry.name === 'string' && entry.isDirectory() && !/^\.|[\r\n]/.test(entry.name) ? [entry.name] : [],
+    );
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     throw refuse(code === 'ENOENT' ? 'dirsMissing' : code === 'ENOTDIR' ? 'dirsNotDir' : 'dirsUnreadable');
