@@ -18,7 +18,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 声明的三个类型带显示名（进本插件的字典，有英文）；平台提示里「群聊历史含多位群友」那一句按会话记下的聊天窗口的类型查
-// 本插件声明的多方标记：群与频道给，私聊不给；多方窗口里另列这一轮各条的引用标记；戳一戳、群文件上传与表情回应的事件提示按这一轮各条输入自带的事件种类给，不看正文。
+// 本插件声明的多方标记：群与频道给，私聊不给；多方窗口里另列这一轮各条的引用标记；戳一戳、群文件上传与表情回应的事件提示按这一轮
+// 各条输入自带的事件种类给，不看正文，写明说的是谁、哪个时刻的那一条。
 // 不连实现端（没有连接，提示照常出）。
 // ════════════════════════════════════════════════════════════
 
@@ -115,9 +116,9 @@ describe('OneBot 的类型声明与群聊历史提示', () => {
 });
 
 describe('平台事件提示按这一轮各条输入的事件种类给', () => {
-  const POKE_HINT = '这条消息是平台的「戳一戳」互动通知';
-  const UPLOAD_HINT = '这条消息不是用户手动输入的文字，而是一个文件上传通知事件';
-  const REACTION_HINT = '这条消息是平台的「表情回应」通知';
+  const POKE_HINT = '「[戳一戳: …]」是平台的互动通知，不是用户输入的文字';
+  const UPLOAD_HINT = '「[文件上传: …]」是平台的文件上传通知，不是用户输入的文字';
+  const REACTION_HINT = '「[表情回应: …]」是平台的通知，不是用户输入的文字';
   /** 这一轮的输入是 inputs 时注入的各块 */
   const blocksFor = async (host: Awaited<ReturnType<typeof boot>>, inputs: Array<Partial<IncomingMessage>>) => {
     const messages: Message[] = [
@@ -154,5 +155,25 @@ describe('平台事件提示按这一轮各条输入的事件种类给', () => {
     const reaction = { content, noticeType: 'group_msg_emoji_like', userId: '30001' };
     expect((await blocksFor(host, [reaction])).some(c => c.includes(REACTION_HINT))).toBe(true);
     expect((await blocksFor(host, [{ content, userId: '30001' }])).some(c => c.includes(REACTION_HINT))).toBe(false);
+  });
+
+  it('写明是谁、哪个时刻的那一条：后面跟着别人说的话时，不会贴到那句话上；同一种几条的一起列', async () => {
+    const host = await boot();
+    const at = new Date(new Date().getFullYear(), 2, 4, 5, 6).getTime();
+    const poke = { content: '[戳一戳: <昵称> 戳了你]', noticeType: 'poke' };
+    const blocks = await blocksFor(host, [
+      { ...poke, userId: '30001', recordedAt: at },
+      { content: '[文件上传: 30002 上传了 「a.txt」]', noticeType: 'group_upload', userId: '30002', recordedAt: at },
+      { ...poke, userId: '30003', recordedAt: at + 60_000 },
+      { content: '在吗', userId: '30004', recordedAt: at + 60_000 },
+    ]);
+    const hints = blocks
+      .join('\n')
+      .split('\n')
+      .filter(line => line.includes('不是用户输入的文字'));
+    expect(hints).toEqual([
+      expect.stringMatching(/^\(3\/4 05:06\) 30001、\(3\/4 05:07\) 30003 的「\[戳一戳: …\]」/),
+      expect.stringMatching(/^\(3\/4 05:06\) 30002 的「\[文件上传: …\]」/),
+    ]);
   });
 });

@@ -3662,12 +3662,12 @@ function runAdapter(caps: Caps): void {
   const noticeHints: Array<{ noticeType: string; hint: string }> = [
     {
       noticeType: WellKnownNoticeTypes.Poke,
-      hint: '这条消息是平台的「戳一戳」互动通知，不是用户输入的文字。请根据正文中的发起者和被戳对象理解事件，不要把群友互戳当成有人戳你。',
+      hint: '「[戳一戳: …]」是平台的互动通知，不是用户输入的文字。请根据正文中的发起者和被戳对象理解事件，不要把群友互戳当成有人戳你。',
     },
-    { noticeType: 'group_upload', hint: '这条消息不是用户手动输入的文字，而是一个文件上传通知事件。' },
+    { noticeType: 'group_upload', hint: '「[文件上传: …]」是平台的文件上传通知，不是用户输入的文字。' },
     {
       noticeType: 'group_msg_emoji_like',
-      hint: '这条消息是平台的「表情回应」通知，不是用户输入的文字：有人给你发过的一条消息贴了表情。',
+      hint: '「[表情回应: …]」是平台的通知，不是用户输入的文字：有人给你发过的一条消息贴了表情。',
     },
   ];
 
@@ -3685,10 +3685,8 @@ function runAdapter(caps: Caps): void {
     return address.selfId === 'unknown' || states.every(s => s.selfId == null);
   }
 
-  // 群提示 + 事件提示同属 turn-hint 槽（落点：本轮指令块之前，没有时本轮最后一条 user 消息之前）。
-  // 合成**一个**贡献返回多块：同槽多贡献按全局键排序、槽内顺序无语义，而这两块
-  // 有位置语义——事件提示的"这条消息"必须紧贴它描述的那条 user 消息（组装器把
-  // 多块保序物化，故事件提示恒为末块）。幂等由组装器按全局键保障。
+  // 群提示 + 事件提示同属 turn-hint 槽（落点：本轮指令块之前，没有时本轮最后一条 user 消息之前），合成**一个**贡献返回多块。
+  // 一轮可以有几条输入，落点后面挨着的不一定是事件提示说的那条，所以提示里写明是谁、哪个时刻的。幂等由组装器按全局键保障。
   contributions.use.contribute('agent:prompt', {
     id: 'platform-hint',
     anchor: 'turn-hint',
@@ -3696,6 +3694,10 @@ function runAdapter(caps: Caps): void {
       // 会话不属于本实例就不出声——否则多账号并存时每个实例都注一份重复提示
       const address = view.sessionId === undefined ? undefined : addressOf(view.sessionId);
       if (!hintsFor(address)) return null;
+      const now = Date.now();
+      /** 一条输入是谁、哪个时刻的：按账号写，群友自己设的名字不进系统消息 */
+      const labelOf = ({ message: { userId, recordedAt }, archived }: (typeof view.inputs)[number]) =>
+        `(${formatTimeLabel(archived?.timestamp ?? recordedAt ?? now, now)}) ${userId ?? '某人'}`;
       const blocks: string[] = [];
 
       // 多方的聊天窗口（群与频道）：按会话记下的类型名查本平台声明的多方标记
@@ -3706,16 +3708,12 @@ function runAdapter(caps: Caps): void {
           '注意：本轮上下文中的群聊历史记录包含多位群友的发言。' +
             '请留意消息的时间先后顺序，优先关注近期的对话内容和上下文。',
         );
-        // 引用要写的消息 id 正文里没有，在这里列出各条的：按时间与账号认，群友自己设的名字不进系统消息。示例用单引号，回复写在
-        // JSON 里时不用转义。发不出引用的窗口（v11 的频道）只说用 @
-        const now = Date.now();
-        const quotes = view.inputs.flatMap(({ message: { messageId, userId, recordedAt }, archived }) =>
-          messageId && userId
-            ? [
-                `- (${formatTimeLabel(archived?.timestamp ?? recordedAt ?? now, now)}) ${userId}：<reply id='${messageId}'/>`,
-              ]
-            : [],
-        );
+        // 引用要写的消息 id 正文里没有，在这里列出各条的。示例用单引号，回复写在 JSON 里时不用转义。发不出引用的窗口（v11 的频道）
+        // 只说用 @
+        const quotes = view.inputs.flatMap(input => {
+          const { messageId, userId } = input.message;
+          return messageId && userId ? [`- ${labelOf(input)}：<reply id='${messageId}'/>`] : [];
+        });
         if (quotes.length > 0) {
           const canQuote = findStateBySelfId(address.selfId)?.protocol?.canQuote(address.type) ?? true;
           blocks.push(
@@ -3729,9 +3727,10 @@ function runAdapter(caps: Caps): void {
         }
       }
 
-      // 特殊事件触发上下文：这一轮有一条输入是这种事件时说明缘由
+      // 特殊事件触发上下文：这一轮的输入里有这种事件时，写明是哪几条、说明缘由
       for (const { noticeType, hint } of noticeHints) {
-        if (view.inputs.some(({ message }) => message.noticeType === noticeType)) blocks.push(hint);
+        const notices = view.inputs.filter(({ message }) => message.noticeType === noticeType);
+        if (notices.length > 0) blocks.push(`${notices.map(labelOf).join('、')} 的${hint}`);
       }
 
       return blocks.length > 0 ? blocks : null;
