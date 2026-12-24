@@ -1350,6 +1350,7 @@ it.each(['还没开馆', '尚未开馆'])('模型返回「%s」时摘要已更�
 it.each([
   ['length', '图书馆尚'],
   ['content_filter', '图书馆尚'],
+  ['stop', null],
 ] as const)('摘要重写没写成（结束原因 %s、正文 %s）：原摘要与待重写标记都留着', async (finishReason, content) => {
   const { app, service, store } = await setup();
   const ent = await service.createEntity({
