@@ -889,11 +889,14 @@ class LocalView implements LocalFiles {
             // 已经移过去的放回原处，放不回的留在那里
             failed: async () => {
               if (!moved) return 'undone';
-              const back = rename(noFollow(target), noFollow(source));
-              return back.then<MutationOutcome, MutationOutcome>(
-                () => 'undone',
-                () => 'done',
-              );
+              try {
+                await rename(noFollow(target), noFollow(source));
+              } catch {
+                return 'done';
+              }
+              // 换过了的随着放回去
+              for (const { now } of renewed) now.path = source + now.path.slice(target.length);
+              return 'undone';
             },
           },
         );

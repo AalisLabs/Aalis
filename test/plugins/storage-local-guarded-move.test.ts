@@ -239,6 +239,23 @@ describe('检查点照样认得', () => {
     await undone(body);
   });
 
+  it.each<[string, () => Promise<unknown>]>([
+    ['移进来的', () => disk.files.move('big', 'kit/big')],
+    ['她写的', () => disk.files.write('kit/hers', BIG)],
+  ])('目录移进去没成、整个放回原处，里面有这一轮%s大文件：照样回滚', async (_what, change) => {
+    disk.put('big', BIG);
+    disk.put('kit/z', '读不出的');
+    const before = disk.tree();
+    chmodSync(disk.at('kit/z'), 0);
+    await disk.turn(async () => {
+      await change();
+      await approve('.claude');
+      await expect(disk.files.move('kit', '.claude')).rejects.toThrow('EACCES');
+    });
+    chmodSync(disk.at('kit/z'), 0o644);
+    expect(await disk.rollback()).toEqual({ tree: before, ...none });
+  });
+
   it('移进目录的大文件被命令换成了另一份，目录再移进去：另一份不当成它', async () => {
     disk.put('big', BIG);
     await disk.turn(async () => {

@@ -161,7 +161,7 @@ export type MutationReader = Pick<LocalFiles, 'lstat' | 'createReadStream'>;
  */
 export type MutationOutcome = 'done' | 'undone' | 'partial';
 
-/** 移动时另写了一份换上的一个普通文件（见 {@link LocalFiles.move}）：was 是原来的编号，now 是换上的 */
+/** 移动时另写了一份换上的一个普通文件（见 {@link LocalFiles.move}）：was 是原来的编号，now 是换上的，path 是它此刻在哪 */
 export interface RenewedFile {
   readonly was: string;
   readonly now: LocalItem;
@@ -170,7 +170,7 @@ export interface RenewedFile {
 /**
  * 记录本机文件视图的改动：视图每次改动之前调一次，等它备份完再动手。path 是要改的真实路径，toPath 是移动到的，原内容经 files 读；
  * mkdir 是新建一个目录（自动建的上级逐级各调一次、从上往下），rmdir 是删一个空目录。交回的函数报这次改动怎样了，做没做成视图都调它一次，
- * 等它完了才算这次改动做完，renewed 是这次移动里另写了一份换上的文件，没有的不给；不记的为 undefined
+ * 等它完了才算这次改动做完，renewed 是这次移动里另写了一份换上的文件（没移成、放回了原处的也报），没有的不给；不记的为 undefined
  */
 export type MutationRecorder = (
   path: string,

@@ -363,8 +363,8 @@ export class Ledger {
       this.doing.add(done);
       return async (outcome, renewed = []) => {
         if (outcome !== 'done') withdraw(outcome === 'partial');
-        else {
-          this.renew(renewed);
+        this.renew(renewed);
+        if (outcome === 'done') {
           if (change && renewed.length > 0)
             change.renewed = Object.fromEntries(renewed.map(({ was, now }) => [was, now.id]));
           if (this.ours) void this.inTurn(() => this.keep(files, path, op, toPath));
@@ -382,7 +382,7 @@ export class Ledger {
     });
   }
 
-  /** 移动时另写了一份换上的，靠编号认的跟着换成新的。原来的编号对不上的，是命令先前换掉、挪走了它；经视图留下的另比大小与时间，换得出来 */
+  /** 移动时另写了一份换上的（没移成、放回了原处的也是），靠编号认的跟着换成新的。原来的编号对不上的，是命令先前换掉、挪走了它；经视图留下的另比大小与时间，换得出来 */
   private renew(renewed: readonly RenewedFile[]): void {
     if (renewed.length === 0) return;
     const swaps = new Map(renewed.map(each => [each.now.path, each]));
