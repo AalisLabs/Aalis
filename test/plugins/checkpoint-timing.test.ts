@@ -506,6 +506,30 @@ describe('真磁盘', () => {
       { 'kapı/': null, 'kapı/k': 'k0', 'kapı/x': '主人放的', 'e/': null, 'e/y': 'y0' },
       ['kapı/x'],
     ],
+    [
+      '移回去的目录，移到过的那里放了一个，之后移回来的另一个只差写法',
+      { 'e/x': 'x0', 'kapi/k': 'k0' },
+      async () => {
+        await files().move('e', 'kapı');
+        await files().write('kapı/x', 'x1');
+        await files().move('kapi', 'g');
+      },
+      () => disk.put('kapı/x', '主人放的'),
+      { 'e/': null, 'e/x': 'x0', 'kapı/': null, 'kapı/x': '主人放的', 'g/': null, 'g/k': 'k0' },
+      ['kapı', 'kapı/x'],
+    ],
+    [
+      '移回去的目录，移到过的那里放了一个，之后移走的另一个只差写法',
+      { 'e/x': 'x0', 'g/k': 'k0' },
+      async () => {
+        await files().move('e', 'kapı');
+        await files().write('kapı/x', 'x1');
+        await files().move('g', 'kapi');
+      },
+      () => disk.put('kapı/x', '主人放的'),
+      { 'e/': null, 'e/x': 'x0', 'kapı/': null, 'kapı/x': '主人放的', 'kapi/': null, 'kapi/k': 'k0' },
+      ['kapı', 'kapı/x'],
+    ],
   ])('主人在回滚途中动了已经回滚好的：%s，撤销时不动它，列进改过的', async (_what, before, change, touch, after, conflicts, errors = []) => {
     disk.put('z', 'z0');
     for (const [path, content] of Object.entries(before)) disk.put(path, content!);

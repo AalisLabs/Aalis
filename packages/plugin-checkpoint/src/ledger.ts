@@ -318,10 +318,10 @@ export class Ledger {
     if (own) return isSame(own.now, now);
     if (!now) return true;
     for (const each of here) if ((await this.onDisk(each.path)) === at) return false;
-    // 装着它的删掉、移走了，那里也就没有
-    const outer = this.left.over(folded(at)).at(-1);
-    const gone = outer && this.left.at(folded(outer.path)).every(each => !each.now);
-    return !(gone && isInside(await this.onDisk(outer.path), at));
+    // 装着它的删掉、移走了，那里也就没有：看盘上装着它的里面最近的一级，换过写法的几条里后记的
+    let outer: Left | undefined;
+    for (const each of this.left.over(folded(at))) if (isInside(await this.onDisk(each.path), at)) outer = each;
+    return !outer || outer.now !== undefined;
   }
 
   /** 做 {@link record} 的记下，交回动的是哪一样，与撤回这次记录的函数，partial 是只动了一部分 */
