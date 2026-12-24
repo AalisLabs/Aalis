@@ -67,6 +67,7 @@ const SOURCE = {
   unknownDefaultEgress: '默认出口 {egress} 没有定义，没有单独指定出口的插件实例的出站连接一律拒绝。',
   duplicateEgress: '出口名 {name} 重复，只用第一个。',
   badEgressPassword: '出口 {name} 的密码有误，不用这个出口：{reason}。',
+  egressPasswordMissing: '引用的键 {key} 不在密钥存储里',
   duplicateInstance: '插件实例 {instance} 指定了两次出口，只用第一条。',
   tunnelRefused: '代理出口 {egress} 没有建立到 {target} 的隧道：代理回应 {status}。',
   publicProxyBadTarget: '本机代理只收 CONNECT（主机:端口）与绝对地址形式的 http 请求。',

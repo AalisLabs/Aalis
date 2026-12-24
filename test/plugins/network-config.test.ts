@@ -119,11 +119,17 @@ describe('配置校验', () => {
     ]);
   });
 
-  it('出口的密码中间夹着换行：记一条 error、不用这个出口，指着它的出站一律拒绝，别的出口照用', async () => {
+  it.each([
+    ['中间夹着换行', 'hun\nter2', '夹着换行或别的控制字符'],
+    ['写成了布尔', true, '期望 string，得到 boolean'],
+    ['写成了映射（花括号没加引号）', { ter2: null }, '期望 string，得到 object'],
+    ['写成了列表（方括号没加引号）', ['ter2'], '期望 string，得到 array'],
+    ['引用的键不在密钥存储里', { $secret: 'egress.broken' }, '引用的键 egress.broken 不在密钥存储里'],
+  ])('出口的密码%s：记一条 error、不用这个出口，指着它的出站一律拒绝，别的出口照用', async (_, password, reason) => {
     const { app, logs } = recordingApp();
     await registerNetwork(app, {
       egresses: [
-        { name: 'broken', url: 'http://10.0.0.1:1', username: 'who', password: 'hun\nter2' },
+        { name: 'broken', url: 'http://10.0.0.1:1', username: 'who', password },
         { name: 'p', url: 'http://10.0.0.2:2', username: 'who', password: 'hunter2\n' },
       ],
       instanceEgress: [
@@ -131,6 +137,7 @@ describe('配置校验', () => {
         { instance: 'two', egress: 'p' },
       ],
     });
+    expect(app.plugins.getPlugin('@aalis/plugin-network')?.state).toBe('active');
     const broken = await networkFor(app, 'one');
     expect(() => broken.routeFor('192.0.2.1')).toThrow(/插件实例 one 的出口 broken 没有定义/);
     expect((await networkFor(app, 'two')).routeFor('192.0.2.1')).toMatchObject({
@@ -138,10 +145,24 @@ describe('配置校验', () => {
       password: 'hunter2',
     });
     expect(logs.filter(log => log.level === 'error').map(log => log.message)).toEqual([
-      '出口 broken 的密码有误，不用这个出口：夹着换行或别的控制字符。',
+      `出口 broken 的密码有误，不用这个出口：${reason}。`,
       '插件实例 one 的出口 broken 没有定义，它的出站连接一律拒绝。',
     ]);
     expect(logs.map(log => log.message).join()).not.toContain('ter2');
+  });
+
+  it('出口的密码是没加引号的数字：照写的当文字用；没写、留空的没有密码', async () => {
+    const { app, logs } = recordingApp();
+    const egresses = [{ name: 'digits', password: 20261224 }, { name: 'unset' }, { name: 'blank', password: '' }];
+    await registerNetwork(app, {
+      egresses: egresses.map(egress => ({ ...egress, url: 'http://10.0.0.1:1', username: 'who' })),
+      instanceEgress: egresses.map(({ name }) => ({ instance: name, egress: name })),
+    });
+    const routes = [];
+    for (const { name } of egresses) routes.push((await networkFor(app, name)).routeFor('192.0.2.1'));
+    const route = { kind: 'proxy', host: '10.0.0.1', port: 1, username: 'who' };
+    expect(routes).toEqual([{ ...route, password: '20261224' }, route, route]);
+    expect(logs.filter(log => log.level === 'warn' || log.level === 'error')).toEqual([]);
   });
 
   it('出口列表写成了映射：网络服务照常起，记一条警告、按没有出口处理，指着出口的出站拒绝', async () => {

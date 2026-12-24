@@ -75,6 +75,7 @@ export default defineLocale<Source>()({
     'The default egress {egress} is not defined; all outbound connections of plugin instances without an egress of their own are refused.',
   duplicateEgress: 'The egress name {name} is used twice; only the first one is used.',
   badEgressPassword: 'The password of egress {name} is invalid, so this egress is not used: {reason}.',
+  egressPasswordMissing: 'the referenced key {key} is not in the secret store',
   duplicateInstance: 'Plugin instance {instance} is assigned an egress twice; only the first entry is used.',
   tunnelRefused: 'Proxy egress {egress} did not open a tunnel to {target}: the proxy answered {status}.',
   publicProxyBadTarget: 'The local proxy accepts only CONNECT (host:port) and http requests in absolute form.',

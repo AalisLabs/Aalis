@@ -7,7 +7,7 @@ import { network } from '@aalis/api-network';
 import { withoutProxyVariables } from '@aalis/api-process';
 import type {} from '@aalis/api-webui'; // 贡献点 webui:options 的键类型经 declaration merging 并入，删掉会丢类型
 import { config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
-import { type ConfigOf, defineConfig, parseConfig, readFieldValue } from '@aalis/schema-config';
+import { type ConfigOf, defineConfig, isSecretRef, parseConfig, readFieldValue } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import { cidrLists, hostKey, parseCidr } from './addresses.js';
 import { Egresses, type ProxySpec } from './egress.js';
@@ -182,7 +182,8 @@ const configSchema = defineConfig({
  * apply 读配置用的 schema，两处原样交出写的值、由 apply 判：
  * - 出口策略的三个列表不带 validate。带着时写错的列表会回落成空表，空的网段表与端口表比写的更宽；写错的由 policyOf 按
  *   POLICY_LISTS 认出，整份策略记成有误
- * - 出口的密码按多行读、不标拒绝。标着时出口列表写得不是列表，parseConfig 会拒绝整份配置，网络服务起不来
+ * - 出口的密码标成 schema-config 不认得的类型，它不判也不换；另去掉密钥与拒绝两个标记。标着时，引用的键不在密钥存储里、出口列表写得
+ *   不是列表，parseConfig 都拒绝整份配置，网络服务起不来
  */
 const readSchema = defineConfig({
   ...configSchema,
@@ -190,7 +191,12 @@ const readSchema = defineConfig({
     ...configSchema.egresses,
     items: {
       ...configSchema.egresses.items,
-      password: { ...configSchema.egresses.items.password, type: 'textarea', onInvalid: undefined },
+      password: {
+        ...configSchema.egresses.items.password,
+        type: 'as-written' as 'textarea',
+        secret: false,
+        onInvalid: undefined,
+      },
     },
   },
   policy: {
@@ -236,7 +242,9 @@ export default definePlugin({
     // 写错的条目已由 parseConfig 丢掉；重名与重复指定的只用第一条
     const proxies = new Map<string, ProxySpec>();
     for (const { name, url, username, password: written } of cfg.egresses) {
-      const password = readFieldValue(configSchema.egresses.items.password, written);
+      const password = isSecretRef(written)
+        ? { invalid: t('egressPasswordMissing', { key: written.$secret }) }
+        : readFieldValue(configSchema.egresses.items.password, written);
       if ('invalid' in password) {
         logger.use.error(t('badEgressPassword', { name, reason: password.invalid }).source);
       } else if (proxies.has(name)) logger.use.error(t('duplicateEgress', { name }).source);
