@@ -100,8 +100,8 @@ export interface GatewayService {
   /**
    * 主动注入一条入站消息（用于 idle-trigger、webui 直发、内部自检等）。
    * 与直接 `emit('inbound:message')` 一样走 gateway 入站相位链，返回时这条输入已落定：在相位里被挡下，或交给 agent 之后它所在的
-   * 一轮结束、它被放掉。注入方据此知道它没开轮（返回时还没认到这一轮的结局）。带 source 的在 agent 不在时留到它回来再交，期间不返回；
-   * gateway 停下时放掉、返回
+   * 一轮结束、它被放掉。注入方据此知道它没开轮（返回时还没认到这一轮的结局）。带 source 的在 agent 不在时留到它回来再交，gateway 在这
+   * 期间停下过的，等它也回来，期间都不返回
    */
   ingressMessage(message: IncomingMessage): Promise<void>;
 

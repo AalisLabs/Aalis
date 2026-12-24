@@ -231,7 +231,7 @@ export interface IncomingMessage {
    */
   source?: string;
   /**
-   * 到达序号：网关在入站相位之前给每条入站消息打的，这次运行内递增（网关重载后从头计）。用于日志关联（见
+   * 到达序号：网关在入站相位之前给每条入站消息打的，这次运行内递增（网关重载过也接着数）。用于日志关联（见
    * {@link arrivalTag}）；不落库、不进模型；没经网关进来的没有
    */
   arrival?: number;

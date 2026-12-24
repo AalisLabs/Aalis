@@ -15,7 +15,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主注入的话（带 source）没有谁会再说一遍：派发时 agent 不在的、它停下时还没进一轮交回来的，网关留着，agent 回来时按到达的先后
-// 再交；期间会话删过的不交，网关自己停下时放掉。留着的不挡后到的。人说的话照旧当场回一句「没有 agent 服务」。
+// 再交，网关自己停下过的也一样；期间会话删过的不交。留着的不挡后到的。人说的话照旧当场回一句「没有 agent 服务」。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';
@@ -94,7 +94,7 @@ describe('宿主注入的话到时 agent 不在', () => {
     expect(s.calls).toEqual([]);
   });
 
-  it.each(['在等的时候', '之后才到派发的'])('网关停用，%s：放掉，注入方等的 Promise 落定', async when => {
+  it.each(['在等的时候', '之后才到派发的'])('网关停用，%s：照样留着，它与 agent 都回来时交', async when => {
     const s = await setup();
     const gate = deferred();
     if (when === '之后才到派发的')
@@ -106,10 +106,31 @@ describe('宿主注入的话到时 agent 不在', () => {
     await tick();
     await s.app.plugins.disable(gatewayPlugin.name);
     gate.resolve();
-    await vi.waitFor(() => expect(state.settled).toBe(true));
     s.agentUp();
     await tick();
-    expect(s.calls).toEqual([]);
+    await s.app.plugins.enable(gatewayPlugin.name);
+    await vi.waitFor(() => expect(state.settled).toBe(true));
+    expect(s.calls).toEqual(['她:<提醒>']);
+  });
+
+  it('网关重载前后各留着一条：回来时照样按到达的先后交', async () => {
+    const s = await setup();
+    const stopped = deferred();
+    const down = s.agentUp('她', async () => {
+      await stopped.promise;
+      return 'returned';
+    });
+    s.inject('<先到>');
+    await tick();
+    down();
+    await s.app.plugins.reload(gatewayPlugin.name);
+    s.inject('<后到>');
+    await tick();
+    stopped.resolve();
+    await tick();
+    s.agentUp('重载后的她');
+    await vi.waitFor(() => expect(s.calls).toHaveLength(3));
+    expect(s.calls).toEqual(['她:<先到>', '重载后的她:<先到>', '重载后的她:<后到>']);
   });
 });
 

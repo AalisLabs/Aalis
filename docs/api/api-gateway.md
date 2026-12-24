@@ -98,7 +98,7 @@ function windowDirSegments(window: { platform: string; type: string; targetId: s
 
 ```ts
 interface GatewayService {
-  ingressMessage(message: IncomingMessage): Promise<void>;     // 主动注入入站，这条输入落定时返回；带 source 的在 agent 不在时留到它回来再交，期间不返回
+  ingressMessage(message: IncomingMessage): Promise<void>;     // 主动注入入站，这条输入落定时返回；带 source 的在 agent 不在时留到它回来再交，gateway 在这期间停下过的等它也回来，期间都不返回
   dispatchOutbound(message: OutgoingMessage): Promise<void>;   // 出站派发
 }
 ```

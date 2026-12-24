@@ -10,7 +10,9 @@ import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import eventsPlugin from '../../packages/plugin-events/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
+import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerAgentStack } from '../fixtures/agent-stack.js';
@@ -23,7 +25,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 真的定时任务、网关、agent 与存档：agent 重载（改它的配置）时已经发出的宿主注入，不论在网关里还没交、还是交给了 agent 排在一轮后面，
-// 回来之后各开一轮、历史里只有一条；整个停机时排着的照样留在历史里。人说的话、被人连同排队一起停下的不再来。
+// 回来之后各开一轮、历史里只有一条，网关在它前后也停下过的一样；整个停机时排着的照样留在历史里。人说的话、被人连同排队一起停下的不再来。
 // ════════════════════════════════════════════════════════════
 
 const stops: Array<() => unknown> = [];
@@ -54,9 +56,12 @@ async function setup() {
   const { id: sessionId } = await host.sessionManager.use.createSession({ name: '<会话>' });
   /** 会话里结束了的各轮：开轮那句与结局 */
   const turns: string[] = [];
-  host.hooks.use.middleware('agent:turn:after', async ({ inputs, outcome }, next) => {
-    turns.push(`${inputs[0].message.content} ${outcome}`);
-    await next();
+  // 钩子插件重载过的，接着登记在新的一份上
+  host.hooks.follow(current => {
+    current.middleware('agent:turn:after', async ({ inputs, outcome }, next) => {
+      turns.push(`${inputs[0].message.content} ${outcome}`);
+      await next();
+    });
   });
   const said: string[] = [];
   host.events.use.on('outbound:message', ({ content }) => void said.push(content));
@@ -115,6 +120,48 @@ describe('agent 重载时已经发出的一次性提醒', () => {
   });
 });
 
+type Setup = Awaited<ReturnType<typeof setup>>;
+
+describe('交给了 agent、排在一轮后面的一次性提醒，网关也停下过', () => {
+  it.each<[string, (h: Setup) => Promise<unknown>]>([
+    [
+      '网关先重载，agent 再重载',
+      async ({ app }) => {
+        await app.plugins.reload(gatewayPlugin.name);
+        await app.plugins.reload(agentPlugin.name);
+      },
+    ],
+    [
+      'agent 停着时网关重载',
+      async ({ app }) => {
+        await app.plugins.disable(agentPlugin.name);
+        await app.plugins.reload(gatewayPlugin.name);
+        await app.plugins.enable(agentPlugin.name);
+      },
+    ],
+    [
+      '网关停着时 agent 重载',
+      async ({ app }) => {
+        await app.plugins.disable(gatewayPlugin.name);
+        await app.plugins.reload(agentPlugin.name);
+        await app.plugins.enable(gatewayPlugin.name);
+      },
+    ],
+    ['两者都靠的钩子插件重载', ({ app }) => app.plugins.reload(hooksPlugin.name) as Promise<boolean>],
+    ['两者都靠的事件插件重载', ({ app }) => app.plugins.reload(eventsPlugin.name) as Promise<boolean>],
+  ])('%s：都回来之后开一轮，历史里只有一条', async (_name, restart) => {
+    const h = await setup();
+    h.say('<先说的>');
+    await h.held.entered;
+    await h.remind();
+    await restart(h);
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', `${REMINDER} replied`]));
+    await quiet();
+    expect(h.turns).toHaveLength(2);
+    expect(count(await h.history(), REMINDER)).toBe(1);
+  });
+});
+
 describe('agent 停下时排在一轮后面的注入', () => {
   /** 后台任务的结束通知，与工具插件发的同形 */
   const NOTICE = '后台任务 bg_1（exec）已完成，用时 3 秒。结果与输出用 background_output 查看。';
@@ -124,14 +171,13 @@ describe('agent 停下时排在一轮后面的注入', () => {
     hostNotice: { kind: 'background-task', id: 'bg_1', text: { i18n: 'test', key: 'done', source: '后台任务完成' } },
   };
 
-  it('整个停机：照样留在历史里，注入方等的 Promise 落定', async () => {
+  it('整个停机：照样留在历史里', async () => {
     const h = await setup();
     h.say('<先说的>');
     await h.held.entered;
-    const injected = h.send(notice);
+    void h.send(notice);
     await quiet();
     await h.app.stop();
-    await injected;
     expect(h.turns).toEqual(['<先说的> interrupted']);
     expect(count(await h.history(), NOTICE)).toBe(1);
   });

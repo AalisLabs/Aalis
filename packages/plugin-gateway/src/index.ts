@@ -9,16 +9,7 @@ import { messageArchive } from '@aalis/api-message-archive';
 import { getPlatformAdapters, platform, sessionTypesOf } from '@aalis/api-platform';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import {
-  type BoundOf,
-  definePlugin,
-  lifecycle,
-  logger,
-  optional,
-  pluginsService,
-  provide,
-  services,
-} from '@aalis/core';
+import { type BoundOf, definePlugin, logger, optional, pluginsService, provide, services } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import {
   arrivalTag,
@@ -31,16 +22,15 @@ import { t } from './texts.js';
 
 // ----- 入口 -----
 
-// gateway 不强依赖 agent —— 没有 agent 时仍可处理出站、运行钩子链；宿主注入的话（带 source）留到它回来，本插件停下时放掉。
+// gateway 不强依赖 agent —— 没有 agent 时仍可处理出站、运行钩子链；宿主注入的话（带 source）留到它回来。
 // 会话管理在场时入站相位之前先等它收录这条消息的会话（它说不往下交的放掉），每个前置相位之前与交给 agent 之前按它给的代号认出删除
 // 之前的一代；会话管理与 authority 还用来判房间类别（结构性放行），authority 缺席时没有人是 owner。没有 source 的入站按这个平台
 // 适配器的类型声明算聊天窗口（data.chat），平台服务缺席时按没声明类型算。
 // 出站消息带文字对象时按会话的语言渲染进 content；i18n 缺席或渲染抛错时按原文。她发进房间的消息没有适配器接手时经存档记一条投递
-// 失败，存档或会话管理缺席时不记。services 取宿主实例：同一个会话入站的先后按宿主记
+// 失败，存档或会话管理缺席时不记。services 取宿主实例：入站的先后与留着的注入按宿主记
 const uses = {
   events,
   hooks,
-  lifecycle,
   logger,
   provide,
   services,
@@ -71,11 +61,17 @@ interface InLine {
   settled?: boolean;
 }
 
-/**
- * 各宿主上各会话的队尾（宿主实例 → 会话 id → 这个会话最后排进来、还没判完的一条），按宿主身份记：网关重载时在途的旧处理与重载
- * 之后到的排在同一条队里。弱引用不延长宿主寿命
- */
-const hosts = new WeakMap<object, Map<string, InLine>>();
+/** 一个宿主上的入站：网关重载时在途的旧处理与重载之后到的排同一条队、按同一串序号，留着的注入由接着的那次激活放行 */
+interface Inbound {
+  /** 各会话的队尾（会话 id → 这个会话最后排进来、还没判完的一条） */
+  readonly lines: Map<string, InLine>;
+  /** agent 不在时留着的注入，go 让它接着交 */
+  readonly held: Array<{ readonly message: IncomingMessage; go(): void }>;
+  /** 到达序号记到几：每条入站在所有相位之前加一，留着的注入按它排先后，日志按它关联 */
+  arrivals: number;
+}
+/** 按宿主身份记，弱引用不延长宿主寿命 */
+const hosts = new WeakMap<object, Inbound>();
 
 export default definePlugin({
   name: '@aalis/plugin-gateway',
@@ -88,7 +84,6 @@ export default definePlugin({
 function runGateway({
   events,
   hooks,
-  lifecycle,
   logger,
   provide,
   services,
@@ -121,13 +116,11 @@ function runGateway({
     return sessionManager.present ? sessionManager.use.generationOf(sessionId) : undefined;
   }
 
-  /** 到达序号：每条入站在所有相位之前加一（给日志关联；重载后从头计） */
-  let arrivals = 0;
-
   // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
   const host = services.use.get(pluginsService);
-  const lines = (host && hosts.get(host)) ?? new Map<string, InLine>();
-  if (host) hosts.set(host, lines);
+  const inbound: Inbound = (host && hosts.get(host)) ?? { lines: new Map(), held: [], arrivals: 0 };
+  if (host) hosts.set(host, inbound);
+  const { lines, held } = inbound;
 
   /** 交回前一条与本条的 place、hand（见 {@link InLine}）。被挡下的消息也传递前面的等待，handed 落定时仍是队尾就摘掉 */
   function enqueue(sessionId: string) {
@@ -153,20 +146,17 @@ function runGateway({
     };
   }
 
-  /** agent 不在时留着的注入，go 让它接着交 */
-  const held: Array<{ readonly message: IncomingMessage; go(): void }> = [];
-  /** 放行全部留着的，按到达的先后：agent 停下时交回来的到得早，却可能晚一步才留下 */
-  const resume = () => {
+  // 放行全部留着的，按到达的先后：agent 停下时交回来的到得早，却可能晚一步才留下
+  agent.follow(() => {
     for (const { go } of held.splice(0).sort((a, b) => a.message.arrival! - b.message.arrival!)) go();
-  };
-  agent.follow(resume);
-  lifecycle.use.onDispose(resume, '放掉等 agent 回来的注入');
+  });
 
   /**
    * 把一条交给 agent，等它落定。agent 不在时，人说的话回兜底的那句；宿主注入的（带 source，如提醒、任务结束的通知、别的会话传的话）
    * 没有谁会再说一遍，留到 agent 回来再交，它停下时还没进一轮、交回来的一样。不设时限：按时会来的不会在 agent 停着时越攒越多（定时
    * 任务随它停下，工作流的节点当场失败，闲置触发等上一条落定才有下一条），留着的是已到点的提醒、做完的结果、好友申请这类，晚到也要到。
-   * 期间会话删过的（superseded）不交，本插件开始关了的放掉
+   * 本插件停下时照样留着：分不清是停用还是重载，靠的服务重载时也会与 agent 先后停下，由接着的那次激活放行。期间会话删过的
+   * （superseded）不交
    */
   async function handOver(message: IncomingMessage, superseded: () => boolean): Promise<void> {
     while (!superseded()) {
@@ -174,11 +164,6 @@ function runGateway({
         if ((await agent.use.handleMessage(message)) !== 'returned') return;
       } else if (!message.source) {
         return replyUnavailable(message);
-      } else if (lifecycle.use.signal.aborted) {
-        logger.use.warn(
-          `网关停下了，agent 还没回来，放掉一条注入${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
-        );
-        return;
       } else {
         logger.use.info(
           `agent 不在，留着这条注入等它回来${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
@@ -224,12 +209,12 @@ function runGateway({
    * 每个相位、arrive 与 handleMessage 之前都比对代号，避免触发判定和流控给已删除的会话建状态、排定时器、影子归档；收到时或比对时
    * 会话管理不在（如它重载的空档）的不比，照常往下走。
    * 没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。所有相位之前先打到达序号
-   * （这次运行内递增），判定、吞噬、开轮与回合结束各行据它串起这一条。处理到此为止时（被相位挡下或吞掉、处理出错、按代号放掉、
+   * （网关重载过也接着数），判定、吞噬、开轮与回合结束各行据它串起这一条。处理到此为止时（被相位挡下或吞掉、处理出错、按代号放掉、
    * agent 不在，或交给 agent 的这条落定了：handleMessage 在它所在的一轮结束、它被放掉或丢掉之后才返回）还没标交接完的标上此刻
    * （handedOver；交给了 agent 的由 agent 在交进通道时标）
    */
   async function processInbound(message: IncomingMessage): Promise<void> {
-    message.arrival = ++arrivals;
+    message.arrival = ++inbound.arrivals;
     const { before, place, hand } = enqueue(message.sessionId);
     try {
       logger.use.debug(`排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
