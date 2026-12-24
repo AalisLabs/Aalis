@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asr } from '../../packages/api-asr/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { type Network, network } from '../../packages/api-network/src/index.js';
@@ -17,15 +17,16 @@ import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { registerProxyRoutes } from '../../packages/plugin-webui-server/src/routes/proxy.js';
+import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 不用应答正文的几条路（请求失败、正文超限）：正文要么读完、要么取消，否则正文大的那条连接一直占着，到超时或回收时才放开。
-// 网络服务是替身，每次都回 respond 给的应答，正文一直不结束，记下有没有取消；取消本身报错，
-// 各处报的仍是请求失败那一条。
+// 不用应答正文的几条路（请求失败、正文超限、跟随跳转）：正文要么读完、要么取消，否则正文大的那条连接一直占着，到超时或回收时才放开。
+// 网络服务是替身（跟随跳转的用真的网络服务，替身是 fetch），每次都回 respond 给的应答，正文一直不结束，记下有没有取消；取消
+// 本身报错，各处报的仍是请求失败那一条，跳转照跟。
 // ════════════════════════════════════════════════════════════
 
 let opened: number;
@@ -176,4 +177,18 @@ describe('请求失败时取消应答正文', () => {
     expect(JSON.stringify(res.body)).toContain(said);
     expectReleased();
   });
+});
+
+it('取不可信网址跟随跳转：取消跳转应答的正文，照去下一跳', async () => {
+  const app = new App({ logger: silentLogger() });
+  cleanups.push(() => app.stop());
+  await registerNetwork(app);
+  const { fetchUntrusted } = await networkFor(app, 'zz-caller');
+  respond = body => new Response(body, { status: 302, headers: { location: 'https://1.1.1.1/b' } });
+  const fetched = vi.fn(async (url: string) => (url.endsWith('/b') ? new Response('到了') : answer()));
+  vi.stubGlobal('fetch', fetched);
+  cleanups.push(() => vi.unstubAllGlobals());
+  expect(await (await fetchUntrusted('https://1.1.1.1/a')).text()).toBe('到了');
+  expect(fetched.mock.calls.map(([url]) => url)).toEqual(['https://1.1.1.1/a', 'https://1.1.1.1/b']);
+  expectReleased();
 });

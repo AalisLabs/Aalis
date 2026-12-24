@@ -170,7 +170,7 @@ export class Untrusted {
         answered = true;
         const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null;
         if (location === null) return res;
-        await res.body?.cancel(); // 跳转的正文不读：取消掉，不占着连接
+        await res.body?.cancel().catch(() => {}); // 跳转的正文不读：取消掉，不占着连接；取消不成照去下一跳
         const next = new URL(location, current);
         request = redirectInit(request, res.status, current, next);
         current = next;
