@@ -560,7 +560,9 @@ describe('上限', () => {
     await flush();
     expect(fifth.done()).toBe(true);
     const refused = parse(await fifth.value);
-    expect(String(refused.error)).toContain('先等待或停掉一个');
+    expect(refused.error).toBe(
+      '这个会话里已有 4 个可转后台的工具调用在跑（上限 4，前台与后台一起数），这次没有执行。先等它们返回、下一步再叫，或停掉一个后台任务',
+    );
     expect(refused.running).toEqual([
       expect.objectContaining({ taskId: a.taskId, tool: 'zz_slow', lastLine: '编译到第 37 个文件' }),
       expect.objectContaining({ taskId: b.taskId, tool: 'zz_slow' }),
@@ -641,7 +643,7 @@ describe('上限', () => {
     expect(w.runs).toHaveLength(2);
     await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx);
     expect(w.runs).toHaveLength(3);
-    expect(String(parse(await w.registry.execute('zz_slow', {}, turn().ctx)).error)).toContain('先等待或停掉一个');
+    expect(String(parse(await w.registry.execute('zz_slow', {}, turn().ctx)).error)).toContain('上限 1');
     void w.registry.execute('zz_slow', {}, outside);
     await flush();
     expect(w.runs, '名额满了，不在回合里的照常执行').toHaveLength(4);

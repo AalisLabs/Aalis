@@ -426,7 +426,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     if (counted && inSession.length >= this.limits.maxPerSession) {
       const error =
         `这个会话里已有 ${inSession.length} 个可转后台的工具调用在跑（上限 ${this.limits.maxPerSession}，前台与后台一起数），` +
-        '先等待或停掉一个';
+        '这次没有执行。先等它们返回、下一步再叫，或停掉一个后台任务';
       const running = this.list({ sessionId: ctx.sessionId }).filter(task => task.status === 'running');
       return JSON.stringify(fitting(0, chars => ({ error, running: running.map(task => viewOf(task, chars)) }), ctx));
     }
