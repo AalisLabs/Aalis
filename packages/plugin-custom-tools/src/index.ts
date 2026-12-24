@@ -28,6 +28,7 @@ import {
   type DirFollower,
   followDir,
   isNotFound,
+  itemAt,
   listFiles,
   listFolders,
   moveWithin,
@@ -556,15 +557,14 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const ignoreMissing = (err: unknown) => {
         if (!isNotFound(err)) throw err;
       };
-      const checkFile = async (path: string, prefix: string) => {
-        const entry = await view.stat(path).catch(ignoreMissing);
-        if (entry?.isDirectory) throw new Error(`${prefix}${path} 是目录`);
-        return entry;
-      };
-      for (const { path } of writes) await checkFile(path, '附件路径 ');
+      for (const { path } of writes) {
+        if ((await view.stat(path).catch(ignoreMissing))?.isDirectory) throw new Error(`附件路径 ${path} 是目录`);
+      }
       const filesToRemove: string[] = [];
       for (const path of removed) {
-        if (await checkFile(path, 'removeFiles 只能删除文件，')) filesToRemove.push(path);
+        const entry = await itemAt(view, path).catch(ignoreMissing);
+        if (entry?.isDirectory) throw new Error(`removeFiles 只能删除文件，${path} 是目录`);
+        if (entry) filesToRemove.push(path);
       }
       for (const file of writes) await view.writeFile(file.path, file.content);
       // 定义出现就能登记，附件全部就绪后再写入。

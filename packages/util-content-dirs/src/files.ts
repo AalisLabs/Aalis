@@ -4,7 +4,7 @@
 import { constants, existsSync, statSync, watch } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径、删与挪的内容目录在插件包里与项目里，不在存储根里
 import { lstat, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 
 /** 错误码是 ENOENT（不存在）的错误 */
@@ -101,6 +101,14 @@ export async function readWithin(root: string, rel: string, maxBytes?: number): 
   } finally {
     await file.close();
   }
+}
+
+/** 经存储的本机文件视图看要删的那一项本身：是链接时不跟随，上级照常跟随 */
+export async function itemAt<T>(
+  view: { stat(path: string): Promise<{ path: string }>; lstat(path: string): Promise<T> },
+  path: string,
+): Promise<T> {
+  return view.lstat(join((await view.stat(dirname(path))).path, basename(path)));
 }
 
 /** 目录此刻是哪一个：删掉、挪走之后又建的是另一个（编号会重用，带上建立时间）；没有的为空串，别的看不了的抛出 */

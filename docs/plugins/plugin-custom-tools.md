@@ -92,7 +92,7 @@ export default definePlugin({
 | 工具 | 说明 |
 |---|---|
 | `custom_tool_create` | 新建工具：会话的场所是登记了目录的项目工作区时落这个项目的 `.aalis/tools/<name>`，别的落全局。`name`、`description`、`command` 必填，可带 `parameters` 与同一文件夹里的文件 `files`；`tool.yaml` 已在时报错不覆盖 |
-| `custom_tool_update` | 改 `description`、`parameters`、`command`（给了的换掉），写入或覆盖文件，删掉 `removeFiles` 列的文件（不在的跳过，指向目录时整批拒绝）；名字不能改，改名请重建 |
+| `custom_tool_update` | 改 `description`、`parameters`、`command`（给了的换掉），写入或覆盖文件，删掉 `removeFiles` 列的文件（不在的跳过，是链接的删链接本身，有一个是目录就整批拒绝）；名字不能改，改名请重建 |
 | `custom_tool_delete` | 删除工具，连同整个文件夹 |
 | `custom_tool_promote` | 把当前项目里的工具挪到全局；已在全局的报错 |
 | `custom_tool_show` | 看工具：`tool.yaml` 的原文、文件夹里的文件与文件夹路径 |

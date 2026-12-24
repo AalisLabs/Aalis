@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify } from 'yaml';
@@ -776,23 +785,37 @@ describe('写工具的工具', () => {
     expect([...specs.values()].filter(t => t.definition.function.name === 'demo')).toHaveLength(1);
   });
 
-  it.each([
-    [['keep.txt', 'assets'], expect.stringMatching(/removeFiles 只能删除文件，.*assets 是目录/)],
-    [['keep.txt/file'], expect.any(String)],
-  ])('removeFiles 指向目录或上级是文件时整批拒绝，保留定义与附件 %j', async (removeFiles, error) => {
+  it('removeFiles 里有一个是目录时整批拒绝，保留定义与附件；上级是文件的不在，跳过', async () => {
     const { call, sessions, roots } = await start({ seed: at => void writeTool(at.global, 'demo', echo('demo')) });
     const dir = join(roots.global, 'demo');
     mkdirSync(join(dir, 'assets'));
     const files = ['assets/keep.txt', 'keep.txt'];
     for (const file of files) writeFileSync(join(dir, file), 'keep');
-    const result = await call(
-      'custom_tool_update',
-      { name: 'demo', description: '新说明', removeFiles },
-      sessions.plain,
-    );
-    expect(result.error).toEqual(error);
-    for (const file of files) expect(readFileSync(join(dir, file), 'utf8')).toBe('keep');
+    const update = (removeFiles: string[]) =>
+      call('custom_tool_update', { name: 'demo', description: '新说明', removeFiles }, sessions.plain);
+    expect((await update(['keep.txt', 'assets'])).error).toMatch(/removeFiles 只能删除文件，.*assets 是目录/);
     expect(readFileSync(join(dir, 'tool.yaml'), 'utf8')).toContain('demo 的说明');
+    expect(await update(['keep.txt/file'])).toMatchObject({ ok: true });
+    for (const file of files) expect(readFileSync(join(dir, file), 'utf8')).toBe('keep');
+  });
+
+  it('removeFiles 里是链接的删链接本身：指到读不得的文件、目录、不在了的都删得掉，经链接到的上级里的也是', async () => {
+    const { call, sessions, roots } = await start({ seed: at => void writeTool(at.global, 'demo', echo('demo')) });
+    const at = join(roots.global, 'demo');
+    const secret = join(dir(join(dirs.user, '.ssh')), 'zz');
+    writeFileSync(secret, '不动');
+    const assets = dir(join(dirs.data, 'self', 'assets'));
+    symlinkSync(assets, join(at, 'assets'));
+    for (const folder of [at, assets]) {
+      symlinkSync(secret, join(folder, 'file'));
+      symlinkSync(dir(join(dirs.base, 'elsewhere')), join(folder, 'dir'));
+      symlinkSync(join(dirs.base, 'none'), join(folder, 'broken'));
+    }
+    const names = ['file', 'dir', 'broken'];
+    const removeFiles = [...names, ...names.map(name => `assets/${name}`)];
+    expect(await call('custom_tool_update', { name: 'demo', removeFiles }, sessions.plain)).toMatchObject({ ok: true });
+    expect([readdirSync(at).sort(), readdirSync(assets)]).toEqual([['assets', 'tool.yaml'], []]);
+    expect([readFileSync(secret, 'utf-8'), existsSync(join(dirs.base, 'elsewhere'))]).toEqual(['不动', true]);
   });
 
   it('监听尚未通知时，新建、修改、提升和删除后下一回合都能看到最新登记', async () => {

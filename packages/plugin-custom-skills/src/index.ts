@@ -28,6 +28,7 @@ import { type BoundOf, definePlugin, optional } from '@aalis/core';
 import {
   checkExactRelPath,
   isNotFound,
+  itemAt,
   moveWithin,
   projectDirs,
   readWithin,
@@ -497,7 +498,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       await write(callCtx, [{ effect: 'write', path, whole: true }], async view => {
         await currentSkill(found.info);
         try {
-          if ((await view.stat(path)).isDirectory) throw new Error('不能把目录当作附属文件删除');
+          if ((await itemAt(view, path)).isDirectory) throw new Error('不能把目录当作附属文件删除');
           await view.delete(path);
         } catch (err) {
           if (!isNotFound(err)) throw new Error(`删除附属文件失败 ${rel}：${errorText(err)}`);

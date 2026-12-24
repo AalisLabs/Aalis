@@ -29,10 +29,10 @@ async function boot(
     handler: (args: object, ctx: object) => Promise<string>;
   };
   const registry = new Map<string, Entry>();
+  const item = async (path: string) => ({ path, isDirectory: (await stat(path)).isDirectory() });
   const local = () => ({
-    async stat(path: string) {
-      return { isDirectory: (await stat(path)).isDirectory() };
-    },
+    stat: item,
+    lstat: item,
     async move(source: string, target: string) {
       await beforeMove?.();
       await rename(source, target);

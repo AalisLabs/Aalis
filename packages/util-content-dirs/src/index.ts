@@ -10,6 +10,7 @@ export {
   checkExactRelPath,
   checkRelPath,
   isNotFound,
+  itemAt,
   listFiles,
   listFolders,
   moveWithin,

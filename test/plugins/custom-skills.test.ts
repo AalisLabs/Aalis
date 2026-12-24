@@ -7,6 +7,7 @@ import {
   realpathSync,
   renameSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -380,6 +381,17 @@ describe('改、删只认自己目录里的', () => {
       { ok: true },
     );
     expect(existsSync(join(skill, 'references', 'a.md'))).toBe(false);
+    const secret = join(dir(join(dirs.user, '.ssh')), 'zz');
+    writeFileSync(secret, '不动');
+    const folder = dir(join(dirs.base, 'elsewhere'));
+    for (const target of [secret, folder, join(dirs.base, 'none')]) {
+      symlinkSync(target, join(skill, 'references', 'link'));
+      expect(
+        await call('skill_remove_file', { name: 'zz-g', relPath: 'references/link' }, sessions.plain),
+      ).toMatchObject({ ok: true });
+      expect(readdirSync(join(skill, 'references'))).toEqual([]);
+    }
+    expect([readFileSync(secret, 'utf-8'), existsSync(folder)]).toEqual(['不动', true]);
     expect(await call('skill_update', { name: 'zz-none', body: 'x' }, sessions.plain)).toEqual({
       error: 'skill 不存在',
     });
