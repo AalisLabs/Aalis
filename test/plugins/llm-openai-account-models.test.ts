@@ -130,6 +130,11 @@ it('启动时续期碰上登录服务限速（429）：说明会在后台再取�
   expect(w.notices()).toEqual([]);
 });
 
+it('账号的列表不报输出上限：条目按 32768 报，对话给回复留的位置与摘要的篇幅照它算', async () => {
+  const w = await start({ models: listed([MODEL]) });
+  expect(w.handles()[0]).toMatchObject({ contextLength: 272000, maxOutputTokens: 32768 });
+});
+
 it('对话请求等续期时碰上登录服务限速：等 2 秒重发，续上期就照常回复', async () => {
   const w = await start({ models: listed([MODEL]) });
   vi.setSystemTime(Date.now() + 3_600_000);

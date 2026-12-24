@@ -37,6 +37,12 @@ const configSchema = defineConfig({
 
 const { Chat, ToolCalling, Streaming, Vision, Thinking } = LLMCapabilities;
 
+/**
+ * 模型列表不报输出上限，请求里也不发。对话按这个数从窗口里给回复留位置，摘要的篇幅按它封顶：容得下思考加正文，又不让 27.2 万的
+ * 窗口在用满八成之前就压缩
+ */
+const MAX_OUTPUT_TOKENS = 32768;
+
 /** 推理档位只收由浅到深的这几种；列表里别的档（如自动派子代理、长时间工作）不是深浅，不收 */
 const DEPTH_LEVELS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
@@ -194,13 +200,12 @@ async function apply(caps: Caps): Promise<void> {
         Object.assign(known.handle, model);
         continue;
       }
-      // 订阅额度下不发输出上限，模型列表也不报
       const handle = new ModelHandle(
         client,
         model.id,
         instance,
         model.contextLength,
-        undefined,
+        MAX_OUTPUT_TOKENS,
         model.capabilities,
         model.thinking,
         refresh,
