@@ -1239,6 +1239,7 @@ describe('出错与重试', () => {
 
   it.each([
     'overloaded_error',
+    'timeout_error',
     'rate_limit_error',
   ])('流里报 %s（还没交出任何一段）：报成可以重发的错误，重发成功', async type => {
     const { sent, state } = stubFetch();
