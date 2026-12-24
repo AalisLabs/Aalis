@@ -298,7 +298,8 @@ describe('新建', () => {
       const at = formatTimeLabel(Date.parse(jobs()[0].runAt ?? ''), Date.now());
       expect(message).toContain(`一次性 @ ${at})`);
       expect(await createByTool({ name: 'again', runAt: at, content: 'x' })).toEqual({
-        error: 'runAt 必须是 ISO 8601 绝对时间',
+        error:
+          '一次性运行时间（runAt）读不成：写成 2026-05-19T15:46+08:00 这样，年月日用连字符，月、日、时、分各两位，带时区，要有这一天',
       });
     });
   });

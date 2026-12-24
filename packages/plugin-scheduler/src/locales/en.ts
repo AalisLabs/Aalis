@@ -86,7 +86,10 @@ export default defineLocale<Source>()({
   pause: 'Pause',
   oneShotRunning: 'One-time task {name} is running and cannot be edited',
   invalidZone: 'Invalid time zone {timeZone}',
-  invalidTime: 'Invalid one-time execution date',
+  invalidTime:
+    'The one-time run time (runAt) cannot be read: write it like 2026-05-19T15:46+08:00, with hyphens in the date, two digits each for month, day, hours and minutes, a time zone, and a date that exists',
+  invalidDelay:
+    '“Run once after X seconds” (delaySeconds) must be greater than 0; for example, 300 is 5 minutes from now',
   taskAbsent: '{action} failed because the task does not exist',
   taskDisabled: '{action} failed because the task is disabled',
   taskOneShot: '{action} failed because this is a one-time task',

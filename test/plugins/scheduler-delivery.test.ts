@@ -189,6 +189,10 @@ it('任务列表的一页放不下时少给几条，照 next_offset 翻到底每
   expect(JSON.parse(await list(0))).toMatchObject({ returned: 100, has_more: true, next_offset: 100 });
 });
 
+/** 一次性运行时间读不成时的报错：页上、配置里与工具同一句 */
+const badRunAt =
+  '一次性运行时间（runAt）读不成：写成 2026-05-19T15:46+08:00 这样，年月日用连字符，月、日、时、分各两位，带时区，要有这一天';
+
 it('scheduler_list_jobs 带上没排上的原因；写坏的一次性时间照原文列出', async () => {
   const { handlers } = await boot([
     { name: 'bad-time', runAt: 'not-a-time' },
@@ -199,7 +203,7 @@ it('scheduler_list_jobs 带上没排上的原因；写坏的一次性时间照�
     String(await handlers.get('scheduler_list_jobs')!({}, toolContext({ sessionId: 'target' }))),
   );
   expect(listed.jobs).toEqual([
-    expect.objectContaining({ schedule: '一次性@not-a-time', unscheduled: '一次性运行时间无效' }),
+    expect.objectContaining({ schedule: '一次性@not-a-time', unscheduled: badRunAt }),
     expect.objectContaining({ schedule: 'nope', unscheduled: expect.stringMatching(/\S/) }),
     expect.not.objectContaining({ unscheduled: expect.anything() }),
   ]);
@@ -829,7 +833,11 @@ it('非 owner 工具任务跨夏令时和重载仍按实际投递时间限频', 
 });
 
 it.each([
-  [{ delaySeconds: -1 }, '一次性运行时间无效'],
+  [{ delaySeconds: -1 }, '「X 秒后执行一次」（delaySeconds）要大于 0，如 300 是 5 分钟后'],
+  [{ delaySeconds: 0 }, '「X 秒后执行一次」（delaySeconds）要大于 0，如 300 是 5 分钟后'],
+  [{ runAt: '2030-03-10T08:30:00' }, badRunAt],
+  [{ runAt: '2030-03-10T8:30+08:00' }, badRunAt],
+  [{ runAt: '2030-02-30T08:30+08:00' }, badRunAt],
   [{}, '必须填写其中之一'],
 ] as const)('工具拒收无效的单个调度参数 %j', async (fields, reason) => {
   const { handlers, svc } = await boot();

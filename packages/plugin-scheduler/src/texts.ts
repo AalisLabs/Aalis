@@ -78,7 +78,9 @@ const SOURCE = {
   pause: '暂停',
   oneShotRunning: '一次性任务 {name} 正在执行，不能修改',
   invalidZone: '无效时区 {timeZone}',
-  invalidTime: '一次性运行时间无效',
+  invalidTime:
+    '一次性运行时间（runAt）读不成：写成 2026-05-19T15:46+08:00 这样，年月日用连字符，月、日、时、分各两位，带时区，要有这一天',
+  invalidDelay: '「X 秒后执行一次」（delaySeconds）要大于 0，如 300 是 5 分钟后',
   taskAbsent: '任务不存在，不能{action}',
   taskDisabled: '任务未启用，不能{action}',
   taskOneShot: '一次性任务，不能{action}',

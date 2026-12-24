@@ -329,7 +329,7 @@ function scheduleInput(input: Pick<JobInput, 'cron' | 'interval' | 'delaySeconds
   const problem = scheduleChoiceProblem(cron, interval, delaySeconds, runAt);
   if (problem) throw new TextError(problem);
   if (delaySeconds !== undefined) {
-    if (!(delaySeconds > 0)) throw new TextError(t('invalidTime'));
+    if (!(delaySeconds > 0)) throw new TextError(t('invalidDelay'));
     // 2.007 * 1000 稍大于 2007，直接向上取整会多等一毫秒。换回秒比较，只进位真正不足一毫秒的部分。
     const ms = Math.round(delaySeconds * 1000);
     const delay = ms / 1000 < delaySeconds ? ms + 1 : ms;
@@ -1365,7 +1365,7 @@ async function run(caps: Caps): Promise<void> {
         return createJobError(err);
       }
       if (schedule.runAt !== undefined && !validTime(schedule.runAt, true))
-        return JSON.stringify({ error: 'runAt 必须是 ISO 8601 绝对时间' });
+        return createJobError(new TextError(t('invalidTime')));
       const target = targetId?.trim();
       const here = sessionManager.present ? sessionManager.use.getSession(callCtx.sessionId) : undefined;
       // 子会话没有窗口，删掉时指着它的任务随之删掉：在子会话里不按默认发回当前会话，要写明目标；根会话的 id 作候选
