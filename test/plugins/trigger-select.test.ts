@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml } from 'yaml';
+import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type Hooks, hooks } from '../../packages/api-hooks/src/index.js';
@@ -119,6 +120,8 @@ async function setup(opts: SetupOptions = {}) {
       injected.push(m);
     },
   } as never);
+  // agent 在场，规则插件的闲置才开口
+  host.provide.use(agent, {} as never);
   host.provide.use(memory, { getFullHistory: async () => [] } as never);
   // Laya 的 required 依赖：吞掉的消息归档（这里不记）
   host.provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);

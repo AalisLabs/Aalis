@@ -70,6 +70,7 @@ export interface AgentService {
 - `plugin-session-server`：停止键（`turn/abort`）调 `agent.use.abort(sessionId, { turnId, reason: '停止键', by: 连接身份 })`，只停在跑的一轮；后台页「全部停止」对每个下级会话调 `abort(id, { queued: true, reason: '全部停止', by: 连接身份 })`。agent 不在时回 `unsupported`。
 - `plugin-flow-control`：禁言（`setMuted` 时长大于 0）调 `abort(sessionId, { queued: true, reason: '禁言' })`，不交 `by`。
 - `plugin-commands`：清消息历史的 `/clear` 把整条 `memory:clear` 链交给 `clearing`（`/clear all` 不给会话 id）。
+- `plugin-trigger-policy`：只看 agent 在不在，不在时闲置到点不开口。
 - `plugin-session-manager`：删会话时把删子会话、叫停会话名下的事、发 `session:deleted` 与清数据交给 `clearing([id], …)`。
 
 **钩子订阅方**：`plugin-file-reader` / `plugin-media`（`agent:input:before`，处理文件附件、识别媒体附件）、`plugin-persona`（`agent:turn:before`，记下会话环境）、`plugin-checkpoint`、`plugin-session-manager`、`plugin-memory-summary`、`plugin-subagent` / `plugin-tool-search` 等。

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
@@ -76,6 +77,7 @@ async function setup(policy: Record<string, unknown>) {
       injected.push(message);
     },
   } as never);
+  host.provide.use(agent, {} as never);
   host.provide.use(sessionManager, {
     isRetired: () => false,
     getSession: (id: string) => sessions.get(id),

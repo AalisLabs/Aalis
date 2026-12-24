@@ -1,3 +1,4 @@
+import { agent } from '@aalis/api-agent';
 import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
@@ -52,6 +53,8 @@ const uses = {
   config,
   provide,
   gateway,
+  /** 只看它在不在：不在时闲置到点不开口 */
+  agent: optional(agent),
   /**
    * trigger 由本插件自己提供，只能声明成 optional：写 required 会把激活闸架在自己的产出上。
    * 经它判断本插件是不是生效的触发插件（服务胜者）。
@@ -134,6 +137,7 @@ function run(caps: Caps): void {
   const idleCaps: IdleCaps = {
     logger: logger.use,
     gateway: caps.gateway,
+    agent: caps.agent,
     flowControl,
     isActive,
     settingsOf,

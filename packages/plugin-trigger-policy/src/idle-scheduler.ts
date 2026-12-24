@@ -3,9 +3,11 @@
 // session 范围：每会话一个 setTimeout，触发时合成 system 提示注入 gateway。
 // platform 范围：跨平台一个 tick，挑"最久未联系"的 session 主动开聊。
 // 参数不在这里存：每次排定时器与到点时都现读，改了随即重排；platform 范围的开关与间隔取全局层。
-// 到点时本插件不是生效的触发插件（trigger 服务胜者）就不开口：不注入，也不记为 bot 开口。
+// 到点时本插件不是生效的触发插件（trigger 服务胜者），或 agent 不在，就不开口：不注入，也不记为 bot 开口。agent 不在时网关会把
+// 注入留到它回来，那时开口已经过时，本插件其间又重载过的还会攒出几条。
 // 此刻不许开口的会话（受众只有 owner、不在生效范围内、一对一的对方被封禁）两档都不排、不挑、不注入。
 
+import type { AgentService } from '@aalis/api-agent';
 import type { FlowControlService } from '@aalis/api-flow-control';
 import type { GatewayService } from '@aalis/api-gateway';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -13,10 +15,11 @@ import type { IncomingMessage } from '@aalis/schema-message';
 import type { TriggerPolicyConfig, TriggerPolicySettings } from './config.js';
 import { lastActivityOf, type TriggerSessionState } from './state.js';
 
-/** 调度器用到的能力：日志、网关与流控闸门（只读当前提供者）、本插件此刻是否生效，按会话现读参数，以及会话此刻许不许开口 */
+/** 调度器用到的能力：日志、网关、agent（只看在不在）与流控闸门（只读当前提供者）、本插件此刻是否生效，按会话现读参数，以及会话此刻许不许开口 */
 export interface IdleCaps {
   logger: Logger;
   gateway: Pick<ServiceSelection<GatewayService>, 'present' | 'use'>;
+  agent: Pick<ServiceSelection<AgentService>, 'present'>;
   flowControl: Pick<ServiceSelection<FlowControlService>, 'present' | 'use'>;
   isActive(): boolean;
   /** 一个会话此刻的参数；不给会话时取全局层 */
@@ -101,14 +104,16 @@ function scheduleSessionIdle(caps: IdleCaps, state: TriggerSessionState, session
     async () => {
       state.idleSpeaking = true;
       try {
-        // 排着的时候变成不许开口的，本插件不生效、或禁言期（flow 相位也会吞，这里省掉一次注入）的，都跳过本次并按原退避重排
+        // 排着的时候变成不许开口的，本插件不生效、agent 不在、或禁言期（flow 相位也会吞，这里省掉一次注入）的，都跳过本次并按原退避重排
         const skip =
           caps.idleBarred(sessionId, state) ??
           (!caps.isActive()
             ? '触发策略未生效'
-            : (caps.flowControl.present ? caps.flowControl.use.isMuted(sessionId) : undefined)
-              ? '禁言中'
-              : '');
+            : !caps.agent.present
+              ? 'agent 不在'
+              : (caps.flowControl.present ? caps.flowControl.use.isMuted(sessionId) : undefined)
+                ? '禁言中'
+                : '');
         if (skip) {
           caps.logger.debug(`[trigger] 空闲触发跳过（${skip}）: session=${sessionId}`);
           return;
@@ -215,6 +220,10 @@ export class PlatformIdleScheduler {
     try {
       if (!this.caps.isActive()) {
         this.caps.logger.debug('[trigger] platform idle tick: 触发策略未生效，跳过');
+        return;
+      }
+      if (!this.caps.agent.present) {
+        this.caps.logger.debug('[trigger] platform idle tick: agent 不在，跳过');
         return;
       }
       const target = this.pickTarget();

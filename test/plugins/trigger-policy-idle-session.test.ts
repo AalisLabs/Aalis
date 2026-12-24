@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
@@ -54,6 +55,10 @@ async function setup(config: Record<string, unknown>, { takes = 0, fails = false
     settings: withSettings,
   });
   app = settings.app;
+  const { provide: root } = app.bind({ provide });
+  /** 让 agent 上线，返回它的下线 */
+  const agentUp = () => root.use(agent, {} as never);
+  const agentDown = agentUp();
   from = Date.now();
   const said = {
     content: '随便聊聊',
@@ -69,7 +74,16 @@ async function setup(config: Record<string, unknown>, { takes = 0, fails = false
   const at = (target: object) => (key: string, value: unknown) =>
     settings.admin.update(target as never, { plugin: PLUGIN, key, value } as never);
   const { doc, app: host } = settings;
-  return { times, prompts, doc, host, setHere: at({ sessionId: ROOM }), setGlobal: at({ layer: { scope: 'global' } }) };
+  return {
+    times,
+    prompts,
+    agentUp,
+    agentDown,
+    doc,
+    host,
+    setHere: at({ sessionId: ROOM }),
+    setGlobal: at({ layer: { scope: 'global' } }),
+  };
 }
 const pass = (minutes: number) => vi.advanceTimersByTimeAsync(minutes * MINUTE);
 
@@ -93,6 +107,21 @@ it('这一次没说成：照样排下一次', async () => {
   const idle = await setup({ idleTriggerMinutes: 30 }, { fails: true });
   await pass(61);
   expect(idle.times).toEqual([30, 60]);
+});
+
+it.each([
+  'session',
+  'platform',
+])('到点时 agent 不在（%s 档）：跳过这一次，不攒着，照常重排，它回来之后再到点才开口', async scope => {
+  const idle = await setup({ idleTriggerMinutes: 30, idleTriggerScope: scope });
+  await pass(10);
+  idle.agentDown();
+  await pass(60);
+  idle.agentUp();
+  await pass(19);
+  expect(idle.times).toEqual([]);
+  await pass(1);
+  expect(idle.times).toEqual([90]);
 });
 
 it('没装会话设置：插件配置里改短，随即按新值算', async () => {

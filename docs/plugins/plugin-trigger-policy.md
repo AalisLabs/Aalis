@@ -19,6 +19,7 @@ export default definePlugin({
     config,
     provide,
     gateway,
+    agent: optional(agent),
     trigger: optional(trigger),
     flowControl: optional(flowControl),
     persona: optional(persona),
@@ -32,7 +33,7 @@ export default definePlugin({
 });
 ```
 
-本插件向 `trigger` 服务提供自己的实例（标签「规则（计数/评分）」，优先级 0），并以 optional 声明 `trigger` 本身：经它判断自己是不是生效的触发插件，写 required 的话自己发布的那一条不算数，要另有站得住的触发插件它才起，一家都没有时它回到等待。`flow-control` 缺席时不限同一个人叫几次，也不设禁言：禁言关键词照样吞掉当条消息，但不会写入禁言期。`session-manager` 用来判从别的平台往房间里插话（入口平台与房间的出生平台不同），缺席时判不出。`session-manager` 与 `authority` 还用来在闲置开口之前判房间类别（与 plugin-gateway 同一判法），任一缺席时按不是 `owner-only`；`authority` 另用来认一对一的对方是不是被封禁，缺席时按没被封禁。`session-settings` 用来按会话读生效范围与参数，缺席时取插件配置里的值。
+本插件向 `trigger` 服务提供自己的实例（标签「规则（计数/评分）」，优先级 0），并以 optional 声明 `trigger` 本身：经它判断自己是不是生效的触发插件，写 required 的话自己发布的那一条不算数，要另有站得住的触发插件它才起，一家都没有时它回到等待。`agent` 只看在不在：缺席时闲置到点不开口。`flow-control` 缺席时不限同一个人叫几次，也不设禁言：禁言关键词照样吞掉当条消息，但不会写入禁言期。`session-manager` 用来判从别的平台往房间里插话（入口平台与房间的出生平台不同），缺席时判不出。`session-manager` 与 `authority` 还用来在闲置开口之前判房间类别（与 plugin-gateway 同一判法），任一缺席时按不是 `owner-only`；`authority` 另用来认一对一的对方是不是被封禁，缺席时按没被封禁。`session-settings` 用来按会话读生效范围与参数，缺席时取插件配置里的值。
 
 ## 接入相位
 
@@ -91,7 +92,7 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 
 ## 闲置触发
 
-闲置触发只在本插件生效时开口：到点时它不是生效的触发插件就跳过，不注入，也不记为 bot 开口（session 档按原退避重排）。
+闲置触发只在本插件生效、agent 在的时候开口：到点时它不是生效的触发插件，或 agent 停用着、正在重载，就跳过，不注入，也不记为 bot 开口（session 档按原退避重排，platform 档照常等下一轮）。
 
 此刻不许开口的会话，session 档不排，platform 档不挑，到点时才变成这样的也不注入：
 

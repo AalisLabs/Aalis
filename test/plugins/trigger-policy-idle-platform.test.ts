@@ -53,6 +53,7 @@ function setup(global: Record<string, unknown>, sessions: Record<string, Record<
         await gw.hold(msg);
       },
     } as never),
+    agent: fixedRef({} as never),
     flowControl: fixedRef(service),
     isActive: () => trigger.active,
     settingsOf: sessionId => resolveTriggerPolicySettings({ ...global, ...(sessionId ? sessions[sessionId] : {}) }),
