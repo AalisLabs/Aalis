@@ -181,8 +181,7 @@ export function nextDisplay(
     const closes = !close || !bare.at(-1);
     // 还没收尾的，最后一行没写完：不画它（见 latex.ts 的 nodes），也不看里面写了什么
     const drawn = close ? lines : lines.slice(0, -1);
-    // 正在输出，收尾的 $$ 后面还没写到字：接着写 $ 的不是收尾，写别的字的没占满整行
-    const isUnsure = streaming && !(begins && opens) && reach(/[ \t]*/y, source, end) === source.length;
+    const isUnsure = !(begins && opens) && isLatest(page, end);
     const fills = close
       ? !isUnsure && ((opens && closes) || (begins && !lineAt(source, end).trim()))
       : opens && (begins || lines.length === 2);
@@ -252,6 +251,9 @@ export function reach(pattern: RegExp, text: string, at: number): number {
   pattern.lastIndex = at;
   return pattern.test(text) ? pattern.lastIndex : at;
 }
+/** 正在输出，end 后面还没写到字。收尾的 $ 到这里时先不算：接着写数字或 $ 的不是收尾，写别的字的没占满整行 */
+export const isLatest = ({ source, streaming }: Page, end: number) =>
+  streaming && reach(/[ \t]*/y, source, end) === source.length;
 /** 从 at 起到行末 */
 export const lineAt = (text: string, at: number) => text.slice(at, reach(/[^\n]*/y, text, at));
 /** 一截行首有多宽：制表符补到下一个四的倍数 */

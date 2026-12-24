@@ -20,6 +20,7 @@ import {
   HIDDEN,
   hide,
   INDENT,
+  isLatest,
   isProse,
   leadOf,
   lineAt,
@@ -210,7 +211,7 @@ const formula = (page: Page): Construct => ({
     }
     const end = reach(FORMULA, source, at);
     const alone = isProse(source.slice(at, end));
-    if (end === at || owners[at] !== owners[end - 1]) return nok;
+    if (end === at || owners[at] !== owners[end - 1] || (source[at] === '$' && isLatest(page, end))) return nok;
     // 整块排的公式把后面的换行也读掉了，它后面的看原文
     const inLine = before === 'mathDisplay' ? leadOf(source, at).replace(INDENT, '') : before;
     if (alone && inLine && inLine !== 'lineEnding' && inLine !== 'linePrefix') return nok;
