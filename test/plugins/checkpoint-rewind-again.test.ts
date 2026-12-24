@@ -365,12 +365,11 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
     移走上级: () => disk.files.move('d', 'g'),
     移走它建的: () => disk.files.move('d/e', 'g'),
   };
-  /** 一轮做一件，各另写一个文件：回滚时什么都没动的不留撤销记录 */
+  /** 一轮做一件 */
   const run = async (...names: string[]) => {
     disk.put('a', 'a0');
     mkdirSync(disk.at('空的'));
-    for (const [i, name] of names.entries())
-      await disk.chat(`t${i + 1}`, () => steps[name]().then(() => disk.files.write(`w${i + 1}`, 'w')));
+    for (const [i, name] of names.entries()) await disk.chat(`t${i + 1}`, steps[name]);
   };
   const start = { a: 'a0', '空的/': null };
   /** 单独回滚 t1，有人再做 act；同一毫秒里开始 t2，做 body：也是先回滚的 */
@@ -433,6 +432,17 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
     expect(await disk.rollbackTurn('t2')).toEqual({ tree: start, ...none });
   });
 
+  it('回滚时什么都没动的一轮：不列能撤销，也撤销不了；后面一轮撤走之后能再回滚', async () => {
+    await run('建目录', '写进去');
+    const undoable = async () => (await disk.svc.turns('chat')).filter(({ undo }) => undo).map(({ turnId }) => turnId);
+    expect(await disk.rollbackTurn('t1')).toMatchObject(none);
+    expect(await undoable()).toEqual([]);
+    expect((await disk.undoTurn('t1')).errors).toEqual(['']);
+    rmSync(disk.at('d/e/x'));
+    expect(await disk.rollbackTurn('t1')).toEqual({ tree: start, ...none });
+    expect(await undoable()).toEqual(['t1']);
+  });
+
   it('时钟往回拨过之后，目录改名的一轮单独回滚，下一轮在改过的名下新建，再单独回滚：新建的删掉，原来的不动', async () => {
     disk.put('d/x', '原有的');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
@@ -486,7 +496,7 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
   it('目录改名，下一轮删掉它里面原有的空目录，再下一轮在那里写，三轮先后单独回滚：那个空目录留着', async () => {
     mkdirSync(disk.at('d/e'), { recursive: true });
     await disk.chat('t1', () => disk.files.move('d', 'f'));
-    await disk.chat('t2', () => disk.files.rmdir('f/e').then(() => disk.files.write('w', 'w')));
+    await disk.chat('t2', () => disk.files.rmdir('f/e'));
     await disk.chat('t3', () => disk.files.write('f/e/x', 'x'));
     for (const turn of ['t1', 't2', 't3']) expect(await disk.rollbackTurn(turn)).toMatchObject(none);
     expect(disk.tree()).toEqual({ 'd/': null, 'd/e/': null });
@@ -496,21 +506,28 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
     mkdirSync(disk.at('空的'));
     chmodSync(disk.at('空的'), 0o700);
     disk.put('d/x', 'x');
-    await disk.chat('t1', () => disk.files.rmdir('空的').then(() => disk.files.write('w', 'w')));
+    await disk.chat('t1', () => disk.files.rmdir('空的'));
     await disk.chat('t2', () => disk.files.move('d', '空的'));
     await disk.rollbackTurn('t1');
     expect(await disk.rollbackTurn('t2')).toEqual({ tree: { 'd/': null, 'd/x': 'x', '空的/': null }, ...none });
     expect(statSync(disk.at('空的')).mode & 0o777).toBe(0o700);
   });
 
-  it.each<[string, () => Promise<unknown>, string[]]>([
-    [
-      '移走它的上级，再把另一个目录移到那里',
-      () => disk.files.move('p', 'q').then(() => disk.files.move('d', 'p/k')),
-      [],
-    ],
+  it('写不了、一处都没动的一轮不算回滚过：再回滚后面一轮，它建的目录留着；写得了之后再回滚它', async () => {
+    disk.put('k/a', 'a0');
+    await disk.chat('t1', () => disk.files.mkdir('d').then(() => disk.files.write('k/a', 'a1')));
+    await disk.chat('t2', () => disk.files.write('d/x', 'x'));
+    chmodSync(disk.at('k'), 0o555);
+    expect((await disk.rollbackTurn('t1')).errors).toEqual(['k/a']);
+    chmodSync(disk.at('k'), 0o755);
+    expect(await disk.rollbackTurn('t2')).toEqual({ tree: { 'd/': null, 'k/': null, 'k/a': 'a1' }, ...none });
+    expect(await disk.rollbackTurn('t1')).toEqual({ tree: { 'k/': null, 'k/a': 'a0' }, ...none });
+  });
+
+  it.each<[string, () => Promise<unknown>, string[]?]>([
+    ['移走它的上级，再把另一个目录移到那里', () => disk.files.move('p', 'q').then(() => disk.files.move('d', 'p/k'))],
     ['在那里写一个文件', () => disk.files.delete('p/a').then(() => disk.files.write('p/k', 'k')), ['p/k']],
-    ['把另一个目录移到那里再删掉', () => disk.files.move('d', 'p/k').then(() => disk.files.rmdir('p/k')), []],
+    ['把另一个目录移到那里再删掉', () => disk.files.move('d', 'p/k').then(() => disk.files.rmdir('p/k'))],
     [
       '把命令建的目录移到那里',
       async () => {
@@ -519,7 +536,6 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
         mkdirSync(disk.at('c'));
         await disk.files.move('c', 'p/k');
       },
-      [],
     ],
     [
       '把有人建在那里的移走又移回来',
@@ -528,12 +544,11 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
         await disk.files.move('p/k', 'c');
         await disk.files.move('c', 'p/k');
       },
-      [],
     ],
-  ])('删掉空目录，下一轮%s，两轮先后单独回滚：空目录在', async (_what, then, conflicts) => {
+  ])('删掉空目录，下一轮%s，两轮先后单独回滚：空目录在', async (_what, then, conflicts = []) => {
     for (const path of ['p/k', 'd']) mkdirSync(disk.at(path), { recursive: true });
     disk.put('p/a', 'a');
-    await disk.chat('t1', () => disk.files.rmdir('p/k').then(() => disk.files.write('w', 'w')));
+    await disk.chat('t1', () => disk.files.rmdir('p/k'));
     await disk.chat('t2', then);
     expect(await disk.rollbackTurn('t1')).toMatchObject({ errors: [], conflicts });
     expect(await disk.rollbackTurn('t2')).toEqual({
@@ -553,7 +568,7 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
     await run('建目录', '写进去', '不碰它们');
     await disk.rollbackTurn('t1');
     rmSync(disk.at('d/e/x'));
-    expect((await disk.rollbackTurn('t3')).tree).toEqual({ ...start, w2: 'w', 'd/': null, 'd/e/': null });
+    expect((await disk.rollbackTurn('t3')).tree).toEqual({ ...start, 'd/': null, 'd/e/': null });
   });
 
   it.each<[string, () => Promise<unknown>, Record<string, null>]>([
@@ -574,12 +589,11 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
       { 'g/': null },
     ],
   ])('中间没回滚的一轮把它%s的：不删', async (_what, body, more) => {
-    disk.put('w1', 'w');
-    await disk.chat('t1', () => disk.files.mkdir('d/e').then(() => disk.files.delete('w1')));
+    await disk.chat('t1', () => disk.files.mkdir('d/e'));
     await disk.chat('t2', body);
     await disk.chat('t3', () => disk.files.write('d/e/x', 'x'));
     await disk.rollbackTurn('t1');
-    expect((await disk.rollbackTurn('t3')).tree).toEqual({ w1: 'w', 'd/': null, 'd/e/': null, ...more });
+    expect((await disk.rollbackTurn('t3')).tree).toEqual({ 'd/': null, 'd/e/': null, ...more });
   });
 
   it.each<[string, string, () => void, Record<string, null>]>([

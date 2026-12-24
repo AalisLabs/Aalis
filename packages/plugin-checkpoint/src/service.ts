@@ -68,10 +68,16 @@ export interface TurnManifest extends Recorded {
   cut?: true;
   /**
    * 上一次回滚记下的撤销：回滚对文件做的改动与回滚完时的样子，备份在回合目录的 undo/blobs/ 下；撤销完删掉，有几处没撤销成时留着那几处。
-   * partial 是这一轮的文件有的回滚了、有的没有，rolledAt 是回滚完的时刻
+   * 回滚时什么都没动的也记（{@link isRolledBack}）。partial 是这一轮的文件有的回滚了、有的没有，rolledAt 是回滚完的时刻
    */
   undo?: Recorded & { files: FileChange[]; rolledAt: number; partial?: true };
 }
+
+/**
+ * 文件回滚过、还没撤销的。回滚时什么都没动的（建的目录里还有之后一轮的）记录是空的，只给 {@link afterRollbacks} 看：没有可撤销的，照样能
+ * 再回滚
+ */
+const isRolledBack = ({ undo }: TurnManifest): boolean => undo !== undefined && undo.items.length > 0;
 
 /** 一轮开始与结束时的会话状态 */
 interface TurnStates {
@@ -423,7 +429,7 @@ export class CheckpointServiceImpl implements CheckpointService {
         turnId: m.turnId,
         files: m.files.length > 0 || (await this.missed(m)),
         chat: (m.messageTimestamps?.length ?? 0) > 0,
-        undo: m.undo !== undefined,
+        undo: isRolledBack(m),
       })),
     );
   }
@@ -688,7 +694,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     return {
       revision,
       turnIds: [...selected.map(m => m.turnId), ...missing],
-      fileCount: new Set(selected.flatMap(m => (m.undo ? [] : m.files.map(f => f.toPath ?? f.path)))).size,
+      fileCount: new Set(selected.flatMap(m => (isRolledBack(m) ? [] : m.files.map(f => f.toPath ?? f.path)))).size,
       messageCount: suffix.length,
       complete,
     };
@@ -715,7 +721,7 @@ export class CheckpointServiceImpl implements CheckpointService {
             turnIds: preview.turnIds,
           };
         // 单独回滚过的不再动
-        const withFiles = scope === 'chat' ? [] : manifests.filter(m => m.files.length > 0 && !m.undo);
+        const withFiles = scope === 'chat' ? [] : manifests.filter(m => m.files.length > 0 && !isRolledBack(m));
         const result: RangeRollbackResult = { ...rollbackResult(), turnIds: preview.turnIds };
         inProgress = result;
         const memory = this._memory.use;
@@ -852,7 +858,8 @@ export class CheckpointServiceImpl implements CheckpointService {
         }
         if (record.messages.length) this._emitHistoryChanged(sessionId);
         for (const id of record.fileTurnIds) {
-          if (!(await this.getManifest(sessionId, id))?.undo) continue;
+          const manifest = await this.getManifest(sessionId, id);
+          if (!manifest || !isRolledBack(manifest)) continue;
           const undone = await this.undoTurn(sessionId, id, credential);
           result.restored.push(...undone.restored);
           result.deleted.push(...undone.deleted);
@@ -903,7 +910,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       if (!manifest) return rollbackResult([{ path: '', reason: t('noCheckpoint') }]);
       const withFiles = scope !== 'chat';
       // 再回滚文件会拿这一轮的备份盖掉回滚之后的样子，撤销记录也被冲掉
-      if (withFiles && manifest.undo) return rollbackResult([{ path: '', reason: t('alreadyRewound') }]);
+      if (withFiles && isRolledBack(manifest)) return rollbackResult([{ path: '', reason: t('alreadyRewound') }]);
       const result = rollbackResult();
       const handles = this.states();
       if (withFiles) await this.rollbackFiles(manifest, await this.manifests(sessionId), credential, result);
@@ -920,7 +927,7 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   private async undoTurn(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult> {
     const manifest = await this.getManifest(sessionId, turnId);
-    if (!manifest?.undo) return rollbackResult([{ path: '', reason: t('noUndo') }]);
+    if (!manifest?.undo || !isRolledBack(manifest)) return rollbackResult([{ path: '', reason: t('noUndo') }]);
     const undoDir = joinUri(this.turnDir(sessionId, turnId), 'undo');
     const result = rollbackResult();
     // 撤销不记：没有撤销的撤销。没做成的留着，之后再撤销一次；做成了的去掉，不然下一次都成了「之后又被改过」
@@ -991,8 +998,8 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 回滚这一轮的文件：经本机文件视图做的改动照写前快照记进一份撤销记录，备份在回合目录的 undo 下。改了文件的，记下改完的样子，连同
-   * 改动写进清单的 undo。turns 是这个会话的各轮：比它早的几轮可能单独回滚过（{@link afterRollbacks}）
+   * 回滚这一轮的文件：经本机文件视图做的改动照写前快照记进一份撤销记录，备份在回合目录的 undo 下。做完记下改完的样子，连同改动写进清单的
+   * undo；有写不了、看不了的，又什么都没动的不算回滚过，不写。turns 是这个会话的各轮：比它早的几轮可能单独回滚过（{@link afterRollbacks}）
    */
   private async rollbackFiles(
     manifest: TurnManifest,
@@ -1009,9 +1016,9 @@ export class CheckpointServiceImpl implements CheckpointService {
       .filter(({ startedAt }) => startedAt < manifest.startedAt)
       .sort((a, b) => a.startedAt - b.startedAt);
     const record = afterRollbacks(manifest, earlier);
-    await this.revertFiles(record, turnDir, credential, result, this.recordInto(undo));
+    const rest = await this.revertFiles(record, turnDir, credential, result, this.recordInto(undo));
     const { files, items } = undo.ledger;
-    if (items.length === 0) return;
+    if (rest && items.length === 0) return;
     const partial = result.errors.length + result.conflicts.length > told;
     const { settledAt: rolledAt, after } = await this.settle(undo);
     manifest.undo = { files, items, after, rolledAt, ...(partial && { partial }) };
