@@ -90,6 +90,79 @@ export function placesOf(items: readonly Item[]): string[] {
   return [...paths];
 }
 
+/** 一样东西经视图建出来的目录（现在的路径，之前没有）或删掉的空目录（原处，之前有）；别的没有 */
+const dirOf = (item: Item): { path: string; was: boolean; mode?: number } | undefined => {
+  if (item.kind === 'directory' && item.created && !item.gone) return { path: item.at, was: false };
+  return isEmptied(item) ? { path: item.home!, was: true, mode: item.mode } : undefined;
+};
+
+/** 给一条这份记录之前的路径，交回那里的此刻在哪：移走了的在移到的那里，在移走了的目录里的在那个目录里的同一处 */
+function movesOf(items: readonly Item[]): (path: string) => string {
+  const spread = homesOf(items);
+  const moved = new Map(items.flatMap(({ home, at, gone }) => (home === undefined || gone ? [] : [[home, at]])));
+  return path => moved.get(path) ?? spread(path).at(-1)!;
+}
+
+/** 一轮的记录；undo 是单独回滚过它的撤销记录，rolledAt 是回滚完的时刻 */
+interface Turn {
+  startedAt: number;
+  items: Item[];
+  undo?: { rolledAt: number; items: Item[] };
+}
+
+/**
+ * 要回滚的一轮 turn 的记录，照比它早的几轮在它之后单独回滚过的改准。那几轮移走的目录移回了，记在里面的各处跟着换。那几轮建的目录，回滚时
+ * 里面还有这一轮放的，没删，空了也删。那几轮删掉的空目录，回滚时由这一轮放在那里的顶着，没建回：这一轮建的留着，别的撤掉之后建回。
+ * earlier 是比它早的各轮，按先后
+ */
+export function afterRollbacks(
+  turn: Turn & { after: PathStates },
+  earlier: readonly Turn[],
+): { items: Item[]; after: PathStates } {
+  /** 看过的几轮回滚时移动的，按回滚的先后 */
+  const undone: Array<{ rolledAt: number; moved: (path: string) => string }> = [];
+  /** startedAt 开始的一轮记下的 path 此刻在哪 */
+  const now = (path: string, startedAt: number) =>
+    undone.reduce((at, { rolledAt, moved }) => (rolledAt <= startedAt ? at : moved(at)), path);
+  /** 没撤完的各处，那几轮之前有没有：几轮都动过的照最早的 */
+  const left = new Map<string, { was: boolean; mode?: number }>();
+  for (const { startedAt, items, undo } of earlier) {
+    const homes = items.map(({ home }) => home && now(home, startedAt));
+    if (undo) {
+      undone.push({ rolledAt: undo.rolledAt, moved: movesOf(undo.items) });
+      undone.sort((a, b) => a.rolledAt - b.rolledAt);
+      // 这一轮开始之前就回滚了的，这一轮看到的已经是回滚之后
+      if (undo.rolledAt <= turn.startedAt) continue;
+    }
+    for (const [i, item] of items.entries()) {
+      const home = homes[i];
+      const at = now(item.at, startedAt);
+      const dir = dirOf({ ...item, home, at });
+      if (undo && dir && !left.has(dir.path)) left.set(dir.path, dir);
+      // 没回滚的一轮动过的，由它定
+      if (!undo) for (const path of [home, at]) if (path !== undefined) left.delete(path);
+    }
+  }
+  const here = (path: string) => now(path, turn.startedAt);
+  const recorded = turn.items.map((item): Item => ({ ...item, home: item.home && here(item.home), at: here(item.at) }));
+  const moved = movesOf(recorded);
+  const items = recorded.filter(item => {
+    const dir = dirOf(item);
+    return !dir || (left.get(dir.path) ?? dir).was === dir.was;
+  });
+  const after: PathStates = Object.fromEntries(Object.entries(turn.after).map(([path, state]) => [here(path), state]));
+  for (const [path, { was, mode }] of left) {
+    const at = moved(path);
+    // 这一轮没有移走它、也没有放东西进去的不看
+    if (at === path && !recorded.some(item => isInside(at, item.at))) continue;
+    if (was) after[at] ??= { kind: 'absent' };
+    items.push(
+      was ? { kind: 'directory', home: path, at: path, gone: true, mode } : { kind: 'directory', created: true, at },
+    );
+  }
+  return { items, after };
+}
+
 const keys = new Map<string, string>();
 
 /** 折叠一次要零点几微秒，一轮里每次改动都要与记着的比一遍，记住折叠过的，满了重来 */

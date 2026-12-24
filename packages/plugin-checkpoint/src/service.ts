@@ -28,7 +28,7 @@ import { configError } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf, toSource, withText } from '@aalis/schema-i18n';
 import { type Message, type TurnRecord, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type CheckpointConfig, configSchema } from './config.js';
-import { type FileChange, type Item, Ledger } from './ledger.js';
+import { afterRollbacks, type FileChange, type Item, Ledger } from './ledger.js';
 import { isInside } from './path-state.js';
 import { type Recorded, revert } from './revert.js';
 import { t } from './texts.js';
@@ -57,9 +57,9 @@ export interface TurnManifest extends Recorded {
   cut?: true;
   /**
    * 上一次回滚记下的撤销：回滚对文件做的改动与回滚完时的样子，备份在回合目录的 undo/blobs/ 下；撤销完删掉，有几处没撤销成时留着那几处。
-   * partial 是这一轮的文件有的回滚了、有的没有
+   * partial 是这一轮的文件有的回滚了、有的没有，rolledAt 是回滚完的时刻
    */
-  undo?: Recorded & { partial?: true };
+  undo?: Recorded & { rolledAt: number; partial?: true };
 }
 
 /** 一轮开始与结束时的会话状态 */
@@ -581,7 +581,8 @@ export class CheckpointServiceImpl implements CheckpointService {
         // Durable recovery must precede every destructive operation.
         await this.storage.writeFile(this.rangeUndoUri(sessionId, rangeId), JSON.stringify(undo));
         result.rangeId = rangeId;
-        for (const m of withFiles.reverse()) await this.rollbackFiles(m, credential, result);
+        const turns = await this.manifests(sessionId);
+        for (const m of withFiles.reverse()) await this.rollbackFiles(m, turns, credential, result);
         if (states && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
           if (this.closing.aborted) {
             result.errors.push({ path: '', reason: t('chatNotRewound') });
@@ -743,7 +744,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       if (withFiles && manifest.undo) return rollbackResult([{ path: '', reason: t('alreadyRewound') }]);
       const result = rollbackResult();
       const handles = this.states();
-      if (withFiles) await this.rollbackFiles(manifest, credential, result);
+      if (withFiles) await this.rollbackFiles(manifest, await this.manifests(sessionId), credential, result);
       if (scope !== 'code') await this.deleteChat(manifest, handles, result);
       result.ok = result.errors.length === 0;
       return result;
@@ -762,7 +763,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     const result = rollbackResult();
     // 撤销不记：没有撤销的撤销。没做成的留着，之后再撤销一次；做成了的去掉，不然下一次都成了「之后又被改过」
     const rest = await this.revertFiles(manifest.undo, undoDir, credential, result);
-    if (rest) manifest.undo = { ...rest, partial: true };
+    if (rest) manifest.undo = { ...manifest.undo, ...rest, partial: true };
     else delete manifest.undo;
     try {
       await this.writeManifest(manifest);
@@ -827,10 +828,11 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /**
    * 回滚这一轮的文件：经本机文件视图做的改动照写前快照记进一份撤销记录，备份在回合目录的 undo 下。改了文件的，记下改完的样子，连同
-   * 改动写进清单的 undo
+   * 改动写进清单的 undo。turns 是这个会话的各轮：比它早的几轮可能单独回滚过（{@link afterRollbacks}）
    */
   private async rollbackFiles(
     manifest: TurnManifest,
+    turns: readonly TurnManifest[],
     credential: ReachCredential | undefined,
     result: RollbackResult,
   ): Promise<void> {
@@ -839,11 +841,15 @@ export class CheckpointServiceImpl implements CheckpointService {
     const told = result.errors.length + result.conflicts.length;
     if (await this.missed(manifest)) result.errors.push({ path: '', reason: t('missedFiles') });
     // 直接交给视图，不靠它到服务表里找检查点：停用、停机时登记先撤，之后写回的就记不下、撤销不了
-    await this.revertFiles(manifest, turnDir, credential, result, this.recordInto(undo));
+    const earlier = turns
+      .filter(({ startedAt }) => startedAt < manifest.startedAt)
+      .sort((a, b) => a.startedAt - b.startedAt);
+    const record = afterRollbacks(manifest, earlier);
+    await this.revertFiles(record, turnDir, credential, result, this.recordInto(undo));
     const { items } = undo.ledger;
     if (items.length === 0) return;
     const partial = result.errors.length + result.conflicts.length > told;
-    manifest.undo = { items, after: await this.settle(undo), ...(partial && { partial }) };
+    manifest.undo = { items, after: await this.settle(undo), rolledAt: Date.now(), ...(partial && { partial }) };
     try {
       await this.writeManifest(manifest);
       this._emitChanged(manifest.sessionId);

@@ -219,6 +219,10 @@ export async function revert(
     if (dirname(dir) !== dir) await build(dirname(dir));
     touch(dir);
     await view.mkdir(dir, { mode: homes.at(dir).find(({ kind }) => kind === 'directory')?.mode });
+    // 只为放里面的才建：末了空着就同新建的一样删
+    const made: Item = { kind: 'directory', created: true, at: dir };
+    items.push(made);
+    places.add(dir, made);
   };
   const move = async (from: string, to: string) => {
     const moved = await view.move(from, to);

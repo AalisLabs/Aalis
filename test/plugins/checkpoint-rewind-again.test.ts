@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, renameSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { chmodSync, existsSync, mkdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { realDiskCheckpoint } from '../fixtures/real-disk-checkpoint.js';
 
 // ════════════════════════════════════════════════════════════
@@ -315,6 +315,255 @@ describe('单独回滚过的一轮，再从更早的一轮回滚到会话末尾'
     expect((await disk.rollbackTurn('t4')).conflicts).toEqual(['b']);
     const before = disk.tree();
     expect(await disk.rollbackFrom('t1', 'code')).toMatchObject({ complete: false, tree: before, errors: [''] });
+  });
+});
+
+describe('单独回滚过的一轮，它建过、删过、移走过的目录里还有后面一轮的', () => {
+  const steps: Record<string, () => Promise<unknown>> = {
+    建目录: () => disk.files.mkdir('d/e'),
+    写进去: () => disk.files.write('d/e/x', 'x'),
+    '写进去，目录改名': () => disk.files.write('d/e/x', 'x').then(() => disk.files.move('d', 'f')),
+    删空目录: () => disk.files.rmdir('空的'),
+    给空目录改名: () => disk.files.move('空的', 'f'),
+    又改一次: () => disk.files.move('f', 'g'),
+    在改过名的里面建: () => disk.files.mkdir('g/k'),
+    在空目录里写: () => disk.files.write('空的/y', 'y').then(() => disk.files.mkdir('空的/k')),
+    里面的各样都动: async () => {
+      await disk.files.write('f/y', '改过');
+      await disk.files.write('f/n', '新的');
+      await disk.files.rmdir('f/k');
+    },
+    里面建目录: () => disk.files.mkdir('f/k'),
+    建的里面写: () => disk.files.write('f/k/x', 'x'),
+    '建的里面写，再移走': () => disk.files.write('f/k/x', 'x').then(() => disk.files.move('f/k', 'z')),
+    '移走它建的，再删': () => disk.files.move('d/e', 'g').then(() => disk.files.rmdir('g')),
+    里面的删掉: () => disk.files.delete('f/y'),
+    里面的移走: () => disk.files.move('f/y', 'z'),
+    写进删掉的: () => disk.files.write('空的/x', 'x'),
+    重建删掉的: () => disk.files.mkdir('空的'),
+    不碰它们: async () => {},
+    删它建的: () => disk.files.rmdir('d/e'),
+    移走上级: () => disk.files.move('d', 'g'),
+    移走它建的: () => disk.files.move('d/e', 'g'),
+  };
+  /** 一轮做一件，各另写一个文件：回滚时什么都没动的不留撤销记录 */
+  const run = async (...names: string[]) => {
+    disk.put('a', 'a0');
+    mkdirSync(disk.at('空的'));
+    for (const [i, name] of names.entries())
+      await disk.chat(`t${i + 1}`, () => steps[name]().then(() => disk.files.write(`w${i + 1}`, 'w')));
+  };
+  const start = { a: 'a0', '空的/': null };
+  /** 单独回滚 t1，有人再做 act；同一毫秒里开始 t2，做 body：也是先回滚的 */
+  const rollbackThen = async (body: () => Promise<unknown>, act = () => {}) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    await disk.rollbackTurn('t1');
+    act();
+    await disk.chat('t2', () => {
+      clock.mockRestore();
+      return body();
+    });
+  };
+
+  it.each([
+    [['建目录', '写进去'], ['t1']],
+    [['建目录', '写进去，目录改名'], ['t1']],
+    [['删空目录', '写进删掉的'], ['t1']],
+    [
+      ['删空目录', '重建删掉的', '写进删掉的'],
+      ['t1', 't2'],
+    ],
+    [
+      ['建目录', '删它建的', '建目录'],
+      ['t1', 't2'],
+    ],
+    [
+      ['给空目录改名', '又改一次', '在改过名的里面建'],
+      ['t2', 't1'],
+    ],
+    ...['里面的各样都动', '里面的删掉', '里面的移走'].map((then): [string[], string[]] => [
+      ['在空目录里写', '给空目录改名', then],
+      ['t2', 't3'],
+    ]),
+    ...[['t1', 't2'], ['t2', 't1'], ['t1']].map((alone): [string[], string[]] => [
+      ['给空目录改名', '里面建目录', '建的里面写'],
+      alone,
+    ]),
+    [
+      ['给空目录改名', '里面建目录', '建的里面写，再移走'],
+      ['t1', 't2'],
+    ],
+  ])('%j，单独回滚 %j，再从第一轮回滚到会话末尾：同第一轮之前一样；撤销回到这次回滚之前', async (names, alone) => {
+    await run(...names);
+    for (const turn of alone) expect(await disk.rollbackTurn(turn)).toMatchObject(none);
+    const before = disk.tree();
+    const messages = names.map((_, i) => `t${i + 1}`);
+    expect(await disk.rollbackFrom('t1', 'code')).toEqual({ complete: true, tree: start, messages, ...none });
+    expect(await disk.undoFrom()).toEqual({ tree: before, ...none });
+  });
+
+  it.each([
+    [['建目录', '写进去']],
+    [['删空目录', '写进删掉的']],
+    [['建目录', '删它建的']],
+    [['建目录', '移走它建的']],
+    [['建目录', '移走上级']],
+  ])('%j，两轮先后单独回滚：同第一轮之前一样', async names => {
+    await run(...names);
+    await disk.rollbackTurn('t1');
+    expect(await disk.rollbackTurn('t2')).toEqual({ tree: start, ...none });
+  });
+
+  it('删掉一个目录里的空目录，再与另一个目录互换名字，下一轮在原处又建了写进去，两轮先后单独回滚：同第一轮之前一样', async () => {
+    mkdirSync(disk.at('p/k'), { recursive: true });
+    disk.put('q/y', 'y');
+    await disk.chat('t1', async () => {
+      await disk.files.rmdir('p/k');
+      for (const [from, to] of [
+        ['p', 'r'],
+        ['q', 'p'],
+        ['r', 'q'],
+      ])
+        await disk.files.move(from, to);
+    });
+    await disk.chat('t2', () => disk.files.write('p/k/x', 'x'));
+    expect(await disk.rollbackTurn('t1')).toMatchObject(none);
+    expect(await disk.rollbackTurn('t2')).toEqual({
+      tree: { 'p/': null, 'p/k/': null, 'q/': null, 'q/y': 'y' },
+      ...none,
+    });
+  });
+
+  it('改名的一轮先回滚了，之后的一轮照新的样子记：再改一次名、在里面建的，回滚时在改过的名字里删', async () => {
+    await run('给空目录改名');
+    await rollbackThen(() => steps.给空目录改名().then(steps.里面建目录));
+    mkdirSync(disk.at('空的/k'), { recursive: true });
+    expect(await disk.rollbackTurn('t2')).toEqual({
+      tree: { a: 'a0', 'f/': null, '空的/': null, '空的/k/': null },
+      errors: [],
+      conflicts: ['空的'],
+    });
+  });
+
+  it('改名的一轮先回滚了，移回的目录里下一轮建过一个，之后的一轮写进去：都回滚了，同改名之前一样', async () => {
+    await run('给空目录改名', '里面建目录');
+    await disk.rollbackTurn('t1');
+    await disk.chat('t3', () => disk.files.write('空的/k/x', 'x'));
+    for (const turn of ['t2', 't3']) expect(await disk.rollbackTurn(turn)).toMatchObject(none);
+    expect(disk.tree()).toEqual(start);
+  });
+
+  it('目录改名，下一轮删掉它里面原有的空目录，再下一轮在那里写，三轮先后单独回滚：那个空目录留着', async () => {
+    mkdirSync(disk.at('d/e'), { recursive: true });
+    await disk.chat('t1', () => disk.files.move('d', 'f'));
+    await disk.chat('t2', () => disk.files.rmdir('f/e').then(() => disk.files.write('w', 'w')));
+    await disk.chat('t3', () => disk.files.write('f/e/x', 'x'));
+    for (const turn of ['t1', 't2', 't3']) expect(await disk.rollbackTurn(turn)).toMatchObject(none);
+    expect(disk.tree()).toEqual({ 'd/': null, 'd/e/': null });
+  });
+
+  it('删掉空目录，下一轮把另一个目录移到那里，两轮先后单独回滚：空目录照原来的权限位建回', async () => {
+    mkdirSync(disk.at('空的'));
+    chmodSync(disk.at('空的'), 0o700);
+    disk.put('d/x', 'x');
+    await disk.chat('t1', () => disk.files.rmdir('空的').then(() => disk.files.write('w', 'w')));
+    await disk.chat('t2', () => disk.files.move('d', '空的'));
+    await disk.rollbackTurn('t1');
+    expect(await disk.rollbackTurn('t2')).toEqual({ tree: { 'd/': null, 'd/x': 'x', '空的/': null }, ...none });
+    expect(statSync(disk.at('空的')).mode & 0o777).toBe(0o700);
+  });
+
+  it.each<[string, () => Promise<unknown>, string[]]>([
+    [
+      '移走它的上级，再把另一个目录移到那里',
+      () => disk.files.move('p', 'q').then(() => disk.files.move('d', 'p/k')),
+      [],
+    ],
+    ['在那里写一个文件', () => disk.files.delete('p/a').then(() => disk.files.write('p/k', 'k')), ['p/k']],
+    ['把另一个目录移到那里再删掉', () => disk.files.move('d', 'p/k').then(() => disk.files.rmdir('p/k')), []],
+    [
+      '把命令建的目录移到那里',
+      async () => {
+        await disk.files.mkdir('c');
+        await disk.files.rmdir('c');
+        mkdirSync(disk.at('c'));
+        await disk.files.move('c', 'p/k');
+      },
+      [],
+    ],
+    [
+      '把有人建在那里的移走又移回来',
+      async () => {
+        mkdirSync(disk.at('p/k'));
+        await disk.files.move('p/k', 'c');
+        await disk.files.move('c', 'p/k');
+      },
+      [],
+    ],
+  ])('删掉空目录，下一轮%s，两轮先后单独回滚：空目录在', async (_what, then, conflicts) => {
+    for (const path of ['p/k', 'd']) mkdirSync(disk.at(path), { recursive: true });
+    disk.put('p/a', 'a');
+    await disk.chat('t1', () => disk.files.rmdir('p/k').then(() => disk.files.write('w', 'w')));
+    await disk.chat('t2', then);
+    expect(await disk.rollbackTurn('t1')).toMatchObject({ errors: [], conflicts });
+    expect(await disk.rollbackTurn('t2')).toEqual({
+      tree: { 'p/': null, 'p/a': 'a', 'p/k/': null, 'd/': null },
+      ...none,
+    });
+  });
+
+  it('建目录，下一轮移走再删掉，之后有人在移到的那里建了一个，两轮先后单独回滚：不动那一个', async () => {
+    await run('建目录', '移走它建的，再删');
+    mkdirSync(disk.at('g'));
+    await disk.rollbackTurn('t1');
+    expect(await disk.rollbackTurn('t2')).toEqual({ tree: { ...start, 'g/': null }, ...none });
+  });
+
+  it('那个目录后来空了，回滚没往里放过东西的一轮：不动它', async () => {
+    await run('建目录', '写进去', '不碰它们');
+    await disk.rollbackTurn('t1');
+    rmSync(disk.at('d/e/x'));
+    expect((await disk.rollbackTurn('t3')).tree).toEqual({ ...start, w2: 'w', 'd/': null, 'd/e/': null });
+  });
+
+  it.each<[string, () => Promise<unknown>, Record<string, null>]>([
+    [
+      '删掉重建',
+      async () => {
+        rmdirSync(disk.at('d/e'));
+        await disk.files.mkdir('d/e');
+      },
+      {},
+    ],
+    [
+      '移走、有人在那里另建',
+      async () => {
+        await disk.files.move('d/e', 'g');
+        mkdirSync(disk.at('d/e'));
+      },
+      { 'g/': null },
+    ],
+  ])('中间没回滚的一轮把它%s的：不删', async (_what, body, more) => {
+    disk.put('w1', 'w');
+    await disk.chat('t1', () => disk.files.mkdir('d/e').then(() => disk.files.delete('w1')));
+    await disk.chat('t2', body);
+    await disk.chat('t3', () => disk.files.write('d/e/x', 'x'));
+    await disk.rollbackTurn('t1');
+    expect((await disk.rollbackTurn('t3')).tree).toEqual({ w1: 'w', 'd/': null, 'd/e/': null, ...more });
+  });
+
+  it.each<[string, string, () => void, Record<string, null>]>([
+    [
+      '建目录',
+      '写进去',
+      () => mkdirSync(disk.at('d/e'), { recursive: true }),
+      { '空的/': null, 'd/': null, 'd/e/': null },
+    ],
+    ['删空目录', '写进删掉的', () => rmdirSync(disk.at('空的')), {}],
+  ])('%s，回滚时已经复原，之后有人又改了它，下一轮%s：回滚下一轮只回到它之前', async (first, then, act, after) => {
+    await run(first);
+    await rollbackThen(steps[then], act);
+    expect(await disk.rollbackTurn('t2')).toEqual({ tree: { a: 'a0', ...after }, ...none });
   });
 });
 
