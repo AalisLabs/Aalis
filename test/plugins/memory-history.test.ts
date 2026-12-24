@@ -7,7 +7,7 @@ import { estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory as memoryService } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type ToolCallRequest, toolFailed, tools } from '../../packages/api-tools/src/index.js';
+import { type RegisteredTool, type ToolCallRequest, toolFailed, tools } from '../../packages/api-tools/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -21,6 +21,7 @@ import { type ConfigSchema, isSessionField } from '../../packages/schema-config/
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { approvingPlugin } from '../fixtures/approvals.js';
+import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
@@ -478,6 +479,30 @@ describe('plugin-memory-history', () => {
       }
       await app.stop();
     }
+  });
+
+  it.each([
+    { excludeCurrentSession: true, says: '缺省不含本会话，要它就在 sessions 里写 current。' },
+    { excludeCurrentSession: false, says: '缺省也含本会话。' },
+  ])('excludeCurrentSession 为 $excludeCurrentSession：recent_messages 的说明与不写 sessions 时取到的一致', async ({
+    excludeCurrentSession,
+    says,
+  }) => {
+    const { app, memory } = await boot();
+    const ts = Date.now() - 1000;
+    await saveAcross(memory, [
+      { sessionId: 'current', platform: 'onebot', content: 'SELF', ts },
+      { sessionId: 'other', platform: 'onebot', content: 'OTHER', ts },
+    ]);
+    const registered: Array<Omit<RegisteredTool, 'pluginName'>> = [];
+    app.bind({ provide }).provide.use(tools, stubBoundTools({ onRegister: tool => void registered.push(tool) }));
+    await app.plugins.register(memoryHistory, { excludeCurrentSession });
+
+    const [tool] = registered;
+    expect(tool.definition.function.description).toContain(says);
+    const got = await tool.handler({}, toolContext({ sessionId: 'current', platform: 'onebot' }));
+    expect(got).toContain('OTHER');
+    expect(String(got).includes('SELF')).toBe(!excludeCurrentSession);
   });
 
   it('recent_messages 没有插件级开关：插件配置里的开关怎么设，它都登记在会话历史读取分组里', async () => {
