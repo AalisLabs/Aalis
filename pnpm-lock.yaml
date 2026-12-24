@@ -4037,6 +4037,9 @@ importers:
       '@aalis/api-commands':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-commands
+      '@aalis/api-llm':
+        specifier: workspace:>=0.16.1 <1.0.0
+        version: link:../api-llm
       '@aalis/api-media':
         specifier: workspace:>=0.14.2 <1.0.0
         version: link:../api-media

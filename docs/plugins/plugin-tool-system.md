@@ -151,6 +151,8 @@ shell 工具只有 `exec`。`exec` 声明命令类展示（命令在 `command`�
 
 `file_tree` 至多列 500 项（目录与文件合计，按遍历序）：列满了就停，后面的目录不再列，结果带 `truncated: true` 与 `advice`（写明只列了前 500 项，建议用更深一层的 `path`、更小的 `maxDepth`，或用 `pattern`、`exclude` 缩小范围）；`summary` 里的目录数与文件数是列出的。没有截断时不带这两项。
 
+`file_list` 按 `limit`（缺省 50）与 `offset` 分页。一页放不进单条工具结果的上限（调用上下文的 `resultMaxTokens`，由模型窗口算出）时少给几条，至少一条；后面还有时结果带 `next_offset`，是下一页的 `offset`。
+
 目录模式下读不出来的文件（权限不足、枚举之后被删）不计入命中，但也不会被静默跳过：返回体带
 `skippedFiles` 计数，`advice` 里明确提示「不要据此断言找不到」。这样的文件一行没扫，不提示的话结果照常给出
 `matchCount` 且 `truncated` 为 `false`，模型会把这个「非截断」的信号当成「不存在」。

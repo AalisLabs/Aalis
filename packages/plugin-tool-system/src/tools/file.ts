@@ -9,6 +9,7 @@ import { isUtf8 } from 'node:buffer';
 import { basename, relative, sep } from 'node:path';
 import { createContext, Script } from 'node:vm';
 import type { TurnPeople } from '@aalis/api-authority';
+import { largestFitting } from '@aalis/api-llm';
 import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
 import type { BoundStorage, LocalFiles } from '@aalis/api-storage';
 import { isStorageNotFound, localCall, readLocalFileWithin } from '@aalis/api-storage';
@@ -861,7 +862,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         name: 'file_list',
         description:
           '列出本机目录中的文件和子目录，支持关键词过滤、类型过滤与分页。不传 path 默认列出当前目录。' +
-          '翻页：下次调用传 offset = 上次 offset + limit，直到 has_more=false。',
+          '一页放不下时少给几条。翻页：下次调用传 offset = 上次结果的 next_offset，直到 has_more=false。',
         parameters: {
           type: 'object',
           properties: {
@@ -899,7 +900,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         });
         const limit = Math.max(1, Math.floor((args.limit as number) || 50));
         const offset = Math.max(0, Math.floor((args.offset as number) || 0));
-        const pageItems = filtered.slice(offset, offset + limit).map(entry => ({
+        const wanted = filtered.slice(offset, offset + limit).map(entry => ({
           name: entry.name,
           path: entry.path,
           type: entry.isDirectory ? 'directory' : 'file',
@@ -907,18 +908,24 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           modified: entry.mtime,
         }));
 
-        return JSON.stringify({
-          path: dir,
-          total: entries.length,
-          matched: filtered.length,
-          limit,
-          offset,
-          returned: pageItems.length,
-          has_more: offset + pageItems.length < filtered.length,
-          ...(keyword ? { keyword } : {}),
-          ...(typeFilter ? { type: typeFilter } : {}),
-          entries: pageItems,
-        });
+        const page = (count: number) => {
+          const next = offset + count;
+          return JSON.stringify({
+            path: dir,
+            total: entries.length,
+            matched: filtered.length,
+            limit,
+            offset,
+            returned: count,
+            has_more: next < filtered.length,
+            ...(next < filtered.length ? { next_offset: next } : {}),
+            ...(keyword ? { keyword } : {}),
+            ...(typeFilter ? { type: typeFilter } : {}),
+            entries: wanted.slice(0, count),
+          });
+        };
+        // 超过单条结果上限的，尾部会截掉，截掉的几条照 offset 往下翻就漏了：放不下时少给几条，至少一条，接着取总能往前走
+        return largestFitting(Math.min(1, wanted.length), wanted.length, page, callCtx.resultMaxTokens);
       } catch (err) {
         return jsonError(err);
       }

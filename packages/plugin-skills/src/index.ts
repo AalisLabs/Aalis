@@ -7,7 +7,7 @@ import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { estimateTextTokens } from '@aalis/api-llm';
+import { estimateTextTokens, largestFitting } from '@aalis/api-llm';
 import type {} from '@aalis/api-memory'; // declaration merging 激活点（memory:clear 钩子）——删掉会丢键类型，不可删
 import { reach } from '@aalis/api-reach';
 import { isUnfiled, sessionManager } from '@aalis/api-session-manager';
@@ -1047,7 +1047,7 @@ async function run(caps: Caps): Promise<void> {
       function: {
         name: 'list_skills',
         description:
-          '列出这个会话启用的 skills，可按关键词模糊匹配 name/description。翻页：下次调用传 offset = 上次 offset + limit，直到 has_more=false。',
+          '列出这个会话启用的 skills，可按关键词模糊匹配 name/description。一页放不下时少给几个。翻页：下次调用传 offset = 上次结果的 next_offset，直到 has_more=false。',
         parameters: {
           type: 'object',
           properties: {
@@ -1077,21 +1077,27 @@ async function run(caps: Caps): Promise<void> {
       );
       const limit = Math.max(1, Math.floor(size || 30));
       const offset = Math.max(0, Math.floor(start));
-      const page = filtered.slice(offset, offset + limit);
-      return JSON.stringify({
-        total: enabled.length,
-        matched: filtered.length,
-        limit,
-        offset,
-        returned: page.length,
-        has_more: offset + page.length < filtered.length,
-        skills: page.map(({ info, skill }) => ({
-          name: info.exposed,
-          description: info.description,
-          source: info.source,
-          ...fileCounts(skill),
-        })),
-      });
+      const wanted = filtered.slice(offset, offset + limit).map(({ info, skill }) => ({
+        name: info.exposed,
+        description: info.description,
+        source: info.source,
+        ...fileCounts(skill),
+      }));
+      const page = (count: number) => {
+        const next = offset + count;
+        return JSON.stringify({
+          total: enabled.length,
+          matched: filtered.length,
+          limit,
+          offset,
+          returned: count,
+          has_more: next < filtered.length,
+          ...(next < filtered.length ? { next_offset: next } : {}),
+          skills: wanted.slice(0, count),
+        });
+      };
+      // 超过单条结果上限的，尾部会截掉，截掉的几个照 offset 往下翻就漏了：放不下时少给几个，至少一个，接着取总能往前走
+      return largestFitting(Math.min(1, wanted.length), wanted.length, page, callCtx.resultMaxTokens);
     },
   });
 

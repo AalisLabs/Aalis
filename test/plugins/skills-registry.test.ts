@@ -6,6 +6,7 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { parseSkillMd, type SkillDir, type SkillInfo, skills } from '../../packages/api-skills/src/index.js';
@@ -131,8 +132,8 @@ async function boot(opts: BootOptions = {}) {
   await app.plugins.register(skillsPlugin, opts.config ?? {});
   const service = host.services.use.get(skills);
   if (!service) throw new Error('skills 服务没有发布');
-  const call = async (tool: string, args: Record<string, unknown>, sessionId = 's-1') =>
-    JSON.parse((await registry.execute(tool, args, toolRequest({ sessionId }))).content);
+  const call = async (tool: string, args: Record<string, unknown>, sessionId = 's-1', resultMaxTokens?: number) =>
+    JSON.parse((await registry.execute(tool, args, toolRequest({ sessionId, resultMaxTokens }))).content);
   const commandRegistry = host.commands.use as unknown as CommandRegistry;
   const run = skillCommand(commandRegistry);
   const assembly: PromptAssemblyCaps = { contributions: host.contributions, logger: host.logger };
@@ -158,6 +159,32 @@ async function boot(opts: BootOptions = {}) {
   const names = () => service.list().map(info => info.exposed);
   return { app, host, service, call, run, catalog, activated, names, warns, hooks: host.hooks };
 }
+
+it('list_skills 的一页放不进单条结果的上限时少给几个，照 next_offset 翻到底每一个各给一次；一个也放不下时给一个', async () => {
+  const pack = temp();
+  const names = Array.from({ length: 45 }, (_, i) => `zz-${String(i).padStart(2, '0')}`);
+  for (const name of names) writeSkill(pack, name, { description: '说'.repeat(200) });
+  const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+  const seen: string[] = [];
+  let offset: number | undefined = 0;
+  while (offset !== undefined) {
+    // 32K 的窗口
+    const page: { skills: { name: string }[]; next_offset?: number } = await s.call(
+      'list_skills',
+      { offset },
+      's-1',
+      4_800,
+    );
+    expect(estimateTextTokens(JSON.stringify(page))).toBeLessThanOrEqual(4_800);
+    expect(page).toMatchObject({ returned: page.skills.length, has_more: 'next_offset' in page });
+    seen.push(...page.skills.map(({ name }) => name));
+    offset = page.next_offset;
+  }
+  expect(seen).toEqual(names);
+  expect(await s.call('list_skills', { offset: 3 }, 's-1', 10)).toMatchObject({ returned: 1, next_offset: 4 });
+  expect(await s.call('list_skills', {})).toMatchObject({ returned: 30, next_offset: 30 });
+  expect(await s.call('list_skills', { offset: 99 }, 's-1', 10)).toMatchObject({ returned: 0, has_more: false });
+});
 
 it('没有前置块时保留正文，数组不算前置对象', () => {
   expect(parseSkillMd('正文')).toEqual({ fm: null, body: '正文' });
