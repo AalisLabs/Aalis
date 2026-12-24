@@ -250,7 +250,8 @@ export async function createWorld(options: WorldOptions = {}) {
       /** 主动召回交回的正文 */
       async recall(sessionId: string): Promise<string[]> {
         const args = { query: QUERY, topK: 15, sessions: ['current'], contextWindow: 0 };
-        const { results } = JSON.parse((await recall.handler(args, toolContext({ sessionId }))) as string);
+        const { error, results } = JSON.parse((await recall.handler(args, toolContext({ sessionId }))) as string);
+        if (error) throw new Error(error);
         return (results as { text: string }[]).map(({ text }) => text);
       },
       async stop() {
