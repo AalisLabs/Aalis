@@ -119,6 +119,8 @@ export function createProgress(deps: ProgressDeps) {
   let admission: Promise<void> | undefined;
   let room: Promise<void> | undefined;
   let wake: (() => void) | undefined;
+  // 在做的清空。停下时等它们做完：重做记录在清成之后才去掉，下一次激活先读到的话会照它把清掉的收回来
+  let clearing: Promise<unknown> = Promise.resolve();
   let floor = Date.now() - 1;
   let replace = false;
   let loaded = false;
@@ -199,7 +201,7 @@ export function createProgress(deps: ProgressDeps) {
   async function keep({ session: s, timestamp, rewrite, retried }: Job) {
     const job: Job = { session: s, timestamp, rewrite: rewrite ?? saveRewrite(s, timestamp, true) };
     jobs.add(job);
-    if (rewrite) void rerecord(job);
+    if (rewrite) await rerecord(job);
     else if (await job.rewrite!.saved) settle(s, timestamp);
     else job.rewrite = undefined;
     if (!retried && jobs.has(job)) failed.add(job);
@@ -502,6 +504,48 @@ export function createProgress(deps: ProgressDeps) {
     s.order.length = s.head = 0;
   }
 
+  /** 中止在途的收录、进度推到历史末尾之后叫 wipe 删向量。重做记录等它删完、存下才去掉；没清成的都留着再试 */
+  async function clear<T>(id: string | undefined, withHistory: boolean, wipe: () => Promise<T>) {
+    if (!loaded) await ready;
+    if (!loaded) throw new Error('无法读取向量收录进度');
+    const undone: Job[] = [];
+    const inScope = (job: Job) => id === undefined || job.session.id === id;
+    // 恢复中的重做任务也要撤销，取历史末尾不等恢复结束。
+    const writes = ready.then(() => discard(inScope, job => undone.push(job)));
+    const ends = new Map<Session, number | undefined>();
+    async function takeEnd(key: string) {
+      const s = session(key);
+      ends.set(s, (await mem.getFullHistory(key, 1))[0]?.timestamp);
+    }
+    try {
+      if (id === undefined) {
+        // 已知会话立即取末尾，枚举只补其余会话，两边互不等待。
+        const known = new Set([...sessions.keys(), ...waiting]);
+        await Promise.all([
+          ...Array.from(known, takeEnd),
+          mem.listSessions().then(ids => Promise.all(ids.filter(key => !known.has(key)).map(takeEnd))),
+        ]);
+      } else if (!withHistory || sessions.has(id) || waiting.has(id)) {
+        // 删会话先撤销进度，随后的历史与向量清理不能为它重新建档。
+        await takeEnd(id);
+      }
+      await writes;
+      for (const [s, last] of ends) {
+        if (isTimestamp(last)) s.cursor = Math.max(last, s.cursor);
+        reset(s);
+        await advance(s);
+        // 停用后进度停在清空之前，重启会把清掉的收回来，照没清成报
+        if (s.progress < s.target()) signal.throwIfAborted();
+      }
+      const wiped = await wipe();
+      await Promise.all(undone.splice(0).map(removeRewrite));
+      return wiped;
+    } finally {
+      await writes;
+      await Promise.all(undone.map(keep));
+    }
+  }
+
   return {
     async start() {
       await ready;
@@ -593,51 +637,15 @@ export function createProgress(deps: ProgressDeps) {
         }
       };
     },
-    /** 中止在途的收录、进度推到历史末尾之后叫 wipe 删向量。重做记录等它删完、存下才去掉；没清成的都留着再试 */
-    async clear<T>(id: string | undefined, withHistory: boolean, wipe: () => Promise<T>) {
-      if (!loaded) await ready;
-      if (!loaded) throw new Error('无法读取向量收录进度');
-      const undone: Job[] = [];
-      const inScope = (job: Job) => id === undefined || job.session.id === id;
-      // 恢复中的重做任务也要撤销，取历史末尾不等恢复结束。
-      const writes = ready.then(() => discard(inScope, job => undone.push(job)));
-      const ends = new Map<Session, number | undefined>();
-      async function takeEnd(key: string) {
-        const s = session(key);
-        ends.set(s, (await mem.getFullHistory(key, 1))[0]?.timestamp);
-      }
-      try {
-        if (id === undefined) {
-          // 已知会话立即取末尾，枚举只补其余会话，两边互不等待。
-          const known = new Set([...sessions.keys(), ...waiting]);
-          await Promise.all([
-            ...Array.from(known, takeEnd),
-            mem.listSessions().then(ids => Promise.all(ids.filter(key => !known.has(key)).map(takeEnd))),
-          ]);
-        } else if (!withHistory || sessions.has(id) || waiting.has(id)) {
-          // 删会话先撤销进度，随后的历史与向量清理不能为它重新建档。
-          await takeEnd(id);
-        }
-        await writes;
-        for (const [s, last] of ends) {
-          if (isTimestamp(last)) s.cursor = Math.max(last, s.cursor);
-          reset(s);
-          await advance(s);
-          // 停用后进度停在清空之前，重启会把清掉的收回来，照没清成报
-          if (s.progress < s.target()) signal.throwIfAborted();
-        }
-        const wiped = await wipe();
-        await Promise.all(undone.splice(0).map(removeRewrite));
-        return wiped;
-      } finally {
-        await writes;
-        await Promise.all(undone.map(keep));
-      }
+    clear<T>(id: string | undefined, withHistory: boolean, wipe: () => Promise<T>) {
+      const work = clear(id, withHistory, wipe);
+      clearing = Promise.allSettled([clearing, work]);
+      return work;
     },
     async stop() {
       const undone = [...jobs];
       const writes = undone.map(job => (job.writing || deps.signal.aborted) && job.work);
-      await Promise.all([...writes, ...Array.from(sessions.values(), s => s.writing)]);
+      await Promise.all([clearing, ...writes, ...Array.from(sessions.values(), s => s.writing)]);
       await Promise.all(undone.map(rerecord));
     },
   };

@@ -723,6 +723,45 @@ it.each([
   expect(await mem.listMetadata(REWRITES)).toEqual([]);
 });
 
+it('清空途中停下、没清成，重做记录这时才写得进：停下等它写完，下次启动照样补上', async () => {
+  const { start, mem, hold, contents } = await setup();
+  const w = await start({ reject: text => text === '改写后' });
+  await w.live(2, '原文');
+  const recover = rejectRewrites(mem);
+  await mem.replaceMessageAt(sessionId, 2, '改写后', {});
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '改写后')] });
+  await flush();
+  recover();
+  const reading = hold();
+  vi.spyOn(mem, 'getFullHistory').mockImplementationOnce(async () => {
+    await reading.wait();
+    throw new Error('读取失败');
+  });
+  const results: HookContextMap['memory:clear']['results'] = [];
+  const clearing = w.host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types: ['vector'], results });
+  await reading.entered;
+  const stopped = vi.fn();
+  const stopping = w.stop().then(stopped);
+  const saving = hold();
+  const save = mem.saveMetadata.bind(mem);
+  const spy = vi.spyOn(mem, 'saveMetadata').mockImplementation(async (...args) => {
+    await saving.wait();
+    return save(...args);
+  });
+  reading.release();
+  await saving.entered;
+  await flush();
+  expect(stopped).not.toHaveBeenCalled();
+  saving.release();
+  await Promise.all([clearing, stopping]);
+  spy.mockRestore();
+  expect(results).toMatchObject([{ source: 'vector', success: false }]);
+
+  await start();
+  await flush();
+  expect(contents()).toEqual(['改写后']);
+});
+
 it('改写通知到时重做记录写不进，嵌入失败时已经写得进：当场记下，不等停下；之后补上时一并删掉', async () => {
   const { start, mem, hold, contents } = await setup();
   const w = await start();
@@ -2121,9 +2160,9 @@ it('取历史末尾期间停用插件，进度没推进的清空报失败，已�
   const results: HookContextMap['memory:clear']['results'] = [];
   const clearing = w.host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types: ['vector'], results });
   await gate.entered;
-  await w.app.plugins.disable(vector.name);
+  const disabling = w.app.plugins.disable(vector.name);
   gate.release();
-  await clearing;
+  await Promise.all([clearing, disabling]);
   expect(results).toMatchObject([{ source: 'vector', success: false }]);
   expect(contents()).toEqual(['先前']);
 });

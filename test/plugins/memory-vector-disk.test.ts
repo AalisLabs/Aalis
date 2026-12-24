@@ -267,6 +267,25 @@ describe.each(['all', 'session'] as const)('盘写满时回滚与改写，随后
   });
 });
 
+it.each([
+  ['sqlite', memorySqlite],
+  ['files', memoryFiles],
+])('清空向量还在写盘时重载向量记忆：清成之后，收录失败过的一句不收回来（%s 记忆）', async (_, backend) => {
+  const w = await start(backend);
+  disk.full = true;
+  await w.say(2, '写满时');
+  await vi.waitFor(async () => expect(await w.redos()).toHaveLength(1));
+  Object.assign(disk, { full: false, ms: 200, writes: 0 });
+  const clearing = w.clear('all');
+  await vi.waitFor(() => expect(disk.writes).toBe(1));
+  await w.app.plugins.reload(memoryVector.name);
+  await pluginsSettled(w.app);
+  expect(await clearing).toMatchObject([{ success: true }]);
+  await w.quiet();
+  await w.stop();
+  expect(saved()).toEqual([]);
+});
+
 // 数据文件读不懂的这次运行：文件原样留着等人修，这段时间说的、改的都要在修好重载之后补上
 const BROKEN = '[{"vector":[1,0';
 async function unreadable() {
