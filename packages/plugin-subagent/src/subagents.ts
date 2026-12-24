@@ -15,7 +15,7 @@ import {
   sessionLabel,
 } from '@aalis/api-session-manager';
 import type { SessionAt } from '@aalis/api-session-settings';
-import type { ToolCallContext } from '@aalis/api-tools';
+import { BACKGROUND_TASK_NOTICE, type ToolCallContext } from '@aalis/api-tools';
 import { pluginsService } from '@aalis/core';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
 import { type FromTurn, getSenderLabel, type IncomingMessage, type TurnRecord } from '@aalis/schema-message';
@@ -246,8 +246,11 @@ interface Shared {
   idleWatch: Set<IdleWatch>;
   /** 还没落定、落定时要交回的：叫停时标上 stopped（送达与独立回合都可能晚于停止回执落定），清空收件会话时去掉，去掉的不再交 */
   returning: Set<{ session: string; to: string; stopped: boolean }>;
-  /** 被一起停下（halt）、之后还没有谁再叫过的子代理：攒给它的先留着，不让它自己跑起来，到它下一轮结束时再交 */
-  stilled: Set<string>;
+  /**
+   * 被一起停下（halt）、之后还没有谁再叫过的子代理：不让它自己跑起来。攒给它的先留着，到它下一轮结束时再交；它的后台任务的结束通知只记
+   * 进历史。值是本插件上一次停下时会话记录上最近一轮结束的时刻，接上时据此认停着的期间有没有人叫过它
+   */
+  stilled: Map<string, number | undefined>;
   /** 走到过开轮钩子、还没结束的回合的结局：agent:turn:after 里记，没有的是还没听见 */
   outcomes: Map<string, TurnResult | undefined>;
   /**
@@ -287,7 +290,7 @@ export function registerSubagents(
   { onRunSpent, onAnchorStopped }: { onRunSpent(runId: string): void; onAnchorStopped(workflowId: string): void },
 ) {
   const { tools, events, hooks, logger, sessionManager, agent, sessionSettings, gateway, backgroundTasks } = caps;
-  const { lifecycle, contributions, authority } = caps;
+  const { lifecycle, contributions, authority, messageArchive } = caps;
 
   // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
   const host = caps.services.use.get(pluginsService);
@@ -295,7 +298,7 @@ export function registerSubagents(
     held: new Set(),
     idleWatch: new Set(),
     returning: new Set(),
-    stilled: new Set(),
+    stilled: new Map(),
     outcomes: new Map(),
     lastTurns: new Map(),
     counts: new Map(),
@@ -606,7 +609,7 @@ export function registerSubagents(
     drop(idleWatch, ({ to, target }) => ids.includes(to) || (to === by && ids.includes(target)));
     dismiss(by, ids);
     for (const id of ids) {
-      stilled.add(id);
+      stilled.set(id, undefined);
       for (const delivery of activity(id)?.pending ?? []) delivery.stopped = true;
       holdUnseen(id);
       const early = unseen.get(id);
@@ -803,9 +806,11 @@ export function registerSubagents(
     if (tracked?.getSession(sessionId)) lastTurns.set(sessionId, result);
     if (outcomes.has(turnId)) outcomes.set(turnId, result);
     else {
-      // 没走到开轮钩子的一轮（本插件停着、在重载时开出的）到头了：之前叫停的是它，不算到之后走到的一轮头上
+      // 没走到开轮钩子的一轮（本插件停着、在重载时开出的）到头了：之前叫停的是它，不算到之后走到的一轮头上。不是被停下的，就是有人
+      // 叫过它
       const early = unseen.get(sessionId);
       early?.release();
+      if (!halted(result)) stilled.delete(sessionId);
       if (!delivery) returnToParent(data, early?.stopped)?.(result);
     }
     await next();
@@ -829,6 +834,16 @@ export function registerSubagents(
     const early = unseen.get(sessionId);
     const [{ message }] = data.inputs;
     if (notices.has(message) && !reword(message)) return early?.release();
+    // 停下时在跑的后台任务一起停了，停下的不通知：还停着时到的结束通知，说的都是停下之前结束的，不为它再跑起来，记进历史，等有人再
+    // 叫它时看得到
+    if (stilled.has(sessionId) && message.hostNotice?.kind === BACKGROUND_TASK_NOTICE) {
+      if (messageArchive.present) {
+        await messageArchive.use.archiveIncoming(message).catch(err => {
+          logger.use.warn(`后台任务的结束通知没记进历史 (${sessionId}):`, err);
+        });
+      }
+      return early?.release();
+    }
     const delivery = openedBy(sessionId, turnId);
     if (delivery?.stopped) stop(delivery);
     const session = tracked?.getSession(sessionId);
@@ -1648,12 +1663,18 @@ export function registerSubagents(
     // 停着时又结束过一轮的，记着的是更早的
     for (const [id, last] of recorded) if (sm.getSession(id)?.lastTurn !== last) lastTurns.delete(id);
     recorded.clear();
+    // 停着时听不见开轮：又结束过一轮、不是被停下的，就是有人叫过它
+    for (const [id, endedAt] of stilled) {
+      const last = sm.getSession(id)?.lastTurn;
+      if (last && last.endedAt !== endedAt && !halted(last)) stilled.delete(id);
+    }
     for (const session of sm.listSessions()) {
       // 空闲着的 agent 马上就报，不留假的在飞
       holdUnseen(session.id);
       if (session.parentId !== undefined) schedule(session);
     }
     return () => {
+      for (const id of stilled.keys()) stilled.set(id, sm.getSession(id)?.lastTurn?.endedAt);
       shared.live = undefined;
       tracked = undefined;
       for (const timer of timers.values()) clearTimeout(timer);

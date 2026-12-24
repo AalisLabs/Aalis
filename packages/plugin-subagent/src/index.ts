@@ -6,6 +6,7 @@ import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { MODEL_REF_TEXT } from '@aalis/api-llm';
+import { messageArchive } from '@aalis/api-message-archive';
 import { reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
@@ -100,6 +101,8 @@ const uses = {
   document: optional(ownHostConfig),
   /** 子会话在跑的后台任务：有的不到期销毁；不在时没有 */
   backgroundTasks: optional(backgroundTasks),
+  /** 停着的子代理不为它开轮的后台任务结束通知，经它记进历史；不在时不记 */
+  messageArchive: optional(messageArchive),
   /** 类型的提示词经 agent:prompt 给子代理会话；不在时子代理没有类型的提示词 */
   contributions: optional(contributions),
   /** 开始关（信号断开）之后不再做到期销毁、不再挂触发器；清理等正在往下走的到期销毁与在飞的运行收尾 */

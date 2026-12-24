@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { originTurnOf, type TurnPeople } from '../../packages/api-authority/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { BACKGROUND_TASK_NOTICE, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -601,6 +602,34 @@ describe('结果通知', () => {
     await hub.deliveryTurn('replied');
     await hub.tick();
     expect(hub.notices.map(({ hostNotice }) => hostNotice?.kind).sort()).toEqual(['session-idle', 'subagent-result']);
+  });
+
+  it.each([
+    '没有消息存档',
+    '消息存档写不进',
+  ])('停下的子代理，它的后台任务的结束通知这时才到，%s：照样不开轮', async archive => {
+    const failing = definePlugin({
+      name: 'zz-archive',
+      uses: { provide },
+      apply: ({ provide }) =>
+        void provide.use(messageArchive, {
+          archiveIncoming: async () => {
+            throw new Error('<写不进>');
+          },
+        } as never),
+    });
+    const { hub, create } = await setup({ plugins: archive === '没有消息存档' ? [] : [failing] });
+    const id = await create();
+    await hub.deliveryTurn('replied');
+    await hub.host.events.use.emit('session:stopping', ROOM, [id]);
+    const message: Partial<IncomingMessage> = {
+      source: 'bg:bg_1',
+      hostNotice: { kind: BACKGROUND_TASK_NOTICE, id: 'bg_1', text: { i18n: 'test', key: 'done', source: '做完了' } },
+    };
+    expect(await hub.turn(id, 'replied', { message })).toBe(false);
+    expect(hub.warns.filter(line => line.includes('后台任务的结束通知没记进历史'))).toHaveLength(
+      archive === '没有消息存档' ? 0 : 1,
+    );
   });
 
   it.each([

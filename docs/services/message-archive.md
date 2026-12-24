@@ -80,6 +80,7 @@ export interface MessageArchiveService {
 - `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言、停机与全部停止放掉的在那一轮收尾时归档（不带回合 id，会话删除与清消息历史放掉的不归档），并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
 - `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文与被撤回的原文；`saveMessage` 入档投递失败提示（一处）；`backfillIncoming` 补记从实现端取回的、断开期间或收到了却没能记下的消息。
 - `plugin-gateway`：她发进房间的消息没有适配器接手时，`saveMessage` 入档投递失败提示。
+- `plugin-subagent`：停下的子代理不为自己后台任务的结束通知开轮，拦下的这一条经 `archiveIncoming` 入档。
 - `plugin-flow-control`、触发插件（`plugin-trigger-policy` 等）与 `plugin-authority`：把被流控、触发判定「吞掉」的与被封禁的人说的入站消息做 **shadow 归档**（`plugin-flow-control/src/index.ts`；另两种经 `api-trigger/src/index.ts` 的 `archiveSwallowed`），一到就记过的只补那一条。
 - `plugin-webui-server`：发往 WebUI 自己会话的出站消息经 `recordOutbound` 记进历史，记成了回执才算送达（WebUI 的收件箱就是会话历史）。
 - `plugin-memory-summary`：`saveMessage` 写摘要条目（`plugin-memory-summary/src/index.ts`）。
