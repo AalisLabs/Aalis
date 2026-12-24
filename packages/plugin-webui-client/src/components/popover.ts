@@ -39,11 +39,15 @@ export function usePopover() {
 
   useEffect(() => {
     if (!open) return;
+    // 弹层里的焦点先还给按钮：有焦点的元素被拆掉时 React 不发失焦，靠失焦收起的（设置的一行）就再也收不起。页面不为它滚动
+    const dismiss = () => {
+      if (popup.current?.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true });
+      setPlacement(undefined);
+    };
     const outside = (event: Event) => {
       const target = event.target as Node;
-      if (!popup.current?.contains(target) && !trigger.current?.contains(target)) setPlacement(undefined);
+      if (!popup.current?.contains(target) && !trigger.current?.contains(target)) dismiss();
     };
-    const dismiss = () => setPlacement(undefined);
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('scroll', outside, true);
     window.addEventListener('resize', dismiss);

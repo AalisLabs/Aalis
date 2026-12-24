@@ -1975,6 +1975,152 @@ it.each(['点击恢复默认', '离开整行'])('编辑后焦点移到恢复按�
   ]);
 });
 
+it('选择框的列表开着时点别处：列表关掉，这一行也收起', async () => {
+  const item = row('模式', {
+    value: 'a',
+    effective: 'a',
+    source: 'global',
+    field: {
+      type: 'select',
+      label: '模式',
+      options: [
+        { value: 'a', label: '甲' },
+        { value: 'b', label: '乙' },
+      ],
+    },
+  });
+  app = await renderApp(
+    '/settings/session-defaults?layer=global',
+    { 'session/config/layer/get': () => ({ items: [item] }) },
+    settingsRest(),
+  );
+  fireEvent.click(await section().findByText('甲'));
+  fireEvent.click(section().getByRole('combobox', { name: '模式' }));
+  expect(document.activeElement).toBe(screen.getByRole('listbox'));
+  // 按下时浏览器先发 pointerdown，再让有焦点的元素失焦（jsdom 不做后一步，这里补上）
+  fireEvent.pointerDown(document.body);
+  act(() => (document.activeElement as HTMLElement).blur());
+  fireEvent.pointerUp(document.body);
+  fireEvent.click(document.body);
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 5)));
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(section().queryByRole('combobox', { name: '模式' })).toBeNull();
+  expect(section().getByText('甲')).toBeTruthy();
+});
+
+describe('正在改一行时点它下面的开关：点击发完之前下面的东西不挪走', () => {
+  const items = [
+    row('模式', {
+      value: 'a',
+      effective: 'a',
+      source: 'global',
+      field: { type: 'select', label: '模式', options: [{ value: 'a', label: '甲' }] },
+    }),
+    row('人设', { value: '原来', effective: '原来', source: 'global', field: { type: 'string', label: '人设' } }),
+    row('开关', { value: true, effective: true, source: 'global', field: { type: 'boolean', label: '开关' } }),
+  ];
+  const group = (label: string) => within(section().getByRole('group', { name: label }));
+  const settle = () => act(() => new Promise<void>(resolve => setTimeout(resolve, 5)));
+  const blur = () => act(() => (document.activeElement as HTMLElement).blur());
+  const toggle = () => section().getByRole('switch', { name: '开关' });
+
+  const open = async (update: () => SessionMethodResult<'session/config/layer/update'>) => {
+    app = await renderApp(
+      '/settings/session-defaults?layer=global',
+      { 'session/config/layer/get': () => ({ items }), 'session/config/layer/update': update },
+      settingsRest(),
+    );
+    await section().findByText('原来');
+  };
+  /** 点下去：jsdom 不随按下换焦点，这里补上。鼠标是按下就换；触屏抬手之后补发 mousedown 时才换 */
+  const press = async (pointerType: string) => {
+    fireEvent.pointerDown(toggle(), { pointerType });
+    if (pointerType === 'mouse') blur();
+    await settle();
+    if (pointerType === 'mouse') return;
+    fireEvent.pointerUp(toggle(), { pointerType });
+    fireEvent.mouseDown(toggle());
+    blur();
+    await settle();
+  };
+  const finish = async (pointerType: string) => {
+    if (pointerType === 'mouse') fireEvent.pointerUp(toggle(), { pointerType });
+    fireEvent.mouseUp(toggle());
+    fireEvent.click(toggle());
+    await settle();
+  };
+
+  it.each([
+    ['mouse', '选择'],
+    ['mouse', '没改过的文字'],
+    ['mouse', '改过的文字'],
+    ['touch', '选择'],
+    ['touch', '没改过的文字'],
+    ['touch', '改过的文字'],
+  ])('%s 点下去，开着的是%s：点完才收起', async (pointerType, kind) => {
+    await open(() => ({ items }));
+    const label = kind === '选择' ? '模式' : '人设';
+    fireEvent.click(section().getByText(kind === '选择' ? '甲' : '原来'));
+    const control = () => group(label).queryByRole(kind === '选择' ? 'combobox' : 'textbox');
+    if (kind === '改过的文字') fireEvent.change(control() as HTMLElement, { target: { value: '新的' } });
+
+    await press(pointerType);
+    expect(requests('session/config/layer/update'), '改的当场就存').toHaveLength(kind === '改过的文字' ? 1 : 0);
+    expect(control(), '点击之前').toBeTruthy();
+    await finish(pointerType);
+    expect(control(), '点击之后').toBeNull();
+  });
+
+  it('写进去了、只是没落盘：那一句等点完才写出来', async () => {
+    await open(() => ({ items, unsaved: '没写进配置文件' }));
+    fireEvent.click(section().getByText('原来'));
+    fireEvent.change(group('人设').getByRole('textbox'), { target: { value: '新的' } });
+    await press('mouse');
+    expect(section().queryByText('没写进配置文件'), '点击之前').toBeNull();
+    fireEvent.pointerUp(document.body);
+    fireEvent.click(document.body);
+    await settle();
+    expect(section().getByText('没写进配置文件'), '点击之后').toBeTruthy();
+  });
+
+  it('写不进去的原因等点完才写出来，下一次再存时也等点完才撤走', async () => {
+    let fail = true;
+    await open(() => {
+      if (fail) throw new Error('不许写');
+      return { items };
+    });
+    fireEvent.click(section().getByText('原来'));
+    const box = () => group('人设').getByRole('textbox');
+    const reasons = () => group('人设').queryAllByRole('alert').length;
+    fireEvent.change(box(), { target: { value: '新的' } });
+    await press('mouse');
+    expect(reasons(), '点击之前').toBe(0);
+    await finish('mouse');
+    expect(reasons(), '点击之后').toBe(1);
+
+    fail = false;
+    act(() => box().focus());
+    fireEvent.change(box(), { target: { value: '更新的' } });
+    await press('mouse');
+    expect(reasons(), '点击之前').toBe(1);
+    await finish('mouse');
+    expect(reasons(), '点击之后').toBe(0);
+  });
+
+  it('在输入框里按出右键菜单粘贴（收不到松开），回车存下照样收起', async () => {
+    await open(() => ({ items }));
+    fireEvent.click(section().getByText('原来'));
+    const box = group('人设').getByRole('textbox');
+    fireEvent.pointerDown(box);
+    fireEvent.contextMenu(box);
+    fireEvent.change(box, { target: { value: '粘贴进来的' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await settle();
+    expect(requests('session/config/layer/update')).toHaveLength(1);
+    expect(group('人设').queryByRole('textbox')).toBeNull();
+  });
+});
+
 it('保存固定口令时锁定输入，成功后清空已提交的内容', async () => {
   const saved = deferred<void>();
   let current = { token: 'zz-before-placeholder', mode: 'persist' };

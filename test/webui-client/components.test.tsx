@@ -873,6 +873,21 @@ describe('Menu', () => {
     }
   });
 
+  it('点在外面关闭时，焦点已经在菜单外的别处：不拉到按钮上', () => {
+    render(
+      <>
+        <input aria-label="别处" />
+        <Menu label="更多" items={items} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '更多' }));
+    const elsewhere = screen.getByRole('textbox', { name: '别处' });
+    elsewhere.focus();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
   it('方向键打开并在项之间移动，Esc 关闭并把焦点还给按钮', () => {
     render(<Menu label="更多" items={items} />);
     const trigger = screen.getByRole('button', { name: '更多' });
@@ -1054,6 +1069,21 @@ describe('Select', () => {
     fireEvent.click(screen.getByRole('combobox'));
     fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Tab' });
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it.each([
+    ['点在外面', () => fireEvent.pointerDown(document.body)],
+    ['滚动', () => fireEvent.scroll(document)],
+    ['改窗口大小', () => fireEvent(window, new Event('resize'))],
+  ])('%s时关闭：弹层里的焦点先还给按钮，不随弹层消失，也不为它把页面滚回去', (_name, dismiss) => {
+    render(<Picker options={FEW} />);
+    const trigger = screen.getByRole('combobox', { name: '级别' });
+    const focus = vi.spyOn(trigger, 'focus');
+    fireEvent.click(trigger);
+    dismiss();
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
   });
 
   describe('在模态对话框里', () => {

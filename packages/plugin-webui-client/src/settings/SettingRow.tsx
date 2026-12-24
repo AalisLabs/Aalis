@@ -6,6 +6,7 @@ import { useToast } from '../components/Toast';
 import { Toggle } from '../components/Toggle';
 import { composing } from '../keys';
 import { tr } from '../language';
+import { afterPress } from '../press';
 import { useLatestRequest } from '../requests';
 import { FieldInput, type FieldOptions, UNREADABLE } from './FieldInput';
 import {
@@ -90,10 +91,15 @@ export function SettingRow({
   const [error, setError] = useState<string>();
   const [unsaved, setUnsaved] = useState<string>();
 
+  // 收起编辑控件、写出与撤走下面的原因都会挪动下面的几行：正按着其中一个的先让那一下点完
+  const collapse = () => afterPress(() => setEditing(false));
+
   /** 写进去；keepOpen 时写完编辑控件留着（多选一项一项地勾） */
   const commit = (next: unknown, keepOpen = false) => {
-    setError(undefined);
-    setUnsaved(undefined);
+    afterPress(() => {
+      setError(undefined);
+      setUnsaved(undefined);
+    });
     setBusy(true);
     const current = begin();
     save(next).then(
@@ -101,8 +107,8 @@ export function SettingRow({
         const problem = typeof written === 'string' ? written : undefined;
         if (current()) {
           setBusy(false);
-          setUnsaved(problem);
-          if (!keepOpen) setEditing(false);
+          afterPress(() => setUnsaved(problem));
+          if (!keepOpen) collapse();
         } else if (problem !== undefined && layerLabel) {
           toast({
             kind: 'danger',
@@ -113,7 +119,7 @@ export function SettingRow({
       (err: Error) => {
         if (current()) {
           setBusy(false);
-          setError(err.message);
+          afterPress(() => setError(err.message));
         } else {
           const label = layerLabel ? tr('qualifiedName', { name: field.label, qualifier: layerLabel }) : field.label;
           toast({ kind: 'danger', text: tr('settingNotChanged', { label, error: err.message }) });
@@ -197,7 +203,7 @@ export function SettingRow({
               labelId={labelId}
               busy={busy}
               onCommit={commit}
-              onClose={() => setEditing(false)}
+              onClose={collapse}
             />
             {field.description && <p className="setting-row-description">{field.description}</p>}
           </div>
