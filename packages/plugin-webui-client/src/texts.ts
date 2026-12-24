@@ -356,6 +356,7 @@ const SOURCE = {
   copyCode: '复制代码',
   mermaidFailed: '图没能画出来：{error}',
   mermaidNotLoaded: '画图的脚本没取到',
+  mermaidStuck: '上次画到一半页面没有响应或关掉了，没有再画',
   mermaidUnreadable: '浏览器显示不了画好的图',
   frameTimeout: '页面没有响应',
   frameLeft: '这个页面离开了宿主给它的地址，已停止显示',

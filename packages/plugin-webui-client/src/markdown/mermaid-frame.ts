@@ -477,9 +477,6 @@ async function draw(chart: string, config: MermaidConfig, paper: string, ink: st
   return drawn.innerHTML;
 }
 
-/** 前面的图画完了。各张的配置不一样，而 Mermaid 只有一份配置，画的途中也在读：一张画完才换成下一张的 */
-let drawn: Promise<unknown> = Promise.resolve();
-
 // Mermaid 清洗图里的网址要用它，Safari 到 17 才有
 URL.canParse ??= url => {
   try {
@@ -493,10 +490,6 @@ Object.assign(window, {
   mermaid: {
     parse: mermaid.parse,
     mix: (color: string, other: string, percent: number) => toHex(mix(color, other, percent)),
-    render(...args: Parameters<typeof draw>) {
-      const picture = drawn.then(() => draw(...args));
-      drawn = picture.catch(() => {});
-      return picture;
-    },
+    render: draw,
   },
 });

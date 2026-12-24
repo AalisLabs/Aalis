@@ -21,9 +21,11 @@ export function readStored(key: string, place: Place = 'local'): unknown {
   }
 }
 
+/** 存一个值；value 为 undefined 时删掉 */
 export function writeStored(key: string, value: unknown, place: Place = 'local'): void {
   try {
-    storageOf(place).setItem(PREFIX + key, JSON.stringify(value));
+    if (value === undefined) storageOf(place).removeItem(PREFIX + key);
+    else storageOf(place).setItem(PREFIX + key, JSON.stringify(value));
   } catch {
     // 存不了只是下次打开时不记得，这次照常生效
   }

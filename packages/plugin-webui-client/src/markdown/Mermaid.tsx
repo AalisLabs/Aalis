@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 import { createContext, memo, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { Button } from '../components/Button';
 import { tr } from '../language';
+import { readStored, writeStored } from '../storage';
 // 单独打包、只要地址的脚本，Vite 只有给 Worker 的这一种写法
 import frameScript from './mermaid-frame?worker&url';
 
@@ -8,6 +10,8 @@ import frameScript from './mermaid-frame?worker&url';
 // - 在一个看不见的框架里画（要真的排版才量得出尺寸），Mermaid 也在框架里跑：图的样式只管得到框架里；框架的内容策略只放行
 //   前端自己的脚本与内联的样式，图片节点与样式里写的地址都不取。
 // - 画好的 SVG 当一张图片显示：浏览器里当图片的 SVG 不跑脚本、不取外面的东西，链接点不了，样式出不了这张图。
+// - 框架与页面在同一个线程上，画的途中停不下来。源码里一个很大的数就能让 Mermaid 画不完，把页面卡死，所以正在画的记在浏览器里：
+//   再打开时那张先不画，显示源码，由人点了再画。
 // 颜色与字体每次渲染时从当前主题取，换主题后重画。图自己选的配色不作数：Mermaid 照它写的几种推别的，推出来的常有字与底一个颜色的。给某个
 // 框、某条线、某一段单独写的照它写的，它们配着别的底写，画出来看不清的字、看不见的线与点由框架换一种颜色。
 // 所在的消息还在输出时源码没写完，只显示源码，输出完再画
@@ -187,9 +191,11 @@ const isStuck = (chart: string) => Date.now() - Number(readStored(drawing(chart)
 
 /** 前面的图画完了。各张的配置不一样，而 Mermaid 只有一份配置，画的途中也在读：一张画完才画下一张 */
 let drawn: Promise<unknown> = Promise.resolve();
-/** 排着队画一张图，回图片的地址 */
-function draw(chart: string): Promise<string> {
+/** 排着队画一张图，回图片的地址。上次没画完的不画、不回，人点了要画的（isAsked）照画 */
+function draw(chart: string, isAsked: boolean): Promise<string | undefined> {
   const url = drawn.then(async () => {
+    // 轮到了才看：这个标签页先前开画的都画完、记录都删了，留着的是别处的
+    if (!isAsked && isStuck(chart)) return;
     const mermaid = await load();
     writeStored(drawing(chart), Date.now());
     return toImage(mermaid, chart).finally(() => writeStored(drawing(chart), undefined));
@@ -259,14 +265,16 @@ function imageUrl(html: string): string {
 export const Mermaid = memo(function Mermaid({ chart }: { chart: string }) {
   const theme = useTheme();
   const streaming = useContext(Streaming);
-  const [result, setResult] = useState<{ url: string } | { error: string }>();
+  const [result, setResult] = useState<{ url: string } | { error: string; canRetry?: boolean }>();
+  /** 人点了要画 */
+  const [isAsked, setIsAsked] = useState(false);
 
   useEffect(() => {
     if (streaming) return;
     let stale = false;
-    draw(chart).then(
+    draw(chart, isAsked).then(
       url => {
-        if (!stale) setResult({ url });
+        if (!stale) setResult(url ? { url } : { error: tr('mermaidStuck'), canRetry: true });
       },
       (error: Error) => {
         if (!stale) setResult({ error: error.message });
@@ -275,7 +283,7 @@ export const Mermaid = memo(function Mermaid({ chart }: { chart: string }) {
     return () => {
       stale = true;
     };
-  }, [chart, theme, streaming]);
+  }, [chart, theme, streaming, isAsked]);
 
   if (result && 'url' in result) {
     return (
@@ -287,7 +295,22 @@ export const Mermaid = memo(function Mermaid({ chart }: { chart: string }) {
   }
   return (
     <div className="markdown-mermaid">
-      {result && <p className="markdown-mermaid-error">{tr('mermaidFailed', { error: result.error })}</p>}
+      {result && (
+        <p className="markdown-mermaid-error">
+          {tr('mermaidFailed', { error: result.error })}
+          {result.canRetry && (
+            <Button
+              variant="text"
+              onClick={() => {
+                setResult(undefined);
+                setIsAsked(true);
+              }}
+            >
+              {tr('retry')}
+            </Button>
+          )}
+        </p>
+      )}
       <pre>
         <code>{chart}</code>
       </pre>

@@ -401,6 +401,97 @@ describe('Markdown', () => {
     expect(await screen.findByRole('img', { name: 'graph TD; A-->B' })).toBeTruthy();
   });
 
+  const fenced = (chart: string) => `\`\`\`mermaid\n${chart}\n\`\`\``;
+  it('几张图一张画完才画下一张', async () => {
+    const drawing = deferred<string>();
+    mermaid.parse.mockClear();
+    mermaid.render.mockReturnValueOnce(drawing.promise);
+    show(`${fenced('graph TD; A-->B')}\n\n${fenced('graph TD; C-->D')}`);
+    await vi.waitFor(() => expect(mermaid.parse).toHaveBeenCalled());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mermaid.parse).toHaveBeenCalledTimes(1);
+    drawing.resolve('<svg></svg>');
+    expect(await screen.findByRole('img', { name: 'graph TD; C-->D' })).toBeTruthy();
+  });
+
+  describe('把页面卡死过的图不再画', () => {
+    const CHART = 'graph TD; A-->B';
+    const STUCK = '图没能画出来：上次画到一半页面没有响应或关掉了，没有再画';
+    afterEach(() => {
+      vi.useRealTimers();
+      localStorage.clear();
+    });
+
+    /** 另一个页面正画着这张图，交回它在等的那一步 */
+    async function drawElsewhere() {
+      const drawing = deferred<{ config: object }>();
+      mermaid.parse.mockClear();
+      mermaid.parse.mockReturnValueOnce(drawing.promise);
+      vi.resetModules();
+      const { Markdown: Elsewhere } = await import('../../packages/plugin-webui-client/src/markdown/Markdown.js');
+      render(<Elsewhere text={fenced(CHART)} />);
+      await vi.waitFor(() => expect(mermaid.parse).toHaveBeenCalled());
+      return drawing;
+    }
+    /** 过 seconds 秒，在这个页面里打开 */
+    function open(seconds: number, text = fenced(CHART)) {
+      cleanup();
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + seconds * 1000 });
+      return show(text);
+    }
+
+    it('显示源码与原因，点「重试」才画，画完了就不再拦；别的图照画，也不影响这一条', async () => {
+      await drawElsewhere();
+      const view = open(10, `${fenced(CHART)}\n\n${fenced('graph TD; C-->D')}`);
+      expect(await screen.findByRole('img', { name: 'graph TD; C-->D' })).toBeTruthy();
+      expect(view.querySelector('.markdown-mermaid-error')?.firstChild?.textContent).toBe(STUCK);
+      expect(screen.getByText(CHART)).toBeTruthy();
+      open(10);
+      fireEvent.click(await screen.findByRole('button', { name: '重试' }));
+      expect(screen.queryByText(/没有再画/)).toBeNull();
+      expect(await screen.findByRole('img', { name: CHART })).toBeTruthy();
+      open(10);
+      expect(await screen.findByRole('img', { name: CHART })).toBeTruthy();
+    });
+
+    it('刚开画的不算，可能是别的标签页正在画', async () => {
+      await drawElsewhere();
+      open(1);
+      expect(await screen.findByRole('img', { name: CHART })).toBeTruthy();
+    });
+
+    it.each(['切到别的会话再切回来', '换主题'])('这个标签页自己还在画的不算：图的代码取得慢，这期间%s', async how => {
+      const drawing = deferred<{ config: object }>();
+      mermaid.parse.mockClear();
+      mermaid.parse.mockReturnValueOnce(drawing.promise);
+      show(fenced(CHART));
+      await vi.waitFor(() => expect(mermaid.parse).toHaveBeenCalled());
+      if (how === '换主题') {
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 10_000 });
+        onTestFinished(() => document.documentElement.removeAttribute('data-theme'));
+        document.documentElement.setAttribute('data-theme', 'brand-dark');
+      } else open(10);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(screen.queryByText(/没有再画/)).toBeNull();
+      drawing.resolve({ config: {} });
+      expect(await screen.findByRole('img', { name: CHART })).toBeTruthy();
+    });
+
+    it.each(['画好了', '画坏了'])('画到头的下次照画：%s', async how => {
+      const drawing = await drawElsewhere();
+      if (how === '画好了') {
+        drawing.resolve({ config: {} });
+        await screen.findByRole('img');
+      } else {
+        drawing.reject(new Error('语法不对'));
+        await screen.findByText(/语法不对/);
+        expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+      }
+      open(10);
+      expect(await screen.findByRole('img', { name: CHART })).toBeTruthy();
+    });
+  });
+
   it.each(['画好了', '画坏了'])('画到一半又接着输出：旧的%s也不换上', async how => {
     const drawing = deferred<string>();
     mermaid.render.mockClear();

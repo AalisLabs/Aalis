@@ -67,6 +67,7 @@ runtime 不加载它；打包产物由 `@aalis/plugin-webui-server` 托管。
 | `aalis.rawJson` | `true` 时回复的「原始 JSON」默认展开；别的值按收起 |
 | `aalis.wallpaperLevel` | 壁纸的显露程度：`faint`、`medium`、`strong`；别的值按 `medium` |
 | `aalis.drafts` | 输入框的草稿：会话 id（首页新会话是空串）→ `{ text, at }`，只留最近改过的 50 个；形状不对的条目丢掉 |
+| `aalis.mermaid-drawing.<图的源码>` | 这张 Mermaid 图开画的时刻（毫秒），画完就删；画的途中页面没了响应、关掉了才留着，过了 5 秒的先不画（见「Markdown」） |
 | `aalis.lastAddress`（本标签页） | 图标栏各区最近一次的地址：区名（`sessions`、`pages`、`health`、`plugins`、`settings`）→ 地址；不是字符串的项按没有 |
 
 ## 外壳与地址

@@ -369,6 +369,7 @@ export default defineLocale<Source>()({
   copyCode: 'Copy code',
   mermaidFailed: 'The diagram couldn’t be drawn: {error}',
   mermaidNotLoaded: 'the drawing script couldn’t be fetched',
+  mermaidStuck: 'the page stopped responding or was closed while drawing it last time, so it wasn’t drawn again',
   mermaidUnreadable: 'the browser can’t display the finished picture',
   frameTimeout: 'The page is not responding',
   frameLeft: 'This page left the address the host gave it and is no longer shown',
