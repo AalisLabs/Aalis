@@ -21,7 +21,7 @@ export default defineLocale<Source>()({
   modelFailed: 'The summary model call failed: {error}',
   filtered: 'The summary was filtered and cannot be used',
   outputTruncated:
-    'The summary model stopped at its output limit, so the output is incomplete. Models that think count thinking too: if this keeps happening, raise its “Max tokens” (at most a quarter of its “Context length” is used, so raise that too if it is not enough) or lower its “Background level”',
+    'The summary model stopped at its output limit before finishing; thinking counts toward the limit. If this keeps happening, lower its “Background level”, or raise its “Max tokens” (no effect when the provider reports the limit)',
   emptySummary: 'The summary model returned empty content',
   windowTooSmall:
     "The summary model's context window ({contextLength}) cannot hold the prompt, the existing summary and the summary's output limit ({maxTokens})",
