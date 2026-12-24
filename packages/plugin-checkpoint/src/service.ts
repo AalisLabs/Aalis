@@ -93,8 +93,8 @@ const recording = (dir: string, ledger = new Ledger()): Recording => ({ dir, led
 /** 进行中的回合：清单的 files 与 items 就是 ledger 的 */
 interface ActiveTurn extends Recording {
   manifest: TurnManifest;
-  /** open：改动记进来；cut：检查点关了，这一轮还没结束；closed：之后的改动不归这一轮，或漏记的已经通知过 */
-  phase: 'open' | 'cut' | 'closed';
+  /** 改动还记进来；这一轮结束了、检查点关了的不记 */
+  open: boolean;
   /** 这一轮收下的各条输入记在会话历史里的时间戳，提交时取：群里一到就记的输入不带回合 id，按回合 id 认不出 */
   received: () => number[];
   /** 这一轮开始时的会话状态；还没读完、没读成的没有 */
@@ -173,7 +173,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     const rec = recording(dir);
     const { files, items } = rec.ledger;
     const manifest: TurnManifest = { turnId, sessionId, startedAt: Date.now(), files, items, after: {} };
-    const turn: ActiveTurn = { ...rec, manifest, received, phase: 'open' };
+    const turn: ActiveTurn = { ...rec, manifest, received, open: true };
     this.running.set(turnId, turn);
     this.logger.debug(`checkpoint 回合开始 ${sessionId} turn=${turnId}`);
     try {
@@ -182,7 +182,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       turn.before = await this.captureStates(sessionId);
       return await scope.run(turn, fn);
     } finally {
-      turn.phase = 'closed';
+      turn.open = false;
       // flushAll 可能已经提交过它（拆卸时回合还在跑）
       if (this.running.get(turnId) === turn) {
         this.running.delete(turnId);
@@ -201,7 +201,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     const active = [...this.running.values()];
     this.running.clear();
     for (const turn of active) {
-      turn.phase = 'cut';
+      turn.open = false;
       turn.manifest.cut = true;
     }
     await Promise.all(
@@ -210,6 +210,14 @@ export class CheckpointServiceImpl implements CheckpointService {
       ),
     );
     await Promise.allSettled([...this.rewinding.values(), ...this.deleting.values()]);
+  }
+
+  /**
+   * 一轮收尾了。检查点在它途中停下过的，那之后还有没有工具在做这时才看得全（{@link missed}），列出来的可能变了；提交它的那个检查点
+   * 服务已经关了，由此刻在的通知
+   */
+  async turnEnded(sessionId: string, turnId: string): Promise<void> {
+    if ((await this.getManifest(sessionId, turnId))?.cut) this._emitChanged(sessionId);
   }
 
   /** 提交一个回合（{@link persistTurn}），途中记在 {@link committing} 里 */
@@ -352,16 +360,12 @@ export class CheckpointServiceImpl implements CheckpointService {
     // 只记进写入所在的那一轮：异步上下文带着的一轮还没结束才算。回合外的改动（别的插件在后台的写入）不属于任何一轮；回合里发起的异步
     // 任务在回合提交之后才写入的仍带着这一轮的上下文，改动也已不属于任何一轮。存储每次写入都会调到这里，这些写入先在这一步返回
     const turn = scope.getStore();
-    if (!turn || turn.phase === 'closed') return undefined;
+    if (!turn?.open) return undefined;
     // 数据目录的 tmp 下（各会话的临时区）是临时文件：清理不经检查点，记了回滚只会报找不到。移动的一端在它外面就记：移进来的
     // 要能撤掉，移出去的要能移回
     const { tmpDir } = this.cfg;
     if (isInside(tmpDir, path) && (toPath === undefined || isInside(tmpDir, toPath))) return undefined;
-    if (turn.phase === 'open') return this.recordInto(turn)(path, op, files, toPath);
-    // 前一个检查点服务关的时候提交过这一轮，它的记录收了尾，接不下去，回滚时写明。那时只有对话的，从这里起列成改过文件的
-    turn.phase = 'closed';
-    if (turn.manifest.messageTimestamps?.length) this._emitChanged(turn.manifest.sessionId);
-    return undefined;
+    return this.recordInto(turn)(path, op, files, toPath);
   }
 
   /** 改动记进 rec */
@@ -567,7 +571,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       const where = '让 owner 在设置里把这个会话的「记检查点的会话」设成「记」，或到记检查点的会话里说';
       return { restore: notRestored(`${none}，恢复前的内容存不下。${where}`), none };
     }
-    if (turn.phase !== 'open') {
+    if (!turn.open) {
       return {
         restore: notRestored('这一轮的备份已经收尾（这一轮结束了，或检查点途中停用、重载过），恢复前的内容存不下'),
       };

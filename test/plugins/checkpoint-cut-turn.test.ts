@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { checkpoint, type RollbackResult, type RollbackScope } from '../../packages/api-checkpoint/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
 import { type ChatResponse, TransientError } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -89,7 +90,7 @@ async function start(
     await app.plugins.register(plugin, {});
   await app.plugins.register(checkpointPlugin, { coverage: 'all' });
   await pluginsSettled(app);
-  const bound = app.bind({ agent, checkpoint, memory, sessionManager, storage, tools });
+  const bound = app.bind({ agent, checkpoint, events, memory, sessionManager, storage, tools });
   const sessionId =
     session ?? (await bound.sessionManager.use.createSession({ title: '改文件' }, { createdFrom: 'webui' })).id;
   const view = bound.storage.use.local(fullCredential());
@@ -116,6 +117,7 @@ async function start(
     sessionId,
     model,
     agent: bound.agent.use,
+    events: bound.events.use,
     read: (name: string) => readFileSync(join(work, name), 'utf-8'),
     turns: () => bound.checkpoint.use.turns(sessionId),
     turn: () => bound.agent.use.handleMessage({ content: '改', sessionId, platform: 'webui', userId: 'u' }),
@@ -225,6 +227,22 @@ describe('检查点在一轮途中停下，这一轮接着改了文件：回滚�
     const run = await start(home(), [reload, writes('b')], [act(0), act(1), said]);
     await run.turn();
     expect(await run.turns()).toEqual([{ turnId: expect.any(String), files: true, chat: true, undo: false }]);
+  });
+
+  it.each([
+    ['重载', reload],
+    ['从市场更新', update],
+  ])('停下之前还没改过文件，停下时正在跑的工具接着改（%s）：列出来的变了之后，checkpoint:changed 发过', async (_what, stop) => {
+    /** 每次通知时列出来的 */
+    const listed: Array<Promise<boolean[]>> = [];
+    /** 工具做完之前来的通知都列过了 */
+    const seen: Act = async () => void (await Promise.all(listed));
+    const run = await start(home(), [both(stop, writes('b'), seen)], [act(0), said]);
+    run.events.on('checkpoint:changed', () => {
+      listed.push(run.turns().then(turns => turns.map(({ files }) => files)));
+    });
+    await run.turn();
+    await vi.waitFor(async () => expect(await listed.at(-1)).toEqual([true]));
   });
 });
 

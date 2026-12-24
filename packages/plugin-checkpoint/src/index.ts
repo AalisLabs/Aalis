@@ -139,6 +139,10 @@ async function run(caps: Caps): Promise<void> {
       await next();
     }
   });
+  hooks.use.middleware('agent:turn:after', async ({ sessionId, turnId }, next) => {
+    await next();
+    await service.turnEnded(sessionId, turnId);
+  });
 
   // ──────────── 看旧版本与恢复文件 ────────────
   // 与文件工具在同一个分组，不随文件工具的开关关掉。分组由 plugin-tool-system 登记

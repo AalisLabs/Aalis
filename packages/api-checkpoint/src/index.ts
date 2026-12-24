@@ -105,7 +105,7 @@ export interface CheckpointService {
   undoRollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
   /**
    * 这个会话里有检查点的回合，按开始的时刻新到旧；没有检查点的（不记的会话、清理掉的、没有改动的）不在里面。变了时（提交回合、
-   * 回滚了文件、撤销、清理）发 `checkpoint:changed`
+   * 检查点途中停下过的一轮收尾、回滚了文件、撤销、清理）发 `checkpoint:changed`
    */
   turns(sessionId: string): Promise<CheckpointTurn[]>;
   /**
