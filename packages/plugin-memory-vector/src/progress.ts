@@ -205,11 +205,10 @@ export function createProgress(deps: ProgressDeps) {
     if (!retried && jobs.has(job)) failed.add(job);
   }
 
-  async function index(job: Job, key: string) {
+  async function index(job: Job, key: string, controller: AbortController) {
     const { session: s, timestamp, rewrite } = job;
-    job.controller = new AbortController();
     const sessionId = s.id;
-    let active = AbortSignal.any([signal, job.controller.signal]);
+    let active = AbortSignal.any([signal, controller.signal]);
     let lost = false;
     try {
       if (rewrite) await rewrite.saved;
@@ -243,7 +242,7 @@ export function createProgress(deps: ProgressDeps) {
       job.writing = true;
       if (store.deleteByFilter) {
         // 改写一旦开始删，停用就等它写完。换后端、清理和回滚仍撤销这一笔。
-        if (rewrite) active = AbortSignal.any([deps.backendSignal, job.controller.signal]);
+        if (rewrite) active = AbortSignal.any([deps.backendSignal, controller.signal]);
         const deleted = await store.deleteByFilter({ sessionId, timestamp });
         if (rewrite && !rewrite.insert) {
           if (!deleted) {
@@ -251,7 +250,7 @@ export function createProgress(deps: ProgressDeps) {
             await store.save();
             return;
           }
-          if (job.controller.signal.aborted) return;
+          if (controller.signal.aborted) return;
           // 删除确认了这个位置需要替换。即使切换后端，恢复时也必须写入，不再依赖下一次的删除条数。
           await Object.assign(rewrite, saveRewrite(s, timestamp, true, rewrite.key)).saved;
         }
@@ -265,15 +264,15 @@ export function createProgress(deps: ProgressDeps) {
         await store.add(entry.vec, entry.metadata);
       }
       await store.save();
-      // 又收得进了，从最早留着的一条起再试，成了接着试下一条。
+      // 又收得进了，从最早留着的一条起再试，成了接着试下一条。只删了向量的不算：嵌入服务可能还停着
       const [next] = failed;
-      if (next) {
+      if (next && (entries.length || job.retried)) {
         failed.delete(next);
         next.retried = true;
         void enqueue(next);
       }
     } catch (err) {
-      if (!active.aborted) logger.warn(`向量收录失败 (session=${sessionId}, timestamp=${timestamp}):`, err);
+      if (!active.aborted) logger.warn(`更新向量失败 (session=${sessionId}, timestamp=${timestamp}):`, err);
       lost = true;
     } finally {
       detach(job, key);
@@ -286,19 +285,28 @@ export function createProgress(deps: ProgressDeps) {
     }
   }
 
+  // 同一位置写着的那一笔写完才动手
+  function begin(job: Job, key: string) {
+    const controller = new AbortController();
+    job.controller = controller;
+    const run = () => index(job, key, controller);
+    const work = (indexing.get(key)?.then(run) ?? run()).finally(() => {
+      if (indexing.get(key) === work) indexing.delete(key);
+      jobs.delete(job);
+      drain();
+    });
+    indexing.set(key, work);
+    job.work = work;
+    return work;
+  }
+
   function drain() {
     for (const job of queue) {
       if (signal.aborted || (concurrency > 0 && indexing.size >= concurrency)) break;
       const key = position(job.session, job.timestamp);
       if (indexing.has(key) || paused(job.session.id)) continue;
       queue.delete(job);
-      const work = index(job, key).finally(() => {
-        if (indexing.get(key) === work) indexing.delete(key);
-        jobs.delete(job);
-        drain();
-      });
-      indexing.set(key, work);
-      job.work = work;
+      begin(job, key);
     }
     if (!full()) wake?.();
   }
@@ -436,11 +444,11 @@ export function createProgress(deps: ProgressDeps) {
   }
 
   async function load() {
+    replace = typeof deps.store().deleteByFilter === 'function';
     const stored = (await mem.getMetadata(FLOOR_NAMESPACE, FLOOR_KEY))?.at;
     if (signal.aborted) return;
     if (isTimestamp(stored)) floor = stored - 1;
     else await mem.saveMetadata(FLOOR_NAMESPACE, FLOOR_KEY, { at: floor + 1 });
-    replace = typeof deps.store().deleteByFilter === 'function';
     for (const { key, data } of await mem.listMetadata(PROGRESS)) {
       // 不支持替换时仍按已存进度判断是否前进，游标等第一次写入通知才初始化。
       if (isTimestamp(data.upTo)) sessions.set(key, new Session(key, data.upTo, replace ? undefined : -Infinity));
@@ -525,12 +533,16 @@ export function createProgress(deps: ProgressDeps) {
         return redo(s, ts, true);
       }
     }),
-    /** 撤掉这些位置的收录。交回其中正在写向量的各位置写完的时刻：那几条要等写完再删，别的当场就能删 */
+    /**
+     * 历史里删掉了这些位置：撤掉它们的收录，各按插入重做一次。做的时候历史里没有它们，就只删向量；删之前先记下，没删成、停下或崩溃的
+     * 照记录再删。不排队等并发空位：删掉之前还召回得到
+     */
     async deleted(id: string, timestamps: number[]) {
       await ready;
-      const writing = new Map<number, Promise<void>>();
-      const s = sessions.get(id);
-      if (!s || signal.aborted) return writing;
+      if (signal.aborted) return;
+      if (!replace) logger.warn('当前向量存储不支持按条件删除，回滚掉的消息的向量留着');
+      const s = replace ? session(id) : sessions.get(id);
+      if (!s) return;
       s.version++;
       const removed = new Set(timestamps);
       for (const ts of removed) {
@@ -540,19 +552,15 @@ export function createProgress(deps: ProgressDeps) {
         s.pending.delete(ts);
       }
       advance(s);
-      const removing = (job: Job) => job.session === s && removed.has(job.timestamp);
-      for (const job of jobs) if (job.writing && removing(job)) writing.set(job.timestamp, job.work!);
-      void discard(removing);
-      return writing;
-    },
-    /** 历史里已删掉、向量没删掉的位置：各留一条按插入重做的，再做时历史里没有它们，照着删 */
-    undeleted(id: string, timestamps: number[]) {
-      for (const timestamp of timestamps) {
-        const s = session(id);
-        const job = { session: s, timestamp, rewrite: saveRewrite(s, timestamp, true) };
-        jobs.add(job);
-        failed.add(job);
-      }
+      void discard(job => job.session === s && removed.has(job.timestamp));
+      if (!replace) return;
+      await Promise.all(
+        Array.from(removed, timestamp => {
+          const job = { session: s, timestamp, rewrite: saveRewrite(s, timestamp, true) };
+          jobs.add(job);
+          return begin(job, position(s, timestamp));
+        }),
+      );
     },
     async forget(id: string) {
       await ready;

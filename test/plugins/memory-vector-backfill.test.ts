@@ -446,6 +446,23 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     await until(() => expect(f.store.contents()).toEqual(['新消息']));
   });
 
+  it('不支持按条件删除时回滚：告警说向量留着，不留重做记录；之后照旧从首次写入开始读', async () => {
+    const f = fakes({ deleteByFilter: false });
+    f.memory.setFloor(BASE - 100);
+    f.memory.put(S, said(BASE + 1, '存量'));
+    const { app, archive, logs } = await start(f);
+    logs.warn.length = 0;
+    await app.bind({ events }).events.use.emit('memory:messages-deleted', { sessionId: S, timestamps: [BASE] });
+    expect(logs.warn).toEqual(['当前向量存储不支持按条件删除，回滚掉的消息的向量留着']);
+    expect(await f.memory.service.listMetadata('memory-vector-rewrites')).toEqual([]);
+    await archive.write(said(BASE + 5, '新消息'));
+    await until(() => expect(f.store.contents()).toEqual(['新消息']));
+
+    logs.warn.length = 0;
+    await app.bind({ events }).events.use.emit('memory:messages-deleted', { sessionId: S, timestamps: [BASE + 5] });
+    expect(logs.warn).toEqual(['当前向量存储不支持按条件删除，回滚掉的消息的向量留着']);
+  });
+
   it('没见过的会话只报了插入：第一次写入时从首次启用的时刻读起，插入的一并收录', async () => {
     const f = fakes();
     const { app, archive } = await start(f);
