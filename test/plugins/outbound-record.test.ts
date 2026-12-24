@@ -231,7 +231,12 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     ]);
   });
 
-  it('出站图片网址里的右方括号只在正文引用中编码，数组查询参数能完整读回', async () => {
+  it.each([
+    'image',
+    'audio',
+    'video',
+    'file',
+  ] as const)('出站附件（%s）网址里的右方括号只在正文引用中编码，数组查询参数能完整读回', async kind => {
     const { host, history } = await setup();
     const url = 'https://example.invalid/p.png?tag[]=large&tag[]=wide';
     await host.messageArchive.use.recordOutbound({
@@ -239,11 +244,11 @@ describe('IM 房间的出站在送达之后记进历史', () => {
       platform: 'onebot',
       source: 'agent',
       content: '',
-      attachments: [{ kind: 'image', data: url, description: '图片' }],
+      attachments: [{ kind, data: url, description: '描述' }],
     });
     const [row] = await history(ROOM);
-    const [image] = parseAttachmentRefs(row.content!);
-    expect(new URL(image.ref).searchParams.getAll('tag[]')).toEqual(['large', 'wide']);
+    const [sent] = parseAttachmentRefs(row.content!);
+    expect(new URL(sent.ref).searchParams.getAll('tag[]')).toEqual(['large', 'wide']);
     expect(row.metadata?.ref).toBe(url);
   });
 

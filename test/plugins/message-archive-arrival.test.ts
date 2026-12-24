@@ -8,7 +8,12 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { App, type Logger, pluginsService, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import {
+  type IncomingMessage,
+  type Message,
+  parseAttachmentRefs,
+  WellKnownMetadataKeys,
+} from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -436,6 +441,32 @@ describe('附件识别没落定时归档不等它', () => {
     const s = await setup();
     await s.archive.archiveIncoming({ ...say('原话'), ...over, _attachmentDescriptions: [slot] });
     expect((await s.history())[0].content?.split('\n').slice(1).join('\n')).toBe(lines);
+  });
+
+  it('网址里带「]」的：引用与附件清单里都写成 %5D，认得出整个地址，识别落定后也在；存储地址原样', async () => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const url = 'https://files.example.invalid/d?id=1&fname=会议[定稿].docx';
+    const message = {
+      ...say('原话'),
+      attachments: [
+        { kind: 'file' as const, data: url },
+        { kind: 'image' as const, data: 'attachments:/s/a]b.png' },
+      ],
+    };
+    await s.archive.recordArrival(message);
+    await s.archive.archiveIncoming(message);
+    const [before] = await s.history();
+    const [ref] = parseAttachmentRefs(before.content!);
+    expect(ref.ref).toBe(url.replace(']', '%5D'));
+    expect(new URL(ref.ref).searchParams.get('fname')).toBe('会议[定稿].docx');
+    expect(before.metadata?.attachments).toEqual([
+      { kind: 'file', ref: ref.ref },
+      { kind: 'image', ref: 'attachments:/s/a]b.png' },
+    ]);
+    gate.resolve(['[文件: 处理失败]']);
+    await s.settled();
+    expect((await s.history())[0].content?.split('\n')[1]).toBe(`[文件 | ref:${ref.ref}] [文件: 处理失败]`);
   });
 
   it.each([

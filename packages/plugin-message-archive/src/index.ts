@@ -46,12 +46,15 @@ const configSchema = defineConfig({
   },
 });
 
+/** 正文引用里的地址：引用以 ] 结束，网址里的 ] 写成 %5D，照样取得到；存储地址没有这种转义，原样 */
+const inReference = (address: string) => (isWebUrl(address) ? address.replaceAll(']', '%5D') : address);
+
 /**
- * 能当地址的写法：网址，以及根是存储根之一的存储地址。形似存储地址而根不是存储根的与相对路径不算
+ * 能当地址的写法：网址，以及根是存储根之一的存储地址。形似存储地址而根不是存储根的与相对路径不算。交回正文引用里的写法
  */
 function addressOf(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  return isWebUrl(value) || storageRootOf(value) ? value : undefined;
+  return isWebUrl(value) || storageRootOf(value) ? inReference(value) : undefined;
 }
 
 /**
@@ -151,9 +154,8 @@ function outboundRecords(msg: OutgoingMessage): OutboundRecord[] {
     }
     const { kind } = att;
     const file = kind === 'file';
-    const web = isWebUrl(address);
-    // 正文引用以 ] 结束。存档元数据和后台识别仍用原网址。
-    const ref = kind === 'image' && web ? address.replaceAll(']', '%5D') : address;
+    // 存档元数据和后台识别仍用原网址
+    const ref = inReference(address);
     const message: Message = {
       ...outboundMediaMessage(kind, ref, { desc: file ? att.name : att.description, source: msg.source }),
       metadata: {
@@ -161,7 +163,8 @@ function outboundRecords(msg: OutgoingMessage): OutboundRecord[] {
         ...(file && att.name ? { [WellKnownMetadataKeys.SentName]: att.name } : {}),
       },
     };
-    const later = web && msg.source === 'agent' && (kind === 'image' || kind === 'video') && !att.description;
+    const later =
+      isWebUrl(address) && msg.source === 'agent' && (kind === 'image' || kind === 'video') && !att.description;
     records.push(later ? { message, pending: { kind, url: address, ref } } : { message });
   }
   // 每条记录的元数据带出站的来源、回合 id、调用 id 与审批 id，都是有才记
