@@ -170,6 +170,7 @@
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
 - @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
+- @aalis/plugin-memory-history：`recent_messages` 的 `sessions` 点到当前会话的 id 时，它的消息照样取，与写 `current` 一样不受 `excludeCurrentSession` 影响。原先回「搜的这些会话最近没有消息」，她会当成这里真的没人说过话；与别的会话一起点时，当前会话的几条不给，也不说。
 - @aalis/plugin-subagent、@aalis/plugin-gateway：从市场更新这两个插件、不重启而原地换上新代码时，正在跑的子代理与给别的会话传的话做完了照样收到结果，攒着的结果、订的空闲通知、等 agent 回来的提醒也照样来，各一次；用 `subagent_wait` 取走的不再说一遍。原先新代码拿到的是另一份空的记录，这些全丢掉，派它的会话一直等不到。这次更新改了记录的写法的，丢掉更新那一刻在途的几件。
 - @aalis/plugin-okx-trading：`okx_place_algo_order` 的计划委托（`trigger`）带了止盈止损时不下单，说明先不带它们下单、成交之后再用 `conditional` 或 `oco` 挂。原先放在请求的外层照发，而 OKX 计划委托的止盈止损要放在 `attachAlgoOrds` 里：回执里看不出没附上，触发后开出的仓位可能没有止损。
 - @aalis/plugin-okx-trading：`baseUrl` 末尾带斜杠时，请求的地址里不再多一个斜杠。原先拼成 `//api/v5/…`，与签名用的路径对不上，查询与下单全都发到错的地址。

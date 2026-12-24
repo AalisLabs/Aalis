@@ -285,7 +285,7 @@ export default definePlugin({
         function: {
           name: TOOL_NAME,
           description:
-            '查询别的会话的近期消息，可用于了解最近的对话动态。返回按时间升序排列的消息片段，每条格式为 [time][platform/session@群名(群号)][role/昵称(账号)] content，不是群的没有 @ 那一段。' +
+            '查询别的会话的近期消息，可用于了解最近的对话动态；缺省不含本会话，要它就在 sessions 里写 current。返回按时间升序排列的消息片段，每条格式为 [time][platform/session@群名(群号)][role/昵称(账号)] content，不是群的没有 @ 那一段。' +
             '整个结果放不下时长的几条截短，末尾写「…[还剩 N 个字，at=…，from=…]」，有 session_read_message 时用它带上 sessionId 与这两项接着看；还放不下就少给更早的几条，开头写明。',
           parameters: {
             type: 'object',
@@ -318,7 +318,7 @@ export default definePlugin({
         if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
         const records = await queryRecent(callCtx.sessionId, search.includes, {
           ...opts,
-          withCurrent: sessions?.includes('current'),
+          withCurrent: sessions?.some(name => name === 'current' || name === callCtx.sessionId),
         });
         if (records.length === 0) return '（搜的这些会话最近没有消息）';
         const write = (given: readonly RecentMessageRecord[], maxChars: number) => {
