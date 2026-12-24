@@ -227,6 +227,10 @@ describe('归档失败时 agent 当轮的正文', () => {
       said(GROUP, { sessionType: 'group', groupId: '20001', userId: '30001', nickname: '甲' }),
     );
     expect(current()).toMatch(/^\([^)]*\) \[甲\(30001\)\]: 你好$/);
+
+    const { sessionId, ...audio } = said(WEBUI, { attachments: [{ kind: 'audio', data: 'attachments:/s/a.wav' }] });
+    await bound.agent.use.handleMessage({ ...audio, sessionId, platform: 'webui', userId: 'console' });
+    expect(current(), '附件的引用也在').toMatch(/^\([^)]*\) 你好\n\[音频 \| ref:attachments:\/s\/a\.wav\]$/);
   });
 });
 

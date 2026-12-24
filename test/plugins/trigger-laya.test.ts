@@ -29,7 +29,7 @@ import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
 import { createSelfCheck } from '../../packages/plugin-trigger-laya/src/self-check.js';
 import { defineTexts, localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
-import { buildIncomingContent, type IncomingMessage, type Message } from '../../packages/schema-message/src/index.js';
+import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -359,9 +359,13 @@ describe('plugin-trigger-laya：请求与判定', () => {
     expect(headers['content-type']).toBe('application/json');
     expect(Number(headers['content-length']), '侧车要求 Content-Length').toBeGreaterThan(0);
     expect(body.rows).toEqual(EXPECTED_ROWS);
-    expect(body.cur).toBe(buildIncomingContent(message, { nickname: '甲', userId: '30001' }));
-    expect(body.cur).toContain('[图片: 一只猫]');
-    expect(body.cur).toContain('原话');
+    expect(body.cur).toBe(
+      [
+        '[甲(30001)]: 看看这个',
+        '[引用 乙(30002) 的消息: 原话]',
+        '[图片 | ref:https://example.invalid/a.jpg] [图片: 一只猫]',
+      ].join('\n'),
+    );
     expect(body).toMatchObject({ curUserId: '30001', curNick: '甲', selfId: '10000', selfNames: [] });
     expect(body.replyTo).toEqual({ userId: '30002', nickname: '乙' });
   });
@@ -1323,6 +1327,23 @@ describe('plugin-trigger-laya：随停用中止', () => {
     const history = await app.bind({ memory }).memory.use.getHistory(GROUP_SID);
     expect(history.map(m => m.content)).toEqual([sidecar.requests[0].body.cur]);
     expect(decisions(logs).at(-1)?.message).toContain('后备判定=已中止');
+  });
+
+  it('没落盘的语音：判定看到的当前消息带着它的引用，与聊天记录里存下的逐字相同', async () => {
+    const svc = {
+      recognitionTimeoutMs: 1000,
+      processMessage: async (message: IncomingMessage) => {
+        message._attachmentDescriptions = ['[音频] 今天晴天'];
+        return { total: 1, successCount: 1, items: [] };
+      },
+    };
+    sidecar.reply = () => score(-3);
+    const { app, send } = await setup({ realArchive: true, media: svc as never });
+    await send(groupMsg('听听', { attachments: [{ kind: 'audio', data: 'https://example.invalid/a.amr?t=[1]' }] }));
+    const history = await app.bind({ memory }).memory.use.getHistory(GROUP_SID);
+    const { cur } = sidecar.requests[0].body;
+    expect(cur).toMatch(/\n\[音频 \| ref:https:\/\/example\.invalid\/a\.amr\?t=\[1%5D\] \[音频\] 今天晴天$/);
+    expect(history.map(m => m.content)).toEqual([cur]);
   });
 
   it('诊断项探 /health 途中停用：请求随之断开，检查以中止原因抛出，不报连不上', async () => {

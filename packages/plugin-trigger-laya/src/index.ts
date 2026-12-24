@@ -20,7 +20,7 @@ import { audienceIncludes, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { media } from '@aalis/api-media';
 import { memory, recentBefore } from '@aalis/api-memory';
-import { messageArchive, speakerOf } from '@aalis/api-message-archive';
+import { incomingContent, messageArchive } from '@aalis/api-message-archive';
 import { network } from '@aalis/api-network';
 import { persona } from '@aalis/api-persona';
 import { processService } from '@aalis/api-process';
@@ -44,7 +44,6 @@ import { parseConfig } from '@aalis/schema-config';
 import { type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import {
   arrivalTag,
-  buildIncomingContent,
   getMessageName,
   type IncomingMessage,
   type Message,
@@ -360,7 +359,7 @@ function run(caps: Caps): void {
     // 窗口是这一条之前最近 historyRows 条 user / assistant 且正文是字符串的行：这一条一到就记进了聊天记录的，截到它之前
     // （它本身与判定期间之后到的话已在历史里）
     const history = await recentBefore(mem, sid, { before: message.recordedAt, limit: cfg.historyRows, keep: isRow });
-    // 当前消息与归档用同一个 buildIncomingContent 拼、说话人按同一个 speakerOf 给。带附件的先等这句的识别落定（识别完或失败；一条
+    // 当前消息与归档用同一个 incomingContent 的拼法。带附件的先等这句的识别落定（识别完或失败；一条
     // 消息的识别由媒体服务限时，出错由它记告警），看了内容再判；识别一到就已开始，这里命中同一次。两边仍可能不一致（识别出错、文件描述
     // 晚写入等），由运行期自检计数
     if (caps.media.present && message.attachments?.length) {
@@ -375,10 +374,10 @@ function run(caps: Caps): void {
     // 等历史、附件或响应时侧车可能已退出，迟到的结果不参与下一进程的熔断计数。
     if (sidecar?.state !== state) return fallback('侧车重启中');
     if (circuitOpen()) return fallback('侧车熔断中');
-    const cur = buildIncomingContent(
-      message,
-      speakerOf(message, { sessionManager: sm, authority: caps.authority.present ? caps.authority.use : undefined }),
-    );
+    const cur = incomingContent(message, {
+      sessionManager: sm,
+      authority: caps.authority.present ? caps.authority.use : undefined,
+    });
     // 字符串里的孤代理换成 U+FFFD：侧车的分词器不接受孤代理（整条回 422 bad_text 只能兜底，更早的侧车回 500，
     // 计入熔断）；历史行经库往返后本来也是 U+FFFD。自检记的仍是换之前的 cur，与归档事件带的原文同一口径
     const body = JSON.stringify(

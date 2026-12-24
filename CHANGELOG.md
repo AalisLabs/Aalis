@@ -459,6 +459,7 @@
 - @aalis/plugin-agent、@aalis/api-agent、@aalis/api-memory、@aalis/plugin-memory-summary：整份请求放得进窗口时，历史一条不丢，放不放得下按模型服务实报的用量算。原先按字估算，历史又只许占可用空间的四分之三：中文的实报常不到估算的一半，窗口才用了两三成，早先的对话没进摘要就从她眼前没了，界面上还离压缩线很远；代码、JSON 多的会话实报的比估算多，快满时每句话都被模型服务以太长拒绝，不清空就回不了话。现在请求被拒、一个字都没回时，丢掉早先的一段再发，至多两次。自动压缩线至多取裁剪预算的十六分之十五（原先可以等于裁剪预算），算上这一轮最后的回复；到线的那一轮还放得下，回合结束后先压成摘要。历史已经在丢的，可压的够线的四分之一就压（原先要一半）。缺省的八成在一百万的窗口里照样是八成，在 32768 的窗口（Ollama 的缺省）里由七成三提前到六成九。
 - @aalis/plugin-agent：会话该用的模型所在的插件正在重载（改了它的配置、换了代码）时来的话，先等它起来（至多 30 秒）再答。原先回一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答。
 - @aalis/api-llm、@aalis/plugin-media、@aalis/plugin-agent、@aalis/plugin-webui-client：选识图模型、后台识图模型时，没登记看图能力的模型在下拉里标「没登记看图能力」，选上之后写明这一项用不上它、去哪加（提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 `vision`）；照样选得上。原先只有登记了的标「能看图」，选错了要等来了图才在日志里报。看不了图的原因里也写到这一栏，原先只说「在模型服务里标上看图」。声明模型字段的插件用新的 `modelCapability` 写明要哪种能力。
+- @aalis/plugin-adapter-onebot：发出的网址附件取不到时，投递失败的原因与日志里只写主机名。原先写整个网址，里面带的签名也留在日志里。
 - @aalis/plugin-draw：画图时能用会话里的图。`draw_image` 与 `draw_animation` 多一个参数 `images`（附件引用，至多 10 张），`source` 里按次序写成 `img1`、`img2`，`<img src="img1">`、CSS 的 `url(img1)`、SVG 的 `<image href="img1">` 都行：往图上加字、拼图、做表情包、裁剪、打码、调色都做得了。能用哪些与看图同一个判据：本会话的照用，别的会话的要 owner 确认，网址与本机路径不收。收 PNG、JPEG、GIF、WebP，合计至多 40 MiB、6400 万像素；有一张不行就不画，写明是第几张与为什么。结果的 `images` 写每张显示出来的宽高。原先只能把字节写进 `source`，会话里的图用不上。
 - @aalis/plugin-draw：`source` 里用了没给的图（如写了 `img3` 只给两张，或别的相对地址）时报错，不交出缺了图的画；原先照画、不提。`http`、`https` 的外链照旧拦下。
 - @aalis/plugin-draw（破坏性）：必需会话管理（`session-manager`），可选记忆（`memory`）。两个工具声明 `touches: ['session:read']`，门槛写成普通 `owner`、范围内 0 级：不碰别的会话的图时照旧人人能用、不确认；没装权限插件时用不了，MCP 服务端不再列出它们（它只列普通门槛是数字的）。
@@ -468,8 +469,9 @@
 - @aalis/plugin-memory-summary：新增按会话可设的「闲时压缩（分钟）」（`compressAfterIdle`，缺省 0，不压）：没到压缩线的一轮结束后，过这么久没有新的一轮就在后台压一次，省得模型服务的提示缓存过期后，下一句把整份历史按原价重读一遍。要比缓存留的时间短，如缓存留 5 分钟就填 4。可压的不到压缩线的四分之一、子会话都不压。
 - @aalis/plugin-agent：会话该用的模型所在的插件正在重载（改了它的配置、换了代码）时来的话，先等它起来（至多 30 秒）再答。原先回一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答。
 - @aalis/api-llm、@aalis/plugin-media、@aalis/plugin-agent、@aalis/plugin-webui-client：选识图模型、后台识图模型时，没登记看图能力的模型在下拉里标「没登记看图能力」，选上之后写明这一项用不上它、去哪加（提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 `vision`；那里没有这一栏的换一个）；照样选得上。原先只有登记了的标「能看图」，选错了要等来了图才在日志里报。看不了图的原因里也写到这一栏，原先只说「在模型服务里标上看图」。声明模型字段的插件用新的 `modelCapability` 写明要哪种能力。
-- @aalis/plugin-message-archive：语音、视频、文件没有描述时（没开识别、提供描述的插件没装，或没识别成），聊天记录里留着它的引用（如 `[音频 | ref:<地址>]`），没识别成的说明与语音的转写写在引用后面，她知道有人发过，按需去听、去读。原先一个字都不留，只发一段语音时她收到的是一条空消息。
-- @aalis/plugin-media：图、语音、视频取不到时写明为什么：日志、交给她的说明、`analyze_image` 与 `transcribe_audio` 的回话都写「图片没取到（<主机名>）：<原因>」，如上游返回的状态码、连不上、15 秒内没有下载完；网址只写主机名，不写本机路径。取到了而内容不是图片的，写「目标不是图片」。原先只有「网址没取到图片的字节」「图片无法下载，或目标不是图片」「无法下载或读取视频文件内容」这类话，没有原因；语音只写「获取或识别失败，内容未知」。交给语音识别服务的音频由本插件先读好（以 base64 data URL 交，取网址按本插件的网络出口），原先交地址、由识别插件自己取。
+- @aalis/plugin-message-archive：语音、视频、文件在聊天记录里都留着引用（如 `[音频 | ref:<地址>]`），识别出的话与没识别成的说明写在它后面，她知道有人发过，按需去听、去看、去读。原先没有描述的（没开识别、提供描述的插件没装，或没识别成）一个字都不留，只发一段语音时她收到的是一条空消息；识别成了的语音与视频只有识别出的话，没有地址，要完整转写、要转发时找不到它。同一段语音一条里发几次、识别落定前正文又被改写的，各处各跟一句转写，原先都写在第一处。
+- @aalis/api-message-archive：新增 `incomingContent`，交回一条入站消息此刻的归档正文（发送者前缀、附件的引用与描述都在内）；新增 `archivedAttachments`、`archivedDescriptions`、`attachmentPointer`、`withPointer`。@aalis/plugin-trigger-laya 发给侧车的当前消息与 @aalis/plugin-agent 给没有归档的输入拼的正文都改用 `incomingContent`，与聊天记录逐字相同，没识别的附件也看得到引用。
+- @aalis/plugin-media：图、语音、视频取不到时写明为什么：日志、交给她的说明、`analyze_image` 与 `transcribe_audio` 的回话都写「图片没取到（<主机名>）：<原因>」，如上游返回的状态码、连不上、15 秒内没有下载完；网址只写主机名，不写本机路径，处理视频的日志也不写。取到了而内容不是图片的，写「目标不是图片」。原先只有「网址没取到图片的字节」「图片无法下载，或目标不是图片」「无法下载或读取视频文件内容」这类话，没有原因；语音只写「获取或识别失败，内容未知」。交给语音识别服务的音频由本插件先读好（以 base64 data URL 交，类型按文件头写，取网址按本插件的网络出口），原先交地址、由识别插件自己取；内联数据带 MIME 参数（如 `data:audio/ogg;codecs=opus;base64,…`）的语音因此也转得成，原先识别插件不认。
 - @aalis/util-openai-compat、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-openai-account：交给模型的网址图取不到时，日志里只写主机名。原先写整个网址，里面带的签名也留在日志里。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：带着思考字段的请求被 400 或 422 拒时，报错末尾教人改思考档位的那一句以「如果是因为思考字段被拒」开头。原先读着像结论，端点说的是别的原因时，会照着去改思考档位。
 - @aalis/util-openai-compat、@aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek：历史里有一条没有字的消息（如只发了一段没转写的语音、图又没取到）时照常回话：没有字、没有图、没有工具调用的消息不发给端点。原先照发，有的中转站转给 Claude 模型时为它拒掉整份请求，这个会话之后每句话都报错。
@@ -851,7 +853,7 @@
 - @aalis/plugin-media 逐张处理交给主模型的图片。网址图片超限或取不到时，其余图片照常交付，当前回合继续。服务在开始识别时取下附件清单，后台写回保留展开拷贝继承的前台描述。
 - @aalis/plugin-media 识别有落盘别名的网址视频时优先读落盘文件，读不到时从网址取视频，本次描述不进缓存。只转写音轨时服务跳过抽帧。
 - @aalis/plugin-media 清理编号含 `#` 或 `%` 的会话时，服务删除该会话目录下的描述，并阻止清理前开始的识别写回这些条目。
-- @aalis/plugin-message-archive 在收发的图、语音、视频、文件的正文引用中把网址里的 `]` 编为 `%5D`，收到的在附件清单里也这样记。补描述后引用仍保留完整查询参数，发出的元数据和识别请求使用原网址。
+- @aalis/schema-message 的 `formatAttachmentRef` 把网址里的 `]` 写成 `%5D`，新增 `refAddress` 给出这种写法，`buildAttachmentRefMatcher` 两种写法都收。收发的图、语音、视频、文件在聊天记录里的引用因此都认得出整个网址，图与文件的描述里的也是；@aalis/plugin-message-archive 在附件清单里也这样记，发出的元数据和识别请求使用原网址。
 - @aalis/plugin-memory-vector 在清空向量途中被停用、收录进度没推进时报告清空失败，不删向量。时间早于收录进度的入站在定稿后照常收录。
 - @aalis/api-memory 的 `copyMemory` 在比对与交回前核对一个大会话时也每 10 秒写一条进度。
 - @aalis/cli 在窄窗口中折行显示本地指令的用法和说明。审批卡保留全部应答项，高度不足时先省去按键说明，给审批事实和省略提示留出至少三行，不足三行则全部显示。重新同步会话时，发送失败等本地提示跟在前方最近一条仍在快照里的记录之后，没有这样的记录就排在开头。
@@ -3620,7 +3622,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-llm：新增 `fetchImageAsDataUrl(fetchUntrusted, url, signal)`，取一张网址形式的图片、交回 data URL：30 秒内没取完、应答不是 2xx 或正文超过 20 MiB 时抛错；类型取应答的 Content-Type，不是 `image/` 开头的按 `image/png`。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama（破坏性）：新声明 network 为必需，没有网络服务时停在等待。连 `baseUrl` 的请求经网络服务的 `fetchFixed`、按本实例的出口走（连本机回环的一律直连）；原先生成请求经插件自己的连接池直连，模型发现与 Ollama 的能力探测经 Node 自带的 fetch，`NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理只对后者起作用。去掉对 `undici` 的依赖，@aalis/plugin-llm-ollama 另去掉对 @aalis/util-network-guard 的依赖。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek（破坏性）：消息里网址形式的图片先经网络服务的 `fetchUntrusted` 取回、内联成 data URL 再发；取不到的（应答不是 2xx、超过 20 MiB、30 秒内没取完、被出口策略拒绝或连不上）丢掉这张、记一条 warn，请求照发；请求带 `requireImages` 而一张都没留下时报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求。原先网址原样写进 `image_url`，由服务商去取。
-- @aalis/plugin-llm-ollama：网址形式的图片经网络服务的 `fetchUntrusted` 取，按网络服务的出口策略判目标；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判。取不到时的 warn 改成「取不到图片，这张不交给模型: <网址>」并带原因，原先按情形分「下载图片失败 (<状态码>)」「下载图片超过体积上限」「下载图片异常」三句。
+- @aalis/plugin-llm-ollama：网址形式的图片经网络服务的 `fetchUntrusted` 取，按网络服务的出口策略判目标；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判。取不到时的 warn 改成「取不到图片，这张不交给模型: <主机名>」并带原因，原先按情形分「下载图片失败 (<状态码>)」「下载图片超过体积上限」「下载图片异常」三句。
 - @aalis/plugin-embedding-openai、@aalis/plugin-embedding-ollama（破坏性）：新声明 network 为必需，没有网络服务时停在等待。连 `baseUrl` 的请求（向量化、启动时的连通性检查、列模型）经网络服务的 `fetchFixed`、按本实例的出口走（连本机回环的一律直连）；原先经 Node 自带的 fetch，`NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它起作用。
 - @aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的音频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判，去掉对它的依赖。目标被拒时转写报网络服务的文字（如「拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」），原先是「拒绝访问私网/回环地址: <地址>」。@aalis/plugin-asr-openai 的转写请求经 `fetchFixed`，原先经 Node 自带的 fetch。
 - @aalis/plugin-media（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的图片、音频与视频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`，去掉对它的依赖。

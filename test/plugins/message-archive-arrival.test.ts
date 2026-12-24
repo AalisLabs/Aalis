@@ -11,6 +11,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import {
   type IncomingMessage,
   type Message,
+  type MessageAttachment,
   parseAttachmentRefs,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
@@ -408,12 +409,6 @@ describe('附件识别没落定时归档不等它', () => {
 
   it.each<[string, Partial<IncomingMessage>, string, string]>([
     [
-      '描述写进了附件的',
-      { attachments: [{ kind: 'video', data: 'attachments:/s/v.mp4', description: '海边' }] },
-      '海边',
-      '海边',
-    ],
-    [
       '说明里已有它的地址的',
       { attachments: [{ kind: 'file', data: 'attachments:/s/a.txt' }] },
       '[文件: a.txt — 读不出内容：加密了 | ref:attachments:/s/a.txt]',
@@ -441,6 +436,54 @@ describe('附件识别没落定时归档不等它', () => {
     const s = await setup();
     await s.archive.archiveIncoming({ ...say('原话'), ...over, _attachmentDescriptions: [slot] });
     expect((await s.history())[0].content?.split('\n').slice(1).join('\n')).toBe(lines);
+  });
+
+  it('识别成了的视频：描述写在它的引用后面，识别落定后补的也是', async () => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const attachment: MessageAttachment = { kind: 'video', data: 'attachments:/s/v.mp4' };
+    const message = { ...say('原话'), attachments: [attachment] };
+    await s.archive.recordArrival(message);
+    attachment.description = '海边';
+    gate.resolve(['[画面] 海边\n[音轨] 今天晴天']);
+    await s.settled();
+    const line = '[视频 | ref:attachments:/s/v.mp4] [画面] 海边\n[音轨] 今天晴天';
+    expect((await s.archive.archiveIncoming(message))?.content?.split('\n').slice(1).join('\n')).toBe(line);
+    expect((await s.history())[0].content?.split('\n').slice(1).join('\n')).toBe(line);
+  });
+
+  it('同一段语音一条里发了两次、识别落定前正文被改写：两处各跟一句转写；改写时删掉一处的只填剩下的', async () => {
+    for (const drop of [false, true]) {
+      const gate = deferred<string[]>();
+      const s = await setup({ recognize: () => gate.promise });
+      const pointer = '[音频 | ref:attachments:/s/a.wav]';
+      const audio = { kind: 'audio' as const, data: 'attachments:/s/a.wav' };
+      const message = { ...say('听'), attachments: [audio, audio] };
+      await s.archive.recordArrival(message);
+      await s.archive.archiveIncoming(message);
+      const [row] = await s.history();
+      const edited = drop ? row.content!.replace(`\n${pointer}`, '') : row.content!;
+      await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, `补注\n${edited}`, row.metadata ?? {});
+      gate.resolve(['[音频] 早', '[音频] 早']);
+      await s.settled();
+      const lines = (await s.history())[0].content?.split('\n').slice(2);
+      expect(lines).toEqual(Array(drop ? 1 : 2).fill(`${pointer} [音频] 早`));
+    }
+  });
+
+  it('同一段语音一条里发了两次、只有一次识别出话：正文被改写的，另一处的引用照留', async () => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const pointer = '[音频 | ref:attachments:/s/a.wav]';
+    const audio = { kind: 'audio' as const, data: 'attachments:/s/a.wav' };
+    const message = { ...say('听'), attachments: [audio, audio] };
+    await s.archive.recordArrival(message);
+    await s.archive.archiveIncoming(message);
+    const [row] = await s.history();
+    await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, `补注\n${row.content}`, row.metadata ?? {});
+    gate.resolve(['[音频] 早']);
+    await s.settled();
+    expect((await s.history())[0].content?.split('\n').slice(2)).toEqual([`${pointer} [音频] 早`, pointer]);
   });
 
   it('网址里带「]」的：引用与附件清单里都写成 %5D，认得出整个地址，识别落定后也在；存储地址原样', async () => {

@@ -30,7 +30,12 @@ import {
 } from '@aalis/api-llm';
 import { media as mediaService } from '@aalis/api-media';
 import { historyCleared, memory as memoryService, readRecent } from '@aalis/api-memory';
-import { messageArchive as messageArchiveService, speakerOf } from '@aalis/api-message-archive';
+import {
+  incomingContent,
+  messageArchive as messageArchiveService,
+  type SpeakerDeps,
+  speakerOf,
+} from '@aalis/api-message-archive';
 import { type PersonaService, type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
 import {
@@ -79,7 +84,6 @@ import type {
 import {
   afterCut,
   arrivalTag,
-  buildIncomingContent,
   CONTROL_KINDS,
   formatTimeLabel,
   getMessageName,
@@ -2173,13 +2177,12 @@ class DefaultAgent implements AgentService {
 
   /**
    * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；没有归档的
-   * （空闲开话题的提示不落档、归档失败）按同一份拼法与同一条说话人规则自己拼（schema-message 的 buildIncomingContent、
-   * api-message-archive 的 speakerOf）。时间戳取会话历史里记着这条的那一条的（收到它的时刻）：归档交回的那一条，归档出错时一到就
+   * （空闲开话题的提示不落档、归档失败）按同一份拼法自己拼（api-message-archive 的 incomingContent）。时间戳取会话历史里记着这条的那一条的（收到它的时刻）：归档交回的那一条，归档出错时一到就
    * 记下的那一条；两样都没有的不带（followUp 的 history 只收出自存档的），时间标注取此刻。跨年后标注带上年份。带图的挂上它自己的图。空闲
    * 开话题的提示以 system 交出
    */
   private async inputMessage({ message, archived }: TurnInput, acceptsImages: boolean): Promise<Message> {
-    const body = archived?.content ?? buildIncomingContent(message, this.speakerOf(message));
+    const body = archived?.content ?? incomingContent(message, this.speakerDeps());
     const at = archived?.timestamp ?? message.recordedAt;
     const content = modelContent(
       { role: 'user', content: body, timestamp: at ?? Date.now(), metadata: archived?.metadata },
@@ -2233,10 +2236,14 @@ class DefaultAgent implements AgentService {
 
   /** 一条输入的说话人：与存档的发送者前缀同一条规则（api-message-archive 的 speakerOf） */
   private speakerOf(message: IncomingMessage): Pick<IncomingMessage, 'nickname' | 'userId'> | undefined {
-    return speakerOf(message, {
+    return speakerOf(message, this.speakerDeps());
+  }
+
+  private speakerDeps(): SpeakerDeps {
+    return {
       sessionManager: this.caps.sessionManager.use,
       authority: this.caps.authority.present ? this.caps.authority.use : undefined,
-    });
+    };
   }
 
   /** 停下标记里停下的人的称呼：与发送者前缀同一条规则，当他在这个会话里说了一句话；没有停下的人时没有 */

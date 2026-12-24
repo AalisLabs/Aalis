@@ -177,7 +177,7 @@ const PLACES: Place[] = [
     empty: 0,
     over: '超过内联上限，不交给实现端去下载，已拒发',
     declared: '超过内联上限，不交给实现端去下载，已拒发',
-    status: `download failed (404): ${FILE_URL}`,
+    status: `download failed (404): ${new URL(FILE_URL).hostname}`,
   },
   { name: 'plugin-asr-openai', run: transcribe(asrOpenai, { apiKey: 'k' }), ...audio },
   { name: 'plugin-asr-whisper-cpp', run: transcribe(asrWhisper, { modelPath: '/nonexistent/ggml.bin' }), ...audio },
@@ -249,6 +249,16 @@ async function take(place: Place, chunks: Uint8Array[], init?: ResponseInit) {
   });
   return { outcome, stopped };
 }
+
+it('发出的网址附件取不到：日志与原因里只写主机名，不留带签名的网址', async () => {
+  const lines: unknown[] = [];
+  const logger = { ...silentLogger(), debug: (...args: unknown[]) => void lines.push(...args) };
+  const fetchUntrusted = async () => new Response(null, { status: 403 });
+  const { signal } = new AbortController();
+  const failed = downloadForInline('https://h.invalid/a.png?sig=zz-secret', { fetchUntrusted }, signal, logger);
+  await expect(failed).rejects.toThrow('download failed (403): h.invalid');
+  expect(lines).toEqual(['OneBot 下载远程附件: h.invalid']);
+});
 
 describe.each(PLACES)('$name', place => {
   const limit = place.limit ?? LIMIT;

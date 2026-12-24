@@ -1322,14 +1322,15 @@ function runAdapter(caps: Caps): void {
               const [ref] = parseAttachmentRefs(line);
               const desc = att?.description;
               const text = desc && att.kind === 'image' ? `[图片描述] ${desc}` : desc;
-              // 存档在失败说明与语音转写前面写上的引用；话里已有它的引用时存档不写，往前找到的是内层的
+              // 存档在描述、转写与失败说明前面写上的引用；话里已有它的引用时存档不写，往前找到的是内层的
               const kind = ATTACHMENT_REF_KINDS[att?.kind as MessageAttachment['kind']];
               const pointer = att?.ref && !said.includes(att.ref) && formatAttachmentRef({ kind, ref: att.ref });
               const noted = pointer ? body.lastIndexOf(`\n${pointer}`, start) : -1;
+              const whole = typeof text === 'string' && text && `\n${pointer ? `${pointer} ` : ''}${text}`;
               if (ref && ref.ref === att?.ref && formatAttachmentRef(ref) === line) end = start;
+              else if (whole && body.endsWith(whole, end)) end -= whole.length;
               else if (noted > cut.index && !body.slice(noted, end).includes(']\n')) end = noted;
               else if (/^\[(?:图片|音频|视频|文件)：获取或识别失败(?:（.*）)?，内容未知\]$/.test(line)) end = start;
-              else if (typeof text === 'string' && text && body.endsWith(`\n${text}`, end)) end -= text.length + 1;
               // 视频与文件的失败说明不带附件引用。引用末行比它里面的原文多一个 ]，本条没有描述时据此不认成它的
               else if (att?.kind === 'video' && /^\[视频\] .*[^\]]$/.test(line)) end = start;
               else if (att?.kind === 'file' && /^\[文件: .*[^\]]\]$/.test(line)) end = start;

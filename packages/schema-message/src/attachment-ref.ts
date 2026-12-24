@@ -51,6 +51,14 @@ export interface AttachmentRef {
 }
 
 /**
+ * 地址在引用里的写法：引用以 `]` 结束，网址里的 `]` 写成 `%5D`，照样取得到；存储地址没有这种转义，原样。拿别处来的地址与
+ * {@link parseAttachmentRefs} 解出的比之前，先换成它
+ */
+export function refAddress(address: string): string {
+  return /^https?:/i.test(address) ? address.replaceAll(']', '%5D') : address;
+}
+
+/**
  * 把 ref 描述对象格式化为统一占位符字符串。
  *
  *   { kind: '图片', desc: 'x', ref: 'p' }  →  '[图片: x | ref:p]'
@@ -60,7 +68,7 @@ export interface AttachmentRef {
  *
  * desc 会被净化：换行折成空格、`|` → `丨`、`]` → `］`。parseAttachmentRefs 的 desc
  * 字符类排除这三者，不净化则整条占位符再也解析不到——视觉模型输出带表格或多行时，
- * 历史引用解析会静默落空。
+ * 历史引用解析会静默落空。地址按 {@link refAddress} 写。
  */
 export function formatAttachmentRef(r: AttachmentRef): string {
   const desc = (r.desc ?? '')
@@ -68,8 +76,8 @@ export function formatAttachmentRef(r: AttachmentRef): string {
     .replace(/\|/g, '丨')
     .replace(/\]/g, '］')
     .trim();
-  if (desc) return `[${r.kind}: ${desc} | ref:${r.ref}]`;
-  return `[${r.kind} | ref:${r.ref}]`;
+  const ref = refAddress(r.ref);
+  return desc ? `[${r.kind}: ${desc} | ref:${ref}]` : `[${r.kind} | ref:${ref}]`;
 }
 
 const escapeLiteral = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -79,10 +87,8 @@ const KIND_ALTERNATION = Object.values(AttachmentRefKind).map(escapeLiteral).joi
 
 /**
  * 在文本中扫描所有形如 `[<kind>(: <desc>)? | ref:<ref>]` 的占位符。
- * `<ref>` 内不允许出现 `]` 或换行——这是**调用方的责任**：formatAttachmentRef 只净化
- * desc，ref 原样写出。带 `]` 的 ref 会让本函数在第一个 `]` 处截断（拿到半截 ref，
- * 随后据此 build 出的 matcher 只替换前半段、留下残渣）；带换行的 ref 会让本函数整条
- * 匹配不到。buildAttachmentRefMatcher 本身把 ref 转义成字面量，不受影响。
+ * `<ref>` 内不允许出现 `]` 或换行。网址里的 `]` 由 formatAttachmentRef 转义（{@link refAddress}，解出的也是转义后的写法），
+ * 其余是**调用方的责任**：带 `]` 的存储地址会让本函数在第一个 `]` 处截断（拿到半截 ref），带换行的会让本函数整条匹配不到。
  */
 export function parseAttachmentRefs(text: string): AttachmentRef[] {
   const re = new RegExp(`\\[(${KIND_ALTERNATION})(?:: ([^\\]\\n|]+?))? \\| ref:([^\\]\\n]+?)\\]`, 'g');
@@ -97,10 +103,10 @@ export function parseAttachmentRefs(text: string): AttachmentRef[] {
 }
 
 /**
- * 构造一个用于在文本中匹配「指定 kind + 指定 ref」的全部已存在占位符的正则。
+ * 构造一个用于在文本中匹配「指定 kind + 指定 ref」的全部已存在占位符的正则；ref 写原来的地址或引用里的写法都行。
  * 主要给改写图片描述的工具用，让它不必重新硬编码格式。
  */
 export function buildAttachmentRefMatcher(kind: AttachmentRefKind, ref: string): RegExp {
   // desc 字符类与 parseAttachmentRefs 相同：排除 `|`、`]` 与换行（formatAttachmentRef 写入时已净化）。
-  return new RegExp(`\\[${escapeLiteral(kind)}(?:: [^\\]\\n|]*?)? \\| ref:${escapeLiteral(ref)}\\]`, 'g');
+  return new RegExp(`\\[${escapeLiteral(kind)}(?:: [^\\]\\n|]*?)? \\| ref:${escapeLiteral(refAddress(ref))}\\]`, 'g');
 }

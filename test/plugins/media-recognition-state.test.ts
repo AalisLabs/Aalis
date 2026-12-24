@@ -21,7 +21,11 @@ import { safeFetchBuffer } from '../../packages/plugin-media/src/safe-fetch.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import {
+  AttachmentRefKind,
+  formatAttachmentRef,
+  type IncomingMessage,
+} from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { gif, sizedPng } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -336,6 +340,31 @@ it.each([
   ]);
   expect(report.items.slice(1).map(item => item.error)).toEqual(reasons);
   expect(warn.mock.calls.map(([line]) => String(line).replace(/^.*?: |（session=.*$/g, ''))).toEqual(reasons);
+});
+
+it.each([true, false])('入站视频的日志不带本机路径（抽得出帧：%s）', async framed => {
+  videoFiles();
+  const runtime = getMediaRuntime();
+  runtime.storage.resolveLocalPath = async () => '/virtual/zz-home/v.mp4';
+  if (!framed) runtime.proc.execFile = missing as never;
+  const logger = silentLogger();
+  const lines = (['debug', 'info', 'warn', 'error'] as const).map(level => vi.spyOn(logger, level));
+  const svc = new MediaServiceImpl(recognitionCaps(logger, { see: () => '画面' }), cfg);
+  const msg: IncomingMessage = { ...base, attachments: [{ kind: 'video', data: 'attachments:/s/v.mp4' }] };
+  expect((await svc.processMessage(msg)).successCount).toBe(framed ? 1 : 0);
+  const written = lines.flatMap(line => line.mock.calls).flat();
+  expect(written.join('\n')).toContain('[video]');
+  expect(written.join('\n')).not.toContain('zz-home');
+});
+
+it('正文里已有这张网址图的引用（网址里的「]」写成 %5D）：描述位只写描述，不再写一遍引用', async () => {
+  const url = 'https://h.invalid/a.png?tag=[1]';
+  getMediaRuntime().network = { fetchUntrusted: async () => new Response(PNG_BYTES) } as never;
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '海面' }), cfg);
+  const content = formatAttachmentRef({ kind: AttachmentRefKind.Image, ref: url });
+  const msg: IncomingMessage = { ...base, content, attachments: [{ kind: 'image', data: url }] };
+  await svc.processMessage(msg);
+  expect(msg._attachmentDescriptions).toEqual(['[图片描述] 海面']);
 });
 
 it('describeVideo 取不到视频时告警写明原因、回空串', async () => {

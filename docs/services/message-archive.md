@@ -62,7 +62,9 @@ export interface MessageArchiveService {
 
 > `@aalis/api-message-archive` 是契约包（keywords 含 `aalis-api`），导出类型、`messageArchive` 描述符（`defineService<MessageArchiveService>('message-archive')`）、入站正文的说话人 `speakerOf` 与 `recordOutbound` 记法里的两样：`outboundAddress(att)`（出站附件的地址，没有时 `undefined`）与 `unaddressedText(att)`（没有地址的附件记成的那一句，文字对象）。发送前要改写 `data` 的适配器（如 onebot 换成自己落盘的副本）先按 `outboundAddress` 把原来的地址留在 `ref` 上。运行时服务由 `plugin-message-archive` 提供。
 
-**发送者前缀**：`speakerOf(incoming, { sessionManager?, authority? })` 给出入站正文前缀里的说话人（交给 `buildIncomingContent`），存档、触发判定（plugin-trigger-laya 发给侧车的当前消息）与 agent 给没有归档的输入自己拼的当轮正文都按它，判定方看到的与存档逐字一致。两个服务按调用方可选依赖的在场情况给，依次：
+**归档正文**：`incomingContent(incoming, { sessionManager?, authority? })` 交回一条入站消息此刻的归档正文：发送者前缀按下面的 `speakerOf`，附件按 `archivedDescriptions`，拼法是 schema-message 的 `buildIncomingContent`。触发判定（plugin-trigger-laya 发给侧车的当前消息）与 agent 给没有归档的输入自己拼的当轮正文都用它，看到的与存档逐字一致。附件的部分另有四个函数，存档补描述时用：`archivedAttachments(incoming)` 是记进元数据的附件清单（地址取 `data`，内联数据与本机路径取 `ref`），`archivedDescriptions(incoming, attachments)` 是带上引用的描述位，`attachmentPointer(attachment, desc?)` 把一个附件写成引用，`withPointer(attachment, text)` 在描述前面带上引用。
+
+**发送者前缀**：`speakerOf(incoming, { sessionManager?, authority? })` 给出入站正文前缀里的说话人（交给 `buildIncomingContent`）。两个服务按调用方可选依赖的在场情况给，依次：
 
 1. 带 `source` 的（子代理、定时任务、工作流、宿主通知、平台事件合成的通知等内部注入）不给：不是任何人的发言；
 2. 根会话的受众只有 owner（api-session-manager 的 `roomClass` 为 `owner-only`：owner 自己的 IM 私聊，WebUI、终端与第三方客户端建的会话）时不给；
@@ -92,7 +94,7 @@ export interface MessageArchiveService {
 
 依赖：归档必须落到某个持久层。参考实现用 `memory`（`required`）+ `media`（`optional`，仅做附件识别）。
 
-入站正文的发送者前缀照参考实现调 `speakerOf` 再交给 `buildIncomingContent`：触发判定拼的当前消息按同一规则，两边不一致时判定看到的与历史里存下的那条不同。加了前缀时记下 `SenderLabel`，否则读的一方去不掉前缀；`Mentions` 用 `extractMentions` 从入站消息的 `content` 抽。空闲开话题的提示（`triggerType: 'idle'`）回 `undefined`、不落档。
+入站正文的发送者前缀照参考实现调 `speakerOf`、附件按 `archivedDescriptions`，再交给 `buildIncomingContent`（即 `incomingContent`）：触发判定拼的当前消息按同一规则，两边不一致时判定看到的与历史里存下的那条不同。加了前缀时记下 `SenderLabel`，否则读的一方去不掉前缀；`Mentions` 用 `extractMentions` 从入站消息的 `content` 抽。空闲开话题的提示（`triggerType: 'idle'`）回 `undefined`、不落档。
 
 时间戳照参考实现由四个写入口共用的时钟给（见 §2）：撞了的话连对话回滚按时间戳会多删，按时间戳补一条会补错。`recordArrival` 记下之后把时间戳写在消息的 `recordedAt` 上；`archiveIncoming` 拿到带 `recordedAt` 的消息时按时间戳补那一条（记忆的 `replaceMessageAt`），不另记：另记的话聊天记录里同一句话有两条。删了会话时钟不归零：删除之前一到就记下、之后才补的话按时间戳改不到新一代的哪一条。记下时不发 `inbound:message:archived`，记成最终的样子时才发：用户档案、关系图和判定的运行期自检各只见到一次，见到的是最终的样子。
 

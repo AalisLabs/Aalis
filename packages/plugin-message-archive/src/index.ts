@@ -4,9 +4,18 @@ import { events } from '@aalis/api-events';
 import { media, settleBy } from '@aalis/api-media';
 import { type MemoryService, memory, readRecent, storedMessage } from '@aalis/api-memory';
 import type { ArchiveNoticeOptions, MessageArchiveService } from '@aalis/api-message-archive';
-import { messageArchive, outboundAddress, speakerOf, unaddressedText } from '@aalis/api-message-archive';
+import {
+  archivedAttachments,
+  archivedDescriptions,
+  attachmentPointer,
+  messageArchive,
+  outboundAddress,
+  speakerOf,
+  unaddressedText,
+  withPointer,
+} from '@aalis/api-message-archive';
 import { sessionManager } from '@aalis/api-session-manager';
-import { isWebUrl, storageRootOf } from '@aalis/api-storage';
+import { isWebUrl } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
   type BoundOf,
@@ -23,15 +32,12 @@ import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, type TextRef, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import type { ArchivedAttachment, IncomingMessage, Message, OutgoingMessage } from '@aalis/schema-message';
 import {
-  ATTACHMENT_REF_KINDS,
   buildIncomingContent,
   extractMentions,
-  formatAttachmentRef,
   getMessageName,
   getSenderLabel,
   outboundMarkerMessage,
   outboundMediaMessage,
-  parseAttachmentRefs,
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
@@ -45,58 +51,6 @@ const configSchema = defineConfig({
     description: t('debugLogsDescription'),
   },
 });
-
-/** 正文引用里的地址：引用以 ] 结束，网址里的 ] 写成 %5D，照样取得到；存储地址没有这种转义，原样 */
-const inReference = (address: string) => (isWebUrl(address) ? address.replaceAll(']', '%5D') : address);
-
-/**
- * 能当地址的写法：网址，以及根是存储根之一的存储地址。形似存储地址而根不是存储根的与相对路径不算。交回正文引用里的写法
- */
-function addressOf(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  return isWebUrl(value) || storageRootOf(value) ? inReference(value) : undefined;
-}
-
-/**
- * 入站附件清单带上预处理识别出的描述。地址取 data，内联数据和本机路径取预处理写下的 ref。
- * 附件判据把清单当作系统记下的引用，不能从可能含有群友所起文件名的描述里取地址。
- */
-function attachmentList(incoming: IncomingMessage): ArchivedAttachment[] {
-  return (incoming.attachments ?? []).map(attachment => {
-    const { kind, name, description } = attachment;
-    const ref = addressOf(attachment.data) ?? addressOf(attachment.ref);
-    return { kind, ...(name ? { name } : {}), ...(ref ? { ref } : {}), ...(description ? { description } : {}) };
-  });
-}
-
-/** 附件写成它的引用，desc 不给时是空着的；地址不明的没有 */
-const pointerTo = ({ kind, ref }: ArchivedAttachment, desc?: string) =>
-  ref ? formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[kind], ref, desc }) : undefined;
-
-/** 说明前面带上附件的引用，里面已有它的地址的不带 */
-const referenced = (attachment: ArchivedAttachment, text: string) =>
-  parseAttachmentRefs(text).some(r => r.ref === attachment.ref) ? text : `${pointerTo(attachment)} ${text}`;
-
-/**
- * 附件描述位，没有描述的（识别还没落定、不识别这一种、提供描述的插件不在）写成它的引用：读上文的一方看得到这里有个附件、按需看找得到
- * 它，识别落定之后存档补成带描述的样子。有话而没有写进附件的 description 的（没识别成的说明、语音的转写），引用留着，写在它后面。
- * 地址见 {@link attachmentList}；地址不明的，与正文里已有它的引用的（适配器按消息段写下的）不写引用
- */
-function describedOrReferenced(
-  incoming: IncomingMessage,
-  attachments: ArchivedAttachment[],
-): IncomingMessage['_attachmentDescriptions'] {
-  const descriptions = incoming._attachmentDescriptions;
-  let inContent: Set<string> | undefined;
-  const slots = attachments.map((attachment, i) => {
-    const text = descriptions?.[i];
-    if (!attachment.ref || (text && attachment.description)) return text;
-    inContent ??= new Set(parseAttachmentRefs(incoming.content).map(r => r.ref));
-    if (inContent.has(attachment.ref)) return text;
-    return text ? referenced(attachment, text) : pointerTo(attachment);
-  });
-  return slots.some(Boolean) ? slots : descriptions;
-}
 
 /** 给人看的那句记进 metadata：参数截到 200 字（同其余落盘方）；截完退成字符串的不记，读历史的一方照旧显示正文 */
 function recordText(meta: Record<string, unknown>, text: TextRef | undefined): void {
@@ -134,7 +88,7 @@ const DESCRIBE_TIMEOUT_MS = { image: 25_000, video: 30_000 } as const;
 /** 一条出站记录；pending 是记完之后要在后台补描述的（她发的、没带描述的网址图片与视频） */
 interface OutboundRecord {
   message: Message;
-  pending?: { kind: keyof typeof DESCRIBE_TIMEOUT_MS; url: string; ref: string };
+  pending?: { kind: keyof typeof DESCRIBE_TIMEOUT_MS; url: string };
 }
 
 /** 出站消息在会话历史里的各条，记法见 api-message-archive 的 recordOutbound */
@@ -154,10 +108,8 @@ function outboundRecords(msg: OutgoingMessage): OutboundRecord[] {
     }
     const { kind } = att;
     const file = kind === 'file';
-    // 存档元数据和后台识别仍用原网址
-    const ref = inReference(address);
     const message: Message = {
-      ...outboundMediaMessage(kind, ref, { desc: file ? att.name : att.description, source: msg.source }),
+      ...outboundMediaMessage(kind, address, { desc: file ? att.name : att.description, source: msg.source }),
       metadata: {
         [WellKnownMetadataKeys.SentRef]: address,
         ...(file && att.name ? { [WellKnownMetadataKeys.SentName]: att.name } : {}),
@@ -165,7 +117,7 @@ function outboundRecords(msg: OutgoingMessage): OutboundRecord[] {
     };
     const later =
       isWebUrl(address) && msg.source === 'agent' && (kind === 'image' || kind === 'video') && !att.description;
-    records.push(later ? { message, pending: { kind, url: address, ref } } : { message });
+    records.push(later ? { message, pending: { kind, url: address } } : { message });
   }
   // 每条记录的元数据带出站的来源、回合 id、调用 id 与审批 id，都是有才记
   const facts = {
@@ -398,7 +350,7 @@ function createArchiveService(
   async function describeLater(
     sessionId: string,
     record: Stamped,
-    { kind, url, ref }: NonNullable<OutboundRecord['pending']>,
+    { kind, url }: NonNullable<OutboundRecord['pending']>,
   ) {
     if (!media.present) return;
     const service = media.use;
@@ -411,7 +363,7 @@ function createArchiveService(
       )
     ).trim();
     if (!desc || lifecycle.use.signal.aborted) return;
-    const { content } = outboundMediaMessage(kind, ref, { desc, source: 'agent' });
+    const { content } = outboundMediaMessage(kind, url, { desc, source: 'agent' });
     await supplement(sessionId, record.timestamp, current => {
       const pointer = record.content;
       if (lifecycle.use.signal.aborted || !pointer || !current.content?.includes(pointer)) return;
@@ -462,11 +414,11 @@ function createArchiveService(
     incoming: IncomingMessage,
     { turn, arrived = false, backfilled = false }: { turn?: ArchiveTurn; arrived?: boolean; backfilled?: boolean },
   ): { working: IncomingMessage; message: Message & { content: string } } {
-    const attachments = attachmentList(incoming);
+    const attachments = archivedAttachments(incoming);
     const working: IncomingMessage = {
       ...incoming,
       attachments: arrived ? incoming.attachments : incoming.attachments?.map(a => ({ ...a })),
-      _attachmentDescriptions: describedOrReferenced(incoming, attachments),
+      _attachmentDescriptions: archivedDescriptions(incoming, attachments),
     };
 
     const speaker = speakerOf(working, {
@@ -600,8 +552,8 @@ function createArchiveService(
   /** 记录未改动时换上整段描述与清单。有人改写过时，保留现有文字和附件，只填空位。 */
   function complete(incoming: IncomingMessage, { recorded, before }: Snapshot, backfilled = false) {
     const { sessionId, platform } = incoming;
-    const recognized = attachmentList(incoming);
-    const descriptions = describedOrReferenced(incoming, recognized);
+    const recognized = archivedAttachments(incoming);
+    const descriptions = archivedDescriptions(incoming, recognized);
     const join = (content: string, _attachmentDescriptions: typeof before) =>
       buildIncomingContent({ sessionId, platform, content, _attachmentDescriptions });
     const fill = (current: Message) => {
@@ -617,22 +569,25 @@ function createArchiveService(
         if (!intact || recognized.length !== stored.length) return;
       } else {
         const edits = intact ? [...(before ?? [])] : [];
+        const inPlace = new Map<string, string[]>();
         attachments = stored.map((old, i) => {
           const text = descriptions?.[i];
           const prior = before?.[i];
           if (!text || text === prior || old.description || !recognized[i]) return old;
           const { name: _, ...next } = recognized[i];
           if (old.kind !== next.kind || (old.ref && old.ref !== next.ref)) return old;
-          const pointer = pointerTo(old);
+          const pointer = attachmentPointer(old);
           if (prior && prior !== pointer) return old;
           if (pointer && (!intact || !prior)) {
             if (!content.includes(pointer)) return old;
-            // 正文里已有引用时，媒体服务只交描述。就地填图须带回引用，不能把描述里的替换符当指令。
-            const replacement = next.description ? pointerTo(old, next.description) : referenced(old, text);
-            content = content.replace(pointer, () => replacement as string);
+            // 正文里已有引用时，媒体服务只交描述，就地填的带回引用
+            const line = (next.description && attachmentPointer(old, next.description)) || withPointer(old, text);
+            inPlace.set(pointer, [...(inPlace.get(pointer) ?? []), line]);
           } else edits[i] = text;
           return { ...old, ...next };
         });
+        // 同一个附件发了几次的，引用一样，依次填进各处；填进去的话里还带着这个引用，不再当成下一处
+        for (const [pointer, lines] of inPlace) content = content.replaceAll(pointer, at => lines.shift() ?? at);
         slots = edits;
       }
       content = join(intact && tail ? content.slice(0, -tail.length).replace(/\n$/, '') : content, slots);

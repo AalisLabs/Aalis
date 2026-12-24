@@ -61,11 +61,12 @@
 | `AttachmentRefKind` | const 对象 + type | `attachment-ref.ts` | 中文显示名：`图片`/`音频`/`视频`/`文件` |
 | `ATTACHMENT_REF_KINDS` | const 对象 | `attachment-ref.ts` | 附件种类（`MessageAttachment['kind']`）→ `AttachmentRefKind`，写引用与按种类认引用的各方共用这一份 |
 | `AttachmentRef` | interface | `attachment-ref.ts` | `{ kind, desc?, ref }` |
-| `formatAttachmentRef(r)` | function | `attachment-ref.ts` | `→ '[图片: desc \| ref:xxx]'`（desc 空则省冒号段；desc 自动单行化，`\|` → `丨`、`]` → `］`） |
+| `formatAttachmentRef(r)` | function | `attachment-ref.ts` | `→ '[图片: desc \| ref:xxx]'`（desc 空则省冒号段；desc 自动单行化，`\|` → `丨`、`]` → `］`；网址里的 `]` 写成 `%5D`） |
 | `parseAttachmentRefs(text)` | function | `attachment-ref.ts` | 扫描全部 `[<kind>(: <desc>)? \| ref:<ref>]` 占位符 |
 | `buildAttachmentRefMatcher(kind, ref)` | function | `attachment-ref.ts` | 构造匹配「指定 kind + 指定 ref」全部占位符的正则 |
+| `refAddress(address)` | function | `attachment-ref.ts` | 地址在引用里的写法：网址里的 `]` 写成 `%5D`，存储地址原样。拿别处来的地址与解出的 ref 比之前先换成它 |
 
-> 契约约束：byte-for-byte 兼容历史；写入方须保证 `desc`/`ref` 不含 `]`/`|`。不要手动拼接字符串，见概念文档 §4。
+> 契约约束：byte-for-byte 兼容历史；写入方须保证存储地址不含 `]`。不要手动拼接字符串，见概念文档 §4。
 
 ### 发送者标识工具 — `src/identity.ts`（经 `index.ts` 转出）
 
@@ -89,7 +90,7 @@
 
 | 符号 | file:line | 说明 |
 | --- | --- | --- |
-| `buildIncomingContent(incoming, speaker?)` | `incoming-content.ts` | 入站消息 → 归档文本：转发的展开换回正文里占位的位置，再加发送者前缀（给了说话人才加，说话人按 api-message-archive 的 `speakerOf`）+ 引用回复 + `_attachmentDescriptions`。plugin-message-archive 落库与触发判定共用，保证判定时看到的当前消息与归档逐字一致；只拼接，不触发识别 |
+| `buildIncomingContent(incoming, speaker?)` | `incoming-content.ts` | 入站消息 → 归档文本：转发的展开换回正文里占位的位置，再加发送者前缀（给了说话人才加，说话人按 api-message-archive 的 `speakerOf`）+ 引用回复 + `_attachmentDescriptions`。只拼接，不触发识别；要与存档逐字一致的整句用 api-message-archive 的 `incomingContent` |
 | `forwardPlaceholder(id)` | `incoming-content.ts` | 正文里一段转发所在位置的占位（`<forward id="…">[合并转发消息]</forward>`），适配器写进 `content` |
 | `withForwards(content, forwards)` | `incoming-content.ts` | 正文里的转发占位换成对应的展开；没有对应展开的占位原样留着 |
 

@@ -3,8 +3,17 @@ import { roomClass, rootSessionOf, type SessionInfo } from '@aalis/api-session-m
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
-import type { IncomingMessage, Message, MessageAttachment, OutgoingMessage } from '@aalis/schema-message';
+import {
+  buildIncomingContent,
+  type IncomingMessage,
+  type Message,
+  type MessageAttachment,
+  type OutgoingMessage,
+} from '@aalis/schema-message';
+import { archivedAttachments, archivedDescriptions } from './attachments.js';
 import { t } from './texts.js';
+
+export { archivedAttachments, archivedDescriptions, attachmentPointer, withPointer } from './attachments.js';
 
 /** 平台通知/事件归档参数（参考 OneBot v11/v12 notice 规范） */
 export interface ArchiveNoticeOptions {
@@ -161,8 +170,7 @@ export interface SpeakerDeps {
 }
 
 /**
- * 入站消息归档文本的说话人，交给 schema-message 的 buildIncomingContent 加前缀；存档、触发判定与 agent 的兜底正文都按它，
- * 判定方看到的当前消息与存档逐字一致。依次：
+ * 入站消息归档文本的说话人，交给 schema-message 的 buildIncomingContent 加前缀。依次：
  * 1. 带 source 的（子代理、定时任务、工作流、宿主通知、平台事件合成的通知等内部注入）不给：不是任何人的发言；
  * 2. 根会话的受众只有 owner（api-session-manager 的 roomClass 为 owner-only）时不给；
  * 3. 从别的平台往房间里插话（入口平台不是根会话的出生平台）、发言者是 owner 时，给 owner 在
@@ -185,6 +193,15 @@ export function speakerOf(
   if (birth === undefined || birth === incoming.platform || !isOwner(incoming.platform, incoming.userId)) return own;
   const account = authority?.ownerOn(birth);
   return account ? { userId: account.userId } : own;
+}
+
+/**
+ * 入站消息此刻的归档正文：发送者前缀按 {@link speakerOf}，附件按 {@link archivedDescriptions}。存档写历史、触发判定拼当前
+ * 消息、agent 给没有归档的输入拼正文都用它，判定方看到的与存档逐字一致
+ */
+export function incomingContent(incoming: IncomingMessage, deps: SpeakerDeps): string {
+  const _attachmentDescriptions = archivedDescriptions(incoming, archivedAttachments(incoming));
+  return buildIncomingContent({ ...incoming, _attachmentDescriptions }, speakerOf(incoming, deps));
 }
 
 declare module '@aalis/api-events' {

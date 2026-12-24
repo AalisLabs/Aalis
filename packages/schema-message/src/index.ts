@@ -1206,6 +1206,7 @@ export {
   buildAttachmentRefMatcher,
   formatAttachmentRef,
   parseAttachmentRefs,
+  refAddress,
 } from './attachment-ref.js';
 // ----- 发给模型服务的函数名（各家模型服务适配共用） -----
 export { originalFunctionNames, wireFunctionName } from './function-names.js';

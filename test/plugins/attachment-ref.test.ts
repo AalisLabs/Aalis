@@ -4,6 +4,7 @@ import {
   buildAttachmentRefMatcher,
   formatAttachmentRef,
   parseAttachmentRefs,
+  refAddress,
 } from '../../packages/schema-message/src/attachment-ref.js';
 import { outboundMarkerMessage, outboundMediaMessage } from '../../packages/schema-message/src/index.js';
 
@@ -30,6 +31,18 @@ describe('attachment-ref helpers', () => {
         '[文件: 报表 | ref:r.xlsx]',
       );
     });
+  });
+
+  it('网址里的「]」写成 %5D：解得出整个地址，拿原来的网址也认得出这个占位；存储地址里的原样', () => {
+    const url = 'HTTPS://x.invalid/d?id=1&fname=[组][01].mkv';
+    const text = formatAttachmentRef({ kind: AttachmentRefKind.File, desc: '[组][01].mkv', ref: url });
+    expect(text).toBe('[文件: [组］[01］.mkv | ref:HTTPS://x.invalid/d?id=1&fname=[组%5D[01%5D.mkv]');
+    expect(parseAttachmentRefs(text).map(r => r.ref)).toEqual([refAddress(url)]);
+    expect(new URL(refAddress(url)).searchParams.get('fname')).toBe('[组][01].mkv');
+    for (const ref of [url, refAddress(url)]) {
+      expect(text.replace(buildAttachmentRefMatcher(AttachmentRefKind.File, ref), '')).toBe('');
+    }
+    expect(refAddress('attachments:/s/a]b.png')).toBe('attachments:/s/a]b.png');
   });
 
   describe('parseAttachmentRefs', () => {

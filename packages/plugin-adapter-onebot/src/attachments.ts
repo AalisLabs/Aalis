@@ -142,12 +142,14 @@ export async function downloadForInline(
   signal: AbortSignal,
   logger: Logger,
 ) {
-  logger.debug(`OneBot 下载远程附件: ${data.slice(0, 120)}`);
+  // 网址里有签名，日志与交回的原因里只写主机名
+  const host = URL.parse(data)?.hostname;
+  logger.debug(`OneBot 下载远程附件: ${host}`);
   // 与入站缓存同一上限：慢源不能把发送这条消息的回合阻塞几分钟。
   const res = await network.fetchUntrusted(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
-    throw new Error(`download failed (${res.status}): ${data}`);
+    throw new Error(`download failed (${res.status}): ${host}`);
   }
   // 流式限额读取：不先全量 arrayBuffer 再判大小（避免无 Content-Length 时耗尽内存，与入站对称）。
   const capped = await readBodyCapped(res, MAX_INLINE_BYTES);

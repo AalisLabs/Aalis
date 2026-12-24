@@ -29,6 +29,7 @@ import {
   escapeMarkup,
   formatAttachmentRef,
   parseAttachmentRefs,
+  refAddress,
 } from '@aalis/schema-message';
 import {
   completeImageSize,
@@ -369,14 +370,11 @@ export class MediaServiceImpl implements MediaService {
         displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
         priority: e.priority,
         transcribe: async input => {
-          let { data } = input.attachment;
-          if (!inlineBase64(data)) {
-            const bytes = await readSourceBytes(data, '音频', input.signal);
-            data = dataUrl(
-              bytes,
-              detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.mime ?? 'application/octet-stream',
-            );
-          }
+          const bytes = await readSourceBytes(input.attachment.data, '音频', input.signal);
+          const data = dataUrl(
+            bytes,
+            detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.mime ?? 'application/octet-stream',
+          );
           const { text } = await asr.transcribe({ ...input, attachment: { ...input.attachment, data } });
           if (!text.trim()) throw new NoSpeech('没有转写出文字，可能没有人声');
           return text;
@@ -600,7 +598,7 @@ export class MediaServiceImpl implements MediaService {
         : Promise.resolve(undefined);
     // 落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写
     const contentRefs = new Set(parseAttachmentRefs(msg.content).map(r => r.ref));
-    const missingRef = (ref: string | null) => (ref && !contentRefs.has(ref) ? ref : null);
+    const missingRef = (ref: string | null) => (ref && !contentRefs.has(refAddress(ref)) ? ref : null);
     const landed: Array<string | undefined> = new Array(attachments.length).fill(undefined);
     const landing = new Map<number, Promise<string | null>>();
     const land: Shared['land'] = async (i, within) => {
@@ -1041,7 +1039,7 @@ export class MediaServiceImpl implements MediaService {
   private async framesFromLocal(path: string, maxFrames: number, signal: AbortSignal): Promise<string[]> {
     const totalFrames = await getFrameCount(path, signal);
     if (totalFrames <= 0) {
-      this.logger.debug(`[frames] ffprobe 未数出帧（探测失败或非视频容器）: ${path}`);
+      this.logger.debug(`[frames] ffprobe 未数出帧（探测失败或非视频容器）`);
       return [];
     }
     try {
@@ -1132,9 +1130,7 @@ export class MediaServiceImpl implements MediaService {
       return { failure: VIDEO_FAILURE_TEXTS.noFrames };
     }
     const t0 = Date.now();
-    this.logger.info(
-      `[video] 开始处理 sourceKind=${animated ? 'animated' : 'video'} mode=${this.cfg.video.mode} path=${local.path}`,
-    );
+    this.logger.info(`[video] 开始处理 sourceKind=${animated ? 'animated' : 'video'} mode=${this.cfg.video.mode}`);
     const maxFrames = animated ? this.cfg.animatedImage.maxFrames : this.cfg.video.maxFrames;
     let frames: string[];
     let audioDataUrl: string | null = null;
@@ -1176,7 +1172,7 @@ export class MediaServiceImpl implements MediaService {
           );
         }
       } else {
-        this.logger.warn(`[video] 未抽出关键帧（ffprobe 失败/非视频容器/解码失败）；path=${local.path}`);
+        this.logger.warn(`[video] 未抽出关键帧（ffprobe 失败/非视频容器/解码失败）`);
       }
       if (frameTexts.length === 0) partial = true;
     }

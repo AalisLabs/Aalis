@@ -329,6 +329,23 @@ it.each([
   expect(inbox[0].replyTo?.content).toBe(['二', slots[0], `${pointer}${note}`, slots[2]].join('\n'));
 });
 
+it('截掉内层引用时保留本条视频的描述，描述里有「]」收尾的行也整段照留', async () => {
+  const { host, inbox } = await start();
+  const seen = '[画面] 牌子上写着 [出口]\n[音轨] 往这边走';
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '二',
+    messageId: '1',
+    replyTo: { messageId: '0', content: '一\n[图片 | ref:attachments:/s/inner.png]' },
+    attachments: [{ kind: 'video', data: 'attachments:/s/v.mp4', description: seen }],
+    _attachmentDescriptions: [seen],
+  });
+  push(frame(2, '[CQ:reply,id=1]三'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(`二\n[视频 | ref:attachments:/s/v.mp4] ${seen}`);
+});
+
 it.each(failureNotes)('截掉内层引用时本条的附件没有描述：不把引用末尾的「%s」当成它的', async (note, kind) => {
   const { host, inbox } = await start();
   await host.messageArchive.use.archiveIncoming({
@@ -882,7 +899,7 @@ it('截去超深引用后保留媒体服务写入存档的本条视频画面和�
   await expect.poll(async () => (await rows())[0].content).toContain(video);
   push(frame(3, '[CQ:reply,id=2]三'));
   await drain();
-  expect(inbox[0].replyTo?.content).toBe(`二\n${video}`);
+  expect(inbox[0].replyTo?.content).toBe(`二\n[视频 | ref:${ref}] ${video}`);
   expect((await rows())[0].metadata?.attachments).toEqual([{ kind: 'video', ref, description: video }]);
 });
 
@@ -921,7 +938,7 @@ it('存档中的两种引用合计限深，补齐括号并保留本条的附件�
       line,
       doc,
       '[图片描述] 日出',
-      description,
+      `[视频 | ref:attachments:/s/sea.mp4] ${description}`,
       `[音频 | ref:attachments:/s/voice.wav] ${voice}`,
     ].join('\n'),
   );

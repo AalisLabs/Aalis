@@ -74,7 +74,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     expect(names).toContain(AUDIO_LLM);
   });
 
-  it('asr 桥 transcribe 转调 asr 服务：来源先读成内联数据，类型按文件头写，认不出的写 octet-stream；已是内联的原样交', async () => {
+  it('asr 桥 transcribe 转调 asr 服务：来源先读成内联数据，类型按文件头写，认不出的写 octet-stream；内联的带 MIME 参数、大小写不同的也一样', async () => {
     const wav = Buffer.from(WAV_DATA_URL.slice(WAV_DATA_URL.indexOf(',') + 1), 'base64');
     const { storage } = getMediaRuntime();
     await storage.writeFile('attachments:/s/a.bin', wav);
@@ -85,7 +85,9 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     const heard = (data: string) => bridge?.transcribe?.({ attachment: audioAtt(data), signal });
     expect(await heard('attachments:/s/a.bin')).toBe(`[whisper] ${WAV_DATA_URL}`);
     expect(await heard('attachments:/s/b.wav')).toBe('[whisper] data:application/octet-stream;base64,eno=');
-    expect(await heard('data:audio/x-zz;base64,eno=')).toBe('[whisper] data:audio/x-zz;base64,eno=');
+    expect(await heard('data:audio/x-zz;base64,eno=')).toBe('[whisper] data:application/octet-stream;base64,eno=');
+    const [, wavBase64] = WAV_DATA_URL.split(',');
+    expect(await heard(`DATA:audio/ogg;codecs=opus;base64,${wavBase64}`)).toBe(`[whisper] ${WAV_DATA_URL}`);
   });
 
   it('asr 桥下载音频途中中止：抛中止原因，不当成没取到', async () => {
