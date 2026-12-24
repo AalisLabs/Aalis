@@ -141,15 +141,17 @@ export async function revert(
     item.gone = true;
     if (item.blob === undefined) done.add(item);
   }
-  /** 比的时候在各处看到的，按编号 */
+  /** 比的时候在各处看到的，按编号，也按大小、修改时间与权限位：移到不批就写不了的位置的文件另写了一份，编号是新的 */
   const compared = new Map<string, LocalItem>();
+  const looksOf = ({ size, mtime, mode }: LocalItem) => `${size} ${mtime} ${mode}`;
   for (const seen of looks.values()) {
     const now = await seen.catch(() => undefined);
-    if (now) compared.set(now.id, now);
+    if (now) compared.set(now.id, now).set(looksOf(now), now);
   }
   /** 要动 path 了，那里此刻有的是 now：比过之后又被改过、换掉、弄没了的，列进改过的 */
   const late = (path: string, now: LocalItem | undefined): boolean => {
-    if (now && isSame(compared.get(now.id), now)) return false;
+    const seen = now && (compared.get(now.id) ?? compared.get(looksOf(now)));
+    if (now && seen && isSame({ ...seen, id: now.id }, now)) return false;
     conflicts.push(path);
     hold(path, now?.path ?? path);
     return true;

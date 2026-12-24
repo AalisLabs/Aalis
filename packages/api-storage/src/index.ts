@@ -93,7 +93,10 @@ export interface LocalStat extends LocalEntry {
 
 /** 本机文件视图里一个路径本身的信息（{@link LocalFiles.lstat}）：path 是它在磁盘上的写法 */
 export interface LocalItem extends LocalStat {
-  /** 在磁盘上的编号：与 birthtime 一样，改名、移动、原地改写都不变，另写一份再换上去的是新的编号；删掉之后别的可能用上同一个 */
+  /**
+   * 在磁盘上的编号：与 birthtime 一样，改名、移动（另写一份的除外，见 {@link LocalFiles.move}）、原地改写都不变，另写一份再换上去的是新的
+   * 编号；删掉之后别的可能用上同一个
+   */
   id: string;
   /** 磁盘上有几个名字指着它（硬链接）；目录的这个数各文件系统算法不同，不表示这个 */
   nlink: number;
@@ -136,7 +139,10 @@ export interface LocalFiles {
     options?: { readonly exclusive?: true; readonly mode?: number },
   ): Promise<string>;
   /**
-   * 目标已存在时抛错（大小写不敏感的卷上只改大小写的移动，目标就是源本身，照常改名），自动建目标的上级目录；交回两端的真实路径
+   * 目标已存在时抛错（大小写不敏感的卷上只改大小写的移动，目标就是源本身，照常改名），自动建目标的上级目录；交回两端的真实路径。
+   * 移到命令此刻不经批准写不了的位置（凭据的 {@link ReachCredential.require} 不给 approve 时不放行的）时，移过去的普通文件（是目录的
+   * 连同其下）各另写一份换上，内容、权限位与修改时间照旧：命令先前给它们留的别的名字（硬链接）、开着的描述符改不到换上的。有一个读不出、
+   * 换不成的抛错，整个放回原处
    */
   move(from: string, to: string): Promise<{ from: string; to: string }>;
   /** 递归建，已存在时（指到目录的链接也算）不做什么；交回真实路径。mode 是新建的最后一级的权限位（低 9 位），不给时按默认 */
@@ -155,17 +161,23 @@ export type MutationReader = Pick<LocalFiles, 'lstat' | 'createReadStream'>;
  */
 export type MutationOutcome = 'done' | 'undone' | 'partial';
 
+/** 移动时另写了一份换上的一个普通文件（见 {@link LocalFiles.move}）：was 是原来的编号，now 是换上的 */
+export interface RenewedFile {
+  readonly was: string;
+  readonly now: LocalItem;
+}
+
 /**
  * 记录本机文件视图的改动：视图每次改动之前调一次，等它备份完再动手。path 是要改的真实路径，toPath 是移动到的，原内容经 files 读；
  * mkdir 是新建一个目录（自动建的上级逐级各调一次、从上往下），rmdir 是删一个空目录。交回的函数报这次改动怎样了，做没做成视图都调它一次，
- * 等它完了才算这次改动做完；不记的为 undefined
+ * 等它完了才算这次改动做完，renewed 是这次移动里另写了一份换上的文件，没有的不给；不记的为 undefined
  */
 export type MutationRecorder = (
   path: string,
   op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
   files: MutationReader,
   toPath?: string,
-) => Promise<((outcome: MutationOutcome) => Promise<void>) | undefined>;
+) => Promise<((outcome: MutationOutcome, renewed?: readonly RenewedFile[]) => Promise<void>) | undefined>;
 
 /**
  * StorageService 的职责定位：

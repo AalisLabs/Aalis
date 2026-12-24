@@ -15,9 +15,11 @@ import {
   rmdir,
   stat,
   unlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { Readable } from 'node:stream';
 import { checkpoint } from '@aalis/api-checkpoint';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
@@ -30,6 +32,7 @@ import {
   type MutationOutcome,
   type MutationReader,
   type MutationRecorder,
+  type RenewedFile,
   STORAGE_ROOTS,
   type StorageEntry,
   type StorageListResult,
@@ -561,7 +564,7 @@ async function removeTree(top: string): Promise<void> {
 }
 
 /** 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份。权限位见调用处 */
-async function atomicWrite(abs: string, data: string | Buffer, mode: number | undefined): Promise<void> {
+async function atomicWrite(abs: string, data: string | Buffer | Readable, mode: number | undefined): Promise<void> {
   // 随机名避免并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）；不带原名，原名再长也放得下
   const tmp = join(dirname(abs), stagedName());
   try {
@@ -686,6 +689,31 @@ async function identityOf(path: string): Promise<{ at: string; s: Stats; id: str
   } catch (err) {
     const { code } = err as { code?: string };
     throw code === 'ELOOP' || code === 'ENOTDIR' ? absent(path) : err;
+  }
+}
+
+/**
+ * 把判过的 top 那里的普通文件（是目录的连同其下）各另写一份换上，内容、权限位与修改时间照旧，换好的记进 renewed：原来那一份的别的名字
+ * （硬链接）与开着的描述符改不到换上的
+ */
+async function renewFiles(top: string, renewed: RenewedFile[]): Promise<void> {
+  const pending = [top];
+  // 边走边往后接
+  for (const path of pending) {
+    const { s, id: was } = await identityOf(path);
+    if (s.isDirectory()) for (const name of await readdir(noFollow(path))) pending.push(join(path, name));
+    if (!s.isFile()) continue;
+    const file = await openRegular(path);
+    try {
+      // 只读到此刻的大小：开着的描述符可能一直在往里加
+      const content = file.createReadStream({ autoClose: false, end: Math.max(0, s.size - 1) });
+      await atomicWrite(noFollow(path), content, s.mode & 0o777);
+    } finally {
+      await file.close();
+    }
+    await utimes(noFollow(path), s.atime, s.mtime);
+    const { s: now, id } = await identityOf(path);
+    renewed.push({ was, now: { ...localStat(path, now), id, nlink: now.nlink } });
   }
 }
 
@@ -839,6 +867,8 @@ class LocalView implements LocalFiles {
       // 先以独占方式占住目标（源是目录建空目录，否则建空文件）再交快照：快照读源文件期间别人在目标位置建出的东西不会被改名盖掉。
       // 目标已在（早就在的与查过之后才出现的）就占不住，报目标已存在，这时还没有记下这次移动
       if (!recase) await occupy(target, moving.isDirectory());
+      let moved = false;
+      const renewed: RenewedFile[] = [];
       try {
         await this.recorded(
           'rename',
@@ -848,12 +878,28 @@ class LocalView implements LocalFiles {
             if (!recase && moving.isDirectory() && process.platform === 'win32') await rmdir(noFollow(target));
             // 空目录与文件的占位由改名原子地换掉
             await rename(noFollow(source), noFollow(target));
+            moved = true;
+            // 命令不经批准写不了那里：它先前给里面的文件留的别的名字、开着的描述符也不能改到
+            const { allowed } = await this.credential.require([{ effect: 'write', path: target, whole: true }]);
+            if (!allowed) await renewFiles(target, renewed);
           },
-          { toPath: target },
+          {
+            toPath: target,
+            renewed,
+            // 已经移过去的放回原处，放不回的留在那里
+            failed: async () => {
+              if (!moved) return 'undone';
+              const back = rename(noFollow(target), noFollow(source));
+              return back.then<MutationOutcome, MutationOutcome>(
+                () => 'undone',
+                () => 'done',
+              );
+            },
+          },
         );
       } catch (err) {
         // 删掉自己的占位；删不掉的（目录里被放进了东西）留着，报原来的错
-        if (!recase) await (moving.isDirectory() ? rmdir : unlink)(noFollow(target)).catch(() => {});
+        if (!recase && !moved) await (moving.isDirectory() ? rmdir : unlink)(noFollow(target)).catch(() => {});
         throw err;
       }
       this.logger.info(`storage.local.move ${source} -> ${target}`);
@@ -972,7 +1018,7 @@ class LocalView implements LocalFiles {
 
   /**
    * 对 path 做一次改动（step），做之前交给记录方、做完报给它，原内容与之后的样子它经 {@link readerFor} 读。step 没做成时怎样了由 failed 说，
-   * 不给的是什么都没动
+   * 不给的是什么都没动；renewed 是 step 里另写了一份换上的文件
    */
   private async recorded(
     op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
@@ -980,8 +1026,13 @@ class LocalView implements LocalFiles {
     step: () => Promise<unknown>,
     {
       toPath,
+      renewed,
       failed = () => 'undone',
-    }: { toPath?: string; failed?: () => MutationOutcome | Promise<MutationOutcome> } = {},
+    }: {
+      toPath?: string;
+      renewed?: readonly RenewedFile[];
+      failed?: () => MutationOutcome | Promise<MutationOutcome>;
+    } = {},
   ): Promise<void> {
     const reader = this.readerFor(toPath === undefined ? [path] : [path, toPath]);
     const report = await this.record(path, op, reader, toPath);
@@ -992,7 +1043,7 @@ class LocalView implements LocalFiles {
       outcome = await failed();
       throw err;
     } finally {
-      await report?.(outcome);
+      await report?.(outcome, renewed);
     }
   }
 

@@ -13,7 +13,7 @@
 
 import { basename, dirname, join, parse, sep } from 'node:path';
 import { foldPath } from '@aalis/api-reach';
-import type { LocalItem, MutationOutcome, MutationReader } from '@aalis/api-storage';
+import type { LocalItem, MutationReader, MutationRecorder, RenewedFile } from '@aalis/api-storage';
 import type { TextRef } from '@aalis/schema-i18n';
 import { isInside, isSame, type Kind, kindOf, look, onDisk, type PathState, stateOf } from './path-state.js';
 import { PathTree } from './path-tree.js';
@@ -333,7 +333,7 @@ export class Ledger {
     op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
     toPath: string | undefined,
     backUp: (there: LocalItem) => Promise<Partial<Item>>,
-  ): Promise<(outcome: MutationOutcome) => Promise<void>> {
+  ): Promise<NonNullable<Awaited<ReturnType<MutationRecorder>>>> {
     return this.inTurn(async () => {
       const { spot, withdraw } = await this.note(files, path, op, toPath, backUp);
       let settled!: () => void;
@@ -341,9 +341,10 @@ export class Ledger {
         settled = resolve;
       });
       this.doing.add(done);
-      return async outcome => {
+      return async (outcome, renewed = []) => {
         if (outcome !== 'done') withdraw(outcome === 'partial');
         else {
+          this.renew(renewed);
           if (this.ours) void this.inTurn(() => this.keep(files, path, op, toPath));
           if (spot?.item.kind === 'file' && (op === 'write' || op === 'rename')) {
             const { item, left } = spot;
@@ -357,6 +358,18 @@ export class Ledger {
         settled();
       };
     });
+  }
+
+  /** 移动时另写了一份换上的，靠编号认的跟着换成新的。原来的编号对不上的，是命令先前换掉、挪走了它；经视图留下的另比大小与时间，换得出来 */
+  private renew(renewed: readonly RenewedFile[]): void {
+    if (renewed.length === 0) return;
+    const swaps = new Map(renewed.map(each => [each.now.path, each]));
+    for (const spot of this.spots) {
+      const swap = swaps.get(pathOf(spot));
+      if (!swap) continue;
+      if (spot.disk?.id === swap.was) this.track(spot, swap.now);
+      if (spot.left) spot.left = { ...spot.left, id: swap.now.id };
+    }
   }
 
   /** 一件改动做完了：记下留在那里的，移动的连里面的各处一起换到新的路径上 */
