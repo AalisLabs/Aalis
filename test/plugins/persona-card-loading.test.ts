@@ -191,22 +191,27 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     return { logHub, warnings };
   };
 
-  it('nick_name 写成单个字符串按一个昵称取、不拆成单字；列表各项去空白、滤掉非字符串与空串；留空不告警；其它类型忽略并记 warn', async () => {
+  it('nick_name 写成单个字符串按一个昵称取、不拆成单字；列表各项去空白、滤掉空串，数字按写的原样取；留空不告警；其它类型忽略并记 warn，写明是哪一项', async () => {
     writeCard('default.yaml', 'name: Main\nnick_name: 小明同学\ndescription: m\nprompt: m\n');
-    writeCard('b.yaml', "name: Bob\nnick_name: [' 阿B ', '', '  ', 233, 阿波]\ndescription: b\nprompt: b\n");
+    writeCard(
+      'b.yaml',
+      "name: Bob\nnick_name: [' 阿B ', '', '  ', 2233, 007, 1.0, ~, true, [阿伯], 阿波]\ndescription: b\nprompt: b\n",
+    );
+    writeCard('a.yaml', 'name: Ann\nnick_name: 0721\ndescription: a\nprompt: a\n');
     writeCard('c.yaml', 'name: Cat\nnick_name: {a: 1}\ndescription: c\nprompt: c\n');
     writeCard('d.yaml', 'name: Dan\nnick_name:\ndescription: d\nprompt: d\n');
     const { logHub, warnings } = collectWarnings();
     const svc = await boot(true, { logHub });
     expect(svc.getNickNames?.()).toEqual(['小明同学']);
-    expect(svc.getNickNames?.(as('b'))).toEqual(['阿B', '阿波']);
+    expect(svc.getNickNames?.(as('b'))).toEqual(['阿B', '2233', '007', '1.0', '阿波']);
+    expect(svc.getNickNames?.(as('a'))).toEqual(['0721']);
     expect(svc.getNickNames?.(as('c'))).toEqual([]);
     expect(svc.getNickNames?.(as('d')), '留空（null）与不写相同').toEqual([]);
-    expect(warnings.some(m => m.includes('nick_name 应为字符串列表') && m.includes('c.yaml'))).toBe(true);
-    expect(
-      warnings.filter(m => m.includes('nick_name')).every(m => m.includes('c.yaml')),
-      '只有 c 卡告警',
-    ).toBe(true);
+    expect(warnings.filter(m => m.includes('nick_name'))).toEqual([
+      expect.stringMatching(/nick_name 第 8 项 应为字符串，.*b\.yaml/),
+      expect.stringMatching(/nick_name 第 9 项 应为字符串，.*b\.yaml/),
+      expect.stringMatching(/nick_name 应为字符串列表，.*c\.yaml/),
+    ]);
   });
 
   it('字段类型写错：只有那几个字段按没写处理，各记一条 warn 写明文件与字段名；留空与不写相同，不告警', async () => {

@@ -659,7 +659,7 @@ async function run(caps: Caps): Promise<void> {
     try {
       const parsed = parseYaml(raw) as unknown;
       if (!isRecord(parsed)) throw new Error('YAML 顶层不是对象');
-      return asCard(parsed, uri);
+      return asCard(parsed, parseYaml(raw, { schema: 'failsafe' }), uri);
     } catch (err) {
       logger.use.warn(`角色卡解析失败，已跳过：${uri} —— ${err instanceof Error ? err.message : err}`);
       return INVALID;
@@ -712,19 +712,29 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 角色卡的 nick_name → 昵称列表：字符串列表的各项去空白，滤掉非字符串与空串；单个字符串按一个昵称取（不拆字：
+   * 角色卡的 nick_name → 昵称列表：列表的各项去空白，滤掉空串；不是列表、只写了一个的按一个昵称取（不拆字：
    * 名字表把昵称逐个展开做点名识别，拆成单字会让含其中任一个字的消息都算点名）；留空（null）与不写相同，不告警；
-   * 其它类型忽略并记一条 warn
+   * 其它类型忽略并记一条 warn。written 是同一处照原文读出的字：不加引号的 2233、007 按 YAML 是数字，007 转回文字只剩 7，
+   * 数字的取原文
    */
-  function asNickNames(value: unknown, uri: string): string[] | undefined {
+  function asNickNames(value: unknown, written: unknown, uri: string): string[] | undefined {
     if (value === undefined || value === null) return undefined;
-    const list = typeof value === 'string' ? [value] : Array.isArray(value) ? (value as unknown[]) : undefined;
-    if (!list) return ignoreField('nick_name', '字符串列表', uri);
-    return list.flatMap(n => (typeof n === 'string' && n.trim() ? [n.trim()] : []));
+    if (!Array.isArray(value) && typeof value !== 'string' && typeof value !== 'number') {
+      return ignoreField('nick_name', '字符串列表', uri);
+    }
+    const texts = [written].flat();
+    return [value].flat().flatMap((item: unknown, i) => {
+      const name = typeof item === 'number' ? texts[i] : (item ?? '');
+      if (typeof name !== 'string') return ignoreField(`nick_name 第 ${i + 1} 项`, '字符串', uri) ?? [];
+      return name.trim() || [];
+    });
   }
 
-  /** YAML 对象 → PersonaCard（字段口径与角色卡文档一致）：类型写错的字段在这里按没写处理，之后各处照类型用 */
-  function asCard(parsed: Record<string, unknown>, uri: string): PersonaCard {
+  /**
+   * YAML 对象 → PersonaCard（字段口径与角色卡文档一致）：类型写错的字段在这里按没写处理，之后各处照类型用。written 是同一份 YAML 不认
+   * 类型、照原文读出的（见 asNickNames）
+   */
+  function asCard(parsed: Record<string, unknown>, written: Record<string, unknown>, uri: string): PersonaCard {
     return {
       name: asText(parsed.name, 'name', uri) ?? '',
       description: asText(parsed.description, 'description', uri) ?? '',
@@ -734,7 +744,7 @@ async function run(caps: Caps): Promise<void> {
       outputFormatPrompt: asText(parsed.outputFormatPrompt, 'outputFormatPrompt', uri),
       // 0 = 不重试；没写时由解析处取缺省 1
       outputFormatRetries: asField(parsed.outputFormatRetries, isRetries, 'outputFormatRetries', '非负整数', uri),
-      nick_name: asNickNames(parsed.nick_name, uri),
+      nick_name: asNickNames(parsed.nick_name, written.nick_name, uri),
       clientSideJsonRendering: asFlag(parsed.clientSideJsonRendering, 'clientSideJsonRendering', uri),
     };
   }
