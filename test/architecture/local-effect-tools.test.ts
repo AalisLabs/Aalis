@@ -40,7 +40,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-checkpoint/src/tools.ts': {
     kinds: ['reach'],
-    why: 'file_versions、file_restore 经 localCall 交判定：列出按给的路径读；看内容、恢复按旧版本当时的路径读、按读留下它的会话，恢复另加读与写要写的路径',
+    why: 'file_versions、file_restore 经 localCall 交判定：按给的路径读；看内容、恢复另按读留下旧版本的会话判，旧版本当时在读不得的别处的不给，恢复另加写',
   },
   'plugin-custom-skills/src/index.ts': {
     kinds: ['reach', 'fs'],

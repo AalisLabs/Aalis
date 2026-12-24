@@ -6,6 +6,7 @@ import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { estimateTextTokens } from '../../packages/api-llm/src/index.js';
+import { foldsCase } from '../../packages/api-reach/src/index.js';
 import { ACCESS_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type LocalFiles, storage } from '../../packages/api-storage/src/index.js';
@@ -41,6 +42,7 @@ const NO_VERSION = '这个文件没有这一份旧版本：写错了，或已经
 const CHANGED =
   '与最近一次记下的改动之后不一样：有人手改过、被命令改过，或那次改动没有记录（改它的会话已经删了、不留备份）';
 const ELSEWHERE = '在别处时（这里读不得那个路径）';
+const HIDDEN = '这一份当时在别处，这里读不得那个路径，看不了也恢复不了。对方知道它原来在哪的，path 写那个路径再来';
 const HONEST = '照实告诉对方恢复不了；要重写一份，先说明是重写的，不是恢复。';
 
 let dirs: ReachDirs;
@@ -260,7 +262,7 @@ describe('列出旧版本', () => {
     const hidden = await versions('草稿.md');
     expect(hidden).toMatchObject({ now: '没有这个文件了', matched: 1 });
     expect(hidden).not.toHaveProperty('movedTo');
-    // 看一份的内容只要读得了它当时所在的路径
+    // 现在的路径批过，看得到改名之前的
     const [{ version }] = hidden.versions;
     expect(await call('file_versions', { path: '.env', version })).toMatchObject({ content: '1\t一' });
     await turn(session, '挪', () => files.move(at('.env'), at('末稿.md')));
@@ -584,26 +586,79 @@ describe('别的会话留下的', () => {
     expect(read('a')).toBe('二');
   });
 
-  it('旧版本当时在受保护路径上的，看内容与恢复都要批，改了名也一样', async () => {
-    const { session, files, turn, cards, at, put, call, versions, grantNone } = await ready();
+  it('旧版本当时在读不得的路径上、后来改了名的：写新名看不了也恢复不了，不出卡、不说是哪个路径；写那个路径的要批', async () => {
+    const { session, files, turn, cards, at, put, read, call, versions, grantNone } = await ready();
     put('.env', '密钥');
     await turn(session, '改', () => files.writeFile(at('.env'), '空'));
     await turn(session, '改名', () => files.move(at('.env'), at('说明.txt')));
     const { versions: rows } = await versions('说明.txt');
     expect(rows).toMatchObject([{ path: ELSEWHERE, size: 6 }]);
-    expect(asks(cards.splice(0).flat())).toEqual([]);
-    grantNone();
+    cards.length = 0;
     const { version } = rows[0];
-    expect(await call('file_versions', { path: '说明.txt', version })).toEqual({ error: '没批' });
-    expect(await call('file_restore', { path: '说明.txt', version })).toEqual({ error: '没批' });
-    expect(cards.map(asks)).toEqual([
-      [expect.stringContaining(`读 ${at('.env')}`)],
-      [expect.stringContaining(`读 ${at('.env')}`)],
-    ]);
+    for (const tool of ['file_versions', 'file_restore'])
+      expect(await call(tool, { path: '说明.txt', version }), tool).toEqual({ error: HIDDEN });
     // 那个路径现在是链接的，照样按它本身判
     symlinkSync(at('说明.txt'), at('.env'));
-    expect(await call('file_versions', { path: '说明.txt', version })).toEqual({ error: '没批' });
+    expect(await call('file_versions', { path: '说明.txt', version })).toEqual({ error: HIDDEN });
+    rmSync(at('.env'));
+    // 现在的路径也要批的，批过才看得出它当时在别处
+    const other = '子目录/.env';
+    await turn(session, '挪', () => files.move(at('说明.txt'), at(other)));
+    expect(cards).toEqual([]);
+    for (const tool of ['file_versions', 'file_restore'])
+      expect(await call(tool, { path: other, version }), tool).toEqual({ error: HIDDEN });
+    expect(read(other)).toBe('空');
+    expect(cards.splice(0).flatMap(asks).join()).not.toContain(at('.env'));
+    // 只差大小写的是同一个路径
+    const written = foldsCase(process.platform) ? '.ENV' : '.env';
+    expect(await call('file_versions', { path: written, version })).toMatchObject({ content: '1\t密钥' });
+    grantNone();
+    cards.length = 0;
+    for (const tool of ['file_versions', 'file_restore'])
+      expect(await call(tool, { path: '.env', version }), tool).toEqual({ error: '没批' });
+    expect(cards.map(asks)).toMatchObject([
+      [expect.stringContaining(`读 ${at('.env')}`)],
+      [expect.stringContaining(`读 ${at('.env')}`), expect.stringContaining(`写 ${at('.env')}`)],
+    ]);
   });
+
+  it('等批的时候换了档、给的路径读不得了的，照实说，不列也不给内容', async () => {
+    const { session, files, turn, call, versions, tier, whileJudging } = await ready();
+    const outside = join(dir(join(dirs.base, 'outside')), 'a');
+    writeFileSync(outside, '一');
+    await turn(session, '改', () => files.writeFile(outside, '二'));
+    const [{ version }] = (await versions(outside)).versions;
+    whileJudging(() => tier('isolated'));
+    for (const args of [{ path: outside }, { path: outside, version }]) {
+      await tier('full');
+      expect(await call('file_versions', args)).toEqual({ error: `${outside} 刚变成读不得的了` });
+    }
+  });
+
+  for (const onBoundary of ['ask', 'deny'])
+    it(`群里拿版本号来看、来恢复：它在群读不得的地方时的路径不进报错，也不进审批（要人批时 ${onBoundary}）`, async () => {
+      const { app, sm, host, session, cover, files, turn, cards, at, put, call, versions } = await ready();
+      await cover(GROUP);
+      const { sessionSettings: settings } = app.bind({ sessionSettings });
+      await settings.use.update(
+        { sessionId: GROUP },
+        { plugin: reachPlugin.name, key: 'onBoundary', value: onBoundary },
+      );
+      const home = dir(host.reach.use.homeOf(sm.placeOf(GROUP)!)!);
+      put('私人/欠款/清单.md', '原来的');
+      await turn(session, '改', () => files.writeFile(at('私人/欠款/清单.md'), '改过的'));
+      await turn(session, '挪给群里', () => files.move(at('私人/欠款/清单.md'), join(home, '清单.md')));
+      const [{ version }] = (await versions(join(home, '清单.md'), GROUP)).versions;
+      cards.length = 0;
+      for (const tool of ['file_versions', 'file_restore']) {
+        expect(await call(tool, { path: join(home, '清单.md'), version }, GROUP), tool).toEqual({ error: HIDDEN });
+        // 拿一个自己写的、读不得的路径来套，说的只有这个路径
+        const { error } = await call(tool, { path: at('随便.md'), version }, GROUP);
+        expect(error, tool).toMatch(onBoundary === 'deny' ? /随便\.md/ : NO_VERSION);
+        expect(error, tool).not.toContain('欠款');
+      }
+      expect(cards.flatMap(asks).join()).not.toContain('欠款');
+    });
 });
 
 describe('看一份的内容', () => {
@@ -885,7 +940,7 @@ describe('恢复', () => {
 });
 
 describe('隔离档', () => {
-  it('改了名搬到范围外的：列出、恢复都要批，旧版本当时的路径、现在的路径的读与写在一张卡上，批了就做得成', async () => {
+  it('改了名搬到范围外的：列出、恢复都要批，现在的路径的读与写在一张卡上，批了就做得成', async () => {
     const { session, files, turn, cards, at, put, call, versions, tier } = await ready();
     const outside = join(dir(join(dirs.base, 'outside')), 'a');
     put('a', '一');
@@ -925,9 +980,9 @@ describe('隔离档里经链接写的范围外路径', () => {
     expect(await call('file_versions', { path: given, version })).toMatchObject({ path: there, content: '1\t一' });
     cards.splice(0);
     expect(await call('file_restore', { path: given, version })).toMatchObject({ path: there, before: { size: 3 } });
-    // 旧版本当时的、现在的读与写在一张卡上，写的是真实路径
+    // 读与写在一张卡上，写的是真实路径
     const [read, write] = ['读', '写'].map(what => expect.stringContaining(`${what} ${there}`));
-    expect(cards.map(asks)).toEqual([[read, read, write]]);
+    expect(cards.map(asks)).toEqual([[read, write]]);
     rmSync(there);
     expect(await versions(given)).toMatchObject({ path: there, now: '没有这个文件了', matched: 2 });
     expect(await call('file_restore', { path: given, version })).toMatchObject({ path: there, restored: { version } });
