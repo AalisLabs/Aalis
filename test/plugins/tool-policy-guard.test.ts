@@ -578,7 +578,10 @@ describe('声明了 touches 的工具', () => {
     });
   });
 
-  it('改本机文件的（碰本机的写、不起命令）声明按叫的先后做；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
+  it('办公文档的全部，与别的改本机文件的（碰本机的写、不起命令）声明按叫的先后做；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
+    const { registered: documents } = await plugins.boot(office);
+    expect(documents.length).toBeGreaterThan(20);
+    expect(documents.filter(tool => !tool.inOrder)).toEqual([]);
     const changing: Omit<RegisteredTool, 'pluginName'>[] = [];
     const boot = async (definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) => {
       const { registered } = await plugins.boot(definition, config, around);
@@ -588,7 +591,6 @@ describe('声明了 touches 的工具', () => {
       );
     };
     await boot(toolSystem);
-    await boot(office);
     await boot(customSkills, {}, withSkills);
     await boot(customTools, {}, withLocalContent);
     await boot(subagent);

@@ -136,6 +136,58 @@ describe('同一回合里声明了 inOrder 的几次', () => {
     expect(log.slice(-3)).toEqual(['完 b', '做 c', '完 c']);
   });
 
+  it('没声明 touches 的在交给处理函数之前过守卫，一样排：卡一起出，没批的放行后面的', async () => {
+    const handler: RegisteredTool['handler'] = async (_args, ctx) => {
+      log.push(`做 ${ctx.callId}`);
+      await at(work, ctx.callId as string).promise;
+      log.push(`完 ${ctx.callId}`);
+      return ctx.callId as string;
+    };
+    for (const name of ['zz_x', 'zz_y', 'zz_z']) register(name, { touches: undefined, handler });
+    const calls = ['zz_x', 'a', 'zz_y', 'zz_z'].map(name => run(name));
+    await macrotask();
+    expect(log.splice(0)).toEqual(['问 zz_x', '问 a', '问 zz_y', '问 zz_z']);
+    at(verdicts, 'zz_y').resolve({ ok: false, reason: '没批' });
+    for (const name of ['zz_z', 'a', 'zz_x']) approve(name);
+    for (const name of ['zz_z', 'a']) finish(name);
+    await macrotask();
+    expect(log).toEqual(['做 zz_x']);
+    finish('zz_x');
+    expect(await Promise.all(calls)).toEqual(['zz_x', 'a', JSON.stringify({ error: '没批' }), 'zz_z']);
+    expect(log).toEqual(['做 zz_x', '完 zz_x', '做 a', '完 a', '做 zz_z', '完 zz_z']);
+  });
+
+  it.each([
+    ['普通的', {}],
+    ['可转后台的', { background: {} }],
+  ])('%s：前面还有没返回的带 queued；没有前面的、前面的都返回了的，没声明 touches 的（轮到了才交给它）不带', async (_what, spec) => {
+    const queued: unknown[] = [];
+    const handler: RegisteredTool['handler'] = async (_args, ctx) => {
+      queued.push([ctx.callId, ctx.queued]);
+      return ctx.approveFor([]).then(() => '');
+    };
+    register('zz_first', { ...spec, handler });
+    register('zz_second', { ...spec, handler });
+    register('zz_plain', {
+      ...spec,
+      touches: undefined,
+      handler: async (_args, ctx) => {
+        queued.push([ctx.callId, ctx.queued]);
+        return '';
+      },
+    });
+    for (const name of ['zz_first', 'zz_second', 'zz_plain']) approve(name);
+    await Promise.all(['zz_first', 'zz_second', 'zz_plain'].map(name => run(name)));
+    await macrotask();
+    await run('zz_first');
+    expect(queued).toEqual([
+      ['zz_first', undefined],
+      ['zz_second', true],
+      ['zz_plain', undefined],
+      ['zz_first', undefined],
+    ]);
+  });
+
   it('没有守卫（没装权限插件）时一样排', async () => {
     registry.setExecutionGuard(undefined);
     const calls = [run('a'), run('b')];

@@ -132,6 +132,12 @@ export interface ToolCallContext {
    */
   approveFor(judgments: readonly Judgment[]): Promise<Verdict>;
   /**
+   * 同一回合里先交来的、声明了 {@link RegisteredTool.inOrder} 的还有没返回的，这次调用在 approveFor 里才轮到；只给连同
+   * {@link RegisteredTool.touches} 声明了 inOrder 的工具。轮到之前看到的状态会被它们改掉：在不在、重不重名这类据状态报错的检查留到
+   * approveFor 放行之后
+   */
+  queued?: true;
+  /**
    * 这次调用写的出沙箱申请（`_approval` 的 `request`），执行器核对写法后给，只给声明了 {@link RegisteredTool.sandboxed} 的工具；
    * 没写的没有
    */
@@ -150,10 +156,10 @@ export type SandboxEscape = {
 };
 
 /**
- * 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份，
+ * 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 与 queued 由执行器给每次调用一份，
  * 出沙箱申请 escape 由执行器从调用的参数里取
  */
-export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
+export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'queued' | 'escape'>;
 
 /** 工具调用状态通知（WebUI 等前端订阅展示用）。只由 agent 工具循环发出，开始与结束按 callId 配对 */
 export interface ToolExecuteMessage {
@@ -249,9 +255,10 @@ export interface RegisteredTool {
    */
   touches?: readonly [string, ...string[]];
   /**
-   * 同一回合里声明了它的几次按交来的先后做，效果与一次一次叫一样（模型常在同一步里先写后追加、先写后编辑同一个文件）。改本机文件的
-   * 工具声明它，连同 {@link touches}：判定照旧当场交守卫，几张审批卡一起出，过了之后 {@link ToolCallContext.approveFor} 等先交来的
-   * 都返回（没批的、出错的也算，转后台的到转的那一刻）再放行。改完就重载自己所属插件的不要声明：排在后面的几次会随撤回登记而不执行
+   * 同一回合里声明了它的几次按交来的先后做，效果与一次一次叫一样（模型常在同一步里先写后追加、先写后编辑同一个文件）。改本机文件的、
+   * 改同一份内存里的东西（如打开着的文档）的工具声明它。过守卫照旧不等，几张审批卡一起出；过了之后等先交来的都返回（没批的、出错的
+   * 也算，转后台的到转的那一刻）再做：声明了 {@link touches} 的在 {@link ToolCallContext.approveFor} 里等，别的在交给处理函数之前等。
+   * 改完就重载自己所属插件的不要声明：排在后面的几次会随撤回登记而不执行
    */
   inOrder?: true;
   /**

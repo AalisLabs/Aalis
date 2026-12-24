@@ -4,6 +4,7 @@ import type { MediaFormatName } from '@aalis/util-file-signature';
 import PptxGenJS from 'pptxgenjs';
 import type { DocSessionManager } from '../session.js';
 import {
+  approveSave,
   type CellValue,
   cellRow,
   checkImageSize,
@@ -11,7 +12,6 @@ import {
   hexColor,
   loadImage,
   type OfficeLocal,
-  saveLocal,
   saveParameters,
   xmlText,
 } from '../utils.js';
@@ -583,7 +583,8 @@ export function registerPptTools(
     async handler(args, callCtx) {
       const { docId, slideNumber, source, ...position } = args as ElementArgs & { source: string };
       const state = requireState(docId);
-      const slide = getSlide(state, slideNumber);
+      // 前面还有没做完的时，要放的那一页可能正是它们加的：轮到之后再找
+      const present = callCtx.queued ? undefined : getSlide(state, slideNumber);
       checkImageSize(position.w, position.h);
       const { buffer, format } = await loadImage(local, network, source, callCtx);
       callCtx.signal?.throwIfAborted();
@@ -591,6 +592,7 @@ export function registerPptTools(
 
       const bounds = clampBounds(state, position, { x: 0.5, y: 0.5, w: 5, h: 3.75 });
 
+      const slide = present ?? getSlide(state, slideNumber);
       sessions.addImage(docId, 'pptx', buffer.length);
       slide.addImage({
         data: `${format.mime};base64,${buffer.toString('base64')}`,
@@ -968,13 +970,13 @@ export function registerPptTools(
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
-    inOrder: true,
     async handler(args, callCtx) {
       const { docId, filename } = args as { docId: string; filename?: string };
+      const write = await approveSave(local, callCtx, sessions.require(docId, 'pptx'), filename);
       using session = sessions.beginSave(docId, 'pptx');
       const state = session.doc as PptState;
       const buffer = (await state.pptx.write({ outputType: 'nodebuffer' })) as Buffer;
-      const path = await saveLocal(local, callCtx, session, buffer, filename);
+      const path = await write(buffer);
       const slideCount = state.slides.length;
       sessions.remove(docId);
       return JSON.stringify({

@@ -1,0 +1,104 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { agent } from '../../packages/api-agent/src/index.js';
+import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
+import type { PluginDefinition } from '../../packages/core/src/index.js';
+import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
+import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { hostedApp } from './app.js';
+import { provideHostPaths } from './host-paths.js';
+import { registerHubs } from './hubs.js';
+import { registerNetwork } from './network.js';
+import { OWNER_TURN, projectSession, type ReachDirs } from './reach-host.js';
+import { StepModel, stepModelPlugin } from './step-llm.js';
+
+type Args = Record<string, unknown>;
+/** 模型叫的一次工具：名字与参数；参数要照前面几步的结果写的，给一个函数，收到此前各次的结果 */
+export type Call = readonly [name: string, args: Args | ((results: Args[]) => Args)];
+
+/**
+ * owner 的一轮，会话在一个项目工作区里：模型依次在各步里叫 steps 里的几次，拿到结果就收尾。真的 agent、工具服务、触及、权限与本地
+ * 存储，真的磁盘，模型是替身；plugins 是登记工具的插件。交回各次的结果（按返回的先后）与项目目录，应用已停
+ */
+export async function playSteps(
+  dirs: ReachDirs,
+  steps: readonly (readonly Call[])[],
+  options: {
+    plugins: readonly PluginDefinition[];
+    /** 起应用之前往项目目录与数据目录的 self/ 里放东西 */
+    seed?: (work: string, self: string) => void;
+    /** 执行前的钩子里做的事，n 是这一轮里的第几次（从 0 数） */
+    before?: (n: number) => Promise<void>;
+    /** 换掉权限插件的执行守卫，如一律放行（代替 owner 点批准） */
+    guard?: ExecutionGuard;
+  },
+): Promise<{ results: Args[]; work: string; self: string }> {
+  const { app } = hostedApp({ owners: [OWNER_TURN] });
+  await registerHubs(app);
+  provideHostPaths(app, dirs.data, dirs.app);
+  const work = join(dirs.base, 'work');
+  const self = join(dirs.data, 'self');
+  mkdirSync(work);
+  options.seed?.(work, self);
+  const results: Args[] = [];
+  let step = 0;
+  const model = new StepModel(({ tools: offered }) => {
+    // 会话标题也由它生成，那次不带工具
+    if (!offered || step >= steps.length) return { content: '好了' };
+    const calls = steps[step++];
+    return {
+      content: null,
+      toolCalls: calls.map(([name, args], i) => ({
+        id: `call-${step}-${i}`,
+        type: 'function' as const,
+        function: { name, arguments: JSON.stringify(typeof args === 'function' ? args(results) : args) },
+      })),
+    };
+  }, 1_000_000);
+  for (const plugin of [
+    storageLocalPlugin,
+    memoryInMemoryPlugin,
+    sessionManagerPlugin,
+    authorityPlugin,
+    sessionSettingsPlugin,
+    reachPlugin,
+    toolsPlugin,
+    messageArchivePlugin,
+    stepModelPlugin(model),
+  ])
+    await app.plugins.register(plugin, {});
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
+  await registerNetwork(app);
+  for (const plugin of options.plugins) await app.plugins.register(plugin, {});
+  await pluginsSettled(app);
+  const host = app.bind({ agent, hooks, sessionManager, tools });
+  if (options.guard) host.tools.use.setExecutionGuard(options.guard);
+  const sessionId = await projectSession(host.sessionManager.use, work);
+  let n = 0;
+  host.hooks.use.middleware('agent:tool:before', async (_data, next) => {
+    await options.before?.(n++);
+    await next();
+  });
+  host.hooks.use.middleware('agent:tool:after', async (data, next) => {
+    results.push(JSON.parse(data.result) as Args);
+    await next();
+  });
+  await host.agent.use.handleMessage({ content: '做', sessionId, ...OWNER_TURN });
+  await app.stop();
+  return { results, work, self };
+}
+
+/** 各次结果里的 error */
+export const errorsIn = (results: readonly Args[]) =>
+  results.flatMap(({ error }) => (error === undefined ? [] : [error]));

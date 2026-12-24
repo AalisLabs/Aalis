@@ -63,7 +63,7 @@ interface RegisteredTool {
   display?: ToolDisplay;                  // 工具卡与审批卡上的展示种类
   background?: { yieldSeconds?: number }; // 可以转后台，见下文
   touches?: readonly [string, ...string[]]; // 碰哪些范围（「对象:动作」）：守卫在处理函数调 approveFor 时判，见下文
-  inOrder?: true;                         // 同一回合里的几次按叫的先后做，改本机文件的工具声明，见下文
+  inOrder?: true;                         // 同一回合里的几次按叫的先后做，见下文
   sandboxed?: true;                       // 起命令的工具：调用可以申请出沙箱，见下文「申请参数」
   direct?: true;                          // 总是直接给模型，见下文
   lookup?: true;                          // 只为找工具、本身不做事，见下文
@@ -105,11 +105,12 @@ interface RegisteredTool {
 
 ### 按叫的先后做
 
-`inOrder` 声明同一回合里的几次按交来的先后做，效果与一次一次叫一样：模型常在同一步里先写后追加、先写后编辑同一个文件。改本机文件的工具都声明它，连同 `touches`；读的工具与命令不声明。执行器这样做：
+`inOrder` 声明同一回合里的几次按交来的先后做，效果与一次一次叫一样：模型常在同一步里先写后追加、先写后编辑同一个文件。改本机文件的、改同一份内存里的东西的（办公文档往打开着的文档里加内容）工具都声明它；读的工具与命令不声明，只转办公文档刚存下的文件的 `pdf_convert` 例外。执行器这样做：
 
 - 按 `execute` 交来的先后记下同一 `turnId` 里声明了它的各次调用，不分工具。第一方 agent 一步里的几次按模型叫的先后交来。没有 `turnId` 的（工作流的工具节点、mcp-server）不排。
-- 判定照旧当场交守卫，几张审批卡一起出；过了之后 `approveFor` 等先交来的都返回再放行，没过的当场回原因。先交来的没批、出错了同样算返回，后面的照做；转到后台的，到转的那一刻算返回。
+- 过守卫照旧不等，几张审批卡一起出，没过的当场回原因；过了之后等先交来的都返回再做：声明了 `touches` 的在 `approveFor` 里等，别的在交给处理函数之前等。先交来的没批、出错了同样算返回，后面的照做；转到后台的，到转的那一刻算返回。
 - 等着时回合被停下，或它所属的插件停用、重载的，当场不放行，回的原因同守卫等审批时；再后面的仍等它前面的都返回。可转后台的，等着的时间不算进让出时限。
+- 声明了 `touches` 的，处理函数在 `approveFor` 之前看到的状态，先交来的还会改。有先交来的没返回时上下文带 `queued: true`：在不在、重不重名这类据状态报错的检查留到 `approveFor` 放行之后；没有这一项时照旧先查，查不过的不交判定、不出卡。
 - 改完就重载自己所属插件的工具不要声明（如开关 MCP 服务器的那个）：前一次返回时后一次的登记已经撤回，不会执行。
 
 ### 申请参数
@@ -162,11 +163,12 @@ interface ToolCallContext {
   callId?: string;                                  // 这次调用的 id，只由 agent 工具循环填写
   output?: (text: string) => void;                  // 执行中的输出口，执行器给每次调用一份
   approveFor(judgments: readonly Judgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 touches 的工具用
+  queued?: true;                                    // 同一回合里先交来的还有没返回的，见上文「按叫的先后做」
   escape?: SandboxEscape;                           // 这次调用写的出沙箱申请，执行器核对写法后给，只给声明了 sandboxed 的工具
 }
 
-/** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 由执行器给，escape 由执行器从调用的参数里取 */
-type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
+/** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 与 queued 由执行器给，escape 由执行器从调用的参数里取 */
+type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'queued' | 'escape'>;
 ```
 
 `people` 是这一轮的人，与 `platform`、`userId` 解耦，不带等级。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时拼；叠进来的人从下一批起带上，已执行的不追溯。执行守卫每次判时按名单里各人此刻的等级与权限组裁决（参考实现见 [plugin-authority](../plugins/plugin-authority.md#一轮的人)）。不在入站回合里的调用方填它代谁执行的名单：工作流填运行身份的名单，mcp-server 填 `[{ platform: 'mcp', userId: 'mcp-client' }]`，没有人的填空列表。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。

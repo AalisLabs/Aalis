@@ -7,7 +7,7 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { detectDocumentFormat } from '@aalis/util-file-signature';
 import { PageSizes, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import type { DocSessionManager } from '../session.js';
-import { documentPath, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
+import { approveSave, documentPath, type OfficeLocal, saveParameters } from '../utils.js';
 
 // Helvetica 和 Helvetica-Bold 使用 WinAnsi 编码，中文等需要嵌入字体。
 // 这里提供基础 PDF 生成，复杂排版建议先生成 docx/pptx/xlsx 后通过 pdf_convert 转换。
@@ -230,13 +230,13 @@ export function registerPdfTools(
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
-    inOrder: true,
     async handler(args, callCtx) {
       const { docId, filename } = args as { docId: string; filename?: string };
+      const write = await approveSave(local, callCtx, sessions.require(docId, 'pdf'), filename);
       using session = sessions.beginSave(docId, 'pdf');
       const state = session.doc as PdfState;
       const pdfBytes = await state.pdfDoc.save();
-      const path = await saveLocal(local, callCtx, session, Buffer.from(pdfBytes), filename);
+      const path = await write(Buffer.from(pdfBytes));
       sessions.remove(docId);
       return JSON.stringify({
         success: true,

@@ -617,8 +617,6 @@ export class ToolRegistry implements ToolService {
     const taken = takeApproval(args, tool.sandboxed === true);
     if (typeof taken === 'string') return failure(taken);
     const { args: callArgs, approval } = taken;
-    // 出沙箱的申请交给处理函数
-    const escaping = approval.request && { escape: approval.request };
 
     // 可转后台的工具：执行器的两项参数先取出，再做参数校验、过守卫、交给工具（审批事实里没有它们）
     let toolArgs = callArgs;
@@ -646,6 +644,19 @@ export class ToolRegistry implements ToolService {
     // 同一会话里在跑的可转后台调用满了时，在过守卫之前就拒绝（不为执行不了的调用发审批）
     const call = plan && this.tasks.admit(callCtx, entry, plan);
     if (typeof call === 'string') return { content: call };
+    // 声明了 inOrder 的排在这一回合先交来的后面：从进来到这里没有等待，记下的先后就是交来的先后
+    const turnId = tool.inOrder ? callCtx.turnId : undefined;
+    const earlier = turnId === undefined ? undefined : this.ordered.get(turnId);
+    let leave = () => {};
+    if (turnId !== undefined) {
+      const left = new Promise<void>(resolve => {
+        leave = resolve;
+      });
+      const returned = Promise.all([earlier, left]).then(() => {
+        if (this.ordered.get(turnId) === returned) this.ordered.delete(turnId);
+      });
+      this.ordered.set(turnId, returned);
+    }
     // 占到的位置没交给 run 的（守卫拒绝或抛错、已中止）一律让出
     let handedOver = false;
     try {
@@ -656,7 +667,14 @@ export class ToolRegistry implements ToolService {
       const guarded = call ? AbortSignal.any([signal, call.controller.signal]) : signal;
       // 声明了 touches 的在处理函数交判定时过守卫（approveFor）
       if (!tool.touches) {
-        const verdict = await this.guard(entry, toolArgs, { ...callCtx, signal: guarded }, approval);
+        const verdict = await this.guard(
+          entry,
+          toolArgs,
+          { ...callCtx, signal: guarded },
+          approval,
+          undefined,
+          earlier,
+        );
         // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
         // 它；同名的新登记也不接手，审批按的是这个登记的声明
         if (withdrawn.aborted) return failure(notRun(withdrawn));
@@ -672,9 +690,11 @@ export class ToolRegistry implements ToolService {
           `受限工具执行: ${toolName} session=${callCtx.sessionId} platform=${callCtx.platform ?? 'unknown'} args=${JSON.stringify(toolArgs)}`,
         );
       }
-      // 声明了 inOrder 的排在这一回合先交来的后面：它们都声明了 touches，从进来到这里没有等待，记下的先后就是交来的先后
-      const turnId = tool.inOrder ? callCtx.turnId : undefined;
-      const earlier = turnId === undefined ? undefined : this.ordered.get(turnId);
+      // 出沙箱的申请与「前面还有没返回的」交给处理函数；没声明 touches 的到这里已经轮到
+      const given = {
+        ...(approval.request && { escape: approval.request }),
+        ...(tool.touches && earlier && { queued: true as const }),
+      };
       const judge = (ctx: ToolCallRequest, judgments: readonly Judgment[]) =>
         this.guard(entry, toolArgs, ctx, approval, judgments, earlier);
       let result: Promise<ToolExecutionResult>;
@@ -685,7 +705,7 @@ export class ToolRegistry implements ToolService {
           ...running,
           output: this.tasks.outputFor(callCtx),
           approveFor: judgments => judge(running, judgments),
-          ...escaping,
+          ...given,
         });
       } else {
         handedOver = true;
@@ -696,17 +716,12 @@ export class ToolRegistry implements ToolService {
           display: tool.display,
           awaitsJudgment: tool.touches !== undefined,
           approve: judge,
-          invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...escaping }),
+          invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...given }),
         });
       }
-      if (turnId !== undefined) {
-        const returned = Promise.allSettled([earlier, result]).then(() => {
-          if (this.ordered.get(turnId) === returned) this.ordered.delete(turnId);
-        });
-        this.ordered.set(turnId, returned);
-      }
-      return result;
+      return await result;
     } finally {
+      leave();
       if (call && !handedOver) this.tasks.release(call);
     }
   }

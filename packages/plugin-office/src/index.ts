@@ -4,7 +4,7 @@ import { processService } from '@aalis/api-process';
 import { reach } from '@aalis/api-reach';
 import { sandbox } from '@aalis/api-sandbox';
 import { storage } from '@aalis/api-storage';
-import { tools, withToolGroups } from '@aalis/api-tools';
+import { type BoundTools, type RegisteredTool, tools, withToolGroups } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -82,7 +82,11 @@ function registerOffice(caps: Caps): void {
     description: '创建和编辑 Word、Excel、PPT、PDF 文档',
   });
 
-  const tools = withToolGroups(caps.tools.use, ['office']);
+  // 都声明按叫的先后做：各次改的是内存里同一份文档，pdf_convert 转的是前面刚存下的文件，新建一份会挤掉最久没用的一份
+  const grouped = withToolGroups(caps.tools.use, ['office']);
+  const tools: BoundTools = Object.assign(Object.create(grouped), {
+    register: (tool: Omit<RegisteredTool, 'pluginName'>) => grouped.register({ ...tool, inOrder: true }),
+  });
 
   if (cfg.docx.enabled) {
     const author = (caps.paths.present ? caps.paths.use : DEFAULT_APP_NAMES).displayName;

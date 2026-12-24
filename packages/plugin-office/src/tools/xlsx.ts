@@ -2,12 +2,12 @@ import type { BoundTools } from '@aalis/api-tools';
 import ExcelJS from 'exceljs';
 import type { DocSessionManager } from '../session.js';
 import {
+  approveSave,
   type CellValue,
   cellRow,
   documentPath,
   hexColor,
   type OfficeLocal,
-  saveLocal,
   saveParameters,
   xmlText,
 } from '../utils.js';
@@ -660,13 +660,13 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
-    inOrder: true,
     async handler(args, callCtx) {
       const { docId, filename } = args as { docId: string; filename?: string };
+      const write = await approveSave(local, callCtx, sessions.require(docId, 'xlsx'), filename);
       using session = sessions.beginSave(docId, 'xlsx');
       const wb = session.doc as ExcelJS.Workbook;
       const buffer = await wb.xlsx.writeBuffer();
-      const path = await saveLocal(local, callCtx, session, Buffer.from(buffer), filename);
+      const path = await write(Buffer.from(buffer));
       sessions.remove(docId);
       return JSON.stringify({
         success: true,

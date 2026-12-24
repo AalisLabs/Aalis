@@ -22,6 +22,7 @@ async function start(
   approve = async () => {},
   options = {},
   image?: Uint8Array,
+  beforeWrite = async () => {},
 ) {
   const writes: string[] = [];
   let saved: Buffer;
@@ -41,6 +42,7 @@ async function start(
       local: () => ({
         createReadStream: async () => Readable.from([await readImage()]),
         writeFile: async (path: string, data: Buffer) => {
+          await beforeWrite();
           saved = data;
           writes.push(path);
           return path;
@@ -451,10 +453,10 @@ it.each([
   ['ppt', 'add_slide', {}],
   ['doc', 'add_list', { items: ['迟到'] }],
   ['pdf', 'add_page', {}],
-] as const)('保存 %s 等待许可期间拒绝编辑与重复保存，成功后释放会话', async (kind, op, args) => {
+] as const)('保存 %s 写文件期间拒绝编辑与重复保存，成功后释放会话', async (kind, op, args) => {
   const entered = deferred(),
     release = deferred();
-  const { run, writes } = await start(kind, 'sample', async () => {
+  const { run, writes } = await start(kind, 'sample', undefined, {}, undefined, async () => {
     entered.resolve();
     await release.promise;
   });
@@ -470,6 +472,61 @@ it.each([
   }
   expect(writes).toEqual(['sample']);
   await expect(run(op, args)).rejects.toThrow(/不存在/);
+});
+it.each(['excel', 'ppt', 'doc', 'pdf'])('保存 %s 之后换个位置再保存：文档已释放，不交判定', async kind => {
+  const approve = vi.fn(async () => {});
+  const { run } = await start(kind, 'sample', approve);
+  await run('save', {});
+  await expect(run('save', { filename: 'other' })).rejects.toThrow(/不存在/);
+  expect(approve).toHaveBeenCalledOnce();
+});
+it.each([
+  ['excel', 'set_cells', { data: [['后加']] }, /sharedStrings\.xml$/, '<t>后加</t>'],
+  ['ppt', 'add_text', { text: '后加' }, /slide1\.xml$/, '<a:t>后加</a:t>'],
+  ['doc', 'add_list', { items: ['后加'] }, /word\/document\.xml$/, '>后加</w:t>'],
+] as const)('保存 %s 等待许可期间加的内容一并存进文件', async (kind, op, args, part, text) => {
+  let edit = async () => {};
+  const { run, xml } = await start(kind, 'sample', () => edit());
+  if (kind === 'ppt') await run('add_slide', {});
+  edit = async () => void (await run(op, args));
+  await run('save', {});
+  expect(xml(part)).toContain(text);
+});
+it('写文件失败的保存：文档留着，改过再存照样成', async () => {
+  let full = true;
+  const { run, writes } = await start('excel', 'sample', undefined, {}, undefined, async () => {
+    if (full) throw new Error('磁盘满了');
+  });
+  await expect(run('save', {})).rejects.toThrow('磁盘满了');
+  full = false;
+  await run('set_cells', { data: [['再改']] });
+  await run('save', {});
+  expect(writes).toEqual(['sample']);
+});
+it('往没有的一页放图片当场报错，不交判定', async () => {
+  const approve = vi.fn(async () => {});
+  const { run } = await start('ppt', 'sample', approve);
+  await expect(run('add_image', { source: 'sample.png' })).rejects.toThrow('幻灯片 0 不存在');
+  expect(approve).not.toHaveBeenCalled();
+});
+it('等图片的许可期间又加了一页：没写页码的仍放在叫的那一刻的最后一页', async () => {
+  let addSlide = async () => {};
+  const { run, xml } = await start('ppt', 'sample', () => addSlide());
+  await run('add_slide', {});
+  addSlide = async () => void (await run('add_slide', {}));
+  await run('add_image', { source: 'sample.png' });
+  addSlide = async () => {};
+  await run('save', {});
+  expect([xml(/slides\/slide1\.xml$/), xml(/slides\/slide2\.xml$/)].map(slide => slide.includes('<p:pic>'))).toEqual([
+    true,
+    false,
+  ]);
+});
+it('保存 pdf 等待许可期间加的一页一并存进文件', async () => {
+  let edit = async () => {};
+  const { run } = await start('pdf', 'sample', () => edit());
+  edit = async () => void (await run('add_page', {}));
+  expect(await run('save', {})).toMatchObject({ pages: 2 });
 });
 it.each(['XFE1', 'A0', 'A1:B1048577', 'A1:B1:C1'])('条件格式拒绝非法区域 %s 且不留下规则', async range => {
   const { run, xml } = await start();
@@ -683,10 +740,22 @@ it.each(['doc', 'ppt'])('保存 %s 后才读完的图片不能追加到已释放
   await expect(insert).rejects.toThrow(/不存在/);
 });
 it('嵌入字体期间开始保存，写入 PDF 的文字不能报成功', async () => {
-  const { run } = await start('pdf');
+  const entered = deferred(),
+    release = deferred();
+  const { run, doc } = await start('pdf', 'sample', undefined, {}, undefined, async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  const { pdfDoc } = doc as { pdfDoc: { embedFont(name: string): Promise<unknown> } };
+  const embed = pdfDoc.embedFont.bind(pdfDoc);
+  vi.spyOn(pdfDoc, 'embedFont').mockImplementation(async name => {
+    await entered.promise;
+    return embed(name);
+  });
   const edit = run('add_text', { text: 'text' });
   const saving = run('save', {});
   await expect(edit).rejects.toThrow(/保存/);
+  release.resolve();
   await saving;
 });
 

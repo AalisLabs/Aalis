@@ -1,26 +1,9 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { agent } from '../../packages/api-agent/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import agentPlugin from '../../packages/plugin-agent/src/index.js';
-import authorityPlugin from '../../packages/plugin-authority/src/index.js';
-import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import reachPlugin from '../../packages/plugin-reach/src/index.js';
-import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
-import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { hostedApp } from '../fixtures/app.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
-import { registerHubs } from '../fixtures/hubs.js';
-import { registerNetwork } from '../fixtures/network.js';
-import { OWNER_TURN, projectSession, type ReachDirs, reachDirs, removeDirs } from '../fixtures/reach-host.js';
-import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { type Call, errorsIn, playSteps } from '../fixtures/agent-steps.js';
+import { type ReachDirs, reachDirs, removeDirs } from '../fixtures/reach-host.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型在同一步里叫的几次文件改动，效果与一次一次叫一样：先写后追加的两段都在，几次追加按叫的先后，先写后编辑的编辑得到。真的
@@ -39,64 +22,10 @@ afterEach(() => {
   removeDirs(dirs);
 });
 
-type Call = readonly [name: string, args: Record<string, string>];
-
-/** owner 的一轮：模型第一步叫 calls 这几次，拿到结果就收尾。交回各次的结果（有 error 的取它）与读工作目录里文件的办法 */
-async function step(calls: readonly Call[], slowFirst = false) {
-  const { app } = hostedApp({ owners: [OWNER_TURN] });
-  await registerHubs(app);
-  provideHostPaths(app, dirs.data, dirs.app);
-  const model = new StepModel(
-    // 会话标题也由它生成，那次不带工具
-    ({ tools, messages }) =>
-      tools && !messages.some(message => message.role === 'tool')
-        ? {
-            content: null,
-            toolCalls: calls.map(([name, args], i) => ({
-              id: `call-${i}`,
-              type: 'function',
-              function: { name, arguments: JSON.stringify(args) },
-            })),
-          }
-        : { content: '好了' },
-    1_000_000,
-  );
-  for (const plugin of [
-    storageLocalPlugin,
-    memoryInMemoryPlugin,
-    sessionManagerPlugin,
-    authorityPlugin,
-    sessionSettingsPlugin,
-    reachPlugin,
-    toolsPlugin,
-    messageArchivePlugin,
-    stepModelPlugin(model),
-  ])
-    await app.plugins.register(plugin, {});
-  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
-  await registerNetwork(app);
-  await app.plugins.register(toolSystemPlugin, {});
-  await pluginsSettled(app);
-  const host = app.bind({ agent, hooks, sessionManager });
-  const work = join(dirs.base, 'work');
-  mkdirSync(work);
-  const sessionId = await projectSession(host.sessionManager.use, work);
-  const results: string[] = [];
-  let first = true;
-  host.hooks.use.middleware('agent:tool:before', async (_data, next) => {
-    const slow = slowFirst && first;
-    first = false;
-    if (slow) await new Promise(resolve => setTimeout(resolve, 50));
-    await next();
-  });
-  host.hooks.use.middleware('agent:tool:after', async (data, next) => {
-    const { error } = JSON.parse(data.result) as { error?: string };
-    if (error) results.push(error);
-    await next();
-  });
-  await host.agent.use.handleMessage({ content: '写', sessionId, ...OWNER_TURN });
-  await app.stop();
-  return { errors: results, read: (path: string) => readFileSync(join(work, path), 'utf-8') };
+/** 模型在一步里叫 calls 这几次。交回各次的错误与读工作目录里文件的办法 */
+async function step(calls: readonly Call[], before?: (n: number) => Promise<void>) {
+  const { results, work } = await playSteps(dirs, [calls], { plugins: [toolSystemPlugin], before });
+  return { errors: errorsIn(results), read: (path: string) => readFileSync(join(work, path), 'utf-8') };
 }
 
 const ROUNDS = Array.from({ length: 60 }, (_, i) => i);
@@ -140,7 +69,9 @@ it('执行前的钩子让先叫的后到：仍按叫的先后', async () => {
       ['file_write', { path: 'f', content: '头' }],
       ['file_append', { path: 'f', content: '尾' }],
     ],
-    true,
+    async n => {
+      if (n === 0) await new Promise(resolve => setTimeout(resolve, 50));
+    },
   );
   expect(errors).toEqual([]);
   expect(read('f')).toBe('头尾');

@@ -64,10 +64,6 @@ export class DocSessionManager {
     session.saving = true;
     return {
       doc: session.doc,
-      path: session.path,
-      assertCurrent: () => {
-        if (this.sessions.get(id) !== session) throw new Error('文档不存在或已过期');
-      },
       [Symbol.dispose]() {
         session.saving = false;
       },

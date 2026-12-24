@@ -25,11 +25,11 @@ import {
 } from 'docx';
 import type { DocSessionManager } from '../session.js';
 import {
+  approveSave,
   checkImageSize,
   documentPath,
   loadImage,
   type OfficeLocal,
-  saveLocal,
   saveParameters,
   xmlText,
 } from '../utils.js';
@@ -744,9 +744,9 @@ export function registerDocxTools(
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
-    inOrder: true,
     async handler(args, callCtx) {
       const { docId, filename } = args as { docId: string; filename?: string };
+      const write = await approveSave(local, callCtx, sessions.require(docId, 'docx'), filename);
       using session = sessions.beginSave(docId, 'docx');
       const { state, title, author: creator, headerFooter = {} } = session.doc as WordDocument;
       const { header, footer, headerAlignment = 'center', footerAlignment = 'center', showPageNumber } = headerFooter;
@@ -806,7 +806,7 @@ export function registerDocxTools(
       });
 
       const buffer = await Packer.toBuffer(doc);
-      const path = await saveLocal(local, callCtx, session, buffer, filename);
+      const path = await write(buffer);
       sessions.remove(docId);
       return JSON.stringify({ success: true, path, size: buffer.length, message: `文档已保存：${path}` });
     },

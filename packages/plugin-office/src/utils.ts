@@ -3,7 +3,6 @@ import type { ReachCredential, ReachService } from '@aalis/api-reach';
 import { type BoundStorage, isWebUrl, localCall, readLocalFileWithin } from '@aalis/api-storage';
 import type { ToolCallContext } from '@aalis/api-tools';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat } from '@aalis/util-file-signature';
-import type { DocSessionManager } from './session.js';
 
 /** XML 1.0 的字符范围按码点判断，保留完整的代理对。竖直制表与换页表示换行。 */
 export function xmlText(text: string): string {
@@ -58,20 +57,23 @@ export function documentPath(credential: Pick<ReachCredential, 'at'>, filename: 
   return credential.at(filename);
 }
 
-/** 把文档存到本机：给了 filename 存到它，没给存到建文档时解析出的位置，按写交判定；交回写入的真实路径 */
-export async function saveLocal(
+/**
+ * 定下文档存到哪，按写交判定：给了 filename 存到它，没给存到建文档时解析出的位置。放行之后交回写入的函数，它交回写入的真实路径。
+ * 调用方在这之后才占住文档、序列化：等放行期间加进文档的内容一并存进去
+ */
+export async function approveSave(
   local: OfficeLocal,
   ctx: ToolCallContext,
-  session: ReturnType<DocSessionManager['beginSave']>,
-  data: Buffer,
+  document: { readonly path: string },
   filename?: string,
-): Promise<string> {
+): Promise<(data: Buffer) => Promise<string>> {
   const call = await localCall(local, ctx);
-  const path = filename === undefined ? session.path : documentPath(call.credential, filename);
+  const path = filename === undefined ? document.path : documentPath(call.credential, filename);
   const files = await call.open([{ effect: 'write', path }]);
-  ctx.signal?.throwIfAborted();
-  session.assertCurrent();
-  return files.writeFile(path, data);
+  return data => {
+    ctx.signal?.throwIfAborted();
+    return files.writeFile(path, data);
+  };
 }
 
 /** 远程图片下载与 plugin-media、ASR 同口径：20 MiB 上限，连接加读完响应体共 15 秒。 */
