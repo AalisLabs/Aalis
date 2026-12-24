@@ -99,6 +99,14 @@ export function truncateChars(str: string, max: number, suffix = ''): string {
   return str.slice(0, end) + suffix;
 }
 
+/** str 的末尾至多 max 个字（UTF-16 码元）：开头正好落在一个代理对中间时整字符丢弃，同 {@link truncateChars} */
+export function tailChars(str: string, max: number): string {
+  if (str.length <= max) return str;
+  const start = str.length - max;
+  const code = str.charCodeAt(start);
+  return str.slice(code >= 0xdc00 && code <= 0xdfff ? start + 1 : start);
+}
+
 // 匹配孤代理：高代理后不跟低代理，或低代理前不接高代理。
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 

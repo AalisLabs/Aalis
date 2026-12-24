@@ -10,6 +10,7 @@ import {
   type ToolCallRequest,
   type ToolExecutionResult,
   type ToolOutputMessage,
+  wrapUntrustedContent,
 } from '../../packages/api-tools/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { BackgroundTasks } from '../../packages/plugin-tools/src/background.js';
@@ -19,6 +20,7 @@ import { type FromTurn, formatTimeLabel, type IncomingMessage } from '../../pack
 import { toWellFormedText, truncateChars } from '../../packages/util-text-normalize/src/index.js';
 import { ownView } from '../fixtures/own-storage.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { NO_MEMORY } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具执行器一层的转后台（plugin-tools）：声明了 background 的工具多两项参数（runInBackground、waitSeconds），
@@ -97,6 +99,7 @@ function world(opts: WorldOptions = {}) {
     limits: { maxWaitSeconds: opts.maxWaitSeconds ?? 600, maxPerSession: opts.maxPerSession ?? 4 },
     signal: lifecycle.signal,
     gateway: { present: !opts.withoutGateway },
+    memory: NO_MEMORY,
   });
   const registry = new ToolRegistry(
     logger,
@@ -773,18 +776,22 @@ describe('输出口', () => {
     const write = w.runs[0].ctx.output as (text: string) => void;
     write('a'.repeat(40_000));
     write(`${'b'.repeat(29_991)}\nzz-last\n`);
-    const all = w.tasks.output(id);
+    const all = await w.tasks.output(id);
     expect(all?.end).toBe(70_000);
     expect(all?.text).toHaveLength(64 * 1024);
     expect(all?.text.endsWith('zz-last\n')).toBe(true);
     expect(all?.truncated).toBe(true);
     write('zz-more');
-    expect(w.tasks.output(id, 70_000)).toEqual({ text: 'zz-more', end: 70_007, truncated: false });
-    expect(w.tasks.output(id, 1_000)?.truncated).toBe(true);
-    expect(w.tasks.output('bg_none')).toBeUndefined();
+    expect(await w.tasks.output(id, 70_000)).toEqual({ text: 'zz-more', end: 70_007, truncated: false });
+    expect((await w.tasks.output(id, 1_000))?.truncated).toBe(true);
+    expect(await w.tasks.output('bg_none')).toBeUndefined();
     const [task] = w.tasks.list();
     expect(task.lastLine).toBe('zz-more');
     expect(task.lastOutputAt).toBe(Date.now());
+    // 空的一笔不算输出
+    const changed = w.changes().length;
+    write('');
+    expect(w.changes()).toHaveLength(changed);
     expect(w.outputs()).toEqual([]);
   });
 
@@ -797,7 +804,7 @@ describe('输出口', () => {
     w.runs[0].finish();
     await flush();
     const look = async () => [
-      w.tasks.output(String(taskId)),
+      await w.tasks.output(String(taskId)),
       w.tasks.list(),
       await w.registry.execute('background_list', {}, turn().ctx),
       await w.registry.execute('background_output', { taskId }, turn().ctx),
@@ -825,13 +832,13 @@ describe('输出口', () => {
     expect(w.tasks.list()[0].status).toBe('interrupted');
     w.runs[0].ctx.output?.('zz-closing\n');
     const closed = { lastLine: 'zz-closing', lastOutputAt: Date.now() };
-    expect(w.tasks.output(String(taskId))?.text).toBe('zz-closing\n');
+    expect((await w.tasks.output(String(taskId)))?.text).toBe('zz-closing\n');
     expect(w.tasks.list()[0]).toMatchObject(closed);
     w.runs[0].finish();
     await flush();
     await vi.advanceTimersByTimeAsync(1000);
     w.runs[0].ctx.output?.('zz-late\n');
-    expect(w.tasks.output(String(taskId))?.text).toBe('zz-closing\n');
+    expect((await w.tasks.output(String(taskId)))?.text).toBe('zz-closing\n');
     expect(w.tasks.list()[0]).toMatchObject(closed);
   });
 
@@ -1320,24 +1327,62 @@ describe('落盘', () => {
     ...over,
   });
 
-  it('读回时还在跑的落成 interrupted（原因写应用重启时还在跑），结束的保持原来的结局；坏条目丢掉并告警', async () => {
+  it('读回时还在跑的落成 interrupted（原因写应用重启时还在跑、最后的输出可能没留下），结束的保持原来的结局；坏条目丢掉并告警', async () => {
     const w = world();
-    const store = memoryStore({
-      tasks: [
-        stored({}),
-        stored({ id: 'bg_old_2', status: 'completed', endedAt: 3_000 }),
-        { id: 'bg_bad', status: 'weird' },
-      ],
+    const ended = stored({
+      id: 'bg_old_2',
+      call: { tool: 'zz_slow', args: { text: 'zz' }, turnId: 'zz-old-turn', callId: 'zz-old-call-2' },
+      status: 'failed',
+      endedAt: 3_000,
+      reason: '<原因>',
     });
+    const store = memoryStore({ tasks: [stored({}), ended, { id: 'bg_bad', status: 'weird' }] });
     await w.tasks.restore(ownView(store.service, 'tools'));
     expect(w.tasks.list().map(t => [t.id, t.status, toSource(t.reason)])).toEqual([
-      ['bg_old_1', 'interrupted', '应用重启时还在跑'],
-      ['bg_old_2', 'completed', undefined],
+      ['bg_old_1', 'interrupted', '应用重启时还在跑，最后的输出可能没有留下来'],
+      ['bg_old_2', 'failed', '<原因>'],
     ]);
-    expect(w.tasks.list()[0].endedAt).toBe(2_000);
+    expect(w.tasks.list()[1]).toEqual(ended);
+    expect(w.changes()).toMatchObject([{ task: { id: 'bg_old_1' } }, { task: { id: 'bg_old_2' } }]);
     expect(w.warnings.some(m => m.includes('1 条'))).toBe(true);
-    expect(store.saved()?.tasks.map(t => t.status)).toEqual(['interrupted', 'completed']);
-    expect(w.tasks.output('bg_old_1')).toEqual({ text: '', end: 0, truncated: false });
+    expect(store.saved()?.tasks.map(t => t.status)).toEqual(['interrupted', 'failed']);
+    // 没留下的写明没给全
+    expect(await w.tasks.output('bg_old_1')).toEqual({ text: '', end: 0, truncated: true });
+  });
+
+  it.each([
+    {
+      how: '一条读不懂',
+      seed: { tasks: [stored({ status: 'completed', endedAt: 3_000 }), { id: 'bg_bad', status: 'weird' }] },
+      left: ['bg_old_1'],
+    },
+    {
+      how: '两条 id 相同',
+      seed: { tasks: [1, 2].map(() => stored({ status: 'completed', endedAt: 3_000 })) },
+      left: ['bg_old_1'],
+    },
+    { how: '整份读不懂', seed: [], left: [] },
+  ])('读回时登记里$how：告警，丢掉、重写，下次重启不再告警', async ({ seed, left }) => {
+    const store = memoryStore(seed);
+    for (const warnings of [1, 0]) {
+      const w = world();
+      await w.tasks.restore(ownView(store.service, 'tools'));
+      await flush();
+      expect(w.warnings).toHaveLength(warnings);
+      expect(store.saved()?.tasks.map(t => t.id)).toEqual(left);
+    }
+  });
+
+  it('进程没了时起得早、很久没有输出，一直在跑的：重启之后不当成最旧的，挤掉的是更早结束的', async () => {
+    const w = world();
+    const ended = Array.from({ length: 20 }, (_, i) =>
+      stored({ id: `bg_done_${i}`, status: 'completed', endedAt: 3_000 + i }),
+    );
+    await w.tasks.restore(ownView(memoryStore({ tasks: [stored({}), ...ended] }).service, 'tools'));
+    const list = w.tasks.list();
+    expect(list).toHaveLength(20);
+    expect(list[0]).toMatchObject({ id: 'bg_old_1', status: 'interrupted', endedAt: Date.now() });
+    expect(list[1].id).toBe('bg_done_1');
   });
 
   it('宿主写的被打断的原因是文字对象：落盘，重启读回仍在；交给模型的是原文', async () => {
@@ -1437,6 +1482,63 @@ describe('落盘', () => {
         .sort(),
     ).toEqual(['bg_old_1', String(early.taskId)].sort());
     expect(store.saved()?.tasks).toHaveLength(2);
+  });
+
+  it('存储走开又回来：登记不再读一次', async () => {
+    const w = world();
+    const store = memoryStore({ tasks: [stored({ status: 'completed', endedAt: 3_000 })] });
+    await w.tasks.restore(ownView(store.service, 'tools'));
+    await w.tasks.restore(ownView(store.service, 'tools'));
+    expect(w.tasks.list()).toHaveLength(1);
+    expect(w.warnings).toEqual([]);
+  });
+
+  it('存储走开时删掉的会话：存储回来就写进登记，不等下一次状态变化', async () => {
+    const w = world();
+    w.slow();
+    const store = memoryStore({ tasks: [stored({ sessionId: OTHER, status: 'completed', endedAt: 3_000 })] });
+    let away = false;
+    const writeFile = async (uri: string, data: string) => {
+      if (away) throw new Error('zz 存储不在');
+      return store.service.writeFile(uri, data);
+    };
+    const own = ownView({ ...store.service, writeFile } as StorageService, 'tools');
+    await w.tasks.restore(own);
+    await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx);
+    await flush();
+    const saved = () => store.saved()?.tasks.map(({ sessionId, status }) => [sessionId, status]);
+    const before = [
+      [OTHER, 'completed'],
+      [SESSION, 'running'],
+    ];
+    expect(saved()?.sort()).toEqual(before);
+    away = true;
+    w.tasks.deleteSession(OTHER);
+    await flush();
+    expect(saved()?.sort()).toEqual(before);
+    away = false;
+    await w.tasks.restore(own);
+    await flush();
+    expect(saved()).toEqual([[SESSION, 'running']]);
+  });
+
+  it('读回的途中写不进、随后存储回来：那一次没写成的补写上', async () => {
+    const w = world();
+    const store = memoryStore({ tasks: [stored({})] });
+    let refuse: ((err: Error) => void) | undefined;
+    const own = ownView(
+      {
+        ...store.service,
+        writeFile: (uri, data) =>
+          refuse ? store.service.writeFile(uri, data) : new Promise((_, reject) => (refuse = reject)),
+      } as StorageService,
+      'tools',
+    );
+    await w.tasks.restore(own);
+    void w.tasks.restore(own);
+    refuse?.(new Error('<断了>'));
+    await flush();
+    expect(store.saved()?.tasks.map(task => task.status)).toEqual(['interrupted']);
   });
 
   it('命令的退出码随登记落盘，读回后照样在', async () => {
@@ -1715,6 +1817,9 @@ describe('四个后台任务工具', () => {
     expect(done).toMatchObject({ status: 'completed', result: 'zz-final', endedAt: at });
   });
 
+  /** 结果从中间单取的一页开头带的边界 */
+  const MARK = wrapUntrustedContent('', '工具结果的中间一段');
+
   /**
    * 从 after 起照 hint 一路取到底，交回各页与拼起来的输出、结果。输出给完才给结果，两样都不从代理对中间断开；字放得进上限时
    * 每一页都不超过它
@@ -1725,7 +1830,7 @@ describe('四个后台任务工具', () => {
     for (;;) {
       const given = await w.registry.execute('background_output', { taskId, after }, turn({ resultMaxTokens }).ctx);
       const page = parse(given);
-      const [output, result] = [String(page.output), String(page.result ?? '')];
+      const [output, result] = [String(page.output), String(page.result ?? '').replace(MARK, '')];
       expect([toWellFormedText(output), toWellFormedText(result)]).toEqual([output, result]);
       if (output) expect(got.result).toBe('');
       got.output += output;
@@ -1773,8 +1878,7 @@ describe('四个后台任务工具', () => {
     // 正好放得下就一次给完
     expect(await take(0, tokens)).toEqual(whole);
 
-    const least = estimateTextTokens((await take(0, 1)).content) + 20;
-    expect(least).toBeLessThan(tokens / 3);
+    const least = estimateTextTokens((await take(0, 1)).content) + estimateTextTokens(MARK) + 20;
     for (const bound of [tokens - 1, Math.ceil(tokens / 2), least, 1]) {
       const { output, result, pages } = await takeAll(w, taskId, bound);
       expect({ output, result }).toEqual({ output: text, result: content });
@@ -1783,7 +1887,7 @@ describe('四个后台任务工具', () => {
       expect(pages.flatMap(page => page.images ?? [])).toEqual(images);
       expect(pages.findIndex(page => page.images)).toBe(pages.findIndex(page => page.result !== undefined));
       for (const { images: _images, ...page } of pages) {
-        if (bound === 1) expect(`${page.output}${page.result ?? ''}`.length).toBeLessThanOrEqual(2);
+        if (bound === 1) expect(`${page.output}${page.result ?? ''}`.replace(MARK, '').length).toBeLessThanOrEqual(2);
         // 放得下的都给：再多一个字就放不下
         const at = Number(page.end);
         const [next = ''] = all.slice(at);
@@ -1792,9 +1896,12 @@ describe('四个后台任务工具', () => {
         expect(estimateTextTokens(JSON.stringify({ ...page, end: at + next.length, ...wider }))).toBeGreaterThan(bound);
       }
     }
-    // 取过的不再给；位置不能是负的
+    // 取过的不再给；负数从末尾往回数，比全文还长时从头给
     expect(parse(await take(all.length))).toMatchObject({ output: '', result: '', end: all.length });
-    expect(parse(await take(-1))).toEqual({ error: 'after 要是不小于 0 的整数' });
+    expect(await take(-all.length - 1)).toEqual(whole);
+    const tail = [...all].slice(-3).join('');
+    const ended = parse(await take(-tail.length));
+    expect(`${ended.output}${ended.result}`.replace(MARK, '')).toBe(tail);
   });
 
   it('background_output 取到一半任务结束：取过的位置照旧有效，剩下的输出与结果接着给，一个字不漏', async () => {
@@ -1931,7 +2038,7 @@ describe('四个后台任务工具', () => {
     );
     const tokens = estimateTextTokens(whole.content);
     // 从最短的给得全之后量起：它给全时少一个 hint，整份反而短一截
-    const least = estimateTextTokens((await wait(1)).content) + 80;
+    const least = estimateTextTokens((await wait(1)).content) + estimateTextTokens(MARK) + 80;
     expect(least).toBeLessThan(tokens / 2);
     for (let bound = least; bound < tokens; bound++) {
       const { content, images, rows } = await wait(bound);

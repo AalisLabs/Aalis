@@ -7,6 +7,7 @@ import { BackgroundTasks, DEFAULT_LIMITS } from '../../packages/plugin-tools/src
 import { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { NO_MEMORY } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // 执行器的申请参数 `_approval`：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）与声明了 touches 的工具（碰的有在范围外的
@@ -38,6 +39,7 @@ function setup() {
     limits: DEFAULT_LIMITS,
     signal: new AbortController().signal,
     gateway: { present: true },
+    memory: NO_MEMORY,
   });
   const notices: Array<{ notice: Notice; cleared: boolean }> = [];
   const tools = new ToolRegistry(

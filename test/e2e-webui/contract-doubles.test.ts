@@ -241,7 +241,7 @@ function backgroundDouble() {
       bus.current = events.use;
       provide.use(backgroundTasks, {
         list: filter => tasks.filter(task => filter?.sessionId === undefined || task.sessionId === filter.sessionId),
-        output: id =>
+        output: async id =>
           tasks.some(task => task.id === id) ? { text: `${LAST_LINE}\n`, end: 7, truncated: false } : undefined,
         stop: async id => tasks.find(task => task.id === id),
         moveToBackground: () => 0,

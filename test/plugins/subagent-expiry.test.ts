@@ -46,7 +46,7 @@ const backgroundPlugin = (tasks: BackgroundTask[]) =>
     apply: ({ provide }) => {
       provide.use(backgroundTasks, {
         list: ({ sessionId } = {}) => tasks.filter(task => sessionId === undefined || task.sessionId === sessionId),
-        output: () => undefined,
+        output: async () => undefined,
         stop: async () => undefined,
         moveToBackground: () => 0,
       });

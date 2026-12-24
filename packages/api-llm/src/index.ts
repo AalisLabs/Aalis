@@ -887,6 +887,11 @@ export function estimateTextTokens(text: string): number {
   return Math.ceil(tokens);
 }
 
+/** maxTokens（缺省不限）至多装得下几个字：一个 token 至多 3.5 个字，比这更长的文字不用整份拿来试 */
+export function charsWithin(maxTokens = Infinity): number {
+  return Math.ceil(3.5 * maxTokens);
+}
+
 /**
  * part(n) 里 n 最大、估出来又不超过 maxTokens（缺省不限）的那一份，n 从 least 到 most，都放不下时取 least。工具的结果据
  * ToolCallContext 的 resultMaxTokens 定给多少：超过的会从尾部截掉，模型看不到给到了哪里

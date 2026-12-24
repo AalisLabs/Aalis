@@ -368,8 +368,8 @@ describe('插件按会话管理的场所给注册表', () => {
     const child = await sm.createChildSession(root.id, {});
     const other = await sm.createSession({ name: 'd' }, { createdFrom: 'webui' });
     registry.register(tool('local', '项目的', { place: `workspace:${workspace.id}` }));
-    expect(names(registry.getDefinitions({ sessionId: root.id }))).toEqual(['local']);
-    expect(names(registry.getDefinitions({ sessionId: child.id }))).toEqual(['local']);
+    expect(names(registry.getDefinitions({ sessionId: root.id }))).toEqual(['local', 'background_output']);
+    expect(names(registry.getDefinitions({ sessionId: child.id }))).toEqual(['local', 'background_output']);
     expect(names(registry.getDefinitions({ sessionId: other.id }))).toEqual([]);
   });
 });

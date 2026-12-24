@@ -7256,7 +7256,7 @@ describe('接 agent 与网关', () => {
     const expected = {
       status: 'failed',
       display: { kind: 'command', command: 'npm test', exitCode: 1 },
-      result: expect.stringContaining('[工具输出已截断'),
+      result: expect.stringMatching(/^\[工具结果共 \d+ 字符，这里给了开头/),
     };
     expect(card(c.timeline(s.id, sub))).toMatchObject(expected);
     const fresh = client(host.sessionProtocol.use);

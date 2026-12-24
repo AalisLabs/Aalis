@@ -10,6 +10,9 @@
 
 ## 未发布
 
+- @aalis/plugin-tools、@aalis/plugin-agent：工具的结果太长、只给了她一部分的，全文留在记忆里，结果开头写明怎么取：她用 `background_output` 取任意一段（`after` 填负数从末尾往回数），或用 `find` 按字找。后台任务的输出与结果同样留着，重启之后照样取得到，进程被强制结束的至多少最后一秒的输出。一次调用留最近约 800 万字。重启时还在跑的算最近结束的；原先按最后一次输出的时刻算，起得早、很久没有输出的当成最旧的从列表里挤掉。清空消息历史与删会话时一并清掉。原先前台调用截掉的部分取不回来；后台任务的输出只留末尾 64 KiB，重启就没了。记忆服务在时，会话里有别的工具就给她 `background_output`，不要的在会话的工具页单独关掉。同一轮里较早的工具结果压成一行摘要时，写着怎么取的那一句整段留着，后面照旧留 100 字。
+- @aalis/plugin-tool-system、@aalis/plugin-custom-tools、@aalis/api-sandbox：命令的输出太长时给开头与末尾，中间写明略去多少字。原先只给开头，写在末尾的报错与汇总她看不到。`maxOutputSize` 改为按字数算，原先按字节算。
+- @aalis/api-tools（破坏性）：`BackgroundTaskService.output` 改为返回 Promise；`ToolService` 加 `keepResult`，自己实现工具注册表的要补上；调用上下文加 `keep`，结果只给得出一部分的工具用它留下写进 `output` 的全文。
 - @aalis/plugin-session-server：新指令 `/continue`，接着做本会话里被打断的最近一轮（同 WebUI 的「继续」），终端、QQ 等各平台都能用。那一轮里说过话的人与 owner 能用，不看等级；续的那一轮仍算原来那些人的。不排队，接不上时当场说明原因。被打断之后清掉了消息历史的没有可接着做的：`/continue` 与「继续」都不再开轮，会话列表也不再标着被打断。@aalis/api-session-manager、@aalis/plugin-session-manager：清了消息历史时去掉 `lastTurn.origin`、发 `session:updated`。
 - @aalis/schema-config、@aalis/core：配置的顶层条目（字段、分组、数组）可以写 `live: true`，改了当场生效、不重载插件，插件用 @aalis/core 的 `liveConfig(schema, caps)` 现读。`parseConfig` 与 `ConfigOf` 不含这类条目；宿主提供配置文档时，运行态配置（`caps.config`、`getPlugin(id).config`）里也没有。写了 `session` 的字段本来就不重载，不用再写。schema-config 另新增 `isLiveEntry`、`withoutLiveEntries`、`liveConfigReader` 与类型 `LiveConfigOf`。写法见 [改了当场生效的配置](docs/core/config.md#改了当场生效的配置)。
 - @aalis/core：插件正在启动，或启动失败、回滚还没做完时，手改配置文件或经 `applyPluginConfig` 改了它的配置都按新值重来，改的只是可按会话覆盖的字段、或密钥换指到值相同的另一个键也一样。原先运行态比不出变化时不重来：手改的一律如此，`applyPluginConfig` 只在回滚做完、显示 `error` 之后才重试。
@@ -178,7 +181,8 @@
 - @aalis/plugin-webui-client：Mermaid 图画到一半把页面卡死的（源码里一个很大的数就能这样，如方块图的 `space:99999999`）、画的途中关掉了页面的，再打开时先不画，显示源码、原因与「重试」，点了再画。原先每次打开这个会话都卡死，从网页上再也看不了它。群里的人让她画一张就能这样。
 - @aalis/plugin-webui-client：Mermaid 图的字里写了图片（`<img>`）的，照写的字显示，不当图片。原先浏览器一直不去取的图片（懒加载又不显示的）让画图停在那里等：这个页面里之后的每张图都停在源码、不写原因，要整页刷新。群里一段图就能这样。
 - @aalis/plugin-tool-system、@aalis/plugin-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-onebot：`file_list`、`list_skills`、`scheduler_list_jobs`，以及 OneBot 列群成员、群、好友与自己被禁言的群的四个工具，一页放不进单条工具结果的上限（缺省是模型窗口的 15%）时少给几条，结果里的 `next_offset` 写明下一页从哪起。原先照要的条数给，尾部被截掉，她照「上次 offset + limit」往下翻，截掉的几条就漏了：32K 的窗口里列 50 个中文长文件名、一次要 200 个群成员，128K 的窗口里一次要 200 个中文长文件名都会超。
-- @aalis/api-llm：加 `largestFitting`、`fitEntries` 与 `fitPage`，工具的结果据 `resultMaxTokens` 定给多少时用。
+- @aalis/api-llm：加 `largestFitting`、`fitEntries`、`fitPage` 与 `charsWithin`，工具的结果据 `resultMaxTokens` 定给多少时用。
+- @aalis/util-text-normalize：加 `tailChars`，取末尾至多几个字、不切开代理对。
 - @aalis/plugin-webui-client：同一句失败提示还挂着时不再往上加一条（来源不同的、带「撤销」这类操作的照加）。原先自动重复的失败一条条堆起来，如数据盘写满时每来一条回复就多一条「没标成已读」，不会自己消失，手机上盖住页面，得一条一条关。
 - @aalis/plugin-webui-client：连文件回滚（或撤销回滚）有几处没回去时，提示里把各处连原因都列出来，「查看日志」打开检查点插件的日志。原先只写第一处，另外几个文件是哪几个看不到；「查看日志」打开的是会话服务的日志，写着全部原因的那一行不在那里。
 - @aalis/plugin-persona：人设卡的 `nick_name` 里不加引号的数字（如 `- 2233`）照写的收下，叫她 2233 她应；只写一个数字、不写成列表的也一样。原先 YAML 把它读成数字，这一项悄悄丢掉。别的类型（如 `true`）写在列表里时记一条警告，写明是第几项。
@@ -1393,7 +1397,7 @@
 - @aalis/plugin-mcp-client、@aalis/plugin-mcp-server：自报的名字按应用名派生（`<应用名>-mcp-client`、`<应用名>-mcp-server`），没给应用名时与原先相同。plugin-mcp-server（破坏性）：导出的 `buildMcpServer` 多一个必填的参数 `name`（应用名）。
 - @aalis/plugin-memory-mongodb：`database` 留空时派生的库名以应用名开头，没给应用名时与原先相同。
 - 上面用到显示名或应用名的插件新增可选依赖 `host-paths`，宿主不提供时按 `DEFAULT_APP_NAMES`。
-- @aalis/plugin-code-sandbox-os、@aalis/plugin-package-manager、@aalis/plugin-reach、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya、@aalis/plugin-tools、@aalis/util-chromium：说明与报错里提到运行着的应用时不再写「Aalis」，改称「本应用」「应用」；plugin-tools 的后台任务被打断的原因改为「应用重启时还在跑」「应用停止或工具注册表停用时还在跑」。
+- @aalis/plugin-code-sandbox-os、@aalis/plugin-package-manager、@aalis/plugin-reach、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya、@aalis/plugin-tools、@aalis/util-chromium：说明与报错里提到运行着的应用时不再写「Aalis」，改称「本应用」「应用」；plugin-tools 的后台任务被打断的原因改为「应用重启时还在跑，最后的输出可能没有留下来」「应用停止或工具注册表停用时还在跑」。
 
 ### 给已登记的插件包换代码
 

@@ -42,7 +42,7 @@ import {
   TURN_STOPPED,
   within,
 } from './background.js';
-import { backgroundTaskTools } from './background-tools.js';
+import { backgroundTaskTools, OUTPUT_TOOL } from './background-tools.js';
 import { t } from './texts.js';
 
 /** 工具的权限声明：没写的只有 owner、要确认 */
@@ -245,8 +245,8 @@ class SeatTable<T> {
  * - register() 返回退订，退订按条目身份，由绑定门面在激活撤回时调用
  * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子：处理函数之前过；声明了 touches 的在处理函数交取用判定（approveFor）时过
  *
- * 声明了 background 的工具由执行器转后台（见 background.ts）；四个后台任务工具只在选上的工具里有可转后台的时才可见，它们自己也认
- * 开关。
+ * 声明了 background 的工具由执行器转后台（见 background.ts）；四个后台任务工具只在选上的工具里有可转后台的时才可见，取全文的那个在
+ * 记忆服务在时选上了别的工具就可见，它们自己也认开关。
  */
 export class ToolRegistry implements ToolService {
   private readonly tools = new SeatTable<Entry>();
@@ -509,34 +509,35 @@ export class ToolRegistry implements ToolService {
 
   /**
    * 看得见的登记里选上的（{@link isSelected}），按工具表的次序；不给 selection 即全部。选上的里除了只为找工具的没有别的时一条都
-   * 不给；有可转后台的时末尾另有四个后台任务工具里选上的。列举面与执行面共用这一个判据
+   * 不给；有的话末尾另有后台任务工具（见 {@link taskExposures}）里选上的。列举面与执行面共用这一个判据
    */
   private chosen(visible: Exposure[], selection: ToolSelection | undefined): Exposure[] {
     const picked = (list: Exposure[]) => (selection ? list.filter(e => isSelected(e.entry, selection)) : list);
     const own = picked(visible);
     if (own.every(e => e.entry.tool.lookup)) return [];
-    return own.some(e => e.entry.yieldSeconds !== undefined) ? [...own, ...picked(this.taskExposures())] : own;
+    return [...own, ...picked(this.taskExposures(own.some(e => e.entry.yieldSeconds !== undefined)))];
   }
 
-  /** 四个后台任务工具露出原名 */
-  private taskExposures(): Exposure[] {
-    return [...this.taskTools.values()].map(entry => ({ entry, exposed: entry.definition.function.name }));
+  /** 此刻给的后台任务工具，露出原名：有可转后台的工具时四个都给；没有时，全文留得下的话给取全文的那一个 */
+  private taskExposures(background: boolean): Exposure[] {
+    return [...this.taskTools]
+      .filter(([name]) => background || (name === OUTPUT_TOOL && this.tasks.keepsTexts))
+      .map(([exposed, entry]) => ({ entry, exposed }));
   }
 
-  /** 有可转后台的登记：有时全部登记才带四个后台任务工具，listed 与 aliasesOf 共用这一个判据 */
-  private offersTasks(): boolean {
-    return this.tools.rows().some(row => row.value.yieldSeconds !== undefined);
+  /** 全部登记带的后台任务工具，listed 与 aliasesOf 共用这一个判据 */
+  private offeredTasks(): Exposure[] {
+    return this.taskExposures(this.tools.rows().some(row => row.value.yieldSeconds !== undefined));
   }
 
-  /** 全部登记此刻露出的样子，按工具表的次序；有可转后台的登记时另带四个后台任务工具。getAll 与工具页按它列 */
+  /** 全部登记此刻露出的样子，按工具表的次序，末尾另带后台任务工具（见 {@link taskExposures}）。getAll 与工具页按它列 */
   listed(): Exposure[] {
-    return [...this.exposures(), ...(this.offersTasks() ? this.taskExposures() : [])];
+    return [...this.exposures(), ...this.offeredTasks()];
   }
 
-  /** 与 getAll 同一份：同名的各行按工具表的次序；后台任务工具有可转后台的登记时才有 */
+  /** 与 getAll 同一份：同名的各行按工具表的次序；后台任务工具此刻给的才有 */
   aliasesOf(name: string): string[] {
-    const task = this.taskTools.get(name);
-    if (task) return this.offersTasks() ? [task.alias] : [];
+    if (this.taskTools.has(name)) return this.offeredTasks().flatMap(e => (e.exposed === name ? [e.entry.alias] : []));
     return this.tools.named(name).map(row => row.value.alias);
   }
 
@@ -692,8 +693,11 @@ export class ToolRegistry implements ToolService {
     const taken = takeApproval(args, tool.sandboxed === true);
     if (typeof taken === 'string') return failure(taken);
     const { args: callArgs, approval } = taken;
-    // 出沙箱的申请交给处理函数
-    const escaping = approval.request && { escape: approval.request };
+    // 出沙箱的申请交给处理函数；取全文的工具够不着的，不给留全文的口子
+    const given = {
+      ...(approval.request && { escape: approval.request }),
+      ...(!givesOutput(reachable) && { keep: undefined }),
+    };
 
     // 可转后台的工具：执行器的两项参数先取出，再做参数校验、过守卫、交给工具（审批事实里没有它们）
     let toolArgs = callArgs;
@@ -756,7 +760,7 @@ export class ToolRegistry implements ToolService {
           ...running,
           output: this.tasks.outputFor(callCtx),
           approveFor: judgments => this.guard(entry, toolArgs, running, approval, judgments),
-          ...escaping,
+          ...given,
         });
       }
       handedOver = true;
@@ -767,11 +771,16 @@ export class ToolRegistry implements ToolService {
         display: tool.display,
         awaitsJudgment: tool.touches !== undefined,
         approve: (ctx, judgments) => this.guard(entry, toolArgs, ctx, approval, judgments),
-        invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...escaping }),
+        invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...given }),
       });
     } finally {
       if (call && !handedOver) this.tasks.release(call);
     }
+  }
+
+  async keepResult(callCtx: ToolCallRequest, result: string): Promise<string | undefined> {
+    const reachable = this.chosen(this.visible(callCtx.sessionId), callCtx.selection);
+    return givesOutput(reachable) ? this.tasks.keepResult(callCtx, result) : undefined;
   }
 
   /**
@@ -876,6 +885,9 @@ export class ToolRegistry implements ToolService {
     return result;
   }
 }
+
+/** 取全文的工具够得着：单独关掉了它的会话，不留全文、不说怎么取 */
+const givesOutput = (reachable: Exposure[]) => reachable.some(({ exposed }) => exposed === OUTPUT_TOOL);
 
 const failure = (message: string): ToolExecutionResult => ({ content: JSON.stringify({ error: message }) });
 

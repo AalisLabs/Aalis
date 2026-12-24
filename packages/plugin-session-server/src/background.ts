@@ -239,8 +239,8 @@ export function createBackground(deps: BackgroundDeps) {
       conn.watchingBackground = true;
       return {};
     },
-    'background/output': ({ taskId, after }) => {
-      const output = registry().output(taskId, after);
+    'background/output': async ({ taskId, after }) => {
+      const output = await registry().output(taskId, after);
       if (!output) throw failure('not-found', t('noTask', { id: taskId }));
       return output;
     },

@@ -188,7 +188,8 @@ declare module '@aalis/api-hooks' {
     };
     'agent:tool:before': { name: string; args: Record<string, unknown>; toolCallContext: ToolCallRequest };
     /**
-     * 一次工具调用执行完：result 可以改写（回给模型、落库的都是改写后的）。metadata 是这次工具结果落库时 tool 消息的元数据，
+     * 一次工具调用执行完：result 可以改写，回给模型、写进消息历史的都是改写后的。工具自己留下的输出全文（ToolCallContext.keep）与后台
+     * 任务的输出、结果不经这里，留的是原文，模型另调工具取它时，那一次的结果经过这里。metadata 是这次工具结果落库时 tool 消息的元数据，
      * 中间件写进去的键随结果落库，供回看历史的一方还原这次调用的结局（如会话服务记下的审批结算、发进房间的消息已被收下）；
      * 回合与调用的 id（登记的键 TurnId、CallId）由 agent 写，中间件不写这两个键
      */

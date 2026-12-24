@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
-import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import type { RegisteredTool, ToolCallContext } from '../../packages/api-tools/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
@@ -44,10 +44,10 @@ function register() {
   );
   if (!exec) throw new Error('exec 没有登记');
   const written: string[] = [];
-  const run = async (command: string, signal?: AbortSignal) => {
+  const run = async (command: string, signal?: AbortSignal, over: Partial<ToolCallContext> = {}) => {
     const out = await exec?.(
       { command },
-      toolContext({ sessionId: 's-exec', output: text => void written.push(text), signal }),
+      { ...toolContext({ sessionId: 's-exec', output: text => void written.push(text), signal }), ...over },
     );
     return JSON.parse(typeof out === 'string' ? out : String(out?.content)) as Record<string, unknown>;
   };
@@ -68,6 +68,27 @@ describe('exec 的输出口', () => {
     // 「好」的 UTF-8 是 e5 a5 bd，前两个字节先写，停一下再写最后一个
     await run("printf '\\345\\245'; sleep 0.2; printf '\\275'");
     expect(written.join('')).toBe('好');
+  });
+});
+
+describe('exec 的长输出', () => {
+  it.skipIf(!posix)('放不进单条结果的上限：给开头与末尾，留下全文、写明怎么取', async () => {
+    const { run, written } = register();
+    const kept: number[] = [];
+    const keep = async () => {
+      kept.push(written.join('').length);
+      return '取法';
+    };
+    const command = 'i=0; while [ $i -lt 2000 ]; do echo "line $i"; i=$((i+1)); done; echo zz-error; exit 3';
+    const result = await run(command, undefined, { resultMaxTokens: 500, keep });
+    expect(result).toMatchObject({
+      exitCode: 3,
+      hint: '取法',
+      stdout: expect.stringMatching(/^line 0\n[\s\S]*zz-error\n$/),
+    });
+    // 留的时候全文都已经写进输出口
+    expect(kept).toEqual([written.join('').length]);
+    expect(written.join('')).toContain('line 1999\nzz-error\n');
   });
 });
 

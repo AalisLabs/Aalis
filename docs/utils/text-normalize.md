@@ -21,7 +21,7 @@
 
 ## 2. 导出 API
 
-模块共导出三个函数。本文覆盖 `stripLeakedSpecialTokens`。另两个 `truncateChars` / `toWellFormedText` 处理的是「LLM 请求边界的孤代理（lone surrogate）安全」，属另一议题，本文不展开——参见各自 JSDoc 与 [message-llm-pipeline](../concepts/message-llm-pipeline.md)。
+模块共导出四个函数。本文覆盖 `stripLeakedSpecialTokens`。另三个 `truncateChars` / `tailChars` / `toWellFormedText` 处理的是「LLM 请求边界的孤代理（lone surrogate）安全」，属另一议题，本文不展开——参见各自 JSDoc 与 [message-llm-pipeline](../concepts/message-llm-pipeline.md)。
 
 ### `stripLeakedSpecialTokens(content: string): { sanitized: string; hadLeak: boolean }`
 

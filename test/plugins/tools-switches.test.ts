@@ -196,6 +196,6 @@ describe('按会话的开关字段与 selectionOf', () => {
     const listed = (platform: string) =>
       names(registry.getDefinitions({ selection: registry.selectionOf(local.id, platform), sessionId: local.id }));
     expect(listed('cli')).toEqual([]);
-    expect(listed('webui')).toEqual(['zz_find', 'zz_plain']);
+    expect(listed('webui')).toEqual(['zz_find', 'zz_plain', 'background_output']);
   });
 });

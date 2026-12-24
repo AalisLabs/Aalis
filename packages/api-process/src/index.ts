@@ -67,7 +67,8 @@ export interface SpawnHandle {
   stderr: Readable | null;
   /**
    * 等待子进程结束，结束了才调的随即落定；没起起来的（如没有这个命令）以原因拒绝，没人等的不出错。要它的输出就起了之后马上调
-   * （或自己读 stdout、stderr）：退出时还没人读过的输出已经丢了
+   * （或自己读 stdout、stderr）：退出时还没人读过的输出已经丢了。兑现时，它写出的都已经送到此前挂在 stdout、stderr 上的监听；
+   * 它退出之后管道一直没读完的（孙进程占着、有人暂停了读），等到实现的宽限为止
    */
   wait(): Promise<ExecResult>;
   /** 杀子进程 */

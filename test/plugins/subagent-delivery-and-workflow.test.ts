@@ -13,6 +13,7 @@ import { passingReach } from '../fixtures/reach.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { type SubagentHub, type SubagentHubOptions, startWorkflowSession } from '../fixtures/subagent.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { NO_MEMORY } from '../fixtures/tool-registry.js';
 import { deferred } from '../helpers/deferred.js';
 import { medianTime } from '../helpers/median-time.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -1062,6 +1063,7 @@ async function withBackground(nested = false) {
     limits: { maxWaitSeconds: 600, maxPerSession: 4 },
     signal: new AbortController().signal,
     gateway: { present: true },
+    memory: NO_MEMORY,
   });
   h.host.provide.use(backgroundTasks, tasks);
   const end = deferred();

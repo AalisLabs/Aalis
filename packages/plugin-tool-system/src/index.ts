@@ -24,7 +24,7 @@ const configSchema = defineConfig({
     label: t('shellLabel'),
     fields: {
       enabled: { type: 'boolean', label: t('shellEnabledLabel'), default: true, onInvalid: 'error' },
-      maxOutputSize: { type: 'number', label: t('maxOutputSizeLabel'), default: 65536, min: 1 },
+      maxOutputSize: { type: 'number', label: t('maxOutputSizeLabel'), default: 65536, integer: true, min: 1 },
     },
   },
   file: {

@@ -50,7 +50,8 @@ async function setup(plugin: PluginDefinition, values: Record<string, unknown> =
   host.provide.use(sessionManager, manager);
   await app.plugins.register(plugin);
   await app.plugins.register(sessionValuesPlugin({ [sessionId]: values }));
-  await app.plugins.register(toolsPlugin);
+  // 窗口只有 4096：取全文的工具的定义不算进来
+  await app.plugins.register(toolsPlugin, { toolSwitches: { background_output: 'off' } });
   await app.plugins.register(memoryPlugin);
   await app.plugins.register(archive, { debugLogs: false });
   await app.plugins.register(agentPlugin);

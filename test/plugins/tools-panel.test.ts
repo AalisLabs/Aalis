@@ -114,6 +114,8 @@ async function start({ save = false }: { save?: boolean } = {}) {
 
 const alias = (name: string, place?: string) =>
   hashedName(name, place === undefined ? 'zz-tools' : `zz-tools\u0000${place}`);
+/** 工具注册表自己的、取全文的那一个：记忆服务在就有，排在末尾 */
+const OUTPUT = 'background_output';
 
 describe('会话右侧的工具页', () => {
   it('会话面板页，三个标签；本会话标签按此刻生效的分组与开关写状态，列这个会话看得见的工具', async () => {
@@ -153,6 +155,7 @@ describe('会话右侧的工具页', () => {
       [`session:${alias('zz_b')}`, '开，分组开着'],
       [`session:${alias('zz_plain')}`, '开，分组开着'],
       [`session:${alias('zz_place', place)}`, '开，分组开着'],
+      [`session:${hashedName(OUTPUT, TOOLS)}`, '随别的工具一起给'],
     ]);
   });
 
@@ -206,8 +209,8 @@ describe('会话右侧的工具页', () => {
   it('场所标签列这个场所的工具、写进场所层；全局标签不列限场所的、写进插件配置', async () => {
     const { rows, act, own, place } = await start();
     const names = async (component: string) => (await rows<{ name: string }>(component)).map(r => r.name);
-    expect(await names('tools-place')).toEqual(['zz_a', 'zz_b', 'zz_plain', 'zz_place']);
-    expect(await names('tools-global')).toEqual(['zz_a', 'zz_b', 'zz_plain']);
+    expect(await names('tools-place')).toEqual(['zz_a', 'zz_b', 'zz_plain', 'zz_place', OUTPUT]);
+    expect(await names('tools-global')).toEqual(['zz_a', 'zz_b', 'zz_plain', OUTPUT]);
     await act('toolOff', { rowKey: `place:${alias('zz_place', place)}` });
     expect(own({ layer: { scope: 'place', key: place } }, 'toolSwitches')).toEqual({
       [alias('zz_place', place)]: 'off',
@@ -237,6 +240,7 @@ describe('会话右侧的工具页', () => {
       ['zz_b', '关，分组没开'],
       ['zz_plain', '关，单独关'],
       ['zz_place', '关，分组没开'],
+      [OUTPUT, '随别的工具一起给'],
     ]);
     await act('groupOn', { rowKey: 'place:zz-h' });
     expect(own({ layer: { scope: 'place', key: place } }, 'enabledToolGroups')).toEqual(['zz-g', 'zz-h']);
@@ -263,6 +267,7 @@ describe('会话右侧的工具页', () => {
       ['zz_b', '关，分组没开'],
       ['zz_plain', '关，单独关（按名字）'],
       ['zz_place', '关，分组没开'],
+      [OUTPUT, '随别的工具一起给'],
     ]);
     expect((await act('groupOn', { rowKey: 'global:zz-h' })).status).toBe(200);
     expect(own({ layer: { scope: 'global' } }, 'enabledToolGroups')).toEqual(['zz-h']);
@@ -281,7 +286,7 @@ describe('会话右侧的工具页', () => {
       ...new Set((await rows<{ status: { text: string } }>(component)).map(r => r.status.text)),
     ];
     expect(await texts('groups-session')).toEqual(['关']);
-    expect(await texts('tools-session')).toEqual(['关，分组没开']);
+    expect(await texts('tools-session')).toEqual(['关，分组没开', '随别的工具一起给']);
   });
 
   it('本会话标签按调用者的平台算：平台档写的分组在本会话标签上生效', async () => {
@@ -336,6 +341,7 @@ describe('会话右侧的工具页', () => {
       ['zz_b', local, true, true],
       ['zz_plain', everywhere, true, true],
       ['zz_place', everywhere, true, true],
+      [OUTPUT, '随别的工具一起给', false, true],
     ]);
     expect(toSource(await act('groupOff', { rowKey: 'place:zz-g' }))).toEqual({
       status: 500,

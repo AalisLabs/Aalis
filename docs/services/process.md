@@ -176,6 +176,7 @@ export default definePlugin({
 - `execFile` 非零退出会 **reject**，错误对象上挂 `result: ExecResult`。
 - `spawn().wait()` **不会**因非零退出 reject，只在子进程 `'error'` 时 reject；超时与中止都是正常 resolve。
 - `signal` 已中止时 `spawn` 同步抛出 `signal.reason`，调用方要把 `spawn` 放进 try。
+- `wait()` 兑现时，子进程写出的都已经送到此前挂在 `stdout`、`stderr` 上的监听；它退出之后管道一直没读完的（孙进程占着、有人暂停了读），等到实现的宽限为止。实现方须遵守：边跑边收的一方等到它兑现就留下全文。
 
 ---
 
@@ -210,7 +211,7 @@ process 本身**没有内核级鉴权门**——风险控制落在**调用它的
 
 ## 7. 边界与注意事项
 
-1. **工具层 `maxOutputSize` 是事后截断**。真正的内存上限是 provider 的 `maxBuffer`。自写工具切勿在 process 之上再叠一个无上限累加器。
+1. **工具层 `maxOutputSize` 只管给模型多少**。`wait()` 累积多少由 provider 的 `maxBuffer` 管，超过的部分不再累积、`truncated` 为 true，要末尾的边跑边从 `stdout`、`stderr` 收。自写工具切勿在 process 之上再叠一个无上限累加器。
 2. **`readExternalFile` = confused-deputy**。不要把用户/LLM 可控字符串直接喂进去。给了 `maxBytes` 才先 stat。
 3. **`timeout` 走 SIGKILL，无优雅期，打的是整个进程组。** 中止（`signal`）在 POSIX 下先 SIGTERM、宽限后才 SIGKILL（§2.2）。
 4. **`wait()` 在 `'exit'` 后只等一个短宽限（200ms）就返回。** 子进程退出后孙进程的输出会被丢弃。

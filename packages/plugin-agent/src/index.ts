@@ -177,6 +177,13 @@ type Caps = BoundOf<typeof uses>;
 /** 编排器自己要用的能力：装配面（发布服务、指令、生命周期）留在 apply，不进类里 */
 type AgentCaps = Omit<Caps, 'provide' | 'commands' | 'lifecycle'>;
 
+/**
+ * 没给全的结果开头写着全文怎么取的那一段：limitResult 写的一行，或命令结果里的 hint（commandResult 写的）。没有的为空；压成摘要时
+ * 整段留着
+ */
+const howToFetch = (content: string): string =>
+  /^(?:\[工具结果共 [^\n]{0,400}\]\n|\{[^\n]{0,80}?"hint":"[^"]{0,400}")/.exec(content)?.[0] ?? '';
+
 /** 该用的模型的提供者在重载时，开轮至多等它这么久。重载多半几秒内做完，激活时要向模型服务逐个查模型的更久些 */
 const PROVIDER_WAIT_MS = 30_000;
 /** 模型未声明单次最大输出 token 数时使用的上限。 */
@@ -1448,16 +1455,24 @@ class DefaultAgent implements AgentService {
       const assistantMetadata = this.buildAssistantMetadata(first, turnId);
 
       const toolResultMaxTokens = () => Math.floor(llm.contextLength * this.toolResultMaxRatio);
-      const limitResult = (result: string, name: string) => {
+      /**
+       * 结果超过上限时只给开头。给了 ctx 的先请工具服务留下全文，后面的怎么取写在正文前面：放在末尾的话会落进不可信内容的边界里，
+       * 之后裁剪历史时也先被截掉
+       */
+      const limitResult = async (result: string, name: string, ctx?: ToolCallRequest) => {
         const tokens = estimateTextTokens(result);
         const limit = toolResultMaxTokens();
         if (tokens <= limit) return result;
-        const note = `\n... [工具输出已截断，原始长度 ${result.length} 字符]`;
-        const budget = limit - estimateTextTokens(note);
-        const keepNote = budget >= 0;
-        const kept = tokenPrefixLength(result, keepNote ? budget : limit);
-        this.logger.info(`工具结果过长 (约 ${tokens} token，${result.length} 字符)，截断至 ${kept} 字符: ${name}`);
-        return truncateChars(result, kept, keepNote ? note : '');
+        const { tools } = this.caps;
+        const kept = ctx && tools.present ? await tools.use.keepResult(ctx, result) : undefined;
+        const note = (shown: number) =>
+          `[工具结果共 ${result.length} 字符，这里给了开头 ${shown} 字符${kept ? `。${kept}` : ''}]\n`;
+        const budget = limit - estimateTextTokens(note(result.length));
+        const shown = truncateChars(result, tokenPrefixLength(result, budget >= 0 ? budget : limit));
+        this.logger.info(
+          `工具结果过长 (约 ${tokens} token，${result.length} 字符)，给开头 ${shown.length} 字符: ${name}`,
+        );
+        return budget >= 0 ? note(shown.length) + shown : shown;
       };
       // 工具调用循环：上限没设即不限
       let iterations = 0;
@@ -1594,7 +1609,7 @@ class DefaultAgent implements AgentService {
               // 不能按空参数执行：「无必填参数」的工具会真的空参跑一遍（副作用已发生，模型却不知情）。
               this.logger.warn(`工具参数解析失败: ${toolCall.function.name}: ${parsed.error}`);
               const failedAt = Date.now();
-              const result = limitResult(JSON.stringify({ error: parsed.error }), toolCall.function.name);
+              const result = await limitResult(JSON.stringify({ error: parsed.error }), toolCall.function.name);
               await announce('start', toolCall.function.name, {});
               await announce('end', toolCall.function.name, {}, result);
               return outcome({ name: toolCall.function.name, args: {} }, result, failedAt);
@@ -1647,7 +1662,7 @@ class DefaultAgent implements AgentService {
                 metadata: {} as Record<string, unknown>,
               };
               await this.caps.hooks.use.run('agent:tool:after', toolAfterData);
-              const result = limitResult(toolAfterData.result, toolBeforeData.name);
+              const result = await limitResult(toolAfterData.result, toolBeforeData.name, callCtx);
               const toolEndTime = Date.now();
 
               this.logger.debug(`工具完成: ${toolBeforeData.name} (${toolEndTime - toolT0!}ms) 结果=${result}`);
@@ -1663,7 +1678,7 @@ class DefaultAgent implements AgentService {
                 `工具${executeDone ? '已执行，但结果处理' : '调用'}失败: ${toolBeforeData.name} (${reason})`,
               );
               const failedAt = Date.now();
-              const result = limitResult(
+              const result = await limitResult(
                 JSON.stringify({
                   error: executeDone ? `工具已执行，但结果处理失败：${reason}` : `工具调用失败：${reason}`,
                 }),
@@ -2531,7 +2546,9 @@ class DefaultAgent implements AgentService {
       for (let i = 0; i < result.length && estimated > budget; i++) {
         const m = result[i];
         if (m.role !== 'tool' || !pick(m) || !m.content || m.content.length <= 1500) continue;
-        swap(i, 1, { ...m, content: truncateChars(m.content, 500, '\n... [工具输出已截断]') });
+        // limitResult 在开头写了给到多少字，再截短就不是那么多了
+        const note = m.content.startsWith('[工具结果共 ') ? '工具输出只到这里，没给到前面写的那么多' : '工具输出已截断';
+        swap(i, 1, { ...m, content: truncateChars(m.content, 500, `\n... [${note}]`) });
       }
     };
     /**
@@ -2560,7 +2577,10 @@ class DefaultAgent implements AgentService {
       let end = i + 1;
       while (end < result.length && result[end].role === 'tool') end++;
       const outputs = result.slice(i + 1, end);
-      const previews = outputs.map(({ content }) => truncateChars(content ?? '', 100, '...'));
+      const previews = outputs.map(({ content }) => {
+        const text = content ?? '';
+        return truncateChars(text, howToFetch(text).length + 100, '...');
+      });
       const parts = call.toolCalls.map((tc, idx) => `${tc.function.name} → ${previews[idx] ?? '(无结果)'}`);
       const text = `[历史工具调用] ${parts.join(' | ')}`;
       const summary: Message = { role: 'assistant', content: call.content ? `${call.content}\n${text}` : text };

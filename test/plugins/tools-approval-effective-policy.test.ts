@@ -22,6 +22,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { NO_MEMORY } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // 交给模型的声明按此刻的生效声明补申请参数 `_approval`：owner 调高了门槛或改成要确认的工具，严格模式下（`strict: true`、参数表
@@ -62,6 +63,7 @@ function registry(overrides: Record<string, Partial<OperationPolicy>>, logger: L
     limits: DEFAULT_LIMITS,
     signal: new AbortController().signal,
     gateway: { present: true },
+    memory: NO_MEMORY,
   });
   const seen: Array<[string, string]> = [];
   const registry = new ToolRegistry(

@@ -7,7 +7,7 @@ const SOURCE = {
   groupSummary: 'Shell 命令执行、文件操作、系统信息查询、HTTP 请求等系统级工具',
   shellLabel: 'Shell 工具',
   shellEnabledLabel: '启用 Shell 工具',
-  maxOutputSizeLabel: '最大输出字节',
+  maxOutputSizeLabel: '每路输出最多字数',
   fileLabel: '文件工具',
   fileEnabledLabel: '启用文件工具',
   maxReadSizeLabel: '最大读取字节',

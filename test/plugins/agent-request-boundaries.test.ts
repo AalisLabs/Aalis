@@ -656,7 +656,7 @@ it('工具从上下文知道结果至多多少：不超过它的一字不动地�
   expect(given[0].length).toBeGreaterThan(50);
   const results = model.requests[2].messages.filter(m => m.role === 'tool').map(m => m.content);
   expect(results[0]).toBe(given[0]);
-  expect(results[1]).toContain('工具输出已截断');
+  expect(results[1]).toMatch(/^\[工具结果共 \d+ 字符，这里给了开头 \d+ 字符\]\n文+$/);
 });
 
 it('一轮里模型的上下文长度与推理档位换了（如换了账号）：之后的各次调用按现在的裁剪、限工具结果、带档位', async () => {
@@ -729,16 +729,16 @@ it('请求钩子中停下回合，模型不再接到请求', async () => {
 });
 
 it('工具结果额度恰好只够截断说明时保留完整说明', async () => {
-  const note = '\n... [工具输出已截断，原始长度 800 字符]';
+  const note = (shown: number) => `[工具结果共 800 字符，这里给了开头 ${shown} 字符]\n`;
   const { host, ask, model } = await setup(false, (_r, n) => (n === 1 ? callTool('query') : { content: '收到' }), {
-    toolResultMaxRatio: estimateTextTokens(note) / 4096,
+    toolResultMaxRatio: estimateTextTokens(note(800)) / 4096,
   });
   host.hooks.use.middleware('agent:tool:after', async (data, next) => {
     data.result = '文'.repeat(800);
     await next();
   });
   await ask('查询');
-  expect(model.requests[1].messages.find(m => m.role === 'tool')?.content).toBe(note);
+  expect(model.requests[1].messages.find(m => m.role === 'tool')?.content).toBe(note(0));
 });
 
 it.each([

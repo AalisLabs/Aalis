@@ -36,7 +36,7 @@ export default definePlugin({
 |---|---|---|---|
 | `shell` | object | — | Shell 工具 |
 | `shell.enabled` | boolean | `true` | 启用 Shell 工具 |
-| `shell.maxOutputSize` | number | `65536` | 最大输出字节：`exec` 结果里 stdout、stderr 各自保留的上限，不小于 1 |
+| `shell.maxOutputSize` | number | `65536` | `exec` 结果里 stdout、stderr 各自最多给这么多字的原文，写明略去多少字的那一句另计；不小于 1 的整数 |
 | `file` | object | — | 文件工具 |
 | `file.enabled` | boolean | `true` | 启用文件工具 |
 | `file.maxReadSize` | number | `1048576` | 最大读取字节，不小于 1 |
@@ -101,7 +101,7 @@ shell 工具只有 `exec`。`exec` 声明命令类展示（命令在 `command`�
 
 ### 边跑边写输出
 
-`exec` 在命令运行期间把 stdout 与 stderr 按到达顺序写进执行器给这次调用的输出口（`ToolCallContext.output`，见 [api-tools](../api/api-tools.md#toolcallcontext)）。两路各自流式解码，多字节字符被拆在两次读取之间也不出乱码。推给会话客户端的工具卡、转到后台之后留进任务的输出缓冲，都由执行器做（见 [plugin-tools](plugin-tools.md)）。工具结果照旧在命令结束时一次给出、落库、交给模型，stdout 与 stderr 各自不超过 `shell.maxOutputSize` 字节。
+`exec` 在命令运行期间把 stdout 与 stderr 按到达顺序写进执行器给这次调用的输出口（`ToolCallContext.output`，见 [api-tools](../api/api-tools.md#toolcallcontext)）。两路各自流式解码，多字节字符被拆在两次读取之间也不出乱码。推给会话客户端的工具卡、转到后台之后留下输出，都由执行器做（见 [plugin-tools](plugin-tools.md)）。工具结果照旧在命令结束时一次给出、落库、交给模型。stdout 与 stderr 各自最多给 `shell.maxOutputSize` 个字的原文，整份也放得进单条工具结果的上限；超过的给开头与末尾，全文留下、怎么取写在 `hint` 里（见 [plugin-tools 的「留下全文」](plugin-tools.md#留下全文)）。
 
 ## http 工具：请求正文、响应与下载
 

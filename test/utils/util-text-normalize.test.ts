@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   stripLeakedSpecialTokens,
+  tailChars,
   toWellFormedText,
   truncateChars,
 } from '../../packages/util-text-normalize/src/index.js';
@@ -23,6 +24,14 @@ describe('truncateChars（代理安全截断）', () => {
   it('截断边界落在孤高代理上时回退丢弃', () => {
     // "abc"+HI+"x" 长 5 > max 4，边界索引4的前一位(索引3)是孤高代理 → 回退丢弃
     expect(truncateChars(`abc${HI}x`, 4)).toBe('abc');
+  });
+});
+
+describe('tailChars（代理安全取末尾）', () => {
+  it('起点落在 emoji 中间时整体丢弃；正好从 emoji 开始的完整保留；放得下的原样返回', () => {
+    expect(tailChars('abc😀def', 4)).toBe('def');
+    expect(tailChars('abc😀def', 5)).toBe('😀def');
+    expect(tailChars('hi', 10)).toBe('hi');
   });
 });
 

@@ -11,9 +11,10 @@ export default defineLocale<Source>()({
   maxPerSessionLabel: 'Concurrent limit per session',
   maxPerSessionDescription:
     'How many tool calls that can move to the background may run at once in one session, foreground and background counted together; once full, new calls are refused.',
-  restarted: 'Still running when the application restarted',
+  restarted: 'Still running when the application restarted; its last output may not have been kept',
   closed: 'Still running when the application stopped or the tool registry was disabled',
   withdrawn: 'Tool {name} was unregistered',
+  textsNotCleared: 'Failed to clear the full text kept for tool calls: {error}',
   noticeCompleted: 'Background task {id} ({tool}) completed in {ms, duration}',
   noticeFailedExit: 'Background task {id} ({tool}) failed with exit code {code} after {ms, duration}',
   noticeFailed: 'Background task {id} ({tool}) failed after {ms, duration}',

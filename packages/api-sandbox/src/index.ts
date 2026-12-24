@@ -6,11 +6,13 @@
 // 调用方不自己拼策略。起命令的工具经 prepareCommand 先交判定、再按档位与申请在沙箱里或在本机起，经 commandResult 收结果。
 // ============================================================
 
+import { estimateTextTokens, largestFitting } from '@aalis/api-llm';
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';
 import type { ReachCredential, ReachRequest } from '@aalis/api-reach';
-import type { SandboxEscape } from '@aalis/api-tools';
+import type { SandboxEscape, ToolCallContext } from '@aalis/api-tools';
 import { defineService, type ServiceSelection } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
+import { tailChars, truncateChars } from '@aalis/util-text-normalize';
 
 /** 这台机器上的沙箱：能用，或不能用的原因（给人看，写明怎么办） */
 export type SandboxStatus = { readonly available: true } | { readonly available: false; readonly reason: TextRef };
@@ -144,10 +146,12 @@ function noted(handle: SpawnHandle, note: () => string | undefined): SpawnHandle
   });
 }
 
-function truncateOutput(output: string, maxSize: number): string {
-  if (Buffer.byteLength(output, 'utf-8') <= maxSize) return output;
-  const truncated = Buffer.from(output, 'utf-8').subarray(0, maxSize).toString('utf-8');
-  return `${truncated}\n...[输出截断，超过 ${maxSize} 字节]`;
+/** 给 chars 个字：放得下的给全，放不下的给开头一半与末尾一半，中间写明省了多少字 */
+function ends(text: string, chars: number): string {
+  if (text.length <= chars) return text;
+  const half = Math.floor(chars / 2);
+  const [first, last] = [truncateChars(text, half), tailChars(text, chars - half)];
+  return `${first}\n…[中间略去 ${text.length - first.length - last.length} 字]…\n${last}`;
 }
 
 /** 把命令的 stdout 与 stderr 按到达顺序写进输出口。两路各自流式解码，多字节字符被拆在两次读取之间也不出乱码 */
@@ -165,36 +169,52 @@ function writeOutput(child: SpawnHandle, output: (text: string) => void): void {
  * 跑一条命令、收它的结果，交回给模型的 JSON 文本。launch 起命令（含它之前的取目录、交判定）；它抛出的（判定不准、起进程失败、
  * 已中止时起进程）回 `{ error, exitCode: -1 }`，已中止的回 `{ aborted: true, message, exitCode: -1 }`：message 是它抛出的话（等
  * 判定时中止的，判定写明是回合停下了还是工具撤回了登记、没有执行），起进程时才发现已中止的写「命令已中止，未执行」。起了的输出
- * 边跑边写进 output（给了的话），结束后回 `{ exitCode, stdout, stderr }`，两路各自超过 maxOutputSize 字节截断（用的是进程服务 wait()
- * 有上限的累积，不另累加）。signal 断开时：被信号结束的另带 `aborted: true` 与「命令已中止」，中止前已正常退出（含孙进程占着
- * 管道的收尾窗口）或 Windows 下强制结束（signal 可能为 null）的按实际退出回报、另带「调用已中止」：这条结果随工具调用落库，
- * 下一轮看到「已中止」可能把已经生效的命令再跑一遍。没中止而被信号结束（被外部结束，或进程提供者停用时收掉）的另带是哪个信号
+ * 边跑边写进 output（给了的话），结束后回 `{ exitCode, stdout, stderr }`（用的是进程服务 wait() 有上限的累积，不另累加）。有一路超过
+ * maxOutputSize 个字，或整份放不进 resultMaxTokens（缺省不限）时，两路各给同样多的字，尽量多给：短的给全，长的给开头与末尾；
+ * 全文先经 keep（给了的话）留下，它交回的那句「全文怎么取」写进 hint。signal 断开时：被信号结束的另带 `aborted: true` 与
+ * 「命令已中止」，中止前已正常退出（含孙进程占着管道的收尾窗口）或 Windows 下强制结束（signal 可能为 null）的按实际退出回报、另带
+ * 「调用已中止」：这条结果随工具调用落库，下一轮看到「已中止」可能把已经生效的命令再跑一遍。没中止而被信号结束（被外部结束，或进程
+ * 提供者停用时收掉）的另带是哪个信号
  */
 export async function commandResult(
   launch: () => Promise<SpawnHandle>,
   {
     signal,
     output,
+    resultMaxTokens = Number.POSITIVE_INFINITY,
+    keep,
     maxOutputSize,
-  }: { readonly signal?: AbortSignal; readonly output?: (text: string) => void; readonly maxOutputSize: number },
+  }: Pick<ToolCallContext, 'signal' | 'output' | 'resultMaxTokens' | 'keep'> & { readonly maxOutputSize: number },
 ): Promise<string> {
   try {
     const child = await launch();
     // wait() 与输出转写在同一拍挂上监听，开头的输出两边都收得到
     const exited = child.wait();
     if (output) writeOutput(child, output);
-    const result = await exited;
-    const collected = {
-      exitCode: result.code ?? -1,
-      stdout: truncateOutput(result.stdout, maxOutputSize),
-      stderr: truncateOutput(result.stderr, maxOutputSize),
+    const { code, signal: killed, stdout, stderr, truncated } = await exited;
+    const reply = (chars: number, hint?: string) => {
+      const collected = {
+        exitCode: code ?? -1,
+        ...(hint !== undefined && { hint }),
+        // 进程服务只收开头这么多，这里的末尾不是真的末尾
+        ...(truncated && { truncated: '输出太长，没有收全，末尾不在这里' }),
+        stdout: ends(stdout, chars),
+        stderr: ends(stderr, chars),
+      };
+      if (signal?.aborted) {
+        if (killed !== null) return JSON.stringify({ aborted: true, message: '命令已中止', ...collected });
+        return JSON.stringify({ ...collected, note: '调用已中止' });
+      }
+      if (killed !== null) return JSON.stringify({ ...collected, note: `被信号 ${killed} 结束` });
+      return JSON.stringify(collected);
     };
-    if (signal?.aborted) {
-      if (result.signal !== null) return JSON.stringify({ aborted: true, message: '命令已中止', ...collected });
-      return JSON.stringify({ ...collected, note: '调用已中止' });
+    const whole = reply(maxOutputSize);
+    const longest = Math.max(stdout.length, stderr.length);
+    if (longest <= maxOutputSize && !truncated && estimateTextTokens(whole) <= resultMaxTokens) {
+      return whole;
     }
-    if (result.signal !== null) return JSON.stringify({ ...collected, note: `被信号 ${result.signal} 结束` });
-    return JSON.stringify(collected);
+    const hint = await keep?.();
+    return largestFitting(0, maxOutputSize, chars => reply(chars, hint), resultMaxTokens);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (!signal?.aborted) return JSON.stringify({ error: message, exitCode: -1 });

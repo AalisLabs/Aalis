@@ -359,7 +359,7 @@ interface ApprovalSettlement {
 | `background/list` | `{}` | `{ tasks: BackgroundTask[] }`：全部会话在跑的与保留的结束的任务（每个会话留最近 20 条结束的），已归档的会话的也在 |
 | `background/watch` | `{}` | `{}`；之后推 `background/changed` |
 | `background/changed`（通知） | `{ upserts: BackgroundTask[], removes: string[] }` | — |
-| `background/output` | `{ taskId, after? }` | `{ text, end, truncated }`：`text` 是 `after` 之后的输出，`end` 是至今的输出总字数，下次带作 `after` 只取新增的；缓冲只留末尾，`after` 早于缓冲的开头时 `truncated` 为真。Aalis 重启之前的任务没有留下输出 |
+| `background/output` | `{ taskId, after? }` | `{ text, end, truncated }`：`text` 是 `after` 之后的输出，`end` 是至今的输出总字数，下次带作 `after` 只取新增的。`after` 之后的给不全时（一次至多给末尾 64 KiB，或有没留下的）`truncated` 为真，`text` 是给得出的最后一段、不接在 `after` 后面，一点没留下时是空串。Aalis 重启之前的任务取存着的全文 |
 | `background/stop` | `{ taskId }` | `{}`；中止它并等它落定（最多几秒）才回，状态经 `background/changed` 推出（`stopped`）。被停止的不给她发结束通知 |
 | `background/move` | `{ sessionId, itemId }` | `{}`；把一张带 `canBackground` 的工具卡（`itemId`）上的调用当场转到后台，与等满让出时限转后台结果相同：卡片以转后台的那段收尾、带 `taskId`，任务经 `background/changed` 推出。在等审批的先记下，批准时才转，没批准的照常落成 denied。不是这个会话里在前台跑的可转后台调用回 `not-found`，什么都不改 |
 | `background/stopAll` | `{ sessionId }` | `{}`；停掉这个会话下面的全部后台工作：各级子会话在跑的回合与排着的输入，本会话与各级子会话在跑的后台任务，等它们停下来（最多等 3 秒）才回，之后在本会话里记一条通知：`topic` 是 `background-stopped`，`text` 列出停了哪些、哪些还没停下来，没有在跑、也没有放掉什么的就没有这一条。本会话自己的回合不停（那是 `turn/abort`） |

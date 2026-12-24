@@ -48,6 +48,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
           '命令按会话的档位在沙箱里或本机执行：沙箱里只写得进可写的范围、按会话的设置联网。' +
           '要跑很久的命令（构建、测试、开发服务器、文件监视）同样用它：到时没结束会转到后台。' +
           '同一步里叫的几条一条一条跑，要同时跑就给 runInBackground。' +
+          '输出很长时结果只给开头与末尾，写明全文怎么取。' +
           '命令没有标准输入，读到头就退出的监视命令要加它自己一直跑的选项。' +
           '命令按前台写法给出，不要再加 & 或 nohup：命令自己放到后台的子进程在 shell 退出后不受管理，无法停止，也没有结束通知。' +
           '长驻进程正常运行时不会结束，也就没有结束通知，是否就绪看它的输出。',
@@ -89,7 +90,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
           );
           return start({ cmd: shellCmd, args: [shellFlag, command], cwd, signal: callCtx.signal });
         },
-        { signal: callCtx.signal, output: callCtx.output, maxOutputSize: config.maxOutputSize },
+        { ...callCtx, maxOutputSize: config.maxOutputSize },
       );
     },
   });

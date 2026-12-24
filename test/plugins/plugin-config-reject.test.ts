@@ -7,6 +7,7 @@ import { App, type PluginDefinition, provide } from '../../packages/core/src/ind
 import adapterOnebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import whisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
+import customTools from '../../packages/plugin-custom-tools/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
@@ -245,6 +246,7 @@ describe('没有意义的 0 与负数由配置校验报出', () => {
     [toolSystem, 'http.defaultTimeout', 1000, 30_000],
     [toolSystem, 'http.maxResponseSize', 1, 1_048_576],
     [toolSystem, 'shell.maxOutputSize', 1, 65_536],
+    [customTools, 'maxOutputSize', 1, 65_536],
     [toolSystem, 'file.maxReadSize', 1, 1_048_576],
     [toolSystem, 'file.maxSearchBytes', 1, 1_048_576],
     [toolSystem, 'file.maxWriteSize', 1, 10_485_760],
@@ -285,6 +287,13 @@ describe('没有意义的 0 与负数由配置校验报出', () => {
       expect(read(value)).toEqual({ value: fallback, warnings: [expect.stringContaining(path)] });
     }
     expect(read(min)).toEqual({ value: min, warnings: [] });
+  });
+
+  it.each([
+    { plugin: toolSystem, config: { shell: { maxOutputSize: 6.5 } } },
+    { plugin: customTools, config: { maxOutputSize: 6.5 } },
+  ])('$plugin.name 的 maxOutputSize 是字数，不收小数', ({ plugin, config }) => {
+    expect(validateConfig(plugin.configSchema!, config)).toEqual([expect.objectContaining({ kind: 'invalid' })]);
   });
 
   it('搜索的三项限额写 0：激活时与运行中改成 0 之后都按缺省值限，照常搜得了', async () => {

@@ -57,7 +57,7 @@ const configSchema = defineConfig({
     default: 200_000,
     description: t('maxFileBytesDescription'),
   },
-  maxOutputSize: { type: 'number', label: t('maxOutputSizeLabel'), default: 65536 },
+  maxOutputSize: { type: 'number', label: t('maxOutputSizeLabel'), default: 65536, integer: true, min: 1 },
 });
 
 /** 一个工具的定义：tool.yaml 的四样，前三样即交给模型的函数声明（parameters 已补上缺省） */
@@ -292,7 +292,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
             signal: callCtx.signal,
           });
         },
-        { signal: callCtx.signal, output: callCtx.output, maxOutputSize: cfg.maxOutputSize },
+        { ...callCtx, maxOutputSize: cfg.maxOutputSize },
       );
   }
 

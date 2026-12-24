@@ -137,7 +137,7 @@ export default definePlugin({
 
 | 类型 | 登记方 | 内容 |
 |---|---|---|
-| `context` | 本插件 | 消息历史（含归档）与会话上下文：会话摘要、角色状态、已发现工具、待办随它清（这些插件不另登记）；`/clear all` 时另清 OneBot 合并转发原文 |
+| `context` | 本插件 | 消息历史（含归档）与会话上下文：会话摘要、角色状态、已发现工具、待办、工具调用留下的全文随它清（这些插件不另登记）；`/clear all` 时另清 OneBot 合并转发原文 |
 | `summary` | plugin-memory-summary | 会话摘要 |
 | `vector` | plugin-memory-vector | 向量记忆 |
 | `image` | plugin-session-manager、plugin-media | 图片：会话附件里元信息种类是图片的（收发的、上传的、绘图产物与截图，见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）；plugin-media 另清图片描述缓存（会话级只清识别时用了本会话语境的，没用的跨会话共享，不删；视频、语音的同样） |

@@ -145,7 +145,7 @@ describe('subagent_stop', () => {
       apply: ({ provide }) => {
         provide.use(backgroundTasks, {
           list: ({ sessionId } = {}) => [...tasks.values()].filter(each => each.sessionId === sessionId),
-          output: () => undefined,
+          output: async () => undefined,
           stop: async taskId => {
             stopped.push(taskId);
             tasks.delete(taskId);

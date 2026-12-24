@@ -13,7 +13,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify } from 'yaml';
 import { hashedName, type Judgment } from '../../packages/api-authority/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { SpawnHandle } from '../../packages/api-process/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { type SandboxCommand, sandbox } from '../../packages/api-sandbox/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -35,6 +34,7 @@ import {
   startReach,
 } from '../fixtures/reach-host.js';
 import { turn } from '../fixtures/skill-dirs.js';
+import { handleOf } from '../fixtures/spawn-handle.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { within } from '../helpers/settling.js';
 
@@ -176,9 +176,7 @@ async function start({
       status: { available: true },
       async spawn(command: SandboxCommand) {
         spawned.push(command);
-        return {
-          wait: async () => ({ code: 0, signal: null, stdout: 'zz-out', stderr: '' }),
-        } as unknown as SpawnHandle;
+        return handleOf(async () => ({ code: 0, signal: null, stdout: 'zz-out', stderr: '' }));
       },
     });
   }
@@ -496,8 +494,8 @@ describe('跑用户工具', () => {
       placeOf(sessions.p),
       { signal: controller.signal },
     );
-    // 输出按本插件的 maxOutputSize 截断
-    expect(out).toMatchObject({ exitCode: 0, stdout: expect.stringMatching(/^zz-o\n.*输出截断/) });
+    // 输出按本插件的 maxOutputSize 给开头与末尾
+    expect(out).toMatchObject({ exitCode: 0, stdout: expect.stringMatching(/^zz\n….*中间略去.*…\n/) });
     expect(spawned).toHaveLength(1);
     const [command] = spawned;
     expect([command.cmd, ...command.args]).toEqual(['/bin/sh', '-c', 'printf %s "$ARG_text"']);
@@ -547,6 +545,9 @@ describe('跑用户工具', () => {
     // 输出边跑边写进调用给的输出口
     expect(out).toMatchObject({ exitCode: 0, stdout: 'done' });
     expect(chunks.join('')).toBe('done');
+    // 放不进单条结果的上限：留下全文，写明怎么取
+    const small = { resultMaxTokens: 1, keep: async () => '取法' };
+    expect(await call('zz_write', { text: '写进来的' }, sessions.p, place, small)).toMatchObject({ hint: '取法' });
     rmSync(join(at, 'out.txt'));
     deny();
     expect((await call('zz_write', { text: '不该写' }, sessions.p, place)).error).toBe('没批');

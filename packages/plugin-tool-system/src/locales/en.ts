@@ -6,7 +6,7 @@ export default defineLocale<Source>()({
   groupSummary: 'System-level tools: shell commands, file operations, system information and HTTP requests',
   shellLabel: 'Shell tools',
   shellEnabledLabel: 'Enable shell tools',
-  maxOutputSizeLabel: 'Max output bytes',
+  maxOutputSizeLabel: 'Max characters per output stream',
   fileLabel: 'File tools',
   fileEnabledLabel: 'Enable file tools',
   maxReadSizeLabel: 'Max read bytes',

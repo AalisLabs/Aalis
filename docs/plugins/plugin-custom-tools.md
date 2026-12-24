@@ -56,7 +56,7 @@ export default definePlugin({
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `maxFileBytes` | number | 200000 | 单个文件的大小上限：`tool.yaml` 超过它的不登记；写工具的工具写下的每个文件也按它先拒超大的。`tool.yaml` 另有固定的上限 8192 个字符，长的脚本写成同一文件夹里的文件 |
-| `maxOutputSize` | number | 65536 | 命令的 stdout 与 stderr 各自超过这么多字节截断，同 `exec` |
+| `maxOutputSize` | number | 65536 | 命令的 stdout 与 stderr 在结果里各自最多给这么多字的原文，写明略去多少字的那一句另计；不小于 1 的整数，同 `exec` |
 
 ## tool.yaml 的校验
 

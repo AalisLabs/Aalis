@@ -5,7 +5,7 @@ import { BackgroundTasks, DEFAULT_LIMITS } from '../../packages/plugin-tools/src
 import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { toolRequest } from '../fixtures/tool-call.js';
-import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { makeToolRegistry, NO_MEMORY } from '../fixtures/tool-registry.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -359,6 +359,7 @@ describe('等着时当场收掉', () => {
         limits: DEFAULT_LIMITS,
         signal: life.signal,
         gateway: { present: true },
+        memory: NO_MEMORY,
       }),
     );
     approve('a');

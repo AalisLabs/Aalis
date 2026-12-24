@@ -53,7 +53,7 @@ export type ToolSwitches = Readonly<Record<string, 'on' | 'off'>>;
 /**
  * 一个会话选给模型的工具：启用的分组（`'*'` 为全部分组）与单个工具的开关。一条登记选上与否：开关里有它的 alias 按那一项，
  * 否则有它的原名按那一项，都没有时按分组：命中 groups 里的一个时选上。没有分组的（只为找工具的与执行器自己的后台任务工具）不按
- * 分组：随别的工具一起给，选上的里没有别的工具（后台任务工具看可转后台的）时不给
+ * 分组：随别的工具一起给，选上的里没有别的工具（后台任务工具看可转后台的，取全文的那个在记忆服务在时看别的工具）时不给
  */
 export interface ToolSelection {
   readonly groups: readonly string[];
@@ -120,10 +120,16 @@ export interface ToolCallContext {
   callId?: string;
   /**
    * 执行中的输出口，执行器给每次调用一份，调用方不填。在入站回合里（inbound 在）且有 turnId 与 callId 时转成
-   * `tool:output` 推给界面；可转后台的调用另留进这次调用的输出缓冲（只留末尾），后台任务的最后一行、最后输出时间与
-   * 取输出都取它，处理函数返回之后写的不收。工具结果照旧在调用结束时一次给出
+   * `tool:output` 推给界面；可转后台的调用另留下来，后台任务的最后一行、最后输出时间与取输出都取它，处理函数返回之后写的
+   * 不收。工具结果照旧在调用结束时一次给出
    */
   output?: (text: string) => void;
+  /**
+   * 留下这次调用写进 output 的全文，执行器给对话回合里可转后台的调用，调用方不填：结果只给得出一部分的工具在返回之前调它，等它
+   * 交回再返回。交回写给模型的一句「全文怎么取」，写进结果里；没留下时（记忆服务不在或写不进去）没有。
+   * 单独关掉了 `background_output` 的会话不给
+   */
+  keep?: () => Promise<string | undefined>;
   /**
    * 取用判定，执行器给每次调用一份，只给声明了 {@link RegisteredTool.touches} 的工具用：处理函数在取之前调一次，交这次要取的全部
    * 目标各自的判定（不取别的会话的东西的交空列表），执行器连同这次调用交给权限守卫判（门槛、确认与出卡），过了放行，过不了回它的
@@ -149,10 +155,10 @@ export type SandboxEscape = {
 };
 
 /**
- * 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份，出沙箱申请
- * escape 由执行器从调用的参数里取
+ * 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 与留全文的 keep 由执行器给每次
+ * 调用一份，出沙箱申请 escape 由执行器从调用的参数里取
  */
-export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'> & {
+export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape' | 'keep'> & {
   /**
    * 轮到这次调用（见 {@link RegisteredTool.parallel}）、开始做时调一次，执行器等它返回再往下做。不用等的，在 execute 被调的同一拍里就
    * 调到；没轮到就收掉的（回合停下、执行器停用）不调。只管交来的这一次，不交给处理函数
@@ -390,8 +396,8 @@ export interface ToolService {
 
   /**
    * 这个名字此刻登记着的各条的 alias，与 {@link ToolService.getAll} 里 name 是它的各条同序；没有登记时为空（权限服务判不带 alias 的
-   * 请求时用）。只查这个名字名下的，开销不随全部登记的条数增长；执行器自己的后台任务工具的名字除外，它们要看全部登记里有没有
-   * 可转后台的，最多看一遍全部登记
+   * 请求时用）。只查这个名字名下的，开销不随全部登记的条数增长；执行器自己的后台任务工具的名字除外，它们给不给要看全部登记，
+   * 最多看一遍
    */
   aliasesOf(name: string): string[];
 
@@ -402,6 +408,12 @@ export interface ToolService {
    * 不排，转到后台之后再调的也一样
    */
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
+
+  /**
+   * 留下一次调用的结果全文，调用方只给得出开头一段时调。交回给模型的一句「全文怎么取」；没留下时（不在对话回合里、单独关掉了
+   * `background_output` 的会话、记忆服务不在或写不进去）没有，不抛
+   */
+  keepResult(callCtx: ToolCallRequest, result: string): Promise<string | undefined>;
 
   /**
    * 这个会话选给模型的工具：会话设置「工具分组」与「单个工具的开关」的生效值；platform 是入口平台，只对没有出生平台的会话
@@ -497,6 +509,7 @@ export interface BackgroundTask {
   call: { tool: string; args: Record<string, unknown>; turnId: string; callId: string };
   status: BackgroundTaskStatus;
   startedAt: number;
+  /** 应用重启时还在跑的查不出真正的时刻，取读回登记的时刻 */
   endedAt?: number;
   /** 输出的最后一行 */
   lastLine?: string;
@@ -509,11 +522,14 @@ export interface BackgroundTask {
   reason?: string | TextRef;
   /** 命令的退出码：工具声明了 command 种类的展示、结束时从结果里取得到才有；随登记落盘 */
   exitCode?: number;
-  /** 结束的任务：工具的结果。不落盘，Aalis 重启前结束的没有 */
+  /** 结束的任务：工具的结果。不随登记落盘，Aalis 重启前结束的没有；清空所在会话的消息历史时去掉 */
   result?: ToolExecutionResult;
 }
 
-/** 取输出：text 是 after 之后的部分；end 是至今的输出总字数，下次带作 after 只取新增的；缓冲只留末尾，早于缓冲的部分取不到时 truncated */
+/**
+ * 取输出：text 是 after 之后的部分，end 是至今的输出总字数，下次带作 after 只取新增的。after 之后的给不全时（一次至多给末尾
+ * 64 KiB，或有没留下的）truncated 为真，text 是给得出的最后一段、不接在 after 后面，一点没留下时是空串
+ */
 export interface BackgroundTaskOutput {
   text: string;
   end: number;
@@ -524,8 +540,8 @@ export interface BackgroundTaskOutput {
 export interface BackgroundTaskService {
   /** 在跑的与保留的结束的任务；给 sessionId 时只列这个会话的 */
   list(filter?: { sessionId?: string }): BackgroundTask[];
-  /** 取输出；没有这个任务时没有。Aalis 重启前的任务没有留下输出 */
-  output(id: string, after?: number): BackgroundTaskOutput | undefined;
+  /** 取输出；没有这个任务时没有。Aalis 重启前的任务取留在记忆服务里的，读不出来时抛错 */
+  output(id: string, after?: number): Promise<BackgroundTaskOutput | undefined>;
   /** 中止并等它落定（宽限 3 秒），回落定后的任务（宽限内没停下的仍是 running）；没有这个任务时没有。被停止的不通知 */
   stop(id: string): Promise<BackgroundTask | undefined>;
   /**

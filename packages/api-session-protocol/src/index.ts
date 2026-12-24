@@ -1072,15 +1072,15 @@ const TaskTargetSchema = z.object({ taskId: z.string() });
 /** 转到后台的工具调用：会话与它的工具卡的 itemId（callId） */
 const BackgroundMoveParamsSchema = z.object({ sessionId: z.string(), itemId: z.string() });
 
-/** 取输出：after 是上次回的 end，只取之后新增的；缺省从缓冲的开头取 */
+/** 取输出：after 是上次回的 end，只取之后新增的；缺省取留着的末尾，至多 64 KiB */
 export const BackgroundOutputParamsSchema = z.object({
   taskId: z.string(),
   after: z.number().int().nonnegative().optional(),
 });
 
 /**
- * 一段输出：text 是 after 之后的部分；end 是至今的输出总字数，下次带作 after；缓冲只留末尾，after 早于缓冲的开头时
- * truncated 为真。Aalis 重启之前的任务没有留下输出
+ * 一段输出：text 是 after 之后的部分，end 是至今的输出总字数，下次带作 after。after 之后的给不全时（一次至多给末尾 64 KiB，
+ * 或有没留下的，如 Aalis 重启之前没存下）truncated 为真，text 是给得出的最后一段、不接在 after 后面，一点没留下时是空串
  */
 export const BackgroundOutputSchema = z.object({
   text: z.string(),

@@ -1555,7 +1555,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('最少插件组合：「需要处理」为空，首页摘要不出现、标签页标题只有 Aalis，运行状况没有角标；没有计划标签、回滚、压缩与压缩线，用量拆分表的行名照样出现、没有「用量统计」页，没有页面时图标栏只有宿主项（手机上第一层没有固定的页面，入口是页面、运行状况、插件、设置）、右侧面板的「+」里只有工具页，也没有空着的区域与框架；没有可转后台的工具与派生子会话的插件，模型拿到的工具里没有后台任务工具，没有「后台」标签，头部、左栏与运行状况都没有后台工作，会话行没有子会话展开', async () => {
+  it('最少插件组合：「需要处理」为空，首页摘要不出现、标签页标题只有 Aalis，运行状况没有角标；没有计划标签、回滚、压缩与压缩线，用量拆分表的行名照样出现、没有「用量统计」页，没有页面时图标栏只有宿主项（手机上第一层没有固定的页面，入口是页面、运行状况、插件、设置）、右侧面板的「+」里只有工具页，也没有空着的区域与框架；没有可转后台的工具与派生子会话的插件，模型拿到的后台任务工具只有取全文的那一个，没有「后台」标签，头部、左栏与运行状况都没有后台工作，会话行没有子会话展开', async () => {
     const stack = await startStack({ 你好: '好的。' });
     const { page, problems } = await openPage(stack, viewport);
     await networkIdle(page, { idleTime: 300 });
@@ -1628,7 +1628,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
     const offered = stack.requests.flatMap(request => request.tools ?? []).map(tool => tool.function.name);
     expect(offered).toContain(DEPLOY);
-    expect(offered.filter(name => BACKGROUND_TOOLS.includes(name))).toEqual([]);
+    expect(offered.filter(name => BACKGROUND_TOOLS.includes(name))).toEqual(['background_output']);
     const other = await openPage(stack, viewport);
     await expect.poll(() => sessionRow(other.page, sessionId)).not.toMatch(/后台/);
     const rowButtons = await other.page.$$eval('nav[aria-label="会话"] .list-item-row button', buttons =>

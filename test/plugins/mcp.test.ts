@@ -78,6 +78,7 @@ class FakeToolService implements ToolService {
       .filter(t => enabled.has('*') || t.groups.some(g => enabled.has(g)))
       .map(t => t.definition);
   }
+  keepResult = async () => undefined;
   getSummaries(filter?: { selection?: ToolSelection }): ToolSummary[] {
     const enabled = new Set(filter?.selection?.groups ?? ['other']);
     return [...this.tools.values()]

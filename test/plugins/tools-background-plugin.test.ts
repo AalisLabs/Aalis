@@ -22,7 +22,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-tools 的转后台接线：配置的两项上限、backgroundTasks 服务、会话名下的事的登记、会话删除事件与应用停机、
-// 停用时落成 interrupted 并写进插件数据、停用之后不再接可转后台的调用、storage 晚于本插件上线时照样读回。
+// 停用时落成 interrupted 并写进插件数据、停用之后不再接可转后台的调用、storage 晚于本插件上线时照样读回、走开又回来时补写。
 // 执行器本身的规则见 tools-background.test.ts，重启读回见 test/integration/background-restart.test.ts。
 // ════════════════════════════════════════════════════════════
 
@@ -340,5 +340,25 @@ describe('plugin-tools 的转后台接线', () => {
         .list()
         .map(t => t.id),
     ).toEqual(['bg_late_1']);
+  });
+
+  it('storage 走开又回来：这之间结束的任务回来就写进登记', async () => {
+    const files = new Map<string, string>();
+    const data = pluginDataStorage(files);
+    const w = await start();
+    const withdraw = w.host.provide.use(storage, data);
+    await w.settle();
+    await w.run({ runInBackground: true });
+    await w.settle();
+    const saved = () =>
+      (JSON.parse(files.get(FILE) ?? '{}') as { tasks: Array<Record<string, unknown>> }).tasks.map(t => t.status);
+    expect(saved()).toEqual(['running']);
+    withdraw();
+    w.runs[0].finish();
+    await w.settle();
+    expect(saved()).toEqual(['running']);
+    w.host.provide.use(storage, data);
+    await w.settle();
+    expect(saved()).toEqual(['completed']);
   });
 });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { network } from '../../packages/api-network/src/index.js';
-import { type ExecResult, processService } from '../../packages/api-process/src/index.js';
+import { processService } from '../../packages/api-process/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type LocalStat, storage } from '../../packages/api-storage/src/index.js';
@@ -8,6 +8,7 @@ import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.j
 import { App, provide } from '../../packages/core/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { localDeps } from '../fixtures/local-deps.js';
+import { handleOf } from '../fixtures/spawn-handle.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -32,12 +33,7 @@ const fakeStorage = (size: number) => ({
 
 /** 替身 process：spawn 的命令即刻以 stdout 为 out 的结果结束 */
 const fakeProcess = (out: string) => ({
-  spawn: () => ({
-    pid: 1,
-    stdout: null,
-    stderr: null,
-    wait: async () => ({ code: 0, signal: null, stdout: out, stderr: '' }) satisfies ExecResult,
-  }),
+  spawn: () => handleOf(async () => ({ code: 0, signal: null, stdout: out, stderr: '' })),
 });
 
 const parse = (out: Awaited<ReturnType<RegisteredTool['handler']>>) =>

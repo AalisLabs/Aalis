@@ -28,10 +28,12 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
+    "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
     "@aalis/api-process": "workspace:>=0.10.2 <1.0.0",
     "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-tools": "workspace:>=0.14.1 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0"
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "@aalis/util-text-normalize": "workspace:>=0.6.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",

@@ -8,6 +8,7 @@ import type { Judgment, Verdict } from '@aalis/api-authority';
 import type { Events } from '@aalis/api-events';
 import type { GatewayService } from '@aalis/api-gateway';
 import { largestFitting } from '@aalis/api-llm';
+import type { MemoryService } from '@aalis/api-memory';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import {
   BACKGROUND_TASK_NOTICE,
@@ -26,8 +27,9 @@ import {
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { asText, type TextRef, toSource, truncateParams } from '@aalis/schema-i18n';
 import { type FromTurn, formatTimeLabel, type IncomingMessage } from '@aalis/schema-message';
-import { truncateChars } from '@aalis/util-text-normalize';
+import { tailChars, truncateChars } from '@aalis/util-text-normalize';
 import { createWriteChain, type WriteChain } from '@aalis/util-write-chain';
+import { FullTexts, type Head, KeptText } from './full-text.js';
 import { t } from './texts.js';
 
 /** 让出时限的缺省（秒），工具可以声明自己的 */
@@ -50,6 +52,8 @@ export const STOPPING = '工具注册表正在停用，未执行';
 
 /** 每次调用的输出缓冲只留末尾这么多字；一次调用推给界面的总量也不超过它 */
 const OUTPUT_LIMIT = 64 * 1024;
+/** 后台任务有新输出时，隔这么久存一次全文 */
+const SAVE_INTERVAL_MS = 1000;
 /** 转后台时回给模型的已有输出的末尾 */
 const YIELD_TAIL = 2000;
 /** 找最后一行时只看输出的末尾这么多字 */
@@ -77,14 +81,6 @@ const STATUSES: ReadonlySet<unknown> = new Set<BackgroundTaskStatus>([
  */
 export function inTurn<C extends ToolCallRequest>(ctx: C): ctx is C & { turnId: string; callId: string } {
   return ctx.inbound !== undefined && ctx.turnId !== undefined && ctx.callId !== undefined;
-}
-
-/** text 的末尾 n 字，不从代理对中间切开 */
-function tailOf(text: string, n: number): string {
-  if (text.length <= n) return text;
-  const cut = text.length - n;
-  const code = text.charCodeAt(cut);
-  return text.slice(code >= 0xdc00 && code <= 0xdfff ? cut + 1 : cut);
 }
 
 /** 用时：不到 1 秒、N 秒、M 分 S 秒、H 小时 M 分 */
@@ -119,7 +115,7 @@ export function fitting<T>(least: number, upTo: (chars: number) => T, ctx: ToolC
   return largestFitting(least, longest, upTo, ctx.resultMaxTokens);
 }
 
-/** 一次调用的输出缓冲：只留末尾 OUTPUT_LIMIT 字，记至今的总字数、最后一行与最后输出的时刻 */
+/** 一次调用的输出：内存里只留末尾 OUTPUT_LIMIT 字，记至今的总字数、最后一行与最后输出的时刻；要存的全文攒在 full 里 */
 class OutputTail {
   /** 输出的末尾：超出两倍上限才整段收回，免得每次写都复制整块缓冲 */
   private kept = '';
@@ -127,29 +123,37 @@ class OutputTail {
   private partial = '';
   /** 至今的输出总字数 */
   end = 0;
+  full = new KeptText();
   lastLine?: string;
   lastAt?: number;
 
   get text(): string {
-    return tailOf(this.kept, OUTPUT_LIMIT);
+    return tailChars(this.kept, OUTPUT_LIMIT);
   }
 
   append(chunk: string, at: number): void {
     this.kept += chunk;
-    if (this.kept.length > 2 * OUTPUT_LIMIT) this.kept = tailOf(this.kept, OUTPUT_LIMIT);
+    if (this.kept.length > 2 * OUTPUT_LIMIT) this.kept = tailChars(this.kept, OUTPUT_LIMIT);
     this.end += chunk.length;
+    this.full.append(chunk);
     this.lastAt = at;
     // 进度条用回车改写同一行：回车与换行都算行尾
     const lines = (this.partial + chunk).split(/[\r\n]/);
-    this.partial = tailOf(lines.pop() ?? '', LINE_SCAN);
+    this.partial = tailChars(lines.pop() ?? '', LINE_SCAN);
     const line = [...lines, this.partial]
-      .map(segment => tailOf(segment, LINE_SCAN).trim())
+      .map(segment => tailChars(segment, LINE_SCAN).trim())
       .filter(Boolean)
       .at(-1);
     if (line) this.lastLine = line;
   }
 
-  since(after = 0): BackgroundTaskOutput {
+  /** 清空过历史：至今的去掉，全文另起一份从头数 */
+  clear(): void {
+    this.kept = '';
+    this.full = new KeptText();
+  }
+
+  since(after: number): BackgroundTaskOutput {
     const text = this.text;
     const start = this.end - text.length;
     const from = Math.min(after, this.end);
@@ -195,7 +199,10 @@ interface NoticeTarget {
 
 interface TaskRecord {
   task: BackgroundTask;
-  output: OutputTail;
+  /** 本次运行里发起的才有；读回的只有存着的全文 */
+  output?: OutputTail;
+  /** 定好了过一会儿存一次全文 */
+  saving?: boolean;
   /** 没有的不通知：由结束通知开的回合里转后台的，链只延续一层 */
   notice?: NoticeTarget;
   /** 在跑的才有 */
@@ -231,6 +238,16 @@ interface BackgroundTasksDeps {
   signal: AbortSignal;
   /** 结束通知只有网关收：它不在时不发 */
   gateway: Pick<ServiceSelection<GatewayService>, 'present'>;
+  /** 工具调用的全文存在这里：它不在时只有内存里的 */
+  memory: Pick<ServiceSelection<MemoryService>, 'present' | 'use'>;
+}
+
+/** 一次调用的全文：输出在前，工具的结果接在后面 */
+export interface CallText extends Head {
+  /** 后台任务才有 */
+  task?: BackgroundTask;
+  /** 第 from 个字起至多 chars 个字 */
+  read(from: number, chars: number): Promise<string>;
 }
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -339,6 +356,7 @@ export class BackgroundTasks implements BackgroundTaskService {
   /** 本次激活的中止信号，同 {@link BackgroundTasksDeps.signal} */
   readonly signal: AbortSignal;
   private readonly gateway: Pick<ServiceSelection<GatewayService>, 'present'>;
+  private readonly texts: FullTexts;
   private readonly records = new Map<string, TaskRecord>();
   /** 占着位置的可转后台调用：从过守卫之前到落定 */
   private readonly calls = new Set<Call>();
@@ -350,12 +368,14 @@ export class BackgroundTasks implements BackgroundTaskService {
    * 不覆盖原文件
    */
   private writes?: WriteChain;
+  private restored = false;
   constructor(deps: BackgroundTasksDeps) {
     this.logger = deps.logger;
     this.events = deps.events;
     this.limits = deps.limits;
     this.signal = deps.signal;
     this.gateway = deps.gateway;
+    this.texts = new FullTexts(deps.memory, deps.logger);
   }
 
   // ---- 服务 ----
@@ -366,8 +386,16 @@ export class BackgroundTasks implements BackgroundTaskService {
       .map(record => ({ ...record.task }));
   }
 
-  output(id: string, after?: number): BackgroundTaskOutput | undefined {
-    return this.records.get(id)?.output.since(after);
+  async output(id: string, after = 0): Promise<BackgroundTaskOutput | undefined> {
+    const record = this.records.get(id);
+    if (!record || record.output) return record?.output?.since(after);
+    const { sessionId, call } = record.task;
+    const head = await this.texts.head(sessionId, call.callId);
+    if (!head) return { text: '', end: 0, truncated: true };
+    const end = head.resultAt ?? head.total;
+    const start = Math.max(head.start, end - OUTPUT_LIMIT);
+    const from = Math.max(after, start);
+    return { text: await this.texts.read(sessionId, call.callId, from, end - from), end, truncated: after < start };
   }
 
   async stop(id: string): Promise<BackgroundTask | undefined> {
@@ -397,12 +425,54 @@ export class BackgroundTasks implements BackgroundTaskService {
 
   // ---- 后台任务工具 ----
 
+  /** 工具调用的全文此刻留得下：没有后台任务时 background_output 也有东西可取 */
+  get keepsTexts(): boolean {
+    return this.texts.available;
+  }
+
+  /** 本会话里一次调用的全文，id 是后台任务的 id 或那次调用的 callId；没有留下的没有 */
+  async fullText(sessionId: string, id: string): Promise<CallText | undefined> {
+    const record = [...this.records.values()].find(
+      ({ task }) => task.sessionId === sessionId && (task.id === id || task.call.callId === id),
+    );
+    const callId = record?.task.call.callId ?? id;
+    const task = record && { ...record.task };
+    try {
+      if (!record || (await this.persist(record)) !== false) {
+        const head = await this.texts.head(sessionId, callId);
+        if (head) return { ...head, task, read: (from, chars) => this.texts.read(sessionId, callId, from, chars) };
+      }
+    } catch (err) {
+      this.logger.warn(`会话 ${sessionId} 里一次工具调用存着的全文读不出来:`, err);
+    }
+    if (!task) return undefined;
+    // 存不了、读不出来时给内存里还有的：输出的末尾与结果
+    const { total, resultAt } = record?.output?.full ?? { total: 0 };
+    const text = `${record?.output?.text ?? ''}${task.result?.content ?? ''}`;
+    const start = total - text.length;
+    return { task, start, total, resultAt, read: async (from, chars) => text.slice(from - start).slice(0, chars) };
+  }
+
+  /** 任务的结果在全文里从第几个字起 */
+  resultAt(id: string): number {
+    return this.records.get(id)?.output?.full.resultAt ?? 0;
+  }
+
   /** 等这些任务都落定，最多等 ms，中止信号到达即返回 */
   wait(ids: string[], ms: number, signal?: AbortSignal): Promise<void> {
     return within(Promise.all(ids.flatMap(id => this.records.get(id)?.ended ?? [])), ms, signal);
   }
 
   // ---- 执行器 ----
+
+  /** 见 ToolService.keepResult */
+  async keepResult(ctx: ToolCallRequest, result: string): Promise<string | undefined> {
+    if (!inTurn(ctx)) return undefined;
+    const text = new KeptText();
+    text.resultAt = 0;
+    text.append(result);
+    return this.keep(ctx.sessionId, ctx.callId, text);
+  }
 
   /** 不可转后台的调用的输出口：对话回合里的转成 tool:output */
   outputFor(ctx: ToolCallRequest): (text: string) => void {
@@ -486,9 +556,11 @@ export class BackgroundTasks implements BackgroundTaskService {
     const judgment = new Promise<boolean>(resolve => {
       judged = resolve;
     });
+    const { callId } = call;
     const settled = spec.invoke({
       ...own,
       output: text => this.write(call, ctx, text),
+      ...(callId !== undefined && { keep: () => this.keep(ctx.sessionId, callId, call.output.full) }),
       approveFor: judgments => {
         const verdict = spec.approve(own, judgments);
         judged(
@@ -541,9 +613,11 @@ export class BackgroundTasks implements BackgroundTaskService {
   /**
    * 读回插件数据里的登记：还在跑的落成 interrupted（重启时还在跑），每个会话留最近的结束的，与读回之前发起的任务并存，之后状态
    * 变了就写。文件不存在按没有记录起步；内容读不懂告警后同样起步，下次写盘时覆盖；读不出来（权限、存储不可用）告警，
-   * 本次运行只记在内存里，不覆盖它
+   * 本次运行只记在内存里，不覆盖它。只读回一次；存储走开又回来时整份补写
    */
   async restore(storage: Pick<PluginDirStorage, 'readFile' | 'writeFile' | 'uri'>): Promise<void> {
+    if (this.restored) return this.writes?.request();
+    this.restored = true;
     const where = storage.uri(STORE);
     let text: string | undefined;
     try {
@@ -594,13 +668,48 @@ export class BackgroundTasks implements BackgroundTaskService {
     this.writes?.request();
   }
 
-  /** 本插件关闭（清理）：在跑的调用一并中止，后台的落成 interrupted，等写盘落定 */
+  /** 去掉留下的全文（清空消息历史时），给 sessionId 时只去掉这个会话的：登记留着，在跑的从此刻起另记一份 */
+  forget(sessionId?: string): Promise<void> {
+    for (const { task, output } of this.records.values()) {
+      if (sessionId !== undefined && task.sessionId !== sessionId) continue;
+      output?.clear();
+      task.result = undefined;
+    }
+    return this.texts.remove(sessionId);
+  }
+
+  /** 本插件关闭（清理）：在跑的调用一并中止，后台的落成 interrupted，没存的全文存下，等写盘落定 */
   async close(): Promise<void> {
     this.abortWhere(() => true, t('closed'));
-    await this.writes?.flushed();
+    for (const record of this.records.values()) void this.persist(record);
+    await Promise.all([this.texts.close(), this.writes?.flushed()]);
   }
 
   // ---- 内部 ----
+
+  /** 存下一个后台任务还没存的，交回存下没有；读回的没有要存的 */
+  private async persist({ task, output }: TaskRecord): Promise<boolean | undefined> {
+    return output && this.texts.save(task.sessionId, task.call.callId, output.full);
+  }
+
+  /** 有新输出时过一会儿存一次 */
+  private saveSoon(record: TaskRecord): void {
+    if (record.saving) return;
+    record.saving = true;
+    setTimeout(() => {
+      record.saving = false;
+      if (this.records.get(record.task.id) === record) void this.persist(record);
+    }, SAVE_INTERVAL_MS);
+  }
+
+  /** ToolCallContext.keep 与 keepResult：存下至今的，交回写给模型的一句怎么取；没存下的没有 */
+  private async keep(sessionId: string, callId: string, text: KeptText): Promise<string | undefined> {
+    if (!(await this.texts.save(sessionId, callId, text))) return undefined;
+    return (
+      `全文 ${text.saved} 字，用 background_output 取：taskId 填 ${callId}，` +
+      'after 填从第几个字之后取（负数从末尾往回数）；找字写 find'
+    );
+  }
 
   /**
    * 推给界面：对话回合里的调用转成 tool:output。sent 是这次调用此前写过的字数，推出的总量不超过 OUTPUT_LIMIT：
@@ -630,6 +739,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     if (this.records.get(record.task.id) !== record) return;
     record.task.lastLine = call.output.lastLine;
     record.task.lastOutputAt = call.output.lastAt;
+    this.saveSoon(record);
     this.changed(record);
   }
 
@@ -637,7 +747,7 @@ export class BackgroundTasks implements BackgroundTaskService {
   private yielded(call: Call, ctx: ToolCallRequest, fields: Record<string, unknown>): ToolExecutionResult {
     const { text } = call.output;
     const upTo = (chars: number) => {
-      const output = tailOf(text, chars);
+      const output = tailChars(text, chars);
       return JSON.stringify({ ...fields, ...(output ? { output } : {}) });
     };
     return { content: largestFitting(0, YIELD_TAIL, upTo, ctx.resultMaxTokens) };
@@ -685,6 +795,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     };
     call.record = record;
     this.records.set(record.task.id, record);
+    void this.persist(record);
     this.logger.debug(`工具 ${spec.tool} 的调用转到后台: ${record.task.id}`);
     this.changed(record);
     this.writes?.request();
@@ -699,6 +810,10 @@ export class BackgroundTasks implements BackgroundTaskService {
     const call = record.call;
     // 已经落成 interrupted（撤回、停用）或随会话删掉的不再改
     if (!call || this.records.get(record.task.id) !== record) return;
+    const { full } = call.output;
+    full.resultAt = full.total;
+    full.append(result.content);
+    void this.persist(record);
     const exitCode = exitCodeOf(display, result.content);
     const ending = { result, ...(exitCode !== undefined ? { exitCode } : {}) };
     if (call.stopRequested) {
@@ -741,14 +856,19 @@ export class BackgroundTasks implements BackgroundTaskService {
     void this.events.emit('background:changed', { removed: record.task.id, sessionId: record.task.sessionId });
   }
 
-  /** 每个会话留在跑的与最近 MAX_ENDED_PER_SESSION 条结束的 */
+  /** 每个会话留在跑的与最近 MAX_ENDED_PER_SESSION 条结束的；挤掉的没有 id 取得到了，全文一并删 */
   private prune(sessionId: string): void {
     const ended = [...this.records.values()].filter(
       record => record.task.sessionId === sessionId && record.task.status !== 'running',
     );
     if (ended.length <= MAX_ENDED_PER_SESSION) return;
     ended.sort((a, b) => (a.task.endedAt ?? a.task.startedAt) - (b.task.endedAt ?? b.task.startedAt));
-    for (const record of ended.slice(0, ended.length - MAX_ENDED_PER_SESSION)) this.remove(record);
+    for (const record of ended.slice(0, ended.length - MAX_ENDED_PER_SESSION)) {
+      this.remove(record);
+      this.texts.remove(sessionId, record.task.call.callId).catch(err => {
+        this.logger.warn(`后台任务 ${record.task.id} 的全文没删掉，清空会话历史时再删:`, err);
+      });
+    }
   }
 
   private changed(record: TaskRecord): void {
@@ -828,10 +948,10 @@ export class BackgroundTasks implements BackgroundTaskService {
         Object.assign(task, {
           status: 'interrupted',
           reason: t('restarted'),
-          endedAt: task.lastOutputAt ?? task.startedAt,
+          endedAt: Date.now(),
         });
       }
-      const record: TaskRecord = { task, output: new OutputTail(), ended: Promise.resolve(), markEnded: () => {} };
+      const record: TaskRecord = { task, ended: Promise.resolve(), markEnded: () => {} };
       this.records.set(task.id, record);
       sessions.add(task.sessionId);
       this.changed(record);

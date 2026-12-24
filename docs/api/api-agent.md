@@ -111,7 +111,7 @@ interface TokenUsagePart {
 | `agent:llm:before` | 调用 LLM 之前（含工具返回后的请求，格式重试除外） | `{ messages, tools, acceptsImages, sessionId, source?, ... }`；`acceptsImages` 是这一轮的主模型能不能亲眼看图，与工具上下文的 `acceptsImages` 同一个值（媒体按它与看图方式决定当轮附件交原图还是交描述）。第一方 agent 按模型服务给这个模型登记的能力填：端点报告了视觉能力，或在模型服务的「单模型能力覆盖」（`modelCapabilities`）里写了 `vision`；第三方 agent 要按同一事实填。`source` 与本回合 `IncomingMessage.source` 相同，真人消息缺省；`signal` 是这一轮的中止信号，钩子里替这一轮做的下载、抽帧等交给它，这一轮被停下时随之停下、抛中止原因（回应 `token:request` 的估算不在回合里，不带） |
 | `agent:llm:after` | LLM 返回之后（格式重试除外） | `{ response, messages }` |
 | `agent:tool:before` | 工具调用之前 | `{ name, args, toolCallContext }` |
-| `agent:tool:after` | 工具调用之后；`result` 可以改写，写进 `metadata` 的键随这次工具结果落库（tool 消息的元数据，`turnId`、`callId` 由 agent 写），供回看历史的一方还原调用的结局 | `{ name, result, toolCallContext, metadata }` |
+| `agent:tool:after` | 工具调用之后；`result` 可以改写，写进 `metadata` 的键随这次工具结果落库（tool 消息的元数据，`turnId`、`callId` 由 agent 写），供回看历史的一方还原调用的结局。按工具名改写结果的要连 `background_output` 一起管：没给全的结果与后台任务的输出由模型另调它取 | `{ name, result, toolCallContext, metadata }` |
 | `agent:reply:before` | 发出回复之前 | `{ content, archiveContent?, visibleContent?, sessionId, ... }`。回复经结构化输出时 `content` 是整串信封，默认动作用人设服务给的函数解开它：`next` 之前看到信封，之后看到解开的结果 |
 | `agent:turn:after` | 一轮处理完成（这一轮在 `agent:turn:before` 被拦下时不触发） | `{ inputs, reply, outcome, error?, sessionId, turnId }`；`inputs` 与 `agent:turn:before` 的同一份，`error` 是 `string \| TextRef` |
 

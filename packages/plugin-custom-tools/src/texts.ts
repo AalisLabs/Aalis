@@ -6,7 +6,7 @@ const SOURCE = {
   displayName: '用户工具',
   maxFileBytesLabel: '单个文件的大小上限（字节）',
   maxFileBytesDescription: 'tool.yaml 超过它的不登记；写工具的工具写下的每个文件也按它先拒超大的。',
-  maxOutputSizeLabel: '最大输出字节',
+  maxOutputSizeLabel: '每路输出最多字数',
   toolsGroupLabel: '用户工具',
   toolsGroupSummary: '数据目录与项目里 tool.yaml 写的命令工具',
   authoringGroupLabel: '工具编写',

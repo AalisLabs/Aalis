@@ -9,6 +9,7 @@ import { LocalProcessService } from '../../packages/plugin-process-local/src/ind
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps, NO_SANDBOX } from '../fixtures/local-deps.js';
+import { handleOf } from '../fixtures/spawn-handle.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { alive } from '../helpers/processes.js';
 import { within } from '../helpers/settling.js';
@@ -130,14 +131,7 @@ describe('exec 接住中止（POSIX，真实进程）', () => {
 /** 替身 ProcessService：spawn 出的进程以 wait 的返回落定，别的入口 exec 不该碰 */
 function fakeProcess(wait: () => Promise<ExecResult>): ProcessService {
   return {
-    spawn: () => ({
-      pid: undefined,
-      stdout: null,
-      stderr: null,
-      wait,
-      kill: () => false,
-      unref: () => {},
-    }),
+    spawn: () => handleOf(wait),
     execFile: async () => {
       throw new Error('exec 不该调 execFile');
     },
@@ -181,14 +175,7 @@ describe('exec 的声明', () => {
     const fake = {
       spawn: (_cmd: string, _args: readonly string[], opts?: SpawnOptions) => {
         spawned.push(opts);
-        return {
-          pid: undefined,
-          stdout: null,
-          stderr: null,
-          wait: async () => ({ code: 0, signal: null, stdout: '', stderr: '' }),
-          kill: () => false,
-          unref: () => {},
-        };
+        return handleOf(async () => ({ code: 0, signal: null, stdout: '', stderr: '' }));
       },
     } as unknown as ProcessService;
     registerShellTools(stubBoundTools({ onRegister: t => registered.push(t) }), {

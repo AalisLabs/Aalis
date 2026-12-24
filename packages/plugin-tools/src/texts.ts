@@ -1,6 +1,6 @@
 // 本插件自己的原文字典：显示名与后台任务的配置项，删会话时列出的会话名下后台任务的称呼，宿主写的后台任务被打断的原因与结束通知
-// 给人看的那句，按会话字段「工具分组」的称呼、说明、没设时的含义与此刻实际在用的值的称呼，「单个工具的开关」的称呼、说明与
-// 取值不对时的原因，登记没生效与同名工具的「需要处理」，两张工具页的文字、状态、动作回执与报错
+// 给人看的那句，清空历史时工具调用的全文没清掉的报错，按会话字段「工具分组」的称呼、说明、没设时的含义与此刻实际在用的值的称呼，
+// 「单个工具的开关」的称呼、说明与取值不对时的原因，登记没生效与同名工具的「需要处理」，两张工具页的文字、状态、动作回执与报错
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -13,9 +13,10 @@ const SOURCE = {
     '可转后台的工具调用在前台最多等多少秒，模型给的 waitSeconds 超过它按它算；到时还没结束就转到后台',
   maxPerSessionLabel: '每个会话同时在跑的上限',
   maxPerSessionDescription: '同一会话里同时在运行的可转后台工具调用上限，前台与后台一起数；满了时新的调用直接被拒绝。',
-  restarted: '应用重启时还在跑',
+  restarted: '应用重启时还在跑，最后的输出可能没有留下来',
   closed: '应用停止或工具注册表停用时还在跑',
   withdrawn: '工具 {name} 已撤回登记',
+  textsNotCleared: '工具调用留下的全文没清掉：{error}',
   noticeCompleted: '后台任务 {id}（{tool}）已完成，用时 {ms, duration}',
   noticeFailedExit: '后台任务 {id}（{tool}）失败：退出码 {code}，用时 {ms, duration}',
   noticeFailed: '后台任务 {id}（{tool}）失败，用时 {ms, duration}',

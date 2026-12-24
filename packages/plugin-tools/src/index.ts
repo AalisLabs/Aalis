@@ -2,6 +2,8 @@ import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
+import { hooks } from '@aalis/api-hooks';
+import { historyCleared, memory } from '@aalis/api-memory';
 import { isUnfiled, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
@@ -9,7 +11,7 @@ import { backgroundTasks, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import type { TextRef } from '@aalis/schema-i18n';
+import { type TextRef, textOf } from '@aalis/schema-i18n';
 import { BackgroundTasks, DEFAULT_LIMITS } from './background.js';
 import { defineSessionToolsPage, defineToolsPage, type PanelScope, type PanelTarget } from './pages.js';
 import { t } from './texts.js';
@@ -88,6 +90,10 @@ export default definePlugin({
     document: optional(ownHostConfig),
     /** 后台任务登记写进插件数据；没有时只记在内存里 */
     storage: optional(storage),
+    /** 工具调用的全文留在它的元数据里；没有时只有后台任务的末尾一段，在内存里 */
+    memory: optional(memory),
+    /** 清空消息历史时一并清掉留下的全文 */
+    hooks: optional(hooks),
     /** 工具分组哪一层都没设时看根会话从哪里建的，限场所的工具按会话的场所出现；缺席时只开默认开的几组，限场所的工具不出现 */
     sessionManager: optional(sessionManager),
     /** 后台任务的结束通知只有它收；缺席时不发，日志写明没送到 */
@@ -127,6 +133,7 @@ export default definePlugin({
       limits: cfg.background,
       signal: lifecycle.use.signal,
       gateway: caps.gateway,
+      memory: caps.memory,
     });
     // 删会话：先经会话名下的事叫停在跑的、等它们落定，之后的删除事件里删掉登记
     caps.contributions.use.contribute('session:holdings', {
@@ -136,17 +143,24 @@ export default definePlugin({
       stop: sessionIds => tasks.stopSessions(sessionIds),
     });
     events.use.on('session:deleted', sessionId => tasks.deleteSession(sessionId));
+    // 全文随消息历史清（删会话也走这条链）：历史没清成时，指着全文的消息还在，全文也留着
+    caps.hooks.use.middleware('memory:clear', async (data, next) => {
+      await next();
+      if (!historyCleared(data)) return;
+      try {
+        await tasks.forget(data.scope === 'all' ? undefined : (data.sessionId ?? ''));
+      } catch (err) {
+        logger.use.warn('工具调用的全文没清掉:', err);
+        const message = t('textsNotCleared', { error: textOf(err) });
+        data.results.push({ source: 'tool-output', success: false, message });
+      }
+    });
     // 关闭时：经门面登记的工具在开始关时已随撤回中止，它们在跑的后台任务已落成 interrupted（原因是工具撤回登记）；这里中止余下
     // 在跑的，落成 interrupted，等写盘落定。存储是 optional，这时不保证还在
     lifecycle.use.onDispose(() => tasks.close());
-    // 登记表读回一次：optional 依赖不在激活条件里，存储可能晚于本插件上线，上线时才读
+    // optional 依赖不在激活条件里，存储可能晚于本插件上线，上线时才读回登记
     const store = caps.storage.use;
-    let restoring = false;
-    caps.storage.follow(() => {
-      if (restoring) return;
-      restoring = true;
-      void tasks.restore(store.own);
-    });
+    caps.storage.follow(() => void tasks.restore(store.own));
 
     const selectionOf = (sessionId: string, platform?: string) => {
       const values = fields.get(sessionId, { platform });

@@ -43,7 +43,7 @@ function prepareCommand(
 
 function commandResult(
   launch: () => Promise<SpawnHandle>,
-  options: { signal?: AbortSignal; output?: (text: string) => void; maxOutputSize: number },
+  options: Pick<ToolCallContext, 'signal' | 'output' | 'resultMaxTokens' | 'keep'> & { maxOutputSize: number },
 ): Promise<string>;
 ```
 
@@ -56,7 +56,7 @@ function commandResult(
   - 上面两种判定与工具自己的 `requests` 一起交一次，不准时抛出它回的话（`require` 的 `message`），什么都不起。判定连同 `approve` 一起交：别人的一轮、范围外与要问的由权限守卫按门槛与档位判（见 [plugin-authority](../plugins/plugin-authority.md)）。准了之后工具可以先经存储做别的（存储认这次批过的目标，如建输出目录），再调 `start`。
   - 凭据此刻带命令的上限（api-reach 的 `limits`，现在只有隔离档）时，`start` 起的命令到了 `seconds` 按中止停下（进程组整组停：命令先退出、留下的同组后台进程也到时停下；Windows 上没有进程组，根进程先退出时留下的进程不在管内），等待的结果在错误输出末尾写明超过了时长上限；Windows 之外经 `/bin/sh` 先设 `ulimit` 再换成命令：每个进程的 CPU 秒数（`cpuSeconds`），单个文件的大小（`bytes` 按 1024 字节一块取整：macOS 的 sh 这样算；按 POSIX 的 512 字节一块算的 sh 上，单个文件的上限是一半）。内存与进程数 macOS 上限不住，不设。文件夹合计在判定里量（见 api-reach 的 `require`）。
 
-- `commandResult`：跑一条命令、收它的结果，交回给模型的 JSON 文本，跑命令的工具共用（`exec` 与用户工具用它）。`launch` 起命令（含它之前的取目录、`prepareCommand`）；它抛出的回 `{ error, exitCode: -1 }`，`signal` 已断开的回 `{ aborted: true, message, exitCode: -1 }`：`message` 是它抛出的话（等判定时中止的，判定写明是回合停下了还是工具撤回了登记、没有执行），起进程时才发现已中止的写「命令已中止，未执行」。起了的输出边跑边写进 `output`（给了的话），结束后回 `{ exitCode, stdout, stderr }`，两路各自超过 `maxOutputSize` 字节截断。`signal` 断开时被信号结束的另带 `aborted: true` 与 `message`，中止前已正常退出的按实际退出回报、另带 `note: '调用已中止'`；没中止而被信号结束的 `note` 写明是哪个信号。
+- `commandResult`：跑一条命令、收它的结果，交回给模型的 JSON 文本，跑命令的工具共用（`exec` 与用户工具用它）。`launch` 起命令（含它之前的取目录、`prepareCommand`）；它抛出的回 `{ error, exitCode: -1 }`，`signal` 已断开的回 `{ aborted: true, message, exitCode: -1 }`：`message` 是它抛出的话（等判定时中止的，判定写明是回合停下了还是工具撤回了登记、没有执行），起进程时才发现已中止的写「命令已中止，未执行」。起了的输出边跑边写进 `output`（给了的话），结束后回 `{ exitCode, stdout, stderr }`。有一路超过 `maxOutputSize` 个字，或整份放不进 `resultMaxTokens` 时，两路各给同样多的字，尽量多给：短的给全，长的给开头与末尾，中间写明略去多少字；全文先经 `keep` 留下，怎么取写在 `hint` 里（见 [plugin-tools 的「留下全文」](../plugins/plugin-tools.md#留下全文)）。结果取自进程服务 `wait()` 的累积，它没收全的带 `truncated` 写明这里的末尾不是真的末尾。`signal` 断开时被信号结束的另带 `aborted: true` 与 `message`，中止前已正常退出的按实际退出回报、另带 `note: '调用已中止'`；没中止而被信号结束的 `note` 写明是哪个信号。
 
 ## 2. 消费方
 
@@ -72,7 +72,7 @@ const child = await start({ cmd: '/bin/sh', args: ['-c', command], cwd, signal: 
 const result = await child.wait();
 ```
 
-给模型的结果要与 `exec` 同一个形状时，把起命令的几步交给 `commandResult`：
+给模型的结果要与 `exec` 同一个形状时，把起命令的几步与调用上下文交给 `commandResult`：
 
 ```ts
 return commandResult(
@@ -81,7 +81,7 @@ return commandResult(
     const start = await prepareCommand({ sandbox: caps.sandbox, proc: caps.process.use }, { credential, approve: callCtx.approveFor });
     return start({ cmd, args, cwd, env: { ZZ_INPUT: value }, signal: callCtx.signal });
   },
-  { signal: callCtx.signal, output: callCtx.output, maxOutputSize: 65536 },
+  { ...callCtx, maxOutputSize: 65536 },
 );
 ```
 

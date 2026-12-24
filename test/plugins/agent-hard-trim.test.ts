@@ -104,7 +104,8 @@ async function boot(
   await registerHubs(app);
   const model = new StepModel(decide, 4096, maxOutputTokens);
   await app.plugins.register(stepModelPlugin(model));
-  await app.plugins.register(toolsPlugin, {});
+  // 这里数的是裁剪的预算：取全文的工具的定义不算进来
+  await app.plugins.register(toolsPlugin, { toolSwitches: { background_output: 'off' } });
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(sessionManagerPlugin);
   await app.plugins.register(sessionSettingsPlugin);
@@ -764,7 +765,7 @@ it('单条工具结果按估算的 token 截到窗口的 toolResultMaxRatio：�
   await s.say('<问>');
 
   const result = s.model.requests[1].messages.find(m => m.role === 'tool')!.content!;
-  expect(result).toMatch(/^汉+\n\.\.\. \[工具输出已截断，原始长度 1000 字符\]$/);
+  expect(result).toMatch(/^\[工具结果共 1000 字符，这里给了开头 \d+ 字符\]\n汉+$/);
   expect(estimateTextTokens(result)).toBeLessThanOrEqual(614);
   expect(estimateTextTokens(`汉${result}`)).toBeGreaterThan(614);
 });

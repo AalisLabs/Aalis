@@ -195,7 +195,8 @@ async function boot(setup: Setup) {
   apps.push(app);
   await registerHubs(app);
   await app.plugins.register(stepModelPlugin(model));
-  await app.plugins.register(toolsPlugin, {});
+  // 各例的数卡着裁剪的边界：取全文的工具的定义不算进来
+  await app.plugins.register(toolsPlugin, { toolSwitches: { background_output: 'off' } });
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(sessionManagerPlugin);
   await app.plugins.register(sessionSettingsPlugin);
@@ -459,7 +460,7 @@ describe('估算比实报多（中文）', () => {
     await s.say('都读一下');
     // 每份截到单条的上限约 4900，八份约 39000，裁剪预算 24064：截短四份就放得下
     const results = s.requests[1].messages.filter(m => m.role === 'tool');
-    const isShort = results.map(m => String(m.content).includes('[工具输出已截断]'));
+    const isShort = results.map(m => String(m.content).includes('[工具输出只到这里'));
     expect(isShort).toEqual([true, true, true, true, false, false, false, false]);
   });
 

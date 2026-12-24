@@ -30,6 +30,7 @@ interface ToolService {
   getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups; display?; lookup?; touches?; background? }>;
   aliasesOf(name: string): string[];           // 这个名字登记着的各条的 alias，次序同 getAll；只查这个名字的，不扫全部登记（后台任务工具的名字除外）
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
+  keepResult(callCtx: ToolCallRequest, result: string): Promise<string | undefined>;
   selectionOf(sessionId: string, platform?: string): ToolSelection;
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void;
@@ -49,6 +50,8 @@ interface ToolService {
 - 露出的名字与会话开了哪些分组无关；排前的那条撤回后，下一条在下一次取清单时回原名。
 - `getDefinitions`、`getSummaries` 给了 `sessionId` 列处处可见的与这个会话的场所的（子会话取根会话的场所），不给只列处处可见的；给了 `selection` 只列选上的（见下文「会话选的工具」），不给只列默认开的分组（`byDefault`）里的；名字写露出的。`execute` 在调用所在会话看得见的登记里按露出的名字或 alias 找。`getAll` 列每条登记，带 `alias`、`exposed` 与 `place`。
 - 两条同名登记的 alias 相同（两个 source 的 hash 撞上）时，按这个写法只找得到其中一条：执行先按露出的名字找，再按 alias 找，两条都以 alias 露出时找到排在前面的那条。执行器告警点名两方。
+
+`keepResult` 留下一次调用的结果全文，调用方只给得出开头一段时调（第一方 agent 截短过长的结果时）。交回写给模型的一句「全文怎么取」；没留下时（不在对话回合里、会话单独关掉了 `background_output`、记忆服务不在或写不进去）交回 `undefined`，不抛。
 
 `setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子代理、定时任务的创建者）带这一轮的人，不换成批的人。
 
@@ -174,12 +177,13 @@ interface ToolCallContext {
   turnId?: string;                                  // 调用所在回合的 id，只由 agent 工具循环填写
   callId?: string;                                  // 这次调用的 id，只由 agent 工具循环填写
   output?: (text: string) => void;                  // 执行中的输出口，执行器给每次调用一份
+  keep?: () => Promise<string | undefined>;         // 留下写进 output 的全文，执行器给
   approveFor(judgments: readonly Judgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 touches 的工具用
   escape?: SandboxEscape;                           // 这次调用写的出沙箱申请，执行器核对写法后给，只给声明了 sandboxed 的工具
 }
 
-/** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 由执行器给，escape 由执行器从调用的参数里取 */
-type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'> & {
+/** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 与 keep 由执行器给，escape 由执行器从调用的参数里取 */
+type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape' | 'keep'> & {
   onStart?: () => Promise<void>; // 轮到这次调用、开始做时执行器调一次，见「同一步里的先后」；不交给处理函数
 };
 ```
@@ -190,7 +194,9 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'> & {
 
 `signal` 由调用方传回合的中止信号。处理函数拿到的不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；可转后台的工具拿到的是执行器给这次调用的信号：在前台时随回合一并中止，转到后台之后只随停止、工具撤回登记与执行器停用中止。所属插件关闭时，它的清理等它在跑的处理函数落定之后才开始：处理函数要随这个信号停下，不要等要所属插件关完才落定的事（如改所属插件自己的配置并等它重载完），否则关闭一直等它。
 
-`output` 由执行器填写，调用方不填。工具执行中把输出写进它：调用在入站回合里（`inbound` 在）且有 `turnId` 与 `callId` 时转成 `tool:output` 推给界面，一次调用推出的总量不超过 64 KiB；可转后台的调用另留进这次调用的输出缓冲（只留末尾 64 KiB），后台任务的最后一行、最后输出时间与取输出都取它，处理函数返回之后写的不收。工具结果照旧在调用结束时一次给出。
+`output` 由执行器填写，调用方不填。工具执行中把输出写进它：调用在入站回合里（`inbound` 在）且有 `turnId` 与 `callId` 时转成 `tool:output` 推给界面，一次调用推出的总量不超过 64 KiB；可转后台的调用另留下来，后台任务的最后一行、最后输出时间与取输出都取它，处理函数返回之后写的不收。工具结果照旧在调用结束时一次给出。
+
+`keep` 给结果只给得出一部分的工具用：在返回之前调它，留下写进 `output` 的全文，等它交回再返回，把交回的那一句「全文怎么取」写进结果。执行器只给对话回合里可转后台的调用，会话单独关掉了 `background_output` 的不给；没留下时（记忆服务不在或写不进去）交回 `undefined`。
 
 `inbound` 用来正向判断「这次调用来自由入站消息驱动的 agent 回合」：
 
@@ -225,7 +231,7 @@ interface ToolService {
 }
 ```
 
-一条登记选上与否：开关里有它的 alias 按那一项，否则有它的原名按那一项（`on` 选上，`off` 不选）；都没有时按分组：命中 `groups` 里的一个（或 `groups` 有 `'*'`）时选上。开关越过分组：单独开的工具分组没开也选上，单独关的工具分组开着也不选。登记时没写分组的归进 `other`（其他），由工具服务自己登记，和别的分组一样开关。两种工具没有分组，随别的工具一起给，自己也认开关：声明了 `lookup` 的（没写分组时）在选上的里有别的工具时给，四个后台任务工具在选上的里有可转后台的时给。
+一条登记选上与否：开关里有它的 alias 按那一项，否则有它的原名按那一项（`on` 选上，`off` 不选）；都没有时按分组：命中 `groups` 里的一个（或 `groups` 有 `'*'`）时选上。开关越过分组：单独开的工具分组没开也选上，单独关的工具分组开着也不选。登记时没写分组的归进 `other`（其他），由工具服务自己登记，和别的分组一样开关。两种工具没有分组，随别的工具一起给，自己也认开关：声明了 `lookup` 的（没写分组时）在选上的里有别的工具时给，四个后台任务工具在选上的里有可转后台的时给，其中取全文的 `background_output` 在全文留得下时有别的工具就给。
 
 分组与开关是 [plugin-tools](../plugins/plugin-tools.md) 的可按会话覆盖的字段 `enabledToolGroups` 与 `toolSwitches`（分组没有作者默认，哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话开默认开的几组；开关默认是空表），提供者经 `selectionOf` 交出这个会话的生效值，第三方工具注册表要实现它。agent 按它取给模型的清单，并填进 `ToolCallContext.selection`：`execute` 在调用方给了 `selection` 时只执行选上的，没选上的与不存在的回同一句「未找到」；不给时不过这道闸（mcp-server、工作流的 tool 节点）。两项放在一个对象里一起交：只传分组的调用方会漏掉开关，单独关掉的工具就又够得着了。
 
@@ -318,17 +324,17 @@ interface BackgroundTask {
   call: { tool: string; args: Record<string, unknown>; turnId: string; callId: string }; // 发起它的那次调用，参数是模型给的原样
   status: 'running' | 'completed' | 'failed' | 'stopped' | 'interrupted';
   startedAt: number;
-  endedAt?: number;
+  endedAt?: number;                  // 应用重启时还在跑的查不出真正的时刻，取读回登记的时刻
   lastLine?: string;                 // 输出的最后一行
   lastOutputAt?: number;             // 最后一次有输出的时刻
   reason?: string | TextRef;         // 失败或被打断的一句原因：失败的取自结果里的 error（原文），被打断的是宿主写的文字对象
   exitCode?: number;                 // 命令的退出码：声明了 command 种类展示、结束时取得到才有（随登记落盘）
-  result?: ToolExecutionResult;      // 结束的任务：工具的结果（不落盘）
+  result?: ToolExecutionResult;      // 结束的任务：工具的结果（不随登记落盘，清空所在会话的消息历史时去掉）
 }
 
 interface BackgroundTaskService {
   list(filter?: { sessionId?: string }): BackgroundTask[];
-  output(id: string, after?: number): { text: string; end: number; truncated: boolean } | undefined;
+  output(id: string, after?: number): Promise<{ text: string; end: number; truncated: boolean } | undefined>;
   stop(id: string): Promise<BackgroundTask | undefined>;
   moveToBackground(sessionId: string, callId?: string): number;
 }
@@ -341,7 +347,7 @@ export const backgroundTasks = defineService<BackgroundTaskService>('background-
 **局限：** 契约只有列出、取输出、停止与手动转后台，没有登记的口。别的插件自己的长任务进不了 WebUI 的「后台」标签与运行状况的「正在运行」，第三方的替代面板也只看得到转后台的工具调用与子会话。通用的登记口（经 registrar 登记、随激活撤回，执行器也改走同一个口，`kind` 按加法加一个通用种类）等出现执行器之外的第一个登记方时再开。
 
 - `list`：在跑的与保留的结束的任务（每个会话留最近 20 条结束的），给 `sessionId` 时只列这个会话的。
-- `output`：`text` 是 `after` 之后的输出；`end` 是至今的输出总字数，下次带作 `after` 只取新增的；缓冲只留末尾 64 KiB，早于缓冲的部分取不到时 `truncated` 为 true。Aalis 重启前的任务没有留下输出。
+- `output`：`text` 是 `after` 之后的输出；`end` 是至今的输出总字数，下次带作 `after` 只取新增的。`after` 之后的给不全时（一次至多给末尾 64 KiB，或有没留下的）`truncated` 为 true，`text` 是给得出的最后一段、不接在 `after` 后面，一点没留下时是空串。Aalis 重启前的任务取留在记忆服务里的，读不出来时抛错。
 - `stop`：中止并等它落定（宽限 3 秒），回落定后的任务；宽限内没停下的仍是 `running`，之后停下时记为 `stopped`。被停止的不通知。
 - `moveToBackground`：把这个会话里在前台跑的可转后台调用当场转到后台，给 `callId`（`ToolCallContext.callId`）只转那一次，不给转这个会话里的全部。结果与等满让出时限转后台相同：登记成任务、先回给模型、结束时通知。守卫的判定还没回来的（等人批）先记下，判定过了当场转，没过的在前台落定。回收下的个数；不认识的、同一步里还没轮到的、已在后台的、不可转后台的、不在对话回合里的与正在中止的不算，没有可转的回 0、什么都不改。
 - 结局：结果带 `error` 或退出码不为 0 为 `failed`；`stop` 停的为 `stopped`；工具撤回登记、执行器停用、重启时还在跑的是被打断，为 `interrupted`；其余 `completed`。
