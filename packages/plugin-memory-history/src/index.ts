@@ -319,7 +319,7 @@ export default definePlugin({
         if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
         const records = await queryRecent(callCtx.sessionId, search.includes, {
           ...opts,
-          withCurrent: sessions?.some(name => name === 'current' || name === callCtx.sessionId),
+          withCurrent: search.all || sessions?.some(name => name === 'current' || name === callCtx.sessionId),
         });
         if (records.length === 0) return '（搜的这些会话最近没有消息）';
         const write = (given: readonly RecentMessageRecord[], maxChars: number) => {

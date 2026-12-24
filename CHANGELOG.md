@@ -123,7 +123,7 @@
 - @aalis/plugin-webui-client：从表格、文档软件里复制一段粘进输入框，进来的是文字；原先剪贴板里带着这一段的图时，只变成一张图片附件，文字没进来。复制的图片与文件照旧成为附件。
 - @aalis/plugin-flow-control：把回复后冷却（`cooldownSeconds`）调小或关掉，已经在冷却的群从下一条消息起就按新的算；原先要等旧的时长走完，设过 600 秒、回过一句之后改回 0，这个群还要十分钟才理人。调大、打开也按上次回复的时刻算。
 - @aalis/plugin-user-relation：查关系图的工具，`session_scope` 写成 `*`、`auto`、`current` 或一类会话（如 `onebot:group`）时当场说清它只认一个会话 id 或 `global`、别的写在 `sessions` 里。原先写 `*` 或一类会话时先请人批一次，四种写法都回「共 0 条」，她会照着说查过了、没有。
-- @aalis/plugin-memory-history：`recent_messages` 的 `sessions` 点到当前会话的 id 时，它的消息照样取，与写 `current` 一样不受 `excludeCurrentSession` 影响。原先回「搜的这些会话最近没有消息」，她会当成这里真的没人说过话；与别的会话一起点时，当前会话的几条不给，也不说。给她看的工具说明按 `excludeCurrentSession` 写明不写 `sessions` 时含不含本会话。
+- @aalis/plugin-memory-history：`recent_messages` 的 `sessions` 点到当前会话的 id、或写 `*`（全部）时，它的消息照样取，与写 `current` 一样不受 `excludeCurrentSession` 影响。原先回「搜的这些会话最近没有消息」，她会当成这里真的没人说过话；与别的会话一起点时，当前会话的几条不给，也不说。给她看的工具说明按 `excludeCurrentSession` 写明不写 `sessions` 时含不含本会话。
 - @aalis/plugin-subagent、@aalis/plugin-gateway：从市场更新这两个插件、不重启而原地换上新代码时，正在跑的子代理与给别的会话传的话做完了照样收到结果，攒着的结果、订的空闲通知、等 agent 回来的提醒也照样来，各一次；用 `subagent_wait` 取走的不再说一遍。原先新代码拿到的是另一份空的记录，这些全丢掉，派它的会话一直等不到。这次更新改了记录的写法的，丢掉更新那一刻在途的几件。
 - @aalis/plugin-okx-trading：`okx_place_algo_order` 的计划委托（`trigger`）带了止盈止损时不下单，说明先不带它们下单、成交之后再用 `conditional` 或 `oco` 挂。原先放在请求的外层照发，而 OKX 计划委托的止盈止损要放在 `attachAlgoOrds` 里：回执里看不出没附上，触发后开出的仓位可能没有止损。
 - @aalis/plugin-okx-trading：`baseUrl` 末尾带斜杠时，请求的地址里不再多一个斜杠。原先拼成 `//api/v5/…`，与签名用的路径对不上，查询与下单全都发到错的地址。

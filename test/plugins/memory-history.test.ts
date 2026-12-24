@@ -797,11 +797,11 @@ describe('recent_messages 的门槛（范围内 1 级，范围外要 owner 批�
     await app.stop();
   });
 
-  it('写 current 或当前会话的 id 时当前会话的也给，不受「默认排除当前会话」影响；写它那一类的不带它', async () => {
+  it('写 current、当前会话的 id 或 *（全部）时当前会话的也给，不受「默认排除当前会话」影响；写它那一类的不带它', async () => {
     const { app, toolSvc, memory } = await bootGuarded();
     await memory.saveMessage(GUARDED_GROUP, { role: 'user', content: 'HERE', timestamp: Date.now() });
     const run = async (sessions?: string[]) =>
-      (await toolSvc.execute('recent_messages', { sessions }, groupCall(GROUP_OWNER.userId))).content;
+      (await toolSvc.execute('recent_messages', { sessions, ...WHY }, groupCall(GROUP_OWNER.userId))).content;
     const seen = [
       await run(),
       await run(['auto']),
@@ -809,6 +809,7 @@ describe('recent_messages 的门槛（范围内 1 级，范围外要 owner 批�
       await run(['current', 'auto']),
       await run([GUARDED_GROUP]),
       await run([OTHER_GROUP, GUARDED_GROUP]),
+      await run(['*']),
       await run(['onebot:group']),
     ];
     await app.stop();
@@ -818,6 +819,7 @@ describe('recent_messages 的门槛（范围内 1 级，范围外要 owner 批�
       [true, false],
       [true, true],
       [true, false],
+      [true, true],
       [true, true],
       [false, true],
     ]);
