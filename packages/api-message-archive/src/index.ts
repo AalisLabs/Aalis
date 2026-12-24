@@ -59,7 +59,9 @@ export interface ArchiveNoticeOptions {
  *
  * 删过、不会再回来的会话（api-session-manager 的 isRetired，轮到写时问）不往里添：删除的清理已经跑过或正在等着跑，写进去的之后没有
  * 谁再清。各入口都一样，不写、不发写完与归档的通知：recordArrival 不写 recordedAt、不识别，archiveIncoming 回 undefined，archiveNotice
- * 回 null。子会话投递排队期间被删而跳过写入时，存档回报未送达。按时间戳改写已有的一条不算添。会话管理不在时没有删除，照常写
+ * 回 null。子会话投递排队期间被删而跳过写入时，存档回报未送达。按时间戳改写已有的一条不算添。会话管理不在时没有删除，照常写。
+ * 标了 cleared 的入站（schema-message：到了之后会话清掉过消息历史，网关写）同样不往里添，也是轮到写时看：recordArrival 与 archiveIncoming
+ * 不另记新的，也不把已清掉的那一条写回来，不写 recordedAt、不发通知，archiveIncoming 回 undefined
  */
 export interface MessageArchiveService {
   /** 写一条进会话历史，交回记下的那一条（带记下的时间戳）；删过的会话不写，交回 undefined */
@@ -69,7 +71,7 @@ export interface MessageArchiveService {
    * recordedAt 上，这时不发 inbound:message:archived。之后交给 archiveIncoming 的带着这个 recordedAt（同一个对象或它的拷贝）时补这一条、
    * 不另记，兑现之前交给 archiveIncoming 的另记一条。有附件的消息只有记下之后才交给媒体服务开始识别（api-media 的
    * processMessage，不等它）：之后对同一条消息（同一个对象或它的展开拷贝）要识别结果的一方（判定、输入阶段、archiveIncoming）命中
-   * 这一次。记过的（带 recordedAt）再交来，那一条还在就不另记，已被删掉（如清空了历史）的重新记。
+   * 这一次。记过的（带 recordedAt）再交来，那一条还在就不另记，已被删掉的重新记（标了 cleared 的不记）。
    *
    * 空闲开话题的提示（triggerType 为 idle）不落档、不识别（同 archiveIncoming）；删过的会话一样，不写 recordedAt
    */
@@ -82,8 +84,8 @@ export interface MessageArchiveService {
    * - 不带 recordedAt 的（没经 recordArrival 记过）记一条新的。turn 是它进的那一轮（agent 开轮或插入时给）：回合 id 与进入方式
    *   （opened 开轮，joined 插进在跑的一轮）记进元数据的 TurnId、TurnEntry；没进一轮的（被触发判定或流控吞掉的、被放掉的）不给。
    * - 带 recordedAt 的按时间戳读回那一条，用 replaceMessageAt 定稿。记录未变时更新整条，改写过时保留实存的正文与附件清单，只更新
-   *   其余元数据。两种情况都不带 Arrived、不记回合，不发 memory:messages-rewritten。那一条已被删掉（如清空了历史）时，进了一轮的
-   *   （给了 turn）在它到的位置另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 Arrived、不记回合；没进一轮的不另记，交回
+   *   其余元数据。两种情况都不带 Arrived、不记回合，不发 memory:messages-rewritten。那一条已被删掉时，进了一轮的（给了 turn，没有标
+   *   cleared）在它到的位置另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 Arrived、不记回合；没进一轮的不另记，交回
    *   undefined、不发事件。
    *   定稿、原位另记与补描述都用到达时写入的那家记忆。它的登记撤回了的（提供者重载过，或换了一家），定稿时改用此刻选中的那一家：同一时刻
    *   正文与记下时一样的就是那一条，没有的照已被删掉处理，记着别的一条的拒绝。后台补描述途中撤回的不换，失败记告警。

@@ -12,6 +12,7 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { type IncomingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { hanging } from '../fixtures/clearing.js';
@@ -30,6 +31,11 @@ const stops: Array<() => unknown> = [];
 afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
 });
+
+/** 过 n 个微任务 */
+const beats = async (n: number) => {
+  for (let i = 0; i < n; i++) await Promise.resolve();
+};
 
 /** 该发生的都发生完 */
 const quiet = () => new Promise(resolve => setTimeout(resolve, 30));
@@ -81,6 +87,15 @@ async function setup() {
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
 
+/** 每一条落库都慢一拍 */
+function slowStore({ store }: Setup) {
+  const saveMessage = store.saveMessage.bind(store);
+  store.saveMessage = async (id, message) => {
+    await new Promise(resolve => setImmediate(resolve));
+    await saveMessage(id, message);
+  };
+}
+
 describe('清空途中群里到的一句，不用她回的：清完还在历史里', () => {
   it.each<[string, (s: Setup) => unknown, (s: Setup) => unknown]>([
     ['一直在', () => {}, () => {}],
@@ -131,10 +146,14 @@ describe('清全部时已经交给 agent 的', () => {
     });
     return () => gate.resolve();
   }
-  /** 记忆清不了 */
+  /** 记忆清不了，直到交回的函数调了为止 */
   const breakStore = (s: Setup) => {
+    const { clearAll } = s.store;
     s.store.clearAll = async () => {
       throw new Error('库连不上');
+    };
+    return () => {
+      s.store.clearAll = clearAll;
     };
   };
   /** 会话里别人说的、注入的与她回的 */
@@ -217,6 +236,65 @@ describe('清全部时已经交给 agent 的', () => {
     second();
     await quiet();
     expect(await lines(s, third)).toEqual(['[console]: <带图二>', '[console]: <后到的>', '<回复>']);
+  });
+
+  it.each([
+    '网页会话',
+    '群',
+  ])('没清成，放掉的一句还在逐条处理，这时到的几句等着；再清、清成了：都不开轮、不进历史（%s）', async kind => {
+    const s = await setup();
+    s.judging.answer = true;
+    const id = kind === '群' ? s.room : s.chat;
+    const say = kind === '群' ? s.inRoom : (content: string) => s.send(s.chat, content);
+    const repair = breakStore(s);
+    const release = slowInput(s, '<带图的>');
+    const said = [say('<带图的>')];
+    await quiet();
+    await s.send(s.other, '/clear all');
+    said.push(say('<等着的>'), s.send(id, '<等着的提醒>', { source: 'scheduler' }));
+    await quiet();
+    repair();
+    await s.send(s.other, '/clear all');
+    release();
+    await Promise.all(said);
+    expect([s.turns, await s.history(id)]).toEqual([[], []]);
+    await say('<清空之后说的>');
+    expect(s.turns).toEqual(['<清空之后说的> replied']);
+  });
+
+  it.each([
+    '网页会话',
+    '群',
+  ])('没清成，放掉的一句处理出错时正在再清：等着的几句接着等这一次，清成了都不开轮、不进历史（%s）', async kind => {
+    const s = await setup();
+    s.judging.answer = true;
+    const id = kind === '群' ? s.room : s.chat;
+    const say = kind === '群' ? s.inRoom : (content: string) => s.send(s.chat, content);
+    const repair = breakStore(s);
+    const failing = deferred();
+    s.host.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
+      if (message.content === '<读不了的>') await failing.promise;
+      await next();
+    });
+    const said = [say('<读不了的>')];
+    await quiet();
+    await s.send(s.other, '/clear all');
+    said.push(say('<等着的>'), s.send(id, '<等着的提醒>', { source: 'scheduler' }));
+    await quiet();
+    repair();
+    const { clearAll } = s.store;
+    const cleaning = deferred();
+    s.store.clearAll = async () => {
+      await cleaning.promise;
+      await clearAll.call(s.store);
+    };
+    const again = s.send(s.other, '/clear all');
+    await quiet();
+    failing.reject(new Error('读不了'));
+    await quiet();
+    cleaning.resolve();
+    await Promise.all([again, ...said]);
+    expect([s.turns, await s.history(id)]).toEqual([[], []]);
   });
 
   it('没清成，放掉的一句逐条处理出错：记一条告警，别的照样归档', async () => {
@@ -371,6 +449,121 @@ describe('清全部时已经交给 agent 的', () => {
     await stopping;
     expect(await lines(s)).toEqual(['[console]: <带图的>']);
   });
+});
+
+it.each(['网页会话', '群'])('%s里一句刚到，别处接着清全部，不论差几拍：清成了历史里不留它', async kind => {
+  for (let beat = 0; beat < 60; beat++) {
+    const s = await setup();
+    s.judging.answer = true;
+    slowStore(s);
+    const said = kind === '群' ? s.inRoom('<先到的>') : s.send(s.chat, '<先到的>');
+    await beats(beat);
+    await Promise.all([s.send(s.other, '/clear all'), said]);
+    expect(await s.history(kind === '群' ? s.room : s.chat), `第 ${beat} 拍`).toEqual([]);
+    await s.app.stop();
+  }
+});
+
+describe('一条指令还没做完，别处清了全部', () => {
+  const OPEN = { level: 0, confirm: false } as const;
+  /** 登记一条做到放开为止的指令，交回放开它的函数 */
+  function slowCommand(s: Setup, result?: { continueWith: string }) {
+    const gate = deferred();
+    s.host.commands.use
+      .command('zz-slow', '慢指令', { policy: OPEN, immediate: result !== undefined })
+      .action(() => gate.promise.then(() => result));
+    return () => gate.resolve();
+  }
+  /** 三种会话：会话 id 与从它的平台发来的一句 */
+  const kinds: Array<[string, (s: Setup) => Promise<(content: string) => Promise<void>>]> = [
+    ['网页会话', async s => content => s.send(s.chat, content)],
+    ['群', async s => s.inRoom],
+    [
+      '私聊',
+      async s => {
+        const { id } = s.host.sessionManager.use.openRoom(roomAddress('onebot:10000:private:30001'));
+        await s.host.sessionManager.use.roomSettled(id);
+        return content => s.send(id, content, { platform: 'onebot', userId: '30001', sessionType: 'private' });
+      },
+    ],
+  ];
+
+  it.each(kinds)('%s，排在它后面的一句，清成了：指令做完不开轮、不进历史，之后说的照常', async (_name, open) => {
+    const s = await setup();
+    s.judging.answer = true;
+    const say = await open(s);
+    const release = slowCommand(s);
+    const said = [say('/zz-slow'), say('<清空之前说的>')];
+    await quiet();
+    await s.send(s.other, '/clear all');
+    release();
+    await Promise.all(said);
+    await say('<清空之后说的>');
+    expect(s.turns).toEqual(['<清空之后说的> replied']);
+    const kept = await Promise.all((await s.host.sessionManager.use.listSessions()).map(({ id }) => s.history(id)));
+    expect(kept.flat().filter(line => line?.includes('<清空'))).toEqual([expect.stringMatching(/<清空之后说的>$/)]);
+  });
+
+  it.each(kinds)('%s，排在它后面的一句，没清成：指令做完照样答，只记一份', async (_name, open) => {
+    const s = await setup();
+    s.judging.answer = true;
+    s.store.clearAll = async () => {
+      throw new Error('库连不上');
+    };
+    const say = await open(s);
+    const release = slowCommand(s);
+    const said = [say('/zz-slow'), say('<清空之前说的>')];
+    await quiet();
+    await s.send(s.other, '/clear all');
+    release();
+    await Promise.all(said);
+    expect(s.turns).toEqual(['<清空之前说的> replied']);
+    const kept = await Promise.all((await s.host.sessionManager.use.listSessions()).map(({ id }) => s.history(id)));
+    expect(kept.flat().filter(line => line?.includes('<清空'))).toEqual([expect.stringMatching(/<清空之前说的>$/)]);
+  });
+
+  it('清成了，指令做完交回的那段话不接着走：不开轮、不进历史', async () => {
+    const s = await setup();
+    const release = slowCommand(s, { continueWith: '<指令后面的话>' });
+    const said = s.send(s.chat, '/zz-slow');
+    await quiet();
+    await s.send(s.other, '/clear all');
+    release();
+    await said;
+    expect([s.turns, await s.history(s.chat)]).toEqual([[], []]);
+  });
+
+  it('清成了，排在它后面的指令照样执行，不论人敲的还是注入的', async () => {
+    const s = await setup();
+    const release = slowCommand(s);
+    const ran: unknown[] = [];
+    s.host.commands.use
+      .command('zz-mark <who:string>', '记一笔', { policy: OPEN })
+      .action((_argv, who) => void ran.push(who));
+    const said = [
+      s.send(s.chat, '/zz-slow'),
+      s.send(s.chat, '/zz-mark 人敲的'),
+      s.send(s.chat, '/zz-mark 注入的', { source: 'scheduler', ownerApproved: true }),
+    ];
+    await quiet();
+    await s.send(s.other, '/clear all');
+    release();
+    await Promise.all(said);
+    expect(ran).toEqual(['人敲的', '注入的']);
+  });
+});
+
+it('清空途中直接交给 agent 的一句：等清完照常处理', async () => {
+  const s = await setup();
+  const first = hanging('memory:clear');
+  await first.install(s.app);
+  const clearing = s.send(s.other, '/clear all');
+  await first.entered;
+  const message = { sessionId: s.chat, content: '<清空途中到的>', platform: 'webui', userId: 'console' };
+  const handled = s.host.agent.use.handleMessage(message);
+  first.release();
+  await Promise.all([clearing, handled]);
+  expect(await s.history(s.chat)).toEqual(['[console]: <清空途中到的>', '<回复>']);
 });
 
 it('清空途中的指令照样当场执行', async () => {

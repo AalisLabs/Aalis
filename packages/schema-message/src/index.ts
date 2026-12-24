@@ -257,8 +257,8 @@ export interface IncomingMessage {
   recordedAt?: number;
   /**
    * 这条入站交接完的时刻（Date.now()）：进了 agent 的通道（agent 写），或网关对它的处理到此为止、没进通道（被相位挡下、被放掉，网关
-   * 写）。在这之前它还在路上：清消息历史时 agent 放掉的是已在通道里的，还在路上的清完照常处理，存了它附件的写入方据此清理时不删这些
-   * 附件（api-media 的会话附件）。不落库、不进模型
+   * 写）。在这之前它还在路上：清消息历史时还在路上的放不放掉要看清没清成（api-gateway 的 clearing），存了它附件的写入方据此清理时不删
+   * 这些附件（api-media 的会话附件）。不落库、不进模型
    */
   handedOver?: number;
   /**

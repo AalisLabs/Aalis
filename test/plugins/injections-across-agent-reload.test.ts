@@ -145,14 +145,6 @@ describe('交给了 agent、排在一轮后面的一次性提醒，网关也停�
       },
     ],
     [
-      'agent 停着时网关重载',
-      async ({ app }) => {
-        await app.plugins.disable(agentPlugin.name);
-        await app.plugins.reload(gatewayPlugin.name);
-        await app.plugins.enable(agentPlugin.name);
-      },
-    ],
-    [
       '网关停着时 agent 重载',
       async ({ app }) => {
         await app.plugins.disable(gatewayPlugin.name);
@@ -174,6 +166,25 @@ describe('交给了 agent、排在一轮后面的一次性提醒，网关也停�
     await vi.waitFor(() => expect(h.turns).toEqual(turns));
     await quiet();
     expect(h.turns).toHaveLength(3);
+    const history = await h.history();
+    expect([count(history, REMINDER), count(history, '[console]: <后说的>')]).toEqual([1, 1]);
+  });
+
+  it('agent 停用着时网关重载：提醒留着，启用之后开一轮；它后面人说的话停用时就回了「没有 agent 服务」，历史里各一条', async () => {
+    const h = await setup();
+    h.say('<先说的>');
+    await h.held.entered;
+    await h.remind();
+    h.say('<后说的>');
+    await quiet();
+    await h.app.plugins.disable(agentPlugin.name);
+    await quiet();
+    expect(h.said).toEqual([expect.stringContaining('没有 agent 服务')]);
+    await h.app.plugins.reload(gatewayPlugin.name);
+    await h.app.plugins.enable(agentPlugin.name);
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', `${REMINDER} replied`]));
+    await quiet();
+    expect(h.turns).toHaveLength(2);
     const history = await h.history();
     expect([count(history, REMINDER), count(history, '[console]: <后说的>')]).toEqual([1, 1]);
   });

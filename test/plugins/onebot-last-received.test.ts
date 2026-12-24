@@ -3177,14 +3177,12 @@ describe.each(unsettled)('群里还有没落定的（%s）', (_what, start) => {
   });
 });
 
-it('等着指令时掉线、别处清了全部；清着时、清完后各漏收一条，指令跑完又连上：先说的在前，清着时漏收的不补', async () => {
+it('等着指令时别处清了全部；清着时又说一句再掉线，清着时、清完后各漏收一条，指令跑完又连上：清着时说的在前，清之前说的与清着时漏收的不回来', async () => {
   const t = await boot({ hold: '/慢指令' });
   await say('早');
   await say('/慢指令');
   await relogin();
   await say('先说的');
-  online(false);
-  await settle();
   const results: HookContextMap['memory:clear']['results'] = [];
   const held = deferred<void>();
   const cleared = t.host.gateway.use.clearing(undefined, async () => {
@@ -3196,6 +3194,9 @@ it('等着指令时掉线、别处清了全部；清着时、清完后各漏收�
     return true;
   });
   await settle();
+  await say('清着时说的');
+  online(false);
+  await settle();
   post('清着时漏的');
   held.resolve();
   await cleared;
@@ -3204,7 +3205,7 @@ it('等着指令时掉线、别处清了全部；清着时、清完后各漏收�
   await settle();
   online(true);
   await settle();
-  expect(await heard(await roomId())).toEqual(['先说的', '清完漏的']);
+  expect(await heard(await roomId())).toEqual(['清着时说的', '清完漏的']);
 });
 
 describe('平台的钟比本机慢几秒', () => {

@@ -144,6 +144,7 @@ async function boot(
       generationOf: (id: string) => generations.get(id) ?? 0,
       isRetired: () => false,
       betweenClears: (_id: string, step: () => Promise<unknown>) => step(),
+      isClearing: () => false,
     } as unknown as SessionManagerService);
   } else {
     host.provide.use(sessionManager, sessionTableManager([]));

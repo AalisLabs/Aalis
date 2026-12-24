@@ -131,8 +131,8 @@ export interface GatewayService {
    * 等清完。清成了的，比发起清空的那条入站早到的放掉、标上 cleared（schema-message），不再往下走，也不回没有 agent 服务的那句：人说的与
    * 宿主注入（带 source）、走到哪一步的都一样，排在没做完的指令后面的、等 agent 回来的、agent 停下时交回来的都算。晚到的与没清成的照到达的
    * 先后记、判、交。指令不是历史里的话，早到的也照样执行；它交回来接着走的那段话算话。在处理入站时调的按那条入站认早晚，不在的（那条处理完之后才到点的定时器也算）把调用时已经
-   * 到了的都算早到。清空途中网关重载过也一样。会话管理在时，整次清空包在它的 clearing 里：往历史里补写旧消息的一方、agent 停下时还在写的收尾
-   * （它的 betweenClears）据此与清空错开。在跑的一轮与已交给 agent 的由它自己停下、按住（AgentService 的 clearing），两样都要调。
+   * 到了的都算早到。清空途中网关重载过也一样。会话管理在时（在重载的先等它回来，至多 30 秒），整次清空包在它的 clearing 里：往历史里补写旧消息的
+   * 一方、agent 停下时还在写的收尾（它的 betweenClears）据此与清空错开。在跑的一轮与已交给 agent 的由它自己停下、按住（AgentService 的 clearing），两样都要调。
    * 删会话不用经它：删掉的会话按代号认
    */
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;

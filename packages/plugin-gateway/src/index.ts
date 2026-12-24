@@ -78,15 +78,11 @@ interface InLine {
   settled?: boolean;
 }
 
-/** 一条还没落定的宿主注入 */
-interface Injection {
+/** 一条收下了、还没落定的入站 */
+interface Inflight {
   readonly message: IncomingMessage;
   /** 落定时兑现 */
   readonly done: Promise<void>;
-  /** 过了指令相位：是一句话，不是指令 */
-  talk?: boolean;
-  /** 叫停的时刻（performance.now 的读数，见 abort）：走到下一步时放掉，记进历史 */
-  stoppedAt?: number;
   /** 宿主注入留着时才有：不再留着，还要交的交给 agent，不交的落定 */
   release?(): void;
 }
@@ -103,16 +99,14 @@ interface Returned {
 interface Inbound {
   /** 各会话的队尾（会话 id → 这个会话最后排进来、还没判完的一条） */
   readonly lines: Map<string, InLine>;
-  /** 收下了、还没落定的宿主注入，按到达的先后。随清空放掉的当场拿掉，不在里面的不论走到哪一步都不再交 */
-  readonly injections: Set<Injection>;
+  /** 收下了、还没落定的，按到达的先后。随清空放掉的当场拿掉，不在里面的不论走到哪一步都不再交 */
+  readonly inflight: Set<Inflight>;
   /** 正在清的消息历史，一次清空一份：管到一个会话，或全部会话（没有 sessionId）；done 在清完、留着的注入放行之后兑现 */
   readonly clears: Set<{ readonly sessionId: string | undefined; readonly done: Promise<void> }>;
   /** 等着 agent 或存档回来的：插件状态可能变了、叫停了、清空了时各看一次还等不等 */
   readonly waiting: Set<() => void>;
-  /** agent 交回来、还没再交的，人说的话：同会话里比它晚到的等它。随清空放掉的当场拿掉，不在里面的不再交 */
+  /** agent 交回来、还没再交的，人说的话：同会话里比它晚到的等它 */
   readonly returned: Set<Returned>;
-  /** 收下了、还没落定的，人说的话与它落定的时刻：排队的指令等同会话里比它早到的，agent 停下时交回来的也等到再交之后 */
-  readonly speaking: Map<IncomingMessage, Promise<void>>;
   /** 到达序号记到几：每条入站在所有相位之前加一，清空按它认之前到的，日志按它关联 */
   arrivals: number;
   /** 正在处理的那条入站的到达序号，它触发的事里取得到；处理完就去掉，它排的定时器这类之后才跑的取不到 */
@@ -173,16 +167,15 @@ function runGateway({
   const host = services.use.get(pluginsService);
   const inbound: Inbound = (host && hosts.get(host)) ?? {
     lines: new Map(),
-    injections: new Set(),
+    inflight: new Set(),
     clears: new Set(),
     waiting: new Set(),
     returned: new Set(),
-    speaking: new Map(),
     arrivals: 0,
     processing: new AsyncLocalStorage(),
   };
   if (host) hosts.set(host, inbound);
-  const { lines, injections, clears, waiting, returned, speaking, processing } = inbound;
+  const { lines, inflight, clears, waiting, returned, processing } = inbound;
 
   /** 交回前一条与本条的 place、give、hand（见 {@link InLine}）。被挡下的消息也传递前面的等待，handed 落定时仍是队尾就摘掉 */
   function enqueue(sessionId: string) {
@@ -215,13 +208,8 @@ function runGateway({
   /** 一次清空管不管这个会话 */
   const covers = (cleared: string | undefined, sessionId: string) => cleared === undefined || cleared === sessionId;
 
-  /** 正在清这个会话的消息历史的一次；没有在清时没有 */
+  /** 正在清这个会话的消息历史的一次；没有在清时没有。叠着的几次一次次取 */
   const clearOf = (sessionId: string) => [...clears].find(clear => covers(clear.sessionId, sessionId));
-
-  /** 没有在清这个会话的消息历史时兑现，叠着的几次都等 */
-  const cleared = async (sessionId: string) => {
-    for (let clear = clearOf(sessionId); clear; clear = clearOf(sessionId)) await clear.done;
-  };
 
   /** earlier 是不是同会话里比 message 早到的 */
   const precedes = (earlier: IncomingMessage, message: IncomingMessage) =>
@@ -233,7 +221,7 @@ function runGateway({
   /** 留着的注入里能交的，按到达的先后交出：网关与 agent 都在，它的会话没有正在清消息历史，也没有比它早到的话等着再交 */
   function admit(): void {
     if (!inbound.deliver) return;
-    for (const { message, release } of injections)
+    for (const { message, release } of inflight)
       if (release && !clearOf(message.sessionId) && !aheadOf(message)) release();
   }
 
@@ -253,14 +241,14 @@ function runGateway({
    * 本插件停下时照样留着：分不清是停用还是重载，靠的服务重载时也会与 agent 先后停下，由接着的那次激活放行。期间会话删过的
    * （superseded）、清了消息历史的（见 {@link clearing}）不交
    */
-  async function handOver(injection: Injection, superseded: () => boolean): Promise<void> {
+  async function handOver(injection: Inflight, gone: () => boolean): Promise<void> {
     const { message } = injection;
-    while (injections.has(injection)) {
+    while (!gone()) {
       const settled = new Promise<'returned' | undefined>(resolve => {
         // 放行的是别处（agent 回来、清完），交还在交来这条的那次调用的异步上下文里：送达的一方按它认出开的是哪一轮
         injection.release = AsyncResource.bind(() => {
           injection.release = undefined;
-          resolve(injections.has(injection) && !superseded() ? inbound.deliver!(message) : undefined);
+          resolve(gone() ? undefined : inbound.deliver!(message));
         });
       });
       admit();
@@ -274,8 +262,9 @@ function runGateway({
 
   /**
    * 清消息历史（契约见 api-gateway 的 clearing）。早不早按发起清空的那条指令的到达序号认，不是由入站发起的取此刻。状态按宿主记，
-   * 期间网关重载过也由接着的那次激活放行；这里只等清理做完，不等哪一条入站：它们等清空（见 {@link cleared}），清空不等它们。会话管理在时
-   * 同时经它的 clearing：往历史里补写旧消息的一方、agent 停下时的收尾经 betweenClears 与整次清空错开
+   * 期间网关重载过也由接着的那次激活放行；这里只等清理做完，不等哪一条入站：它们等清空，清空不等它们。会话管理在时
+   * 同时经它的 clearing：往历史里补写旧消息的一方、agent 停下时的收尾经 betweenClears 与整次清空错开。它正在重载的先等它回来，至多
+   * {@link AWAIT_MS}：它关完之前等在做的各步写完，这时就清的话，正写着的那一条清完又冒出来
    */
   async function clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void> {
     const before = processing.getStore()?.arrival ?? inbound.arrivals + 1;
@@ -283,14 +272,14 @@ function runGateway({
     const scope = { sessionId, done: new Promise<void>(resolve => (finish = resolve)) };
     clears.add(scope);
     try {
+      await awaitService(performance.now(), () => sessionManager.present);
       if (!(await (sessionManager.present ? sessionManager.use.clearing(sessionId, clear) : clear()))) return;
-      for (const kept of [...injections, ...returned]) {
+      for (const kept of inflight) {
         const { message } = kept;
         if (message.arrival! >= before || !covers(sessionId, message.sessionId)) continue;
         logger.use.info(
-          `消息历史清空了，放掉之前到的${arrivalTag(message)}: session=${message.sessionId} source=${message.source ?? 'platform'}`,
+          `消息历史清空了，之前到的不再交给 agent${arrivalTag(message)}: session=${message.sessionId} source=${message.source ?? 'platform'}`,
         );
-        message.cleared = true;
         inflight.delete(kept);
         kept.release?.();
       }
@@ -374,12 +363,8 @@ function runGateway({
    */
   function ingress(message: IncomingMessage): Promise<void> {
     message.arrival = ++inbound.arrivals;
-    const done = processing.run({ arrival: message.arrival }, processInbound, message);
-    if (!message.source) {
-      speaking.set(message, done);
-      void done.finally(() => speaking.delete(message));
-    }
-    return done;
+    message.receivedAt = Date.now();
+    return processing.run({ arrival: message.arrival }, processInbound, message);
   }
 
   /**
@@ -403,7 +388,7 @@ function runGateway({
    * 会话管理在场时，收到消息就记下会话代号，再等 recordInbound 收录。新房间等建档落定（记录落盘、建档通知与窗口的场所记录），
    * 各读取方在相位里按记下的字段取。收录交回 false 或收到之后会话删过就放掉，不再跑后续相位、不交给 agent、不回兜底的那句。
    * 每个相位、arrive 与 handleMessage 之前都按记下的代号判（deletedSince），避免触发判定和流控给已删除的会话建状态、排定时器、影子
-   * 归档；判的时候会话管理不在（如它重载的空档）的照常往下走。
+   * 归档；判的时候会话管理不在（如它重载的空档）的照常往下走。过了指令相位的同时看随清空放掉没有（见 {@link clearing}）。
    * 没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。判定、吞噬、开轮与回合结束各行日志据到达序号串起
    * 这一条。处理到此为止时（被相位挡下或吞掉、处理出错、按代号放掉、
    * agent 不在，或交给 agent 的这条落定了：handleMessage 在它所在的一轮结束、它被放掉或丢掉之后才返回）还没标交接完的标上此刻
@@ -411,8 +396,10 @@ function runGateway({
    */
   async function processInbound(message: IncomingMessage): Promise<void> {
     const { before, place, give, hand } = enqueue(message.sessionId);
-    const injection: Injection | undefined = message.source ? { message } : undefined;
-    if (injection) injections.add(injection);
+    let settle!: () => void;
+    const mine: Inflight = { message, done: new Promise(resolve => (settle = resolve)) };
+    inflight.add(mine);
+    const injected = !!message.source;
     try {
       logger.use.debug(`排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
       const generation = sessionManager.present ? sessionManager.use.generationOf(message.sessionId) : undefined;
@@ -425,13 +412,15 @@ function runGateway({
       /** 收到消息之后会话删过；此刻会话管理不在的不算 */
       const superseded = () =>
         sessionManager.present && deletedSince(sessionManager.use, message.sessionId, generation);
+      /** 随清空放掉了（见 {@link clearing}）。只管话：指令不进历史、不开轮，清空之前到的照样执行 */
+      const dropped = () => !inflight.has(mine);
       /** 看到 agent 不在的时刻：等它的时限从这时算，排在前一条后面的那段也算在内。在指令相位里等到了它的，之后再不在时另算 */
       let away: number | undefined;
-      /** superseded 时记一行并交回 true */
+      /** superseded，或过了指令相位、随清空放掉了的，记一行并交回 true */
       const stale = (phase: InboundPhase): boolean => {
-        if (!superseded()) return false;
+        if (!superseded() && (phase === INBOUND_PHASE.COMMAND || !dropped())) return false;
         logger.use.debug(
-          `[${phase}] 会话删除之前的一代${arrivalTag(message)}，放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
+          `[${phase}] 收到之后会话删过或消息历史清空了${arrivalTag(message)}，放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
         );
         return true;
       };
@@ -447,20 +436,22 @@ function runGateway({
           place();
           give();
           await before?.handed;
-          await Promise.all([...speaking].map(([earlier, done]) => precedes(earlier, message) && done));
+          await Promise.all(
+            [...inflight].map(({ message: earlier, done }) => !earlier.source && precedes(earlier, message) && done),
+          );
           await data.agent?.idle(message.sessionId);
           return !superseded();
         },
-      };
-      /** 等 agent 在，再等排在这一条前面的话都交给了它：由它登记的指令这时才认得出，也才停得下那些话开的一轮。等不到或会话删过为假 */
-      const agentBack = async () => {
-        away ??= performance.now();
-        do {
-          while (!agent.present) if (!(await awaitService(away, () => agent.present))) return false;
-          await before?.given;
-          await Promise.all([...returned].map(back => precedes(back.message, message) && back.released));
-        } while (!agent.present);
-        return !superseded();
+        agentBack: async () => {
+          if (agent.present) return false;
+          away ??= performance.now();
+          do {
+            if (!(await awaitAgent(away))) return false;
+            await before?.given;
+            await Promise.all([...returned].map(back => precedes(back.message, message) && back.released));
+          } while (!agent.present);
+          return !superseded();
+        },
       };
       const phaseDone = (phase: InboundPhase, reachedEnd: boolean, start: number) => {
         events.use.emit('gateway:phase:done', {
@@ -482,8 +473,9 @@ function runGateway({
       let arrived = false;
       /** 在清的清完、会话没删过、agent 在，才交给它记下 */
       const arrive = async () => {
-        await cleared(message.sessionId);
-        if (superseded() || !agent.present) return;
+        // 看到没有在清的与交出在同一拍：隔一拍的话，这中间开始的清空不知道有这一条
+        for (let clear = clearOf(message.sessionId); clear; clear = clearOf(message.sessionId)) await clear.done;
+        if (superseded() || dropped() || !agent.present) return;
         arrived = true;
         await agent.use.arrive(message);
       };
@@ -536,18 +528,18 @@ function runGateway({
       const reachedEnd = await hooks.use.run(INBOUND_PHASE.DISPATCH, data, async () => {
         /** agent 停下时交回来过的，等着再交 */
         let back: Returned | undefined;
-        const gone = () => (back && !returned.has(back)) || stale(INBOUND_PHASE.DISPATCH);
+        const gone = () => stale(INBOUND_PHASE.DISPATCH);
         try {
           for (;;) {
             /** agent 不在，也不等它了：都落定了还没有它，或过了时限。宿主注入的话不在这里等，见 {@link handOver} */
             let settled = false;
-            // 判定期间才开始清的：清完再交，后到的跟着等。agent 不一定按着这个会话（清到一半才回来，或清空还在等补写的一步），不等的
+            // 判定期间才开始清的：清完再看交不交，后到的跟着等。agent 不一定按着这个会话（清到一半才回来，或清空还在等补写的一步），不等的
             // 话她回了话又被清掉。每等过一步都从头看：记到一半、清到一半它都可能又停下，或回来
             for (;;) {
-              await cleared(message.sessionId);
+              for (let clear = clearOf(message.sessionId); clear; clear = clearOf(message.sessionId)) await clear.done;
               if (gone()) return;
               const ahead = aheadOf(message);
-              if (!ahead && (agent.present ? arrived : injection || settled)) break;
+              if (!ahead && (agent.present ? arrived : injected || settled)) break;
               settled = false;
               if (ahead) await ahead.released;
               // 过指令相位时 agent 不在、这时回来了：先记下再交，后到的才排在它后面
@@ -560,8 +552,8 @@ function runGateway({
             // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回。留着的注入也
             // 算，后到的不等它；agent 刚回来、还没轮到放行的，在这里先交，它们早于这一条。人说的话等不到 agent 时回兜底的那句
             admit();
-            const handled = injection
-              ? handOver(injection, gone)
+            const handled = injected
+              ? handOver(mine, gone)
               : agent.present
                 ? agent.use.handleMessage(message)
                 : replyUnavailable(message);
@@ -579,10 +571,11 @@ function runGateway({
     } catch (err) {
       logger.use.warn(`入站处理异常: ${err}`);
     } finally {
-      if (injection) injections.delete(injection);
+      inflight.delete(mine);
       hand();
       message.handedOver ??= Date.now();
       processing.getStore()!.arrival = undefined;
+      settle();
     }
   }
 

@@ -978,17 +978,31 @@ class DefaultAgent implements AgentService {
     }
   }
 
+  /**
+   * 一条等在入口（会话按着）时调：记下会话此刻的样子，交回一个判法：之后会话删过，或清成了消息历史。清空之前到的与已在通道里的一样，
+   * 清成了就不再记、不再开轮；来时正在清的是清空期间到的，照常处理
+   */
+  private watchGone(sessionId: string): () => boolean {
+    const sm = this.caps.sessionManager.use;
+    const generation = sm.generationOf(sessionId);
+    const during = sm.isClearing(sessionId);
+    const clearedAt = sm.getSession(sessionId)?.historyClearedAt;
+    return () =>
+      deletedSince(sm, sessionId, generation) || (!during && sm.getSession(sessionId)?.historyClearedAt !== clearedAt);
+  }
+
   async arrive(incoming: IncomingMessage): Promise<void> {
     this.queues.arrived(incoming);
     const { sessionId } = incoming;
     const sm = this.caps.sessionManager.use;
     const session = sm.getSession(sessionId);
     if (incoming.source || !session || sessionKind(session) !== 'room') return;
-    // 按住期间到的等放开再记；删除之前的一代不记
+    // 按住期间到的等放开再记；等的期间会话删过、历史清成了的不记
+    let gone: (() => boolean) | undefined;
     for (let held = this.queues.held(sessionId); held; held = this.queues.held(sessionId)) {
-      const generation = sm.generationOf(sessionId);
+      gone ??= this.watchGone(sessionId);
       await held;
-      if (deletedSince(sm, sessionId, generation)) return;
+      if (gone()) return;
     }
     const writing = this.recordArrival(incoming);
     const set = this.arriving.get(sessionId) ?? new Set();
@@ -1005,17 +1019,17 @@ class DefaultAgent implements AgentService {
    */
   async handleMessage(incoming: IncomingMessage): Promise<'returned' | undefined> {
     const { sessionId } = incoming;
-    // 清消息历史与删会话期间按住的会话等放开再交给通道；删除之前的一代放掉、不归档。等的期间记在 handing 里，放开之后与交进通道
-    // 同一拍移出：idle 看得到它，不会在它交进通道之前当作空闲
+    // 清消息历史与删会话期间按住的会话等放开再交给通道；等的期间会话删过、历史清成了的放掉、不归档。等的期间记在 handing 里，放开之后
+    // 与交进通道同一拍移出：idle 看得到它，不会在它交进通道之前当作空闲
+    let gone: (() => boolean) | undefined;
     for (let waiting = this.queues.held(sessionId); waiting; waiting = this.queues.held(sessionId)) {
-      const sm = this.caps.sessionManager.use;
-      const generation = sm.generationOf(sessionId);
+      gone ??= this.watchGone(sessionId);
       const set = this.handing.get(sessionId) ?? new Set();
       this.handing.set(sessionId, set.add(waiting));
       await waiting;
       set.delete(waiting);
       if (set.size === 0) this.handing.delete(sessionId);
-      if (deletedSince(sm, sessionId, generation)) {
+      if (gone()) {
         this.logRoute(incoming, '放掉');
         return;
       }

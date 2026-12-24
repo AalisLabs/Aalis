@@ -413,11 +413,11 @@ describe('网关按先后', () => {
   });
 
   /** 清消息历史（不给会话即全部会话），做到交回的函数调了为止 */
-  const clearing = (s: Awaited<ReturnType<typeof setup>>, sessionId?: string) => {
+  const clearing = (s: Awaited<ReturnType<typeof setup>>, sessionId?: string, success = true) => {
     const held = deferred();
     const done = s.host.gateway.use.clearing(sessionId, async () => {
       await held.promise;
-      return true;
+      return success;
     });
     return () => {
       held.resolve();
@@ -509,8 +509,16 @@ describe('网关按先后', () => {
     expect(s.calls).toEqual(['arrive:<甲>', 'handle:<甲>']);
   });
 
-  it('排在一条指令后面的，指令做完时正在清消息历史：也等清完才记', async () => {
+  it.each<[string, boolean, string[]]>([
+    ['没清成：清完才记、才交', false, ['arrive:<甲>', 'handle:<甲>']],
+    ['清成了：不记、不判、不交', true, []],
+  ])('排在一条指令后面的，还没记下，指令做完时正在清消息历史，%s', async (_name, success, calls) => {
     const s = await setup();
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      judged.push(message.content);
+      await next();
+    });
+    const judged: string[] = [];
     const running = deferred();
     s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
       if (message.content !== '<指令>') return next();
@@ -519,13 +527,26 @@ describe('网关按先后', () => {
     void s.send('<指令>');
     const said = s.send('<甲>');
     await tick();
-    const finish = clearing(s);
+    const finish = clearing(s, undefined, success);
     running.resolve();
     await tick();
     expect(s.calls).toEqual([]);
     await finish();
     await said;
-    expect(s.calls).toEqual(['arrive:<甲>', 'handle:<甲>']);
+    expect(s.calls).toEqual(calls);
+    expect(judged).toEqual(success ? [] : ['<甲>']);
+  });
+
+  it('还在收录时清成了消息历史：一句话不记、不交，指令照样执行', async () => {
+    const recorded = deferred();
+    const s = await setup(() => recorded.promise.then(() => true));
+    s.consume('<指令>');
+    const said = [s.send('<甲>'), s.send('<指令>')];
+    await tick();
+    await clearing(s)();
+    recorded.resolve();
+    await Promise.all(said);
+    expect(s.calls).toEqual(['idle', '指令:true']);
   });
 
   it('等消息历史清完的途中会话开始删了：不记、不交', async () => {

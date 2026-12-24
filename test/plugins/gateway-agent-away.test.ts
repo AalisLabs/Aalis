@@ -277,15 +277,18 @@ describe('人说的话到时 agent 不在', () => {
     expect([s.calls, s.replies]).toEqual([[], []]);
   });
 
-  it.each([
-    ['agent 回来了的：清完再交给它', true, [['她:<在吗>'], []]],
-    ['都落定了还没有它的：清完才回一句', false, [[], NO_AGENT]],
-  ])('等着时开始清消息历史，清到一半%s', async (_name, back, outcome) => {
+  it.each<[string, boolean, boolean, unknown[]]>([
+    ['agent 回来了，没清成：清完再交给它', false, true, [['她:<在吗>'], []]],
+    ['都落定了还没有它，没清成：清完才回一句', false, false, [[], NO_AGENT]],
+    ['agent 回来了，清成了：放掉', true, true, [[], []]],
+    ['都落定了还没有它，清成了：放掉，也不回一句', true, false, [[], []]],
+  ])('等着时开始清消息历史，清到一半%s', async (_name, success, back, outcome) => {
     const s = await setup();
     const settle = await busyHost(s);
     const said = s.say('<在吗>');
     await tick();
     await clear(s, ROOM, {
+      success,
       during: async () => {
         if (back) s.agentUp();
         else settle();
@@ -297,12 +300,13 @@ describe('人说的话到时 agent 不在', () => {
     expect([s.calls, s.replies]).toEqual(outcome);
   });
 
-  it('等着时开始清消息历史，清到一半 agent 回来了又停下：清完接着等', async () => {
+  it('等着时开始清消息历史，清到一半 agent 回来了又停下，没清成：清完接着等', async () => {
     const s = await setup();
     await busyHost(s);
     const said = s.say('<在吗>');
     await tick();
     await clear(s, ROOM, {
+      success: false,
       during: async () => {
         const down = s.agentUp();
         await tick();
@@ -612,7 +616,7 @@ describe('认不出的指令（unknownCommand）等 agent 回来再认', () => {
     expect([s.calls, s.replies]).toEqual([[], []]);
   });
 
-  it('等着时清成了消息历史：人说的照样执行，注入的放掉', async () => {
+  it('等着时清成了消息历史：指令照样执行，不论人敲的还是注入的', async () => {
     const s = await typing();
     await busyHost(s);
     const said = s.say('/停');
@@ -1095,8 +1099,9 @@ describe('宿主注入的话到时 agent 不在', () => {
     const s = await setup();
     s.agentUp();
     const last = deferred();
-    const first = clear(s, ROOM, { during: () => void s.say('<人说的>') });
+    const first = clear(s, ROOM);
     const both = clear(s, undefined, { during: () => last.promise });
+    void s.say('<人说的>');
     await first;
     await tick();
     expect(s.calls).toEqual([]);
@@ -1119,7 +1124,10 @@ describe('宿主注入的话到时 agent 不在', () => {
     expect(s.replies).toEqual([expect.stringContaining('没有 agent 服务')]);
   });
 
-  it('还在判定时才开始清：判完了也等清完再交', async () => {
+  it.each([
+    ['没清成：等清完再交', false, ['她:<人说的>']],
+    ['清成了：放掉', true, []],
+  ])('还在判定时才开始清，清着时判完，%s', async (_name, success, calls) => {
     const s = await setup();
     s.agentUp();
     const judging = deferred();
@@ -1130,6 +1138,7 @@ describe('宿主注入的话到时 agent 不在', () => {
     const said = s.say('<人说的>');
     await tick();
     await clear(s, ROOM, {
+      success,
       during: async () => {
         judging.resolve();
         await tick();
@@ -1137,7 +1146,7 @@ describe('宿主注入的话到时 agent 不在', () => {
       },
     });
     await said;
-    expect(s.calls).toEqual(['她:<人说的>']);
+    expect(s.calls).toEqual(calls);
   });
 
   it('正在清别的会话：这个会话的当场交', async () => {
@@ -1524,7 +1533,7 @@ const kept = (app: App) =>
   (
     Reflect.get(globalThis, Symbol.for('@aalis/plugin-gateway.inbound')) as WeakMap<
       object,
-      Record<'injections' | 'waiting' | 'returned' | 'speaking', { size: number }>
+      Record<'inflight' | 'waiting' | 'returned', { size: number }>
     >
   ).get(app.bind({ services }).services.use.get(pluginsService)!)!;
 
@@ -1532,15 +1541,14 @@ it('落定了的注入与人说的话不再记着', async () => {
   const { app, agentUp, inject, say } = await setup();
   const state = inject('<提醒>');
   await tick();
-  expect(kept(app).injections.size).toBe(1);
+  expect(kept(app).inflight.size).toBe(1);
   agentUp();
   await vi.waitFor(() => expect(state.settled).toBe(true));
-  expect(kept(app).injections.size).toBe(0);
+  expect(kept(app).inflight.size).toBe(0);
   const said = say('<在吗>');
-  expect(kept(app).speaking.size).toBe(1);
+  expect(kept(app).inflight.size).toBe(1);
   await said;
-  await tick();
-  expect(kept(app).speaking.size).toBe(0);
+  expect(kept(app).inflight.size).toBe(0);
 });
 
 it('换上的新代码接着用的那份状态长这样：哪一项的形状变了，表的符号名一起换', async () => {
@@ -1548,11 +1556,10 @@ it('换上的新代码接着用的那份状态长这样：哪一项的形状变�
   agentUp();
   expect(Object.entries(kept(app)).map(([key, value]) => `${key}: ${value.constructor.name}`)).toEqual([
     'lines: Map',
-    'injections: Set',
+    'inflight: Set',
     'clears: Set',
     'waiting: Set',
     'returned: Set',
-    'speaking: Map',
     'arrivals: Number',
     'processing: AsyncLocalStorage',
     'deliver: Function',

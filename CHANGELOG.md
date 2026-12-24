@@ -125,6 +125,7 @@
 - @aalis/plugin-webui-client：设置里点开一行、又打开它的选择框，再点别处，这一行跟着收起。原先选择框关掉之后这一行一直开着，再点哪里都收不回。
 - @aalis/plugin-webui-client：设置里有一行开着时，点它下面的开关、按钮与别的行都点得中。原先按下的那一刻上面的行就收起，下面的往上移，这一下点空，要再点一次。
 - @aalis/api-network：新增 `neverSent`：两道 fetch 的报错是不是出在请求发出之前。连接没建成的（域名解析不了、没连上、TLS 握手没完成、证书不对、代理没给建成隧道），@aalis/plugin-network 在报错或它的 `cause` 上标 `requestSent: false`，它照这个标认。@aalis/plugin-tool-system 的 `http_request` 用它：证书不对、TLS 握手没完成、代理没给建成隧道的写请求只报失败，原先还写对方可能已经执行。@aalis/util-openai-compat：新增 `errorIn`、`quotaExhausted`：从应答体里取出 `error`，判它写明的是不是额度用完。
+- @aalis/plugin-gateway、@aalis/api-gateway、@aalis/plugin-agent、@aalis/api-agent：清空消息历史之后，清空之前说的话不再冒回来。一条指令还没做完、后面排着一句，这时从别处（网页、终端）清掉这个会话，指令做完那句不再答、不再写回历史；还在判要不要回的、等 agent 重载回来的、与清空恰好同时到的也一样。排着的指令照样执行。没清成的（如记忆后端出错）一句不少，照常处理。原先这些话清完之后照样开一轮，又进了刚清空的历史。自己实现网关、agent 服务的照做。
 - @aalis/plugin-tool-browser（破坏性）：「Chromium 沙箱」（`sandbox`）默认打开，原先默认关。Linux 上以 root 运行、容器里或 Ubuntu 23.10 起的缺省设置下没有可用的沙箱时浏览器启动不了，报错写明可在配置里关掉；配置里写了这一项的按写的。
 - @aalis/plugin-tool-browser：`browser_navigate` 的门槛由 1 级降到 0 级，开了 `browser` 组的会话里任何人都能叫她打开公网上的网页看内容（聊天平台的会话缺省不开这一组）；点击、输入、关页面仍是 1 级。@aalis/plugin-mcp-server 按缺省的 `maxLevel: 0` 也随之暴露它。
 - @aalis/plugin-reach：默认工作区的会话也带项目指令（全局的 `AALIS.md`、默认工作区目录与它往下到当前目录的各层），子会话随根会话；原先只有登记的项目工作区的会话带。群与私聊的会话照旧不带。
@@ -978,7 +979,7 @@
 - @aalis/plugin-custom-skills：建技能、提升到全局时，撞名按盘上此刻的技能判：刚登记的项目里已有的算，刚用 `skill_delete` 删掉的、改了名的、写坏了或换成链接的、取消登记的项目里的不再占着名字。原先刚登记的项目里的漏掉，取消登记的、写坏的要等到重启才放开名字。同一个项目里另有写着同名的文件夹时不提升，原先提升之后那一份会冒出来。附属文件写不成时，报错写明是哪一个没写成、`SKILL.md` 这次写了没有、怎么补；原先只有系统的报错，读着像什么都没写。
 - @aalis/api-skills（破坏性）、@aalis/plugin-skills：`SkillsService` 加必需的方法 `listFresh`，先把各来源的目录都比对一遍、有变动的读完，再交回 `list` 那一份；自己实现这个服务的要补上。
 - @aalis/api-checkpoint（破坏性）、@aalis/plugin-checkpoint、@aalis/plugin-session-server：范围回滚交回的 `removedMessages` 只有目标那一轮的各条，原先是这一段删掉的全部、由调用方按元数据的回合 id 挑，进一轮之前就记下的输入不带回合 id，挑不出来。
-- @aalis/plugin-gateway、@aalis/api-gateway、@aalis/plugin-agent、@aalis/api-agent：清空消息历史之后，清空之前说的话不再冒回来。一条指令还没做完、后面排着一句，这时从别处（网页、终端）清掉这个会话，指令做完那句不再答、不再写回历史；还在判要不要回的、等 agent 重载回来的、与清空恰好同时到的也一样。排着的指令照样执行。没清成的（如记忆后端出错）一句不少，照常处理。原先这些话清完之后照样开一轮，又进了刚清空的历史。自己实现网关、agent 服务的照做。
+- @aalis/plugin-gateway、@aalis/api-gateway、@aalis/plugin-agent、@aalis/api-agent：清空消息历史之后，清空之前说的话不再冒回来。一条指令还没做完、后面排着一句，这时从别处（网页、终端）清掉这个会话，指令做完那句不再答、不再写回历史；还在判要不要回的、等 agent 重载回来的、与清空恰好同时到的、会话管理重载途中正写进历史的也一样。排着的指令照样执行。没清成的（如记忆后端出错）一句不少，照常处理。原先这些话清完之后照样开一轮，又进了刚清空的历史。自己实现网关、agent 服务的照做。
 - @aalis/plugin-tool-browser（破坏性）：「Chromium 沙箱」（`sandbox`）默认打开，原先默认关。Linux 上以 root 运行、容器里或 Ubuntu 23.10 起的缺省设置下没有可用的沙箱时浏览器启动不了，报错写明可在配置里关掉；配置里写了这一项的按写的。
 - @aalis/plugin-tool-browser：`browser_navigate` 的门槛由 1 级降到 0 级，开了 `browser` 组的会话里任何人都能叫她打开公网上的网页看内容（聊天平台的会话缺省不开这一组）；点击、输入、关页面仍是 1 级。@aalis/plugin-mcp-server 按缺省的 `maxLevel: 0` 也随之暴露它。
 - @aalis/plugin-reach：默认工作区的会话也带项目指令（全局的 `AALIS.md`、默认工作区目录与它往下到当前目录的各层），子会话随根会话；原先只有登记的项目工作区的会话带。群与私聊的会话照旧不带。
