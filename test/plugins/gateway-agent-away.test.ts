@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -247,6 +247,22 @@ describe('宿主注入的话到时 agent 不在', () => {
     await cleared;
     s.agentUp();
     await vi.waitFor(() => expect(s.calls).toEqual(['她:<指令之后的>']));
+  });
+
+  it('处理一条入站时排的定时器，那条处理完之后才到点清空：到点之前到的都放掉', async () => {
+    const s = await setup();
+    let due: (() => Promise<void>) | undefined;
+    s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
+      if (message.content !== '<每晚清一次>') return next();
+      due = AsyncResource.bind(() => clear(s, ROOM));
+    });
+    await s.say('<每晚清一次>');
+    s.inject('<到点之前的>');
+    await tick();
+    await due?.();
+    s.agentUp();
+    await tick();
+    expect(s.calls).toEqual([]);
   });
 
   it('别的会话里清全部的指令还等着执行时网关重载过：指令之后才到的照样留着', async () => {

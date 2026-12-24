@@ -79,8 +79,8 @@ interface Inbound {
   readonly clears: Set<{ readonly sessionId: string | undefined; readonly done: Promise<void> }>;
   /** 到达序号记到几：每条入站在所有相位之前加一，清空按它认之前到的，日志按它关联 */
   arrivals: number;
-  /** 正在处理的那条入站的到达序号，它触发的事里取得到 */
-  readonly processing: AsyncLocalStorage<number>;
+  /** 正在处理的那条入站的到达序号，它触发的事里取得到；处理完就去掉，它排的定时器这类之后才跑的取不到 */
+  readonly processing: AsyncLocalStorage<{ arrival?: number }>;
   /** 把一条注入交给 agent：网关与 agent 都在时才有 */
   deliver?(message: IncomingMessage): ReturnType<AgentService['handleMessage']>;
 }
@@ -225,7 +225,7 @@ function runGateway({
    * 同时经它的 clearing：往历史里补写旧消息的一方、agent 停下时的收尾经 betweenClears 与整次清空错开
    */
   async function clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void> {
-    const before = processing.getStore() ?? inbound.arrivals + 1;
+    const before = processing.getStore()?.arrival ?? inbound.arrivals + 1;
     let finish!: () => void;
     const scope = { sessionId, done: new Promise<void>(resolve => (finish = resolve)) };
     clears.add(scope);
@@ -266,8 +266,7 @@ function runGateway({
    */
   function ingress(message: IncomingMessage): Promise<void> {
     message.arrival = ++inbound.arrivals;
-    message.receivedAt = Date.now();
-    return processing.run(message.arrival, processInbound, message);
+    return processing.run({ arrival: message.arrival }, processInbound, message);
   }
 
   /**
@@ -415,6 +414,7 @@ function runGateway({
       if (injection) injections.delete(injection);
       hand();
       message.handedOver ??= Date.now();
+      processing.getStore()!.arrival = undefined;
     }
   }
 
