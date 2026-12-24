@@ -35,8 +35,8 @@ export interface GatewayService {
   dispatchOutbound(message: OutgoingMessage): Promise<void>;
 
   /**
-   * 清一个会话（不给即全部会话）的消息历史时，由发起清理的一方包着整条清理调；clear 交回消息历史清成了没有。清完之前这些会话的宿主
-   * 注入都留着，清成了的放掉比发起清空的那条入站早到的，其余的按到达的先后交
+   * 清一个会话（不给即全部会话）的消息历史时，由发起清理的一方包着整条清理调；clear 交回消息历史清成了没有。清完之前这些会话里到的
+   * 输入都先不记、不判，清成了的放掉比发起清空的那条入站早到的宿主注入，其余的按到达的先后处理。会话管理在时包在它的 clearing 里
    */
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;
 
@@ -129,7 +129,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 会话管理在场时，网关收到消息就按 [api-session-manager](../api/api-session-manager.md) 的 `generationOf` 记下会话代号，再等 `recordInbound` 收录。收录会等新房间建档落定，交回 `false` 时网关放掉这条消息。网关在每个前置相位之前、交给 agent 的 `arrive` 和 `handleMessage` 之前都按记下的代号判收到之后会话删没删过（契约的 `deletedSince`），删过就停止处理，不回兜底提示；判的时候会话管理不在（如它重载的空档）的照常往下走，`preceding` 也交回真。这样，收录期间开始删除的会话不会再因这条消息建立判定状态或排定时器。按固定 id 建档的会话从开始删除那一步起就换了代号，删除期间才到的消息带着新代号，等删除完成后照常处理。
 
-交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，会话没删过的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。相位数据带上 `preceding()`（契约里是必填项）：排队的指令在指令相位里经它定下自己的位置、等前面的都处理完再执行；排在指令相位之后的话，指令会越过前面还在判定、还在跑的话先执行，相位插件调 `preceding` 也会抛错。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。agent 不在时、会话正在清消息历史时（`clearing`）带 `source` 的注入要留着，之后再交、同一个会话里按到达的先后，清空了消息历史的放掉清空之前到的，`handleMessage` 返回 `'returned'` 的也一样：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。
+交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，会话没删过的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。相位数据带上 `preceding()`（契约里是必填项）：排队的指令在指令相位里经它定下自己的位置、等前面的都处理完再执行；排在指令相位之后的话，指令会越过前面还在判定、还在跑的话先执行，相位插件调 `preceding` 也会抛错。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。`clearing` 要包着会话管理的 `clearing`（[api-session-manager](../api/api-session-manager.md)，它在时）：不包的话，平台适配器补写漏收的消息、agent 停下时的收尾与清空不再互相等，清掉之前的又写回刚清空的历史。清完之前，这些会话里过了指令相位的都等着，不交给 `arrive`、不进触发判定：先记下的话随后被一起清掉，历史里就少了清空之后说的那句，agent 不在时由影子归档记下的也一样。agent 不在时、会话正在清消息历史时带 `source` 的注入要留着，之后再交、同一个会话里按到达的先后，清空了消息历史的放掉清空之前到的，`handleMessage` 返回 `'returned'` 的也一样：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。
 
 `package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务**双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'i18n', 'message-archive', 'platform', 'session-manager']`；另必需 `services`，按宿主记各会话的队与留着的注入）：
 
@@ -260,9 +260,9 @@ export default definePlugin({
     const service: GatewayService = {
       ingressMessage: msg => processInbound(msg),
       dispatchOutbound,
-      // 真实实现里清完之前还留着这些会话带 source 的注入
-      clearing: async (_sessionId, clear) => {
-        await clear();
+      // 真实实现里清完之前，这些会话里到的话先不记、不判，带 source 的注入留着、清成了的放掉早到的
+      clearing: async (sessionId, clear) => {
+        await (sessionManager.present ? sessionManager.use.clearing(sessionId, clear) : clear());
       },
       // 真实实现里等这个会话排着的都定了位置
       placed: async () => {},
