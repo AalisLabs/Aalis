@@ -1031,6 +1031,46 @@ describe('回复', () => {
   });
 });
 
+describe('一块没有收尾就停下', () => {
+  /** 前一块照常结束，第二块（block）没有 content_block_stop，随后以 stopReason 停下 */
+  const cutIn = (block: Block, stopReason: string) =>
+    replyEvents([{ type: 'text', text: ['我查一下。'] }, block], { stop_reason: stopReason }).filter(
+      event => event.type !== 'content_block_stop' || event.index !== 1,
+    );
+  const CALL: Block = { type: 'tool_use', id: 'toolu_1', name: 'probe', json: ['{"q":', '"很长的'] };
+
+  it.each([
+    'max_tokens',
+    'model_context_window_exceeded',
+  ])('严格工具的参数断在输出上限（%s）：交出已有的参数，结束原因记 length，replay 里这次调用的参数是 {}', async stopReason => {
+    const { state } = stubFetch();
+    state.reply = () => sseResponse(cutIn(CALL, stopReason));
+    const { handle } = await start();
+
+    expect(doneOf(await collect(handle, ASK))).toMatchObject({
+      finishReason: 'length',
+      toolCalls: [{ id: 'toolu_1', type: 'function', function: { name: 'probe', arguments: '{"q":"很长的' } }],
+      replay: {
+        data: [
+          { type: 'text', text: '我查一下。' },
+          { type: 'tool_use', id: 'toolu_1', name: 'probe', input: {} },
+        ],
+      },
+    });
+  });
+
+  it.each([
+    ['工具调用，不是停在上限', CALL, 'tool_use'],
+    ['正文', { type: 'text', text: ['半'] }, 'max_tokens'],
+  ] as Array<[string, Block, string]>)('没收尾的是%s：流不完整', async (_what, block, stopReason) => {
+    const { state } = stubFetch();
+    state.reply = () => sseResponse(cutIn(block, stopReason));
+    const { handle } = await start();
+
+    await expect(collect(handle, ASK)).rejects.toThrow('缺少结束标记或数据不完整');
+  });
+});
+
 describe('函数名至多 128 个字符、只含字母、数字、_ 与 -', () => {
   /** 名字 length 个字符、前 60 个字符相同的工具名 */
   const named = (length: number) => `zz_${'x'.repeat(57)}${String(length).padStart(length - 60, '_')}`;

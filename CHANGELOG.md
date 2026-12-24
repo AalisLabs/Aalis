@@ -130,7 +130,7 @@
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
 - @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能与新建定时任务撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
-- @aalis/plugin-agent：模型写到输出上限（「最大 Token」，会思考的模型把思考也算在内）还没有正文时，这一轮按出错收尾，在聊天里写明原因与怎么调；子代理与工作流的节点同样报没做成。原先当成她不想说话，对方什么也收不到，派出去的活报做完了却没有内容。正文写到一半的，末尾标「（已在长度上限处截断）」。工具参数写到一半的，告诉她是写太长断了、要分几次写；原先只说参数不合法，她照样再写一遍、再断一次。
+- @aalis/plugin-agent、@aalis/plugin-llm-anthropic：模型写到输出上限（「最大 Token」，会思考的模型把思考也算在内）还没有正文时，这一轮按出错收尾，在聊天里写明原因与怎么调；子代理与工作流的节点同样报没做成。原先当成她不想说话，对方什么也收不到，派出去的活报做完了却没有内容。正文写到一半的，末尾标「（已在长度上限处截断）」。工具参数写到一半的，告诉她是写太长断了、要分几次写；原先只说参数不合法，她照样再写一遍、再断一次。Anthropic 的严格工具断在这里时服务端不给参数收尾，同样这样告诉她；原先当成流不完整，整轮作废。
 - @aalis/plugin-memory-summary：压缩因摘要模型停在输出上限而没成的，原因里写明该调哪一项。
 - @aalis/plugin-llm-openai-account、@aalis/plugin-llm-ollama：对方回了 401、错误状态或吊销成功之后就断开连接的，照应答的状态码办：换一枚令牌重发、写明状态码、回已退出登录。原先丢弃应答正文时抛的错盖过了它：对话那次请求直接失败，退出登录说成远端没确认吊销。
 - @aalis/plugin-adapter-onebot：一轮里先有戳一戳、群文件上传或表情回应、后有别人说的话时，给她的说明写明是谁、哪个时刻的那一条是平台通知。原先写的是「这条消息」，又贴在最后一条输入前面，别人真说的话被她当成通知。

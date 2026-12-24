@@ -603,9 +603,17 @@ class AnthropicClient {
         `Anthropic 拒答（${stopDetails?.category ?? '未分类'}）${stopDetails?.explanation ? `：${stopDetails.explanation}` : ''}`,
       );
     }
+    const finishReason =
+      stopReason === null
+        ? undefined
+        : Object.hasOwn(FINISH_REASONS, stopReason)
+          ? FINISH_REASONS[stopReason]
+          : 'other';
     const calls: ToolCall[] = [];
     if (!refused) {
-      if (open.size) throw incompleteStream();
+      // 严格工具（strict）的参数断在输出上限时，服务端不给这一块收尾：照交已有的参数，由调用方按 length 认没写完
+      for (const { type } of open.values())
+        if (type !== 'tool_use' || finishReason !== 'length') throw incompleteStream();
       for (const [block, { json, complete }] of tools) {
         if (json && !complete) block.input = toolArgumentsObject(json);
         calls.push({ id: block.id, type: 'function', function: { name: original(block.name), arguments: json } });
@@ -614,12 +622,7 @@ class AnthropicClient {
     yield {
       done: true,
       toolCalls: calls.length ? calls : undefined,
-      finishReason:
-        stopReason === null
-          ? undefined
-          : Object.hasOwn(FINISH_REASONS, stopReason)
-            ? FINISH_REASONS[stopReason]
-            : 'other',
+      finishReason,
       usage: snapshot,
       replay: refused
         ? undefined
