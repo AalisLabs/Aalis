@@ -132,12 +132,12 @@ function nextMark({ source, owners }: Page, at: number, wanted: RegExp): RegExpE
  *
  * `$$` 也用来写价位（「人均 $$」），成对的要占满整行才算：开头后面就换行、收尾在行首，或开头在行首、收尾后面就换行；没占满的，
  * 里面要有 LaTeX 命令。`\[` 与 `\]` 没有这一条。正在输出时末尾还没收尾的，开头后面就换行、在行首或里面有命令的先画写完的几行，头一行还
- * 没写完的照原文显示。这几种不算，照字面显示：
+ * 没写完的照原文显示；接在文字后面的 `$$`，写完的几行是正文的（见 isProse）先不画。这几种不算，照字面显示：
  * - 里面有空行：开头独占一行、收尾在行首的与收了尾的 `\[` 除外；
  * - 里面有代码围栏或表格的分隔行；
  * - `$$` 在表格的一行里，而里面有竖线：到了别的格子里；
  * - `$$` 里有一行缩进得比这一段、也比开头那一行少，又像下一个列表项或标题、或在空行后面：已经到了那个列表项或引用外面；
- * - 没收尾的，后面紧接着下一个列表项或标题
+ * - 没收尾的，后面紧接着下一个列表项或标题；没收尾的 `$$`，后面有 `\[`：公式里没有它
  *
  * 开头那一行前面有几个引用的 >，后面各行行首至多也是这几个，再往后的是大于号；是公式时记进 quotes
  */
@@ -157,7 +157,7 @@ export function nextDisplay(
     const dollars = open[0] === '$$';
     from = start + 2;
     const close = nextMark(page, from, dollars ? /^\$/ : /^\\[[\]]/);
-    if (close ? close[0] !== (dollars ? '$$' : '\\]') : !streaming) continue;
+    if (close ? close[0] !== (dollars ? '$$' : '\\]') : !streaming || nextMark(page, from, /^\\\[$/)) continue;
     const body = source.slice(from, close?.index);
     const lines = body.split('\n');
     const isOneLine = lines.length === 1;
@@ -179,9 +179,11 @@ export function nextDisplay(
     const begins = !source.slice(at, start).trim();
     const opens = !bare[0];
     const closes = !close || !bare.at(-1);
-    const fills = close ? (opens && closes) || (begins && !lineAt(source, end).trim()) : opens || begins;
     // 还没收尾的，最后一行没写完：不画它（见 latex.ts 的 nodes），也不看里面写了什么
     const drawn = close ? lines : lines.slice(0, -1);
+    const fills = close
+      ? (opens && closes) || (begins && !lineAt(source, end).trim())
+      : begins || (opens && !isProse(`$$${drawn.join('\n')}`));
     if (!bare.some(Boolean) || (dollars && !fills && !hasCommand(drawn.join('\n')))) continue;
     const spaced = (begins && opens && closes) || (!dollars && close);
     const broken = lines.some((line, n) => {
