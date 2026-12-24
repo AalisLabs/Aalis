@@ -101,7 +101,9 @@ export interface GatewayService {
    * 主动注入一条入站消息（用于 idle-trigger、webui 直发、内部自检等）。
    * 与直接 `emit('inbound:message')` 一样走 gateway 入站相位链，返回时这条输入已落定：在相位里被挡下，或交给 agent 之后它所在的
    * 一轮结束、它被放掉。注入方据此知道它没开轮（返回时还没认到这一轮的结局）。带 source 的在 agent 不在时留到它回来再交，gateway 在这
-   * 期间停下过的，等它也回来，期间都不返回
+   * 期间停下过的，等它也回来，期间都不返回。
+   * 收下时打上到达序号与收到的时刻（schema-message 的 arrival 与 receivedAt）：等过前面的指令、等过清空才记进历史的，消息存档也按
+   * 收到的时刻记；补漏收消息的平台适配器据它们认出哪些收到过
    */
   ingressMessage(message: IncomingMessage): Promise<void>;
 
@@ -124,6 +126,13 @@ export interface GatewayService {
    * （AgentService 的 clearing），两样都要调。删会话不用经它：删掉的会话按代号认
    */
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;
+
+  /**
+   * 此刻之前到这个会话的各条入站都定了位置时落定：记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在）。往历史里
+   * 补写旧消息的一方写之前等它，先收到的才排得到补的前面。前面的指令跑多久、清空按住多久就等多久；不能在会话管理的 betweenClears 的
+   * 那一步里等：清空等那一步做完，按住的等清空
+   */
+  placed(sessionId: string): Promise<void>;
 }
 
 // ----- Gateway 入站生命周期相位 -----

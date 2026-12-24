@@ -139,6 +139,12 @@ describe('宿主注入的话到时 agent 不在', () => {
     expect(s.replies).toEqual([expect.stringContaining('没有 agent 服务')]);
   });
 
+  it('留着的不算还没定位置：往历史里补旧消息的不等它', async () => {
+    const s = await setup();
+    s.inject('<提醒>');
+    await expect(s.host.gateway.use.placed(ROOM)).resolves.toBeUndefined();
+  });
+
   it('期间会话删了：回来也不交', async () => {
     const s = await setup();
     const state = s.inject('<提醒>');

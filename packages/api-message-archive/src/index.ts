@@ -40,8 +40,9 @@ export interface ArchiveNoticeOptions {
 /**
  * 同一会话里经存档写进会话历史的各条时间戳各不相同，与记忆里这个会话已存着的各条也不同（回滚按时间戳删，按时间戳改一条）：每个会话
  * 一个时钟，四个写入口（saveMessage、recordArrival 与 archiveIncoming 记的新一条、recordOutbound、archiveNotice）共用，想要的时间戳
- * （saveMessage 是消息带的，archiveNotice 是 options.timestamp，没有时与其余入口一样取此刻）晚于这个会话上一条、也晚于这个会话在记忆里
- * 存着的最后一条就照用，否则记成两者中较晚的加 1 毫秒；别的会话的时间戳不影响它。删了会话时钟不归零：之后的一代接着往后排，与删除
+ * （saveMessage 是消息带的，archiveNotice 是 options.timestamp，recordArrival 与 archiveIncoming 是这条收到的时刻 receivedAt、不早于这个
+ * 会话上次清空历史的时刻，recordOutbound 与没有的取此刻）晚于这个会话上一条、也晚于这个会话在记忆里存着的最后一条就照用，否则记成
+ * 两者中较晚的加 1 毫秒；别的会话的时间戳不影响它。删了会话时钟不归零：之后的一代接着往后排，与删除
  * 之前的一代不会撞上同一个时间戳（删除之前一到就记下的话之后补的时候，按时间戳改不到新一代的哪一条）。同一会话的各条按调用的先后写进记忆、发
  * message-archive:written：这个会话里先调用的都写完、通知完，才取时间戳写这一条，时间戳的先后就是调用的先后。只有一处例外：
  * archiveIncoming 补一到就记下的那一条、那一条已被删掉时另记的一条不取时间戳，用那一条的（见 archiveIncoming）。

@@ -755,6 +755,28 @@ describe('上次清空消息历史的时刻与两次清空之间的一步', () =
     ]);
   });
 
+  it('isClearing：正在清的那几个会话为真，betweenClears 这时要等；清空还在等前面的一步时、清完之后为假', async () => {
+    const ctx = await setup({}, { a: stored('a'), b: stored('b') });
+    const { sm } = ctx;
+    const now = () => ['a', 'b'].map(id => sm.isClearing(id));
+    const held = deferred<void>();
+    const step = sm.betweenClears('a', () => held.promise);
+    const starting = clearing(ctx, 'a');
+    await macrotask();
+    expect(now()).toEqual([false, false]);
+    held.resolve();
+    await step;
+    const one = await starting;
+    await macrotask();
+    expect(now()).toEqual([true, false]);
+    const all = await clearing(ctx);
+    expect(now()).toEqual([true, true]);
+    await one();
+    expect(now()).toEqual([true, true]);
+    await all();
+    expect(now()).toEqual([false, false]);
+  });
+
   it('历史清掉了、整次清空还没做完（还在停子会话，agent 还按着）：betweenClears 接着等', async () => {
     const { sm, host } = await setup({}, { a: stored('a') });
     const released = deferred<void>();

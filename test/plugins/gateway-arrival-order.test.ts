@@ -395,6 +395,23 @@ describe('网关按先后', () => {
     expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<甲>', 'handle:<乙>']);
   });
 
+  it('placed 等此刻之前到的都定了位置：还没记下的等，记下了、还在判的不等', async () => {
+    const s = await setup();
+    const gate = deferred();
+    s.arriveGates.set('<甲>', gate);
+    const held = s.holdAt('inbound:trigger', '<甲>');
+    const said = s.send('<甲>');
+    await tick();
+    let placed = false;
+    const waiting = s.host.gateway.use.placed(ROOM).then(() => (placed = true));
+    await tick();
+    expect(placed).toBe(false);
+    gate.resolve();
+    await waiting;
+    held.release();
+    await said;
+  });
+
   it('网关重载时还在判定里的一条：重载之后到的话照样等它判完', async () => {
     const s = await setup();
     const held = s.holdAt('inbound:trigger', '<甲>');

@@ -1,15 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, type Logger, pluginsService, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
@@ -173,6 +175,38 @@ describe('到了就记（recordArrival）', () => {
     expect(message.recordedAt).toBeUndefined();
     expect(await s.history()).toEqual([]);
     expect(s.recognized).toEqual([]);
+  });
+});
+
+describe('网关打上了收到的时刻（receivedAt）的', () => {
+  const [EARLY, LATE] = [1_700_000_000_000, 1_700_000_060_000];
+  const at = (content: string, receivedAt?: number): IncomingMessage => ({ ...say(content), receivedAt });
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: LATE }));
+  afterEach(() => void vi.useRealTimers());
+
+  it('一到就记的与没一到就记的，时间戳都取它，不取写的那一刻；没打的取此刻', async () => {
+    const s = await setup();
+    await s.archive.recordArrival(at('<甲>', EARLY));
+    await s.archive.archiveIncoming(at('<乙>', EARLY + 1000));
+    await s.archive.recordArrival(at('<丙>'));
+    expect((await s.history()).map(m => m.timestamp)).toEqual([EARLY, EARLY + 1000, LATE]);
+  });
+
+  it('不插到已写下的前面', async () => {
+    const s = await setup();
+    await s.archive.recordArrival(at('<甲>', EARLY + 1000));
+    await s.archive.recordArrival(at('<乙>', EARLY));
+    expect((await s.history()).map(m => m.timestamp)).toEqual([EARLY + 1000, EARLY + 1001]);
+  });
+
+  it('清空途中收到、清完才记的：不早于清空的时刻', async () => {
+    const s = await setup();
+    const room = { id: ROOM, children: [], historyClearedAt: EARLY + 5000 };
+    s.host.provide.use(sessionManager, sessionTableManager([room]));
+    await s.archive.recordArrival(at('<甲>', EARLY));
+    await s.archive.archiveIncoming(at('<乙>', EARLY));
+    await s.archive.recordArrival(at('<丙>', EARLY + 8000));
+    expect((await s.history()).map(m => m.timestamp)).toEqual([EARLY + 5000, EARLY + 5001, EARLY + 8000]);
   });
 });
 

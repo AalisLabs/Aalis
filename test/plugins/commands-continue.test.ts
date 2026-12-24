@@ -147,8 +147,8 @@ describe('处理函数交回接着走', () => {
     await s.send(message);
     expect(s.handled).toHaveLength(1);
     expect(s.handled[0]).toBe(message);
-    // 网关另写的只有到达序号与交接时刻
-    const { arrival: _arrival, handedOver: _handedOver, ...rest } = message;
+    // 网关另写的只有到达序号、收到的时刻与交接时刻
+    const { arrival: _arrival, receivedAt: _receivedAt, handedOver: _handedOver, ...rest } = message;
     expect(rest).toEqual({ ...GROUP, content: '你好，"帮我" 看看', triggerType: 'immediate' });
     expect(s.arrived).toEqual(['你好，"帮我" 看看']);
     expect(s.replies).toEqual([]);

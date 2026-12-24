@@ -256,11 +256,12 @@ function runGateway({
   }
 
   /**
-   * 收下一条入站，所有相位之前先打到达序号（网关重载过也接着数）。服务的 ingressMessage 就是它：直接走内部处理路径，避免事件总线
+   * 收下一条入站，所有相位之前先打到达序号（网关重载过也接着数）与收到的时刻。服务的 ingressMessage 就是它：直接走内部处理路径，避免事件总线
    * 递归带来的歧义；这条输入落定（所在的一轮结束、被放掉或在相位里被挡下）时返回
    */
   function ingress(message: IncomingMessage): Promise<void> {
     message.arrival = ++inbound.arrivals;
+    message.receivedAt = Date.now();
     return processing.run(message.arrival, processInbound, message);
   }
 
@@ -275,7 +276,7 @@ function runGateway({
    *
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
    * 指令相位放行、会话没删过时，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
-   * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）。
+   * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）；那时 agent 不在、派发时它回来了的，派发之前补交一次。
    * 等收录之前按会话排队，没收录的在收尾时交出位置。arrive 等前一条的 placed，dispatch 等前一条的 handed（见 {@link InLine}）。前一条还在判定时，后到的
    * 可以记下和判定，交给 agent 的次序仍与聊天记录一致。排队的指令经 preceding 等前面的都判完、agent 那里这个会话也空了再执行。
    * 指令执行完、这次入站处理结束之前，后到的不交给 agent。别的会话不等。
@@ -339,6 +340,14 @@ function runGateway({
       };
       // 房间类别到第一个可跳过的相位才判，只判一次（指令相位之后；会话在相位之前已收录）
       let ownerOnly: boolean | undefined;
+      let arrived = false;
+      /** 在清的清完、会话没删过、agent 在，才交给它记下 */
+      const arrive = async () => {
+        await cleared(message.sessionId);
+        if (superseded() || !agent.present) return;
+        arrived = true;
+        await agent.use.arrive(message);
+      };
       for (const phase of PRE_DISPATCH) {
         if (stale(phase)) return;
         if (OWNER_ONLY_SKIPPED.has(phase)) {
@@ -359,9 +368,8 @@ function runGateway({
         // 一代不记、不再往下走
         if (phase === INBOUND_PHASE.COMMAND) {
           await before?.placed;
-          if (stale(phase)) return;
-          await data.agent?.arrive(data.message);
-          if (data.message.recordedAt !== undefined) place();
+          await arrive();
+          if (message.recordedAt !== undefined) place();
         }
       }
       if (before && !before.settled) {
@@ -379,6 +387,11 @@ function runGateway({
         // 正在清这个会话的消息历史：清完再交，后到的跟着等。agent 清到一半才回来的没有按住会话，不等的话她回了话又被清掉。agent 不在的
         // 不在这里等：注入留着，人说的话当场回兜底的那句
         while (agent.present && clearOf(message.sessionId)) await clearOf(message.sessionId)!.done;
+        // 过指令相位时 agent 不在、这时回来了：先记下再交，后到的才排在它后面
+        if (!arrived && agent.present) {
+          await arrive();
+          await cleared(message.sessionId);
+        }
         if (gone()) return;
         // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回。留着的注入也算，
         // 后到的不等它。人说的话在 agent 不在时回兜底的那句
@@ -460,7 +473,12 @@ function runGateway({
     void ingress(msg);
   });
 
-  const service: GatewayService = { ingressMessage: ingress, dispatchOutbound, clearing };
+  const service: GatewayService = {
+    ingressMessage: ingress,
+    dispatchOutbound,
+    clearing,
+    placed: async sessionId => lines.get(sessionId)?.placed,
+  };
 
   provide.use(gateway, service);
 }

@@ -256,7 +256,7 @@ export interface IncomingMessage {
   /**
    * 这条入站交接完的时刻（Date.now()）：进了 agent 的通道（agent 写），或网关对它的处理到此为止、没进通道（被相位挡下、被放掉，网关
    * 写）。在这之前它还在路上：清消息历史时 agent 放掉的是已在通道里的，还在路上的清完照常处理，存了它附件的写入方据此清理时不删这些
-   * 附件（api-media 的会话附件）。没一到就记的输入以交进通道的时刻为位置（见 {@link placeOf}）。不落库、不进模型
+   * 附件（api-media 的会话附件）。不落库、不进模型
    */
   handedOver?: number;
   /**
@@ -405,11 +405,14 @@ export function oneSpeaker(inputs: readonly Pick<IncomingMessage, 'platform' | '
 }
 
 /**
- * 一条输入的位置取存档的到达时间戳（recordedAt），没有时取交进通道的时刻（handedOver）。
- * agent 定下的回合截断点不早于第一条输入的位置。打断者先开轮时，排队通知的位置可能早于它那一轮的截断点。
+ * 一条输入的位置取存档的到达时间戳（recordedAt），没有时取收到的时刻（receivedAt；没经网关进来的取交进通道的时刻 handedOver）。
+ * 比它晚到、还没判完的话在历史里的时间戳都不早于它。agent 定下的回合截断点不早于第一条输入的位置。打断者先开轮时，排队通知的位置可能
+ * 早于它那一轮的截断点。
  */
-export function placeOf(message: Pick<IncomingMessage, 'recordedAt' | 'handedOver'>): number | undefined {
-  return message.recordedAt ?? message.handedOver;
+export function placeOf(
+  message: Pick<IncomingMessage, 'recordedAt' | 'receivedAt' | 'handedOver'>,
+): number | undefined {
+  return message.recordedAt ?? message.receivedAt ?? message.handedOver;
 }
 
 /**

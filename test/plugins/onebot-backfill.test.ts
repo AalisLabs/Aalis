@@ -273,7 +273,7 @@ describe('onebot 连上之后补存档', () => {
     expect(t.requests).toHaveLength(1);
     opts.loginFailure = false;
     t.sendEvent(raw(999, 5, '30001', '上线', 20001));
-    await until(() => t.changed.includes(OTHER_GROUP));
+    await until(() => [GROUP, OTHER_GROUP].every(id => t.changed.includes(id)));
     expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['102']);
     expect((await t.backfilled(OTHER_GROUP)).map(([id]) => id)).toEqual(['202']);
     expect(t.requests).toHaveLength(3);
@@ -1011,7 +1011,8 @@ describe('onebot 连上之后补存档', () => {
     gate.resolve();
     await until(() => t.changed.includes(GROUP));
     await new Promise(r => setTimeout(r, 50));
-    expect(reads).toBe(2);
+    // 之前那条连接的读了一次就停；新连接上的读两次：认停止点，排先后
+    expect(reads).toBe(3);
     expect(t.requests).toHaveLength(1);
     expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['105']);
   });

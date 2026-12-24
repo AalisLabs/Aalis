@@ -825,8 +825,8 @@ class DefaultAgent implements AgentService {
     let processing: Promise<IncomingMessage | undefined> | undefined;
     const prepare = () => (processing = this.prepareInput(incoming));
     const { whileBusy } = this.fields.get(sessionId, { platform: incoming.platform });
-    // 交进通道（或停机之后被放掉）：标上交接完的时刻（没一到就记的以它为位置），之后的清理放掉它时它的附件随之删。在交之前标：
-    // 逐条处理在交的当下就可能开始，处理后的那一条带着它
+    // 交进通道（或停机之后被放掉）：标上交接完的时刻，之后的清理放掉它时它的附件随之删。在交之前标：逐条处理在交的当下就可能开始，
+    // 处理后的那一条带着它
     incoming.handedOver = Date.now();
     const placement = this.queues.place(incoming, whileBusy, prepare);
     if (placement.route === 'drop') {
@@ -1949,9 +1949,9 @@ class DefaultAgent implements AgentService {
   /**
    * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；没有归档的
    * （空闲开话题的提示不落档、归档失败）按同一份拼法与同一条说话人规则自己拼（schema-message 的 buildIncomingContent、
-   * api-message-archive 的 speakerOf）。时间戳取会话历史里记着这条的那一条的（群里一到就记下的是到的时刻，别的是进入这一轮的
-   * 时刻）：归档交回的那一条，归档出错时一到就记下的那一条；两样都没有的不带（followUp 的 history 只收出自存档的），时间标注取
-   * 此刻。跨年后标注带上年份。带图的挂上它自己的图。空闲开话题的提示以 system 交出
+   * api-message-archive 的 speakerOf）。时间戳取会话历史里记着这条的那一条的（收到它的时刻）：归档交回的那一条，归档出错时一到就
+   * 记下的那一条；两样都没有的不带（followUp 的 history 只收出自存档的），时间标注取此刻。跨年后标注带上年份。带图的挂上它自己的图。空闲
+   * 开话题的提示以 system 交出
    */
   private async inputMessage({ message, archived }: TurnInput, acceptsImages: boolean): Promise<Message> {
     const body = archived?.content ?? buildIncomingContent(message, this.speakerOf(message));

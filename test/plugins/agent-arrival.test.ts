@@ -1288,6 +1288,8 @@ describe('交给她的先后照到的先后', () => {
     await s.say(ROOM, '<注入>', { source: 'scheduler' });
     await injected.reached;
     await s.say(ROOM, '<乙>');
+    // 注入交给 agent 的时刻晚于乙收到的时刻
+    await new Promise(resolve => setTimeout(resolve, 5));
     injected.release();
     await first.entered;
     await later.reached;

@@ -121,6 +121,7 @@ function roomKey(address: RoomAddress): string;
 - `isRetired(sessionId)` 答这个 ID 是不是删过、之后不会再回来的会话：记录上带着 `idGenerated` 的会话（ID 由会话管理给：IM 房间、新建的根会话、子会话）从开始删除那一步起就是（找或建与新建会话都不再交出这个 ID，按 ID 建档的 `ensureSession` 抛错），之后一直是。它跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样是；换后端时跟会话表一样换成新后端里记下的；会话表读不出来时认不出之前删的，读出来之后照样认得。记录上没有这个标记的会话不是（按调用方给的 ID 建档的 `ensureSession` 没有它，删掉之后照常按同一个 ID 补建）。收录据它放掉入站。参考实现每个删过的 ID 占一项，记在记忆后端元数据的 `sessions-retired` 命名空间（键是会话 ID），只写不删，落盘只写新增的。
 - `clearing(sessionId, clear)` 清一个会话（不给即全部会话）的消息历史，`clear` 是整次清空：连同停下并按住 agent、清完再放开；交回它的结果。先等在做的 `betweenClears` 各步落定才清。经网关的 `clearing`（[api-gateway](./api-gateway.md)）清的由网关调它，发起清空的一方不必另调；删会话清数据由会话管理自己包着。
 - `betweenClears(sessionId, step)` 在两次清消息历史之间做一步，交回它的结果：正在清这个会话的（含清全部会话的），等整次清空做完再做，清成了的这时记好了 `historyClearedAt`；做着时开始的清空，等这一步落定（抛错也算）才清，不设时限。所以这一步要短，里面不能等清空（会互相等死）。往历史里写旧消息的一方经它写，不写发送时间早于 `historyClearedAt` 的：取之前与写的这一步里各读一次，不同就重新取；取的过程放在外面。
+- `isClearing(sessionId)` 此刻正在清这个会话的消息历史（含清全部会话的；还在等各步的不算）：这时调 `betweenClears` 要等整次清空做完。一个接一个补几个会话的一方（如平台适配器补漏收的消息）轮到写时先问它，正在清的先放下，别让后面的会话跟着等。
 - 一个会话的消息历史被清空（`memory:clear` 没指定类型或类型含 `context`，且消息历史那一行清成功，判法是 [api-memory](./api-memory.md) 的 `historyCleared`）时，它的子会话一并删除：范围为 `session` 删这个会话的子会话，为 `all` 删全部子会话。只清别的类型、或消息历史没清成时不删。
 
 会话名下的事：会在会话里留下在跑或排好要跑的事（在跑的一轮、后台任务、定时任务等）、删会话会把它停下或撤掉的插件，经贡献点 `session:holdings`（[api-contributions](./api-contributions.md)）登记一份 `SessionHoldings`：`id`（局部 id）、`label`（这一类的称呼，可以是文字对象）、`count(sessionIds)`（这些会话名下此刻有几个，只数给的这几个，子会话由调用方展开，同步给出）、`stop(sessionIds)`（停下或撤掉、等它们收尾再兑现，没有上限）。登记随登记它的激活撤回：不在的插件不列、不停，它记着的往后要做的事回来时按 `generationOf` 认出删过的。删除确认按 `count` 列出（会话协议的 `sessions/holdings`），删除按 `stop` 停下。`stop` 由会话管理在删除时调，这时会话已从表里摘掉、被按住，不能等这些会话的入站与回合（它们在等这次删除做完）；抛错只算这一类没停好。按会话存的数据、插件自己的内部状态不在此列，它们在 `session:deleted` 或 `memory:clear` 里清。
@@ -244,6 +245,7 @@ interface SessionManagerService {
   isRetired(sessionId: string): boolean;                               // 删过、不会再回来的会话（ID 由会话管理给的），跨激活成立
   clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T>; // 清消息历史，clear 是整次清空
   betweenClears<T>(sessionId: string, step: () => Promise<T>): Promise<T>; // 在两次清消息历史之间做一步
+  isClearing(sessionId: string): boolean;                              // 此刻正在清这个会话的消息历史
   canAccess(currentId: string, target: AccessTarget, action: AccessAction): AccessVerdict;  // 对别的会话做事，消费方经 accessOf 调
   createChildSession(parentId, opts?): Promise<SessionInfo>;
   getChildren(parentId: string): SessionInfo[];

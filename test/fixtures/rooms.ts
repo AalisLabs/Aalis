@@ -199,6 +199,7 @@ export function roomsDouble(): Pick<
   | 'generationOf'
   | 'isRetired'
   | 'betweenClears'
+  | 'isClearing'
   | 'canAccess'
 > {
   const room = ({ platform, selfId = '', type, targetId }: RoomAddress) =>
@@ -213,6 +214,7 @@ export function roomsDouble(): Pick<
     generationOf: () => 0,
     isRetired: () => false,
     betweenClears: (_sessionId, step) => step(),
+    isClearing: () => false,
     // 契约里会话管理不在时的退路
     canAccess: (current, target, action) =>
       accessOf({ present: false, use: undefined as never }, current, target, action),

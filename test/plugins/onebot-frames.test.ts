@@ -341,10 +341,11 @@ describe('补存档', () => {
     );
   });
 
-  it('发送时间晚于此刻的历史记录不补', async () => {
+  it('发送时间晚于此刻的（两边的钟不一样）照补，记下的时刻不晚于此刻', async () => {
     const later = Math.ceil(Date.now() / 1000) + 3600;
-    const { ids } = await start([incoming(1), incoming(2), incoming(3, { time: later })]);
-    expect(await ids()).toEqual(['1', '2']);
+    const { ids, rows } = await start([incoming(1), incoming(2), incoming(3, { time: later })]);
+    expect(await ids()).toEqual(['1', '2', '3']);
+    await vi.waitFor(async () => expect(Date.now()).toBeGreaterThanOrEqual((await rows()).at(-1)!.timestamp!));
   });
 
   it('已在线后取历史回未登录：下一次明确在线的心跳重新补', async () => {

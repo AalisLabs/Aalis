@@ -27,7 +27,7 @@ export interface GatewayService {
   /**
    * 主动注入一条入站消息（idle-trigger / webui 直发 / 内部自检等）。与 emit('inbound:message') 一样走入站相位链，返回时这条输入
    * 已落定：在相位里被挡下，或交给 agent 之后它所在的一轮结束、它被放掉。带 source 的在 agent 不在时留到它回来再交，gateway 在这期间停下过
-   * 的，等它也回来，期间都不返回
+   * 的，等它也回来，期间都不返回。收下时打上到达序号与收到的时刻（schema-message 的 arrival 与 receivedAt）
    */
   ingressMessage(message: IncomingMessage): Promise<void>;
 
@@ -39,6 +39,9 @@ export interface GatewayService {
    * 注入都留着，清成了的放掉比发起清空的那条入站早到的，其余的按到达的先后交
    */
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;
+
+  /** 此刻之前到这个会话的各条入站都定了位置时落定：记进了聊天记录，或处理到此为止、不一到就记。往历史里补写旧消息的一方写之前等它 */
+  placed(sessionId: string): Promise<void>;
 }
 ```
 
@@ -77,7 +80,7 @@ export interface InboundPhaseData {
 }
 ```
 
-网关过了指令相位把这条交给 agent 的 `arrive`，群里（有聊天窗口的会话）不带来源的话在这里记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）；IM 房间以外的会话里的话、带来源的注入与 agent 不在时没有。之后的相位判定时，这一条与之后到的话已在聊天记录里：读聊天记录当判定上下文的一方按 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`，plugin-trigger-laya 这样做）。网关在等收录之前排队，未收录的消息在收尾时交出位置。同一个会话交给 agent 的先后照到达顺序：`arrive` 等前面的消息都定了位置（记进了聊天记录；没记的到交给 agent 为止；在指令相位里处理掉的到它调 `preceding` 或这次入站处理结束为止），`inbound:dispatch` 等排在它前面的都判完（被相位挡下、处理出错、按代号放掉，或调了 `handleMessage`），别的会话不等。排队的指令在指令相位里经 `preceding` 等前面的都处理完再执行（[api-gateway](../api/api-gateway.md)）。读历史的一方据此只按位置截：一轮第一条输入之前到的话在它交给 agent 时都已判完（schema-message 的 `placeOf`、`afterCut`）。处理到此为止时（被相位挡下、放掉、交给 agent 的那一轮结束）还没标交接完的，网关在消息上标交接完的时刻（`handedOver`），交给 agent 的在它进通道时已标上。
+网关过了指令相位把这条交给 agent 的 `arrive`，群里（有聊天窗口的会话）不带来源的话在这里记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）；IM 房间以外的会话里的话、带来源的注入与 agent 不在时没有；agent 在派发时才回来的，先补交一次 `arrive` 再交。之后的相位判定时，这一条与之后到的话已在聊天记录里：读聊天记录当判定上下文的一方按 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`，plugin-trigger-laya 这样做）。网关在等收录之前排队，未收录的消息在收尾时交出位置。同一个会话交给 agent 的先后照到达顺序：`arrive` 等前面的消息都定了位置（记进了聊天记录；没记的到交给 agent 为止；在指令相位里处理掉的到它调 `preceding` 或这次入站处理结束为止），`inbound:dispatch` 等排在它前面的都判完（被相位挡下、处理出错、按代号放掉，或调了 `handleMessage`），别的会话不等。排队的指令在指令相位里经 `preceding` 等前面的都处理完再执行（[api-gateway](../api/api-gateway.md)）。读历史的一方据此只按位置截：一轮第一条输入之前到的话在它交给 agent 时都已判完（schema-message 的 `placeOf`、`afterCut`）。处理到此为止时（被相位挡下、放掉、交给 agent 的那一轮结束）还没标交接完的，网关在消息上标交接完的时刻（`handedOver`），交给 agent 的在它进通道时已标上。
 
 相位 hook 与出站 hook 经 declaration merging 注入 `@aalis/api-hooks` 的 `HookContextMap`（`packages/api-gateway/src/index.ts`）：四个 `inbound:*` 相位载荷均为 `InboundPhaseData`；`outbound:dispatch` 载荷为 `{ message: OutgoingMessage; metadata: Record<string, unknown> }`。
 
@@ -122,7 +125,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 通常你不需要重写 gateway；默认实现已覆盖四个入站相位、结构性放行与出站钩子链。仅当你要替换整套编排策略时才自己 provide `gateway`。
 
-**最小必须实现**：`ingressMessage`、`dispatchOutbound` 与 `clearing` 三个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则现有 `plugin-commands` / `plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住；她发进房间的消息没有适配器接手时记一条投递失败（schema-message 的 `OutboundDeliveryFailed`），否则刷新之后会话服务的历史与她下一轮都以为这条发出去了。
+**最小必须实现**：`ingressMessage`、`dispatchOutbound`、`clearing` 与 `placed` 四个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`，收下时在消息上写 `arrival` 与 `receivedAt`（schema-message）：平台适配器据它们认出哪些收到过，不写的话漏收的消息补错。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则现有 `plugin-commands` / `plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住；她发进房间的消息没有适配器接手时记一条投递失败（schema-message 的 `OutboundDeliveryFailed`），否则刷新之后会话服务的历史与她下一轮都以为这条发出去了。
 
 会话管理在场时，网关收到消息就按 [api-session-manager](../api/api-session-manager.md) 的 `generationOf` 记下会话代号，再等 `recordInbound` 收录。收录会等新房间建档落定，交回 `false` 时网关放掉这条消息。网关在每个前置相位之前、交给 agent 的 `arrive` 和 `handleMessage` 之前都按记下的代号判收到之后会话删没删过（契约的 `deletedSince`），删过就停止处理，不回兜底提示；判的时候会话管理不在（如它重载的空档）的照常往下走，`preceding` 也交回真。这样，收录期间开始删除的会话不会再因这条消息建立判定状态或排定时器。按固定 id 建档的会话从开始删除那一步起就换了代号，删除期间才到的消息带着新代号，等删除完成后照常处理。
 
@@ -261,6 +264,8 @@ export default definePlugin({
       clearing: async (_sessionId, clear) => {
         await clear();
       },
+      // 真实实现里等这个会话排着的都定了位置
+      placed: async () => {},
     };
     provide.use(gateway, service);
   },
@@ -271,7 +276,7 @@ export default definePlugin({
 
 ## 5. 写一个平台适配器（最常见）
 
-平台适配器是「适配器如何插入」的答案。它不实现 `gateway`、不调它的接口，只提供 `platform`，与事件总线交互；交出的入站只有 gateway 收，把 `gateway` 写进 `uses` 声明成必需，网关不在时适配器跟着停下，不让入站没人收：
+平台适配器是「适配器如何插入」的答案。它不实现 `gateway`，收发不调它的接口（补漏收的消息时等 `placed`），只提供 `platform`，与事件总线交互；交出的入站只有 gateway 收，把 `gateway` 写进 `uses` 声明成必需，网关不在时适配器跟着停下，不让入站没人收：
 
 - **入站**：经会话管理按地址找或建会话、等它落定，再把平台原始消息映射成带这个会话 id 的 `IncomingMessage`，`events.use.emit('inbound:message', msg)`；取会话的做法、哪些放掉与 `sessionManager` 要声明成必需见 [platform 的会话 ID 约定](platform.md#会话-id-约定)。gateway 会自动接管相位链；适配器**不要**自己做指令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
 - **出站**：`events.use.on('outbound:message', msg)`，按会话记下的地址（api-session-manager 的 `roomAddressOf`）认领属于自己平台的消息再发送，平台适配器的 `canHandle` 用同一个判定（`packages/plugin-adapter-onebot/src/index.ts`）。

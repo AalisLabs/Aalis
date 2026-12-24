@@ -581,6 +581,11 @@ export interface SessionManagerService {
    * 清空（会互相等死）。往历史里写旧消息的一方经它写：取之前与写的这一步里各读一次 historyClearedAt，不同就重新取；取的过程放在外面
    */
   betweenClears<T>(sessionId: string, step: () => Promise<T>): Promise<T>;
+  /**
+   * 此刻正在清这个会话的消息历史（含清全部会话的）：这时调 {@link betweenClears} 要等整次清空做完。一个接一个补几个会话的一方轮到写时先问
+   * 它，正在清的先放下，别让后面的会话跟着等
+   */
+  isClearing(sessionId: string): boolean;
 
   // ---- 对别的会话做事 ----
 

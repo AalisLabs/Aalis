@@ -294,6 +294,12 @@ function createArchiveService(
     return at;
   };
 
+  /** 一条入站想要的时间戳：收到的时刻，没经网关进来的取此刻。不早于上次清空：清完才记的几句不看着像清空之前的 */
+  const arrivedAt = ({ sessionId, receivedAt }: IncomingMessage): number => {
+    const session = sessionManager.present ? sessionManager.use.getSession(sessionId) : undefined;
+    return Math.max(receivedAt ?? Date.now(), session?.historyClearedAt ?? 0);
+  };
+
   // 同一会话的写入已串行。每次登记首次写入前，用该登记的固定句柄读下限，成功才记。同名重新登记有自己的句柄。
   const floors = new Map<string, WeakSet<MemoryService>>();
   async function floorIn(store: MemoryService, sessionId: string): Promise<void> {
@@ -548,7 +554,7 @@ function createArchiveService(
     const { sessionId } = working;
     let message: Stamped | undefined;
     let edited: Snapshot | undefined;
-    if (recordedAt === undefined) message = await write(sessionId, entry, { reserve });
+    if (recordedAt === undefined) message = await write(sessionId, entry, { wanted: arrivedAt(incoming), reserve });
     else {
       const { store, arrival } = pendingRecord(sessionId, recordedAt);
       const [current] = await store.getMessagesBySessionRange(sessionId, recordedAt, recordedAt);
@@ -690,7 +696,7 @@ function createArchiveService(
     async recordArrival(incoming: IncomingMessage): Promise<void> {
       if (incoming.triggerType === 'idle') return;
       const { working, message } = entryOf(incoming, { arrived: true });
-      const stored = await write(working.sessionId, message, { reserve: true });
+      const stored = await write(working.sessionId, message, { wanted: arrivedAt(incoming), reserve: true });
       // 删过的会话不记、不识别
       if (!stored) return;
       pendingRecord(working.sessionId, stored.timestamp).arrival = {

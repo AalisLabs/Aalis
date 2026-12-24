@@ -1288,12 +1288,18 @@ class SessionManager implements SessionManagerService {
     return this.removeAll(targets);
   }
 
+  /** 正在清这个会话的一次；没有在清时没有 */
+  private clearOf(sessionId: string): Ongoing | undefined {
+    return [...this.clears].find(({ sessionId: id }) => id === undefined || id === sessionId);
+  }
+
+  isClearing(sessionId: string): boolean {
+    return this.clearOf(sessionId) !== undefined;
+  }
+
   async betweenClears<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
-    for (;;) {
-      const clear = [...this.clears].find(({ sessionId: id }) => id === undefined || id === sessionId);
-      if (!clear) return track(this.steps, sessionId, step());
-      await clear.done;
-    }
+    for (let clear = this.clearOf(sessionId); clear; clear = this.clearOf(sessionId)) await clear.done;
+    return track(this.steps, sessionId, step());
   }
 
   clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T> {
