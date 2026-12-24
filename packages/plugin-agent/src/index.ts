@@ -92,6 +92,7 @@ import { stripLeakedSpecialTokens, truncateChars } from '@aalis/util-text-normal
 import {
   aimGuidance,
   aimOf,
+  CUT_SHORT,
   DOING_CONVENTIONS,
   describeLLMFailure,
   estimateTokens,
@@ -1284,15 +1285,11 @@ class DefaultAgent implements AgentService {
         for (const each of u?.attempts ?? (u ? [u] : []))
           turnUsageAcc.completionTokens = (turnUsageAcc.completionTokens ?? 0) + each.completionTokens;
 
-        // 正文写到一半停在输出上限：末尾标明，时间线与界面上的同一份。一个字都没写的在收尾处报。带工具调用的断在参数里；写成信封的
-        // （人设的结构化输出）断了就不合格，合格的是完整的
-        if (
-          response.finishReason === 'length' &&
-          response.content.trim() &&
-          !response.toolCalls?.length &&
-          !built.readReply
-        ) {
-          const note = toSource(t('cutOff'));
+        // 正文写到一半就停下（停在输出上限、被内容审查截断）：末尾标明，时间线与界面上的同一份。一个字都没写的在收尾处报。带工具调用的
+        // 断在参数里；写成信封的（人设的结构化输出）断了就不合格，合格的是完整的
+        const cutShort = CUT_SHORT.get(response.finishReason);
+        if (cutShort && response.content.trim() && !response.toolCalls?.length && !built.readReply) {
+          const note = toSource(t(cutShort.note));
           response.content += note;
           if (!reportOnly) {
             const last = response.segments.at(-1);
@@ -1339,12 +1336,11 @@ class DefaultAgent implements AgentService {
 
         // 先解析各次调用的参数：解析不了的，写进本回合消息与存档的那次调用的 arguments 换成 {}（见 parseToolArguments）
         const ids = new Set<string>();
-        const isCut = response.finishReason === 'length';
         const parsedCalls = response.toolCalls.map(call => {
           // 同一批的调用与结果按 id 配对。保留首次出现的非空 id，空号和重号在归档和执行前统一换号。
           const id = !call.id || ids.has(call.id) ? crypto.randomUUID() : call.id;
           ids.add(id);
-          return parseToolArguments(id === call.id ? call : { ...call, id }, isCut);
+          return parseToolArguments(id === call.id ? call : { ...call, id }, response.finishReason);
         });
         const toolCalls = parsedCalls.map(parsed => parsed.toolCall);
 
@@ -1672,11 +1668,10 @@ class DefaultAgent implements AgentService {
         visibleContent = '';
       }
 
-      // 会思考的模型把思考也算在输出上限里，用光时一个字的正文都没有，或信封没写全：不是她不想说话
+      // 停在输出上限（会思考的模型把思考也算在内）或被内容审查拦下，一个字的正文都没有，或信封没写全：不是她不想说话
       const isUnwritten = responseData.rejection !== undefined || !rawLlmContent.trim();
-      if (response.finishReason === 'length' && isUnwritten && !toolLimitReached) {
-        throw new TextError(t('outputUsedUp'));
-      }
+      const cutShort = CUT_SHORT.get(response.finishReason);
+      if (cutShort && isUnwritten && !toolLimitReached) throw new TextError(t(cutShort.failure));
 
       const replyContent = responseData.content;
       const archiveContent = responseData.archiveContent ?? rawLlmContent;

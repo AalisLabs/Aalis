@@ -123,8 +123,11 @@ describe('会话级 maxToolIterations', () => {
     }
   });
 
-  it('到了次数上限的那次调用又停在输出上限：照样按到了次数上限收尾，不报「没有正文」', async () => {
-    const { app, host } = await boot(2, 'length');
+  it.each([
+    ['停在输出上限', 'length'],
+    ['被内容审查截断', 'content_filter'],
+  ] as const)('到了次数上限的那次调用又%s：照样按到了次数上限收尾，不报出错', async (_, finishReason) => {
+    const { app, host } = await boot(2, finishReason);
     const sent: string[] = [];
     const ended: Array<boolean | undefined> = [];
     host.events.use.on('outbound:message', message => void sent.push(message.content));

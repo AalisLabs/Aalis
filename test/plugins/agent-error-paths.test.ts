@@ -193,15 +193,17 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
   });
 
   it.each([
-    ['写到一半', '{"content":"很长'],
-    ['一个字没写', ''],
-  ])('参数%s停在输出上限：不执行，告诉模型是写太长断了、要分几次写；调用前的那句话是完整的，不标', async (_, raw) => {
+    ['写到一半停在输出上限', '{"content":"很长', 'length', '停在了输出上限', '分几次写'],
+    ['一个字没写就停在输出上限', '', 'length', '停在了输出上限', '分几次写'],
+    ['写到一半被内容审查截断', '{"content":"很长', 'content_filter', '被服务商的内容审查截断', '换个写法'],
+    ['一个字没写就被内容审查截断', '', 'content_filter', '被服务商的内容审查截断', '换个写法'],
+  ] as const)('参数%s：不执行，告诉模型是怎么断的、接着怎么办；调用前的那句话是完整的，不标', async (_, raw, finishReason, why, next) => {
     const app = new App({ logger: silentLogger() });
     const recorder: ChatModelRequest[] = [];
     const cut: ChatResponse = {
       content: '我来写文件。',
       toolCalls: [{ id: 'call-cut', type: 'function', function: { name: 'probe', arguments: raw } }],
-      finishReason: 'length',
+      finishReason,
     };
     await bootAgentStack(app, createMockLLMPlugin({ responses: [cut, { content: '好了' }], recorder }), true);
     const calls = observeCalls(app);
@@ -219,8 +221,8 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     const { messages } = recorder[1];
     expect(messages.find(m => m.toolCalls)?.content).toBe('我来写文件。');
     const error = messages.find(m => m.role === 'tool')?.content;
-    expect(error).toContain('工具参数写到一半就停在了输出上限');
-    expect(error).toContain('分几次写');
+    expect(error).toContain(`工具参数写到一半就${why}`);
+    expect(error).toContain(next);
   });
 
   it.each([

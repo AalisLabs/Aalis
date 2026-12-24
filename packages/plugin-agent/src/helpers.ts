@@ -6,7 +6,7 @@
  * - 让 index.ts 主类聚焦在编排/状态管理，而不是 token 估算细节
  * - 让这些函数可被 vitest 单独覆盖（无需搭出一次激活）
  */
-import { entryIdOf, estimateMsgTokens, estimateTextTokens, type ModelRef } from '@aalis/api-llm';
+import { type ChatResponse, entryIdOf, estimateMsgTokens, estimateTextTokens, type ModelRef } from '@aalis/api-llm';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -267,19 +267,46 @@ export function formatToolArgsForLog(args: unknown): string {
 const RAW_ARGUMENTS_MAX = 200;
 
 /**
- * 解析一次工具调用的参数。arguments 不是 JSON 对象时回 error（回给模型的错误，带截断的原文；isCut 为这次回复停在输出上限，多半是
- * 参数没写完，照原样再写还会断），调用里的 arguments 换成 `{}`：这次调用随 assistant 消息进本回合的消息与存档，下一轮会被模型服务
+ * 没写完就停下的结束原因。note 是正文写到一半时末尾标的，failure 是没写成回复时报的，args 是工具参数没写完时告诉模型的：怎么断的、
+ * 接着怎么办（照原样再写还会断）
+ */
+export const CUT_SHORT: ReadonlyMap<
+  ChatResponse['finishReason'],
+  { note: 'cutOff' | 'filteredOff'; failure: 'outputUsedUp' | 'outputFiltered'; args: [what: string, next: string] }
+> = new Map([
+  [
+    'length',
+    {
+      note: 'cutOff',
+      failure: 'outputUsedUp',
+      args: ['写到一半就停在了输出上限', '内容长的分几次写，每次短一些（如先写文件，再往后追加）'],
+    },
+  ],
+  [
+    'content_filter',
+    {
+      note: 'filteredOff',
+      failure: 'outputFiltered',
+      args: ['写到一半就被服务商的内容审查截断了', '换个写法，避开会被拦的内容'],
+    },
+  ],
+]);
+
+/**
+ * 解析一次工具调用的参数。arguments 不是 JSON 对象时回 error（回给模型的错误，带截断的原文；finishReason 是这次回复的结束原因，在
+ * CUT_SHORT 里的多半是参数没写完），调用里的 arguments 换成 `{}`：这次调用随 assistant 消息进本回合的消息与存档，下一轮会被模型服务
  * 插件原样发回，坏 JSON 不能跟着重放。
- * 无参工具的 arguments 常是空串（流式路径没有 argument delta 时拼出来就是 ''），按空对象算，原样保留；停在输出上限的除外，那是还没
+ * 无参工具的 arguments 常是空串（流式路径没有 argument delta 时拼出来就是 ''），按空对象算，原样保留；没写完就停下的除外，那是还没
  * 写到参数
  */
 export function parseToolArguments(
   toolCall: ToolCall,
-  isCut: boolean,
+  finishReason: ChatResponse['finishReason'],
 ): { toolCall: ToolCall; args: Record<string, unknown> } | { toolCall: ToolCall; error: string } {
   const raw = toolCall.function.arguments;
+  const cut = CUT_SHORT.get(finishReason)?.args;
   try {
-    const parsed: unknown = raw === '' && !isCut ? {} : JSON.parse(raw);
+    const parsed: unknown = raw === '' && !cut ? {} : JSON.parse(raw);
     // 工具按参数名取值：顶层是 null、数组或原始值的同坏 JSON 一样处理
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw new TypeError(`顶层是 ${parsed === null ? 'null' : Array.isArray(parsed) ? '数组' : typeof parsed}`);
@@ -288,9 +315,7 @@ export function parseToolArguments(
   } catch (err) {
     // 解析器的错误消息可能引用出错位置附近的原文，只有顶层类型错误带自写的说明。
     const reason = err instanceof TypeError ? err.message : 'SyntaxError';
-    const [what, next] = isCut
-      ? ['写到一半就停在了输出上限', '内容长的分几次写，每次短一些（如先写文件，再往后追加）']
-      : [`不是合法 JSON 对象：${reason}`, '请重新生成 arguments'];
+    const [what, next] = cut ?? [`不是合法 JSON 对象：${reason}`, '请重新生成 arguments'];
     return {
       toolCall: { ...toolCall, function: { ...toolCall.function, arguments: '{}' } },
       error: `工具参数${what}；原文（前 ${RAW_ARGUMENTS_MAX} 字）：${truncateChars(raw, RAW_ARGUMENTS_MAX)}；${next}`,

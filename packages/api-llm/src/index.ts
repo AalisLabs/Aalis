@@ -53,7 +53,8 @@ export interface ChatResponse {
   };
   /**
    * 服务商按各自协议归一化的结束原因，未报告时省略，无法归类时为 other。
-   * length 表示在输出上限处停下，正文可能不完整。消费方只据此认截断，不按用量或内容去猜。
+   * length 表示在输出上限处停下，content_filter 表示被服务商的内容审查拦下，这两种正文可能不完整、也可能没有。消费方只据此认截断，
+   * 不按用量或内容去猜。
    */
   finishReason?: 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
   /** 服务商要随这条回复原样带回的数据，调用方把回复作为 assistant 消息再交给同一个服务商时写进它的 replay */

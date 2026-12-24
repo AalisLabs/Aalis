@@ -45,8 +45,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //   7. 不合格的一版：时间线在它之后记一段 rejected（带 persona 写的原因），同时推一条流式消息；名额用完仍不合格的丢掉正文、
 //      这一轮静默，回合记录的标记带上这一轮的时间线。重试合格就停，不把名额用完；只转述宿主结果的一轮回空照样重试，
 //      不推流式消息，落库的回复不带时间线。
-//   8. 停在输出上限（结束原因为 length）：没有正文的按出错收尾、在会话里说明，纯文本写到一半的在末尾标明；信封写全了的照正常结束的
-//      办，回复字段为空的照旧静默。
+//   8. 停在输出上限（结束原因为 length）、被服务商的内容审查拦下（content_filter）：没有正文的按出错收尾、在会话里说明，纯文本写到
+//      一半的在末尾标明；信封写全了的照正常结束的办，回复字段为空的照旧静默。
 // ════════════════════════════════════════════════════════════
 
 const AGENT_CONFIG = {
@@ -250,76 +250,86 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     expect(reply?.segments).toBeUndefined();
   });
 
-  const thoughtAll: ChatResponse = { content: '', reasoningContent: '想啊想', finishReason: 'length' };
-  const halfJson: ChatResponse = { content: '{"mood":"平静","message":"你', finishReason: 'length' };
-  it.each([
-    ['纯文本人设，思考占满了上限', 'zz-plain', [thoughtAll]],
-    ['结构化输出，重试时思考占满了上限', 'zz-fmt', [halfJson, thoughtAll]],
-    ['结构化输出，重试的信封又没写全', 'zz-fmt', [halfJson, halfJson]],
-  ])('停在输出上限、没有正文（%s）：按出错收尾，在会话里说明原因，不当成她不想说话', async (_, card, responses) => {
-    const { host, sent, archived, say } = await boot(card, responses);
-    await say();
+  describe.each([
+    ['停在输出上限', 'length', '（已在长度上限处截断）', /^\[错误\] 模型写到输出上限还没有正文/],
+    [
+      '被内容审查拦下',
+      'content_filter',
+      '（已被服务商的内容审查截断）',
+      /^\[错误\] 这次回复被模型服务商的内容审查拦下/,
+    ],
+  ] as const)('%s', (_reason, finishReason, note, failure) => {
+    const thoughtAll: ChatResponse = { content: '', reasoningContent: '想啊想', finishReason };
+    const halfJson: ChatResponse = { content: '{"mood":"平静","message":"你', finishReason };
+    it.each([
+      ['纯文本人设，只有思考', 'zz-plain', [thoughtAll]],
+      ['结构化输出，重试时只有思考', 'zz-fmt', [halfJson, thoughtAll]],
+      ['结构化输出，重试的信封又没写全', 'zz-fmt', [halfJson, halfJson]],
+    ])('没有正文（%s）：按出错收尾，在会话里说明原因，不当成她不想说话', async (_, card, responses) => {
+      const { host, sent, archived, say } = await boot(card, responses);
+      await say();
 
-    expect(sent.map(m => m.content)).toEqual([expect.stringMatching(/^\[错误\] 模型写到输出上限还没有正文/)]);
-    expect(archived).toEqual([]);
-    const stored = await host.memory.use.getHistory(SESSION, Infinity);
-    const marker = stored.find(m => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined);
-    expect(marker?.metadata?.[WellKnownMetadataKeys.TurnRecord]).toMatchObject({ outcome: 'error' });
-  });
-
-  it('写到一半停在输出上限：末尾标明，外发、落库、时间线与流式同一份', async () => {
-    const { sent, archived, streams, say } = await boot('zz-plain', [{ content: '写到一半', finishReason: 'length' }]);
-    await say();
-
-    const content = '写到一半（已在长度上限处截断）';
-    expect(sent.map(m => m.content)).toEqual([content]);
-    expect(archived).toMatchObject([{ content, segments: [{ type: 'text', content }] }]);
-    expect(streams.map(c => c.contentDelta ?? '').join('')).toBe(content);
-  });
-
-  it('只转述宿主结果的一轮写到一半停在输出上限：正文末尾标明，落库的回复照旧不带时间线', async () => {
-    const { sent, archived, streams, say } = await boot('zz-plain', [{ content: '写到一半', finishReason: 'length' }]);
-    await say({
-      content: '结果',
-      source: 'zz:probe',
-      userId: undefined,
-      people: [],
-      hostNotice: { kind: 'zz-probe', reportOnly: true },
+      expect(sent.map(m => m.content)).toEqual([expect.stringMatching(failure)]);
+      expect(archived).toEqual([]);
+      const stored = await host.memory.use.getHistory(SESSION, Infinity);
+      const marker = stored.find(m => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined);
+      expect(marker?.metadata?.[WellKnownMetadataKeys.TurnRecord]).toMatchObject({ outcome: 'error' });
     });
 
-    const reply = archived.find(m => m.role === 'assistant');
-    expect(reply?.content).toBe('写到一半（已在长度上限处截断）');
-    expect(reply?.segments).toBeUndefined();
-    expect(sent.map(m => m.content)).toEqual([reply?.content]);
-    expect(streams.filter(c => c.contentDelta)).toEqual([]);
-  });
+    it('写到一半：末尾标明，外发、落库、时间线与流式同一份', async () => {
+      const { sent, archived, streams, say } = await boot('zz-plain', [{ content: '写到一半', finishReason }]);
+      await say();
 
-  it.each([
-    ['服务端解码', 'zz-fmt', '你好呀'],
-    ['客户端渲染', 'zz-client', RAW_JSON],
-  ])('信封写全之后才停在输出上限（%s）：正文是完整的，外发、时间线与流式都不标', async (_, card, shown) => {
-    const { sent, archived, streams, say } = await boot(card, [{ content: RAW_JSON, finishReason: 'length' }]);
-    await say();
+      const content = `写到一半${note}`;
+      expect(sent.map(m => m.content)).toEqual([content]);
+      expect(archived).toMatchObject([{ content, segments: [{ type: 'text', content }] }]);
+      expect(streams.map(c => c.contentDelta ?? '').join('')).toBe(content);
+    });
 
-    expect(sent.map(m => m.content)).toEqual([shown]);
-    expect(archived).toMatchObject([
-      {
-        content: JSON.stringify({ mood: '平静', message: '你好呀' }),
-        segments: [{ type: 'text', content: RAW_JSON }],
-      },
-    ]);
-    expect(streams.map(c => c.contentDelta ?? '').join('')).toBe(RAW_JSON);
-  });
+    it('只转述宿主结果的一轮写到一半：正文末尾标明，落库的回复照旧不带时间线', async () => {
+      const { sent, archived, streams, say } = await boot('zz-plain', [{ content: '写到一半', finishReason }]);
+      await say({
+        content: '结果',
+        source: 'zz:probe',
+        userId: undefined,
+        people: [],
+        hostNotice: { kind: 'zz-probe', reportOnly: true },
+      });
 
-  it('信封写全、回复字段是空字符串，之后才停在输出上限：是她不想说话，照旧静默', async () => {
-    const content = JSON.stringify({ mood: '平静', message: '' });
-    const { host, sent, say } = await boot('zz-fmt', [{ content, finishReason: 'length' }]);
-    await say();
+      const reply = archived.find(m => m.role === 'assistant');
+      expect(reply?.content).toBe(`写到一半${note}`);
+      expect(reply?.segments).toBeUndefined();
+      expect(sent.map(m => m.content)).toEqual([reply?.content]);
+      expect(streams.filter(c => c.contentDelta)).toEqual([]);
+    });
 
-    expect(sent).toEqual([]);
-    const stored = await host.memory.use.getHistory(SESSION, Infinity);
-    const marker = stored.find(m => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined);
-    expect(marker?.metadata?.[WellKnownMetadataKeys.TurnRecord]).toMatchObject({ outcome: 'silent' });
+    it.each([
+      ['服务端解码', 'zz-fmt', '你好呀'],
+      ['客户端渲染', 'zz-client', RAW_JSON],
+    ])('信封写全之后才停下（%s）：正文是完整的，外发、时间线与流式都不标', async (_, card, shown) => {
+      const { sent, archived, streams, say } = await boot(card, [{ content: RAW_JSON, finishReason }]);
+      await say();
+
+      expect(sent.map(m => m.content)).toEqual([shown]);
+      expect(archived).toMatchObject([
+        {
+          content: JSON.stringify({ mood: '平静', message: '你好呀' }),
+          segments: [{ type: 'text', content: RAW_JSON }],
+        },
+      ]);
+      expect(streams.map(c => c.contentDelta ?? '').join('')).toBe(RAW_JSON);
+    });
+
+    it('信封写全、回复字段是空字符串，之后才停下：是她不想说话，照旧静默', async () => {
+      const content = JSON.stringify({ mood: '平静', message: '' });
+      const { host, sent, say } = await boot('zz-fmt', [{ content, finishReason }]);
+      await say();
+
+      expect(sent).toEqual([]);
+      const stored = await host.memory.use.getHistory(SESSION, Infinity);
+      const marker = stored.find(m => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined);
+      expect(marker?.metadata?.[WellKnownMetadataKeys.TurnRecord]).toMatchObject({ outcome: 'silent' });
+    });
   });
 
   it('服务端解码：content 落整串 JSON，metadata 带解码后的可见正文', async () => {

@@ -23,7 +23,9 @@ const SOURCE = {
   contextFull: '本轮输入与工具调用裁剪后仍超出模型窗口（{limit} token），无法继续请求。',
   outputUsedUp:
     '模型写到输出上限还没有正文，多半是思考把它用完了。可以再试一次；常这样就调大这个模型的「最大 Token」（至多用到「上下文长度」的四分之一，不够时连它一起调大），或把思考档位调低',
+  outputFiltered: '这次回复被模型服务商的内容审查拦下了。换个说法再试，或换一个模型',
   cutOff: '（已在长度上限处截断）',
+  filteredOff: '（已被服务商的内容审查截断）',
   turnError: '[错误] {error}',
   turnInterrupted: '[被打断] {error}',
   agentStopped: '处理消息的插件停下了',
