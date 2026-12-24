@@ -6,10 +6,11 @@
 // 音频后端（如 whisper.cpp / 云 ASR）走 asr 服务（@aalis/api-asr），由提供者包成音频 processor。
 // 识图只用配置里选的模型（前台的识图模型、后台的后台识图模型），能不能看图只看模型服务登记的能力标记。
 // 另导出会话附件的约定与服务契约（session-attachments.ts：会话收发与产生的附件存在哪、什么格式，经手它们的服务）与附件判据
-// （scope.ts：一次调用能取哪些会话附件，发附件、看图、读文件、画图、取文件的工具、回复里的媒体标记与界面下载句柄共用）。
+// （scope.ts：一次调用能取哪些会话附件，发附件、看图、读文件、画图、取文件的工具、回复里的媒体标记与界面下载句柄共用），以及拿会话里
+// 的图做事的工具读图的一份（images.ts：判过、读齐、核对过才交回）。
 //
 // 依赖：@aalis/core、@aalis/schema-message、@aalis/api-events（事件表的增强）、@aalis/api-session-manager、@aalis/api-storage、
-// @aalis/api-reach 与 @aalis/schema-i18n（后四个是判据用的纯函数）。
+// @aalis/api-reach、@aalis/schema-i18n 与 @aalis/util-file-signature（后五个是判据与读图用的纯函数）。
 // ============================================================
 
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
@@ -207,6 +208,7 @@ declare module '@aalis/api-events' {
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----
 export const media = defineService<MediaService>('media');
 
+export * from './images.js';
 export * from './scope.js';
 export * from './session-attachments.js';
 

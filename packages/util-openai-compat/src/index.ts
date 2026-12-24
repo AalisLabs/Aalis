@@ -25,6 +25,7 @@ import { CompatClient, type CompatConfig, type Dialect } from './client.js';
 import { t } from './texts.js';
 
 export type { APIUsage, CompatConfig, Dialect, StreamFilter } from './client.js';
+export { errorIn, quotaExhausted } from './client.js';
 
 /**
  * 思考档位的两种写法：一个档位写成的请求体字段。reasoning_effort 写法原样发；thinking 写法（DeepSeek 风格的端点）off 关思考，

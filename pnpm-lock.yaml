@@ -483,6 +483,9 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
+      '@aalis/util-file-signature':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-file-signature
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -548,6 +551,10 @@ importers:
         version: 5.9.3
 
   packages/api-network:
+    dependencies:
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -1724,9 +1731,6 @@ importers:
       '@aalis/util-chromium':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-chromium
-      '@aalis/util-file-signature':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-file-signature
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*

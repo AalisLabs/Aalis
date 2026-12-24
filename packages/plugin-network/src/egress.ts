@@ -9,10 +9,10 @@ import { Agent as HttpsAgent } from 'node:https';
 import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { type ConnectionOptions, connect as tlsConnect } from 'node:tls';
-import type { Route } from '@aalis/api-network';
+import type { FetchError, Route } from '@aalis/api-network';
 import { proxyVariables, withoutProxyVariables } from '@aalis/api-process';
 import { TextError } from '@aalis/schema-i18n';
-import { Agent, ProxyAgent } from 'undici';
+import { Agent, Pool, ProxyAgent } from 'undici';
 import { bareHost, isLoopbackHost } from './addresses.js';
 import { t } from './texts.js';
 
@@ -43,6 +43,23 @@ const DIRECT: Egress = { kind: 'direct' };
 /** 经代理出口的子进程不经代理连的主机：本机回环 */
 const NO_PROXY = 'localhost,127.0.0.1,::1';
 
+/** 标上请求没发出去（契约 FetchError 的 requestSent），交回同一个错误 */
+export function notSent<E extends Error>(err: E): E {
+  return Object.assign(err, { requestSent: false } satisfies Partial<FetchError>);
+}
+
+/** 连接器的 connectionError 事件：连接没建成，等在它上面的请求都以这个错误失败，事件先于它们的拒绝发出 */
+export const onConnectionError = (_origin: unknown, _targets: unknown, err: Error) => void notSent(err);
+
+function proxyAgent(uri: string, options?: Agent.Options): ProxyAgent {
+  return new ProxyAgent({
+    ...options,
+    uri,
+    // ProxyAgent 不往外转 connectionError，从它里面到目标的连接池上取
+    factory: (origin, opts) => new Pool(origin, opts).on('connectionError', onConnectionError),
+  });
+}
+
 function proxyEgress(name: string, { address, username, password }: ProxySpec): ProxyEgress {
   const port = Number(address.port || 80);
   const auth = username || password ? `${encodeURIComponent(username)}:${encodeURIComponent(password)}@` : '';
@@ -58,8 +75,8 @@ function proxyEgress(name: string, { address, username, password }: ProxySpec): 
       ...(username ? { username } : {}),
       ...(password ? { password } : {}),
     },
-    fixed: new ProxyAgent({ uri: url, headersTimeout: 0, bodyTimeout: 0 }),
-    untrusted: new ProxyAgent({ uri: url }),
+    fixed: proxyAgent(url, { headersTimeout: 0, bodyTimeout: 0 }),
+    untrusted: proxyAgent(url),
   };
 }
 
@@ -128,7 +145,7 @@ export function toward(egress: Egress, hostname: string): Egress {
 export class Egresses {
   readonly #proxies: ReadonlyMap<string, ProxyEgress>;
   /** 固定服务直连用的连接器：不带 lookup，不设等响应头与读响应体的时限；不落到全局连接器上，不读环境变量里的代理设置 */
-  readonly #direct = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+  readonly #direct = new Agent({ headersTimeout: 0, bodyTimeout: 0 }).on('connectionError', onConnectionError);
 
   constructor(
     proxies: ReadonlyMap<string, ProxySpec>,

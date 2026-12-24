@@ -13,6 +13,7 @@ import { Buffer } from 'node:buffer';
 import type { Agent, IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { defineService } from '@aalis/core';
+import { isTextError } from '@aalis/schema-i18n';
 
 /** 一个连接怎么走：直连，或经一个 HTTP 代理 */
 export type Route =
@@ -38,25 +39,28 @@ export interface ServeHandlers {
 }
 
 /**
- * fetchUntrusted 拒绝时的错误。requestSent 为 true 是已有一跳拿到了应答（跳转）、在那之后才失败：请求已经发出过，对方可能已经
- * 执行。没有这一项的是第一跳失败，发没发出看错误本身；init.signal 断开的以中止原因拒绝，同样没有
+ * 两道 fetch 拒绝时的错误。requestSent 由网络服务写在抛出的错误或它的 cause 链上，外层的优先，调用方经 {@link neverSent} 读：
+ * - false：连接没建成（域名解析不了、没连上、TLS 握手没完成、证书不对、代理没给建成隧道），请求一个字节都没发。fetchFixed
+ *   跟随了跳转的，说的是最后那一跳
+ * - true：fetchUntrusted 已有一跳拿到了应答（跳转）、在那之后才失败，请求已经发出过，对方可能已经执行
+ * - 没有这一项：说不准。init.signal 断开的以中止原因拒绝，也没有
  */
-export interface FetchUntrustedError extends Error {
-  readonly requestSent?: true;
+export interface FetchError extends Error {
+  readonly requestSent?: boolean;
 }
 
 /** 业务层：除 serve 外，每个方法都按调用方这个插件实例的出口 */
 export interface Network {
   /**
    * 连本实例配置里写的固定服务地址（模型、检索、插件源等）：不判私网与本机。连接器不设等响应头与读响应体的时限，
-   * 时限由 init.signal 给。
+   * 时限由 init.signal 给。失败时抛 {@link FetchError}。
    */
   fetchFixed(url: string | URL, init?: RequestInit): Promise<Response>;
   /**
    * 取不可信的网址（模型、用户或外来消息给的）：只收 http 与 https；按出口策略判端口与地址，不是公网单播的地址拒绝，一个域名
    * 解析出的地址里有一个被拒就整个拒。直连时连接只用判过的那一次解析；经代理时先在本机解析并判，解析不出就拒，再交给代理。
    * 跳转手动跟随，每一跳重判，至多 5 跳，跨源不带凭据头。init 的正文要可重放：307、308 跟随时原样重发。
-   * 失败时抛 {@link FetchUntrustedError}。
+   * 失败时抛 {@link FetchError}。
    */
   fetchUntrusted(url: string, init?: RequestInit): Promise<Response>;
   /** 给认 http.Agent 的库（如 WebSocket 客户端的握手）连 url 用的连接池，口径同 fetchFixed */
@@ -95,6 +99,19 @@ export const network = defineService<NetworkProvider, Network>('network', port =
   publicProxy: () => port.provider.publicProxy(port.id),
   serve: (options, handlers) => port.provider.serve(port.id, options, handlers),
 }));
+
+/**
+ * 两道 fetch 的这个报错出在请求发出之前：标着没发出去的（{@link FetchError} 的 requestSent），没有标的里网络服务的文字报错（出口
+ * 拒绝）与不带 cause 的 TypeError（参数不对，请求造不出来）。别的都不算。只看报错本身：被 init.signal 停下的由调用方先判
+ */
+export function neverSent(err: unknown): boolean {
+  const seen = new Set<unknown>(); // cause 可能成环
+  for (let at = err as FetchError | undefined; at && !seen.has(at); at = at.cause as FetchError | undefined) {
+    if (at.requestSent !== undefined) return !at.requestSent;
+    seen.add(at);
+  }
+  return isTextError(err) || (err instanceof TypeError && !err.cause);
+}
 
 /**
  * 边读边计地读完应答的正文，交回字节，没有正文时是零字节；超过 maxBytes 就断开，交回 undefined。两道 fetch 都不限正文的体积，

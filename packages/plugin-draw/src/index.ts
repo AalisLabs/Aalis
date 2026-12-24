@@ -5,7 +5,7 @@
 // 禁脚本、零网络、每次渲染全新上下文，见该包头注释；带不带 Chromium 沙箱看配置 sandbox）渲染成 PNG，或把声明式动画
 // （CSS/SMIL）逐帧截图合成 GIF（draw_animation），存成调用所在会话的附件（@aalis/api-media 的 sessionAttachments，清理归
 // 会话附件）后由 send_attachment 投递进聊天。
-// 会话里已有的图经参数 images 引用（见 images.ts），标记里写 img1、img2，用来加字、拼图、裁剪、打码。
+// 会话里已有的图经参数 images 引用（@aalis/api-media 的 readImages），标记里写 img1、img2，用来加字、拼图、裁剪、打码。
 // 标记是不可信输入；渲染请求里只有外壳文档与引用的图（见 plan.renderRequest）。
 //
 // 格式分工（工具描述同步教给模型）：
@@ -14,7 +14,7 @@
 // ============================================================
 
 import { Buffer } from 'node:buffer';
-import { sessionAttachments } from '@aalis/api-media';
+import { MAX_IMAGES, readImages, type SourceImage, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { processService } from '@aalis/api-process';
 import { sessionManager } from '@aalis/api-session-manager';
@@ -25,7 +25,6 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from 
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { ChromiumLaunchError, OfflineRenderer, type RenderedPng, RenderUnavailableError } from '@aalis/util-chromium';
 import { framesToGif } from './gif.js';
-import { MAX_IMAGES, readImages, type SourceImage } from './images.js';
 import { checkImages, type DrawCaps, imageName, renderRequest, resolveCanvas } from './plan.js';
 import { t } from './texts.js';
 

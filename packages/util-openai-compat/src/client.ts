@@ -113,7 +113,10 @@ export interface Dialect {
 
 const { bodyExcerpt, upstreamMessage, httpErrorMessage, discoverIds } = providerHttp(t, truncateChars);
 
-/** 额度用完（余额、花费或用量到顶，或账号没有生效的付费）的几种，见于 error 的 code 或 type：状态码与限速一样是 429，重发没用 */
+/**
+ * 额度用完（余额、花费或用量到顶，或账号没有生效的付费）的几种，见于 error 的 code 或 type，重发没用。状态码多与限速一样是 429；
+ * billing_hard_limit_reached 是图像接口的，400；末两个是中转站的写法，403：余额不足、密钥的额度不足
+ */
 const QUOTA_NAMES: ReadonlySet<unknown> = new Set([
   'insufficient_quota',
   'credit_balance_exhausted',
@@ -122,6 +125,9 @@ const QUOTA_NAMES: ReadonlySet<unknown> = new Set([
   'organization_spend_limit_exceeded',
   'organization_usage_limit_exceeded',
   'billing_not_active',
+  'billing_hard_limit_reached',
+  'insufficient_user_quota',
+  'pre_consume_token_quota_failed',
 ]);
 
 /** 密钥不对、没有这个模型，见于 error 的 code：应答头已是 200、之后才报的没有状态码可看，按它认 */
@@ -137,19 +143,25 @@ const TRANSIENT_NAMES: ReadonlySet<unknown> = new Set([
   'server_is_overloaded',
 ]);
 
+/** 应答体里的 error 写明是额度用完（{@link QUOTA_NAMES}），不是限速 */
+export function quotaExhausted(error: unknown): boolean {
+  const { code, type } = Object(error);
+  return QUOTA_NAMES.has(code) || QUOTA_NAMES.has(type);
+}
+
 /**
  * 上游报的错报成哪种：按状态码（statusFailure），error 里写明额度用完的是明说不给用。应答头已是 200、错误写在应答里的不给 status，看
  * error 里写的：code 是数字的当状态码（600 起的是服务商自己的编号），是名字的认 DENIED_CODES 与 TRANSIENT_NAMES（后一种也见于 type）
  */
 function failureIn(error: unknown, status?: number) {
   const { code, type } = Object(error);
-  if (quotaExhausted(error) || (status === undefined && DENIED_CODES.has(code))) return DeniedError;
-  if (status === undefined && (TRANSIENT_NAMES.has(code) || TRANSIENT_NAMES.has(type))) return TransientError;
-  return statusFailure(status ?? Number(code));
+  if (status === undefined && (TRANSIENT_NAMES.has(code) || TRANSIENT_NAMES.has(type))) return true;
+  const effective = status ?? Number(code);
+  return effective === 429 || (effective >= 500 && effective < 600);
 }
 
 /** 应答体里的 error；不是 JSON 时没有 */
-function errorIn(body: string): unknown {
+export function errorIn(body: string): unknown {
   try {
     return JSON.parse(body)?.error;
   } catch {

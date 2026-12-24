@@ -1,14 +1,11 @@
 // ============================================================
-// images.ts — 画图时引用的会话里的图：判过、读齐、核对过才交给渲染
+// images.ts — 工具引用的会话里的图：判过、读齐、核对过才交回
 //
-// 能引用哪些与看图工具同一个判据（api-media 的 takeAttachments）。画图人人能用，而一张图解码后占多少内存由文件里写的宽高定，与文件
-// 大小无关：张数、字节与像素都有上限，字节在读之前按大小算，像素从读到的字节里取、不解码。
+// 能引用哪些照附件判据（scope.ts 的 takeAttachments）。一张图解码后占多少内存由文件里写的宽高定，与文件大小无关：张数、字节与像素都有
+// 上限，字节在读之前按大小算，像素从读到的字节里取、不解码。
 // ============================================================
 
-import { type attachmentScopeOf, takeAttachments } from '@aalis/api-media';
 import { type BoundStorage, isStorageNotFound } from '@aalis/api-storage';
-import type { ToolCallContext } from '@aalis/api-tools';
-import type { RenderResource } from '@aalis/util-chromium';
 import {
   detectMediaFormat,
   displayedImageSize,
@@ -16,26 +13,31 @@ import {
   type ImageSize,
   type MediaFormatName,
 } from '@aalis/util-file-signature';
+import { takeAttachments } from './scope.js';
 
-/** 一次引用的图至多几张、合计多少字节与像素 */
+/** 一次引用的图至多几张 */
 export const MAX_IMAGES = 10;
 const MIB = 1024 * 1024;
+/** 合计至多多少字节与像素 */
 const MAX_BYTES = 40 * MIB;
 const MAX_PIXELS = 64_000_000;
-/** 浏览器画得出、又核得出完整与宽高的格式 */
+/** 核得出完整与宽高的格式 */
 const FORMATS: readonly MediaFormatName[] = ['PNG', 'JPEG', 'GIF', 'WebP'];
 
-/** 一张引用的图：交给页面的内容与类型，显示出来的宽高 */
-export type SourceImage = RenderResource & ImageSize;
+/** 一张读齐的图：内容与按内容认出的类型，宽高是显示出来的（EXIF 写着转 90 度的已换过） */
+export interface SourceImage extends ImageSize {
+  body: Uint8Array;
+  contentType: string;
+}
 
 /**
- * 读齐 refs 引用的图，按次序交回。有一张不行就抛错，写明是第几张与为什么，不留下缺图的画。refs 为空时照样交一次取用判定：工具声明了
- * touches，守卫在那时才过
+ * 读齐 refs 引用的图，按次序交回。有一张不行就抛错，写明是第几张与为什么。refs 为空时照样交一次空的判定（见
+ * {@link takeAttachments}）
  */
 export async function readImages(
   refs: readonly string[] = [],
-  callCtx: ToolCallContext,
-  services: Parameters<typeof attachmentScopeOf>[1] & { storage: Pick<BoundStorage, 'stat' | 'readFile'> },
+  callCtx: Parameters<typeof takeAttachments>[1] & { signal?: AbortSignal },
+  services: Parameters<typeof takeAttachments>[2] & { storage: Pick<BoundStorage, 'stat' | 'readFile'> },
 ): Promise<SourceImage[]> {
   if (refs.length > MAX_IMAGES) throw new Error(`一次最多 ${MAX_IMAGES} 张图，给了 ${refs.length} 张`);
   const uris = await takeAttachments(

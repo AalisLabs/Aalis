@@ -202,20 +202,15 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
   const url = 'https://example.invalid/a';
   /** Node 自带 fetch 的网络错误：message 都是 fetch failed，原因在 cause 里 */
   const failed = (cause: Error) => new TypeError('fetch failed', { cause });
-  const coded = (message: string, fields: { code: string; syscall?: string }) =>
-    Object.assign(new Error(message), fields);
-  const refused = (address: string) =>
-    coded(`connect ECONNREFUSED ${address}`, { code: 'ECONNREFUSED', syscall: 'connect' });
+  /** 网络服务标了没发出去的 */
+  const unsent = (message: string) => Object.assign(new Error(message), { requestSent: false });
+  /** 自己是自己的 cause */
+  const looped = failed(new Error('zz'));
+  looped.cause = looped;
 
   it.each<[string, Error]>([
-    ['连接中途断开', failed(coded('other side closed', { code: 'UND_ERR_SOCKET' }))],
-    ['对端重置连接', failed(coded('read ECONNRESET', { code: 'ECONNRESET', syscall: 'read' }))],
-    ['连上之后读不到', failed(coded('read ETIMEDOUT', { code: 'ETIMEDOUT', syscall: 'read' }))],
-    ['等响应头到时', failed(coded('Headers Timeout Error', { code: 'UND_ERR_HEADERS_TIMEOUT' }))],
-    [
-      '几个地址里有一个不是没连上',
-      failed(new AggregateError([refused('192.0.2.1:80'), coded('read ECONNRESET', { code: 'ECONNRESET' })])),
-    ],
+    ['没有标的网络错误', failed(new Error('other side closed'))],
+    ['没有标、cause 成环', looped],
   ])('POST 发出后没拿到应答（%s）：写明对方可能已经执行；GET 照旧只报失败', async (_label, error) => {
     net.respond = () => {
       throw error;
@@ -230,18 +225,8 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
 
   it.each<[string, Error]>([
     ['出口拒绝', new TextError(networkText('localName', { host: 'localhost' }))],
-    [
-      '连接时解析到不许连的地址',
-      failed(new TextError(networkText('notPublic', { host: 'example.invalid', address: '192.0.2.1' }))),
-    ],
-    ['直连时先解析不了', coded('getaddrinfo ENOTFOUND example.invalid', { code: 'ENOTFOUND', syscall: 'getaddrinfo' })],
-    [
-      '连接时解析不了',
-      failed(coded('getaddrinfo EAI_AGAIN example.invalid', { code: 'EAI_AGAIN', syscall: 'getaddrinfo' })),
-    ],
-    ['对方没在听', failed(refused('192.0.2.1:80'))],
-    ['几个地址都没连上', failed(new AggregateError([refused('192.0.2.1:80'), refused('[2001:db8::1]:80')]))],
-    ['连接到时', failed(coded('Connect Timeout Error', { code: 'UND_ERR_CONNECT_TIMEOUT' }))],
+    ['标在报错自己身上', unsent('getaddrinfo ENOTFOUND example.invalid')],
+    ['标在 cause 上', failed(unsent('connect ECONNREFUSED 192.0.2.1:80'))],
   ])('POST 没发出去（%s）：只报失败', async (_label, error) => {
     net.respond = () => {
       throw error;
@@ -368,7 +353,7 @@ describe('http_request：改对方状态的请求已经发出、跳转之后才�
   const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
   const unreachable = () => {
     throw new TypeError('fetch failed', {
-      cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED', syscall: 'connect' }),
+      cause: Object.assign(new Error('connect ECONNREFUSED'), { requestSent: false }),
     });
   };
   const request = async (args: Record<string, unknown>): Promise<string> => {

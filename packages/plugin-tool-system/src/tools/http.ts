@@ -6,10 +6,9 @@
  * - http_download: 下载文件存到本机（经触及判定）
  */
 
-import { type FetchUntrustedError, type Network, readCapped } from '@aalis/api-network';
+import { type Network, neverSent, readCapped } from '@aalis/api-network';
 import { localCall } from '@aalis/api-storage';
 import { type BoundTools, wrapUntrustedContent } from '@aalis/api-tools';
-import { isTextError } from '@aalis/schema-i18n';
 import { decodeUtf8Text } from '@aalis/util-file-signature';
 import type { LocalDeps } from './local.js';
 
@@ -47,25 +46,6 @@ function decodeBody(bytes: Uint8Array, contentType: string): { text: string | nu
 
 /** 不改对方状态的方法：没拿到应答时再发一次没有害处 */
 const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
-
-/**
- * fetchUntrusted 第一跳的这个报错出在请求发出之前：参数不对（TypeError，不带 cause）、出口拒绝（网络服务的文字报错）、域名解析
- * 不了、连接没建立成。fetch 把网络错误包成 TypeError，原因在 cause 里；试了几个地址的，各自的原因在 cause.errors 里。认不出的不算
- */
-function neverSent(err: unknown): boolean {
-  if (isTextError(err)) return true;
-  const { cause, errors, code, syscall } = err as {
-    cause?: unknown;
-    errors?: unknown[];
-    code?: string;
-    syscall?: string;
-  };
-  if (cause) return neverSent(cause);
-  if (errors) return errors.every(neverSent);
-  return (
-    err instanceof TypeError || syscall === 'getaddrinfo' || syscall === 'connect' || code === 'UND_ERR_CONNECT_TIMEOUT'
-  );
-}
 
 export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
   // ==================== http_request ====================
@@ -142,9 +122,9 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
           }
         }
 
-        const response = await config.network.fetchUntrusted(url, fetchOptions).catch((err: FetchUntrustedError) => {
-          // 到时与被停说不出停在哪一步，按可能已经发出；跳转之后才失败的，第一跳已经发出
-          sent = signal.aborted || err.requestSent === true || !neverSent(err);
+        const response = await config.network.fetchUntrusted(url, fetchOptions).catch((err: unknown) => {
+          // 到时与被停说不出停在哪一步，按可能已经发出
+          sent = signal.aborted || !neverSent(err);
           throw err;
         });
         sent = true;

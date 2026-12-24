@@ -6,11 +6,11 @@
 import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { isIP, type LookupFunction } from 'node:net';
-import type { FetchUntrustedError } from '@aalis/api-network';
+import type { FetchError } from '@aalis/api-network';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { Agent, type Dispatcher } from 'undici';
 import { bareHost, type CidrLists, inCidrs, nonPublicKind } from './addresses.js';
-import { type Egress, type Egresses, toward } from './egress.js';
+import { type Egress, type Egresses, notSent, onConnectionError, toward } from './egress.js';
 import { t } from './texts.js';
 
 /** 出口策略 */
@@ -50,12 +50,12 @@ function assertAddresses(policy: Policy, host: string, addresses: readonly strin
 
 /**
  * 解析 host 的全部地址，与 signal 赛跑：getaddrinfo 取消不了，signal 断开时不再等它，以中止原因拒绝；已经断开的不解析。
- * 解析失败时 viaProxy 的按 resolveFailedViaProxy 抛，直连的原样抛
+ * 解析失败时 viaProxy 的按 resolveFailedViaProxy 抛，直连的抛原来的错误、标上请求没发出去
  */
 async function resolve(host: string, viaProxy: boolean, signal: AbortSignal | undefined): Promise<string[]> {
   signal?.throwIfAborted();
   const pending = lookup(host, { all: true }).catch((err: unknown) => {
-    if (!viaProxy) throw err;
+    if (!viaProxy) throw notSent(err as Error);
     throw new TextError(t('resolveFailedViaProxy', { host, reason: textOf(err) }));
   });
   const records = signal
@@ -109,9 +109,9 @@ export class Untrusted {
   /** 直连判过地址的目标时连接用的解析：在同一次解析里再判，只交回判过的结果 */
   readonly lookup: LookupFunction = pinnedLookup(() => this.policy());
   /** 直连判过地址的目标：连接时的解析经 lookup；undici 的默认时限 */
-  readonly #pinned = new Agent({ connect: { lookup: this.lookup } });
+  readonly #pinned = new Agent({ connect: { lookup: this.lookup } }).on('connectionError', onConnectionError);
   /** 直连不判地址的主机：照普通解析连 */
-  readonly #plain = new Agent();
+  readonly #plain = new Agent().on('connectionError', onConnectionError);
 
   constructor(
     private readonly state: PolicyState,
@@ -179,7 +179,7 @@ export class Untrusted {
     } catch (err) {
       // 中止原因是调用方的对象，不往上写：调用方自己知道停了
       if (answered && !signal?.aborted) {
-        Object.assign(err as Error, { requestSent: true } satisfies Partial<FetchUntrustedError>);
+        Object.assign(err as Error, { requestSent: true } satisfies Partial<FetchError>);
       }
       throw err;
     }

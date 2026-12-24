@@ -131,6 +131,13 @@ function takeAttachments(
   services: Parameters<typeof attachmentScopeOf>[1],
   refusal: (index: number) => string,
 ): Promise<string[]>;
+// 拿会话里的图做事的工具用它读图：refs 照 takeAttachments 判，读齐、核对过才按次序交回（宽高是显示出来的）。至多 MAX_IMAGES（10）张、
+// 合计 40 MiB 与 6400 万像素，只收 PNG、JPEG、GIF、WebP；有一张不行就抛错，点名第几张
+function readImages(
+  refs: readonly string[] | undefined,
+  callCtx: Parameters<typeof takeAttachments>[1] & { signal?: AbortSignal },
+  services: Parameters<typeof takeAttachments>[2] & { storage: Pick<BoundStorage, 'stat' | 'readFile'> },
+): Promise<SourceImage[]>; // SourceImage：{ body, contentType, width, height }
 // 工具参数里写的引用：[图片: … | ref:…] 取出其中的，ref: 前缀去掉，其余取原文；takeAttachments 对 refs 逐个做
 function attachmentArg(input: string): string;
 // 能取时交还还要过取用判定的会话（没有的是空列表），不能取时没有

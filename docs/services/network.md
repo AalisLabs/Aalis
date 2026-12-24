@@ -63,6 +63,8 @@ type NetworkProvider = {
 
 两道 fetch 都不限正文的体积，下载方用契约包导出的 `readCapped(response, maxBytes)` 读：边读边计，读完交回字节（`Buffer`），没有正文时是零字节；超过上限就断开，交回 `undefined`，断开失败（对方的流已经坏了）也一样；读的途中出错的原样抛出。它不看 `Content-Length` 与状态码：先报超限的不读、错误状态怎么报由下载方定，不读的正文要取消（`response.body?.cancel()`），不让它占着连接。
 
+两道 fetch 失败时，请求发没发出去用契约包导出的 `neverSent(err)` 认。连接没建成（域名解析不了、没连上、TLS 握手没完成、证书不对、代理没给建成隧道）的，请求一个字节都没发，网络服务在报错或它的 `cause` 上标 `requestSent: false`（契约的 `FetchError`；`fetchFixed` 跟随了跳转的，说的是最后那一跳），`neverSent` 照这个标答 `true`；没有标的，出口拒绝的文字报错与不带 `cause` 的 `TypeError`（参数不对，请求造不出来）也答 `true`，别的都答 `false`。它只看报错本身：先判 `init.signal` 停没停。
+
 ### 2.3 `fetchUntrusted` 的判定次序
 
 每一跳都按这个次序判，有一步不过就抛错（报错写明哪一步、哪个主机与地址），不连：
@@ -76,7 +78,7 @@ type NetworkProvider = {
 
 跳转时取消这一跳的正文，下一跳按 fetch 规范改写：301、302 的 POST 与 303 的非 GET、HEAD 改成不带正文的 GET，去掉描述正文的头；跳到别的源时去掉 `authorization`、`cookie`、`proxy-authorization`。超过 5 跳抛错。
 
-已有一跳拿到了应答、在那之后才失败的（下一跳判不过、解析不了、连不上，跳转的地址写坏，超过 5 跳），抛出的错误带 `requestSent: true`（`FetchUntrustedError`）：请求已经发出过，改对方状态的，对方可能已经执行。没有这一项的是第一跳失败，发没发出看错误本身；`init.signal` 断开的以中止原因拒绝，同样没有。
+已有一跳拿到了应答、在那之后才失败的（下一跳判不过、解析不了、连不上，跳转的地址写坏，超过 5 跳），抛出的错误带 `requestSent: true`：请求已经发出过，改对方状态的，对方可能已经执行，`neverSent` 答 `false`。`init.signal` 断开的以中止原因拒绝，不带这一项。
 
 出口策略写错一项时，`fetchUntrusted` 与 `publicProxy` 一律抛那句报错（点出写错的那项），直到改对；`fetchFixed` 与别的方法不受影响。
 
@@ -122,7 +124,7 @@ type NetworkProvider = {
 
 ## 4. 写一个 provider
 
-实现 `NetworkProvider`：每个方法第一个参数是调用方的实例 id，按它选出口。用 `exclusive: true` 登记，包清单的 `aalis.service.provides` 写 `network`。
+实现 `NetworkProvider`：每个方法第一个参数是调用方的实例 id，按它选出口；两道 fetch 的报错按 2.2、2.3 标 `requestSent`。用 `exclusive: true` 登记，包清单的 `aalis.service.provides` 写 `network`。
 
 ```ts
 import { type NetworkProvider, network } from '@aalis/api-network';
