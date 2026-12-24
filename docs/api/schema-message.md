@@ -26,7 +26,7 @@ interface IncomingMessage {
   sessionType?: string;                // 平台类型名：适配器在 PlatformAdapter.sessionTypes 里声明的类型之一，会话管理建档时按它记下聊天窗口；不带时平台声明了多方类型的按其中第一个、多方，只声明了一对一类型的按第一个，没声明的按 private、一对一
   selfId?: string;                     // 收到这条消息的机器人账号（平台给出时由适配器填，如 OneBot 的 self_id）
   source?: string;                     // 系统侧注入者标识；真人消息不设。带 source 即内部注入（不经触发策略、不过冷却、不过指令解析，不进长期记忆），各自成一轮、不与别的输入叠加
-  arrival?: number;                    // 到达序号：网关在入站相位之前打的，这次运行内递增，只用于日志关联，不落库、不进模型
+  arrival?: number;                    // 到达序号：网关在入站相位之前打的，这次运行内递增，用于日志关联，不落库、不进模型
   takenAsCommand?: true;               // 在指令相位里处理掉了（指令、审批的应答、意图确认的回复），不进会话历史：网关写，收件的平台适配器据此认得它收到过；不落库、不进模型
   recordedAt?: number;                 // 一到就记下的那一条的时间戳：存档的 recordArrival 写，读历史的一方据此认出这一轮的输入，agent 据此确定截断点；不落库、不进模型；存档补记的各条写进之后同样写上
   handedOver?: number;                 // 交接完的时刻：进了 agent 的通道（agent 写），或网关处理完没进通道（网关写）；之前还在路上，存了附件的写入方清理时不删；没一到就记的输入以它为位置（placeOf）；不落库、不进模型

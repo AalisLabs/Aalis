@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
+import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -9,6 +10,8 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import eventsPlugin from '../../packages/plugin-events/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -16,6 +19,7 @@ import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerAgentStack } from '../fixtures/agent-stack.js';
+import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
@@ -250,5 +254,59 @@ describe('agent 停下时排在一轮后面的注入', () => {
     cleared.resolve();
     await Promise.all([clearing, reloading]);
     await vi.waitFor(() => expect(h.turns).toEqual([`${NOTICE} replied`]));
+  });
+});
+
+describe('会话清空了消息历史（/clear）：之前到的注入不再来', () => {
+  /** 装上指令插件，交回在会话里敲一条指令的函数：从网关进，与人敲的一样 */
+  const typing = async ({ app, send }: Setup) => {
+    await app.plugins.register(commandsPlugin, {});
+    const registry = app.bind({ commands }).commands.use as unknown as CommandRegistry;
+    registry.setExecutionGuard(async () => ({ ok: true }));
+    return (content: string, sessionId?: string) =>
+      send({ content, userId: 'console', ...(sessionId && { sessionId }) });
+  };
+
+  it('agent 重载，在跑的一轮还没收尾、排着的没交回来时清的', async () => {
+    const h = await setup();
+    const type = await typing(h);
+    const ending = deferred();
+    h.host.hooks.use.middleware('agent:turn:after', async (_data, next) => {
+      await ending.promise;
+      await next();
+    });
+    h.say('<先说的>');
+    await h.held.entered;
+    await h.remind();
+    const reloading = h.app.plugins.reload(agentPlugin.name);
+    await quiet();
+    await type('/clear');
+    expect(h.said.join()).toContain('当前会话消息历史已清空');
+    ending.resolve();
+    await reloading;
+    await quiet();
+    expect(h.turns).toEqual(['<先说的> interrupted']);
+  });
+
+  it('agent 停着时清，清到一半它回来、别的会话又经它清全部：两次都清得完，提醒不再来，也不卡住', async () => {
+    const h = await setup();
+    h.held.release();
+    const type = await typing(h);
+    const { id: other } = await h.host.sessionManager.use.createSession({ name: '<别的会话>' });
+    const vectors = hanging('memory:clear', h.sessionId, 'zz-hanging-memory-clear');
+    await vectors.install(h.app);
+    await h.app.plugins.disable(agentPlugin.name);
+    const injected = h.send({ content: REMINDER, source: 'scheduler' });
+    await quiet();
+    const clearing = type('/clear');
+    await vectors.entered;
+    await h.app.plugins.enable(agentPlugin.name);
+    await type('/clear all', other);
+    await injected;
+    vectors.release();
+    await clearing;
+    await quiet();
+    expect(h.turns).toEqual([]);
+    expect(await h.history()).toEqual([]);
   });
 });
