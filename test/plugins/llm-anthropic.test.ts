@@ -1059,6 +1059,32 @@ describe('一块没有收尾就停下', () => {
     });
   });
 
+  it('停在上下文窗口上限、最后一块是收了尾的工具调用：值可能不全，当没写完交出；前面那次与停在别处的照原样', async () => {
+    const { state } = stubFetch();
+    const { handle } = await start();
+    const callsEnding = (end: string): Block[] => [
+      { type: 'tool_use', id: 'toolu_1', name: 'probe', json: ['{"q":"写完的"}'] },
+      { type: 'tool_use', id: 'toolu_2', name: 'probe', json: ['{"q":', `"很长的"${end}`] },
+    ];
+    const calls = callsEnding('}');
+    const done = async (blocks: Block[], stopReason: string) => {
+      state.reply = () => sseResponse(replyEvents(blocks, { stop_reason: stopReason }));
+      const { toolCalls, replay } = doneOf(await collect(handle, ASK))!;
+      return {
+        args: toolCalls!.map(call => call.function.arguments),
+        inputs: (replay!.data as Array<{ input?: unknown }>).flatMap(block => block.input ?? []),
+      };
+    };
+
+    const whole = { args: ['{"q":"写完的"}', '{"q":"很长的"}'], inputs: [{ q: '写完的' }, { q: '很长的' }] };
+    const cut = { args: ['{"q":"写完的"}', '{"q":"很长的"'], inputs: [{ q: '写完的' }, {}] };
+    expect(await done(calls, 'model_context_window_exceeded')).toEqual(cut);
+    expect(await done(callsEnding('} \n'), 'model_context_window_exceeded'), '收尾的括号后面还有空白').toEqual(cut);
+    expect(await done(calls, 'max_tokens')).toEqual(whole);
+    // 断的是调用之后的正文
+    expect(await done([...calls, { type: 'text', text: ['再说'] }], 'model_context_window_exceeded')).toEqual(whole);
+  });
+
   it.each([
     ['工具调用，不是停在上限', CALL, 'tool_use'],
     ['正文', { type: 'text', text: ['半'] }, 'max_tokens'],

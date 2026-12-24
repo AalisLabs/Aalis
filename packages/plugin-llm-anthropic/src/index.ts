@@ -622,8 +622,12 @@ class AnthropicClient {
       for (const { type } of open.values())
         if (type !== 'tool_use' || finishReason !== 'length') throw incompleteStream();
       for (const [block, { json, complete }] of tools) {
-        if (json && !complete) block.input = toolArgumentsObject(json);
-        calls.push({ id: block.id, type: 'function', function: { name: original(block.name), arguments: json } });
+        // 停在上下文窗口上限时，断在半路的严格工具调用凑得成规定的格式就照样收尾，里面的值可能不全。与写完了的分不开：最后一块
+        // 一律当没写完，去掉收尾的括号与它后面的空白交出
+        const cut = stopReason === 'model_context_window_exceeded' && block === blocks.at(-1);
+        const args = cut ? json.replace(/\}\s*$/, '') : json;
+        if (args && !complete) block.input = toolArgumentsObject(args);
+        calls.push({ id: block.id, type: 'function', function: { name: original(block.name), arguments: args } });
       }
     }
     yield {
