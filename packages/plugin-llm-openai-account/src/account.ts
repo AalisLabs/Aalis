@@ -144,7 +144,7 @@ function claimsOf(idToken: unknown): Record<string, unknown> {
 const base64url = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url');
 const randomToken = (size: number) => base64url(crypto.getRandomValues(new Uint8Array(size)));
 
-/** 令牌端点拒绝了请求（4xx）：code 是它报的 error */
+/** 令牌端点拒绝了请求（429 以外的 4xx）：code 是它报的 error */
 class TokenRejected extends TextError {
   constructor(
     readonly code: string | undefined,
@@ -351,8 +351,8 @@ export class Account {
   }
 
   /**
-   * 发到令牌端点：没收全应答（连不上、读到一半断开、超时）报可以重发的错并把原因记 warn，停下时按中止原因抛；5xx 报可以重发
-   * 的错，4xx 报 TokenRejected。应答不是 JSON 的当没有内容
+   * 发到令牌端点：没收全应答（连不上、读到一半断开、超时）报可以重发的错并把原因记 warn，停下时按中止原因抛；限速（429）与 5xx
+   * 报可以重发的错，别的 4xx 报 TokenRejected。应答不是 JSON 的当没有内容
    */
   private async tokenRequest(fields: Record<string, string>, signal: AbortSignal): Promise<Record<string, unknown>> {
     let res: Response;
@@ -372,7 +372,7 @@ export class Account {
     }
     const body = jsonOf(raw);
     if (res.ok) return body;
-    if (res.status >= 500) throw new TransientError(t('authUpstream', { status: res.status }));
+    if (res.status === 429 || res.status >= 500) throw new TransientError(t('authUpstream', { status: res.status }));
     // error 有字符串与带 code 的对象两种写法
     throw new TokenRejected(text(body.error) ?? text(record(body.error).code), res.status);
   }
