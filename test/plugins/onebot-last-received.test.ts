@@ -2785,6 +2785,26 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     expect(await heard(room)).toEqual(['早', '按住的', '漏掉的']);
   });
 
+  it('取好了、等清空做完才写，这时实现端才把其中一条推来，随后没清成：只有一份', async () => {
+    const t = await boot();
+    await say('早');
+    const room = await roomId();
+    online(false);
+    await settle();
+    post('漏掉的');
+    const late = post('刚发的');
+    lag = 20;
+    online(true);
+    for (let i = 0; i < 10; i++) await drain();
+    const finish = await clearing(t, { scope: 'session', sessionId: room }, { wiped: false });
+    await settle();
+    push(late);
+    await settle();
+    await finish();
+    await settle();
+    expect(await heard(room)).toEqual(['早', '漏掉的', '刚发的']);
+  });
+
   it('清着时重载适配器：重载之后不写回来', async () => {
     const t = await boot();
     await say('早');

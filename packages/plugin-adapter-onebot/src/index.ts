@@ -2748,7 +2748,9 @@ function runAdapter(caps: Caps): void {
       }
       const placed = async () => {
         if (!going() || rooms.isRetired(sessionId) || lastCleared() !== clearedAt) return false;
-        for (const { message } of fresh) rememberId(backfilled, messageKey(sessionId, message.messageId!));
+        const added = new Set(
+          fresh.map(({ message }) => message.messageId!).filter(id => rememberId(received, messageKey(sessionId, id))),
+        );
         try {
           if (fresh.length) await archive.backfillIncoming!(sessionId, fresh, notice);
           else await archive.archiveNotice?.({ sessionId, ...notice! });
@@ -2769,15 +2771,15 @@ function runAdapter(caps: Caps): void {
         finish();
         return true;
       };
-      // 正在清空的不在队里等它清完。取着的途中清空过或又收到了其中一条的，取到的里有清掉了的、经入站那条路记的；会话删了的也重来，
-      // 认出删过就停
-      if (rooms.isClearing(sessionId) || !(await rooms.betweenClears(sessionId, placed))) {
-        again(sessionId, room);
-        return false;
+      try {
+        // 正在清空的不在队里等它清完。取着的途中清空过的，取到的里有清掉了的；会话删了的也重来，认出删过就停
+        if (rooms.isClearing(sessionId) || !(await rooms.betweenClears(sessionId, placed))) return undefined;
+      } finally {
+        // 写进历史的才登记收件，写到一半出错时已写进去的也登记：之后不再补它
+        for (const { message: m } of fresh)
+          if (m.recordedAt !== undefined)
+            await expandForwards(on, forwards.get(m.messageId!) ?? [], sessionId, undefined, m.messageId);
       }
-      // 取历史中途失败、被实时收件取代或未能写入的消息不登记。
-      for (const { message } of fresh)
-        await expandForwards(on, forwards.get(message.messageId!) ?? [], sessionId, undefined, message.messageId);
       logger.use.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${fresh.length} 条`);
       return true;
     } finally {
