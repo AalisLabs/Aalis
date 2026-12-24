@@ -1727,8 +1727,8 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 按需取回消息附件、群文件或闪传里的文件。换出地址后、写入前都检查中止，内联来源和迟到的下载结果也不能在停下后写入。给了 size 的
-   * 下到的字节数要与它相同
+   * 按需取回消息附件、群文件或闪传里的文件。下载不另设时限，停只认这次调用的中止信号与本插件停用。换出地址后、写入前都检查中止，
+   * 内联来源和迟到的下载结果也不能在停下后写入。给了 size 的下到的字节数要与它相同
    */
   async function storeFetched(
     sessionId: string,
@@ -1758,6 +1758,7 @@ function runAdapter(caps: Caps): void {
       reason => {
         error ??= new TextError(reason);
       },
+      stop,
     );
     if (!ref) throw error;
     return ref;

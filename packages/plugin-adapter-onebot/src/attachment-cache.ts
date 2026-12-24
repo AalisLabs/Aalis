@@ -73,9 +73,7 @@ async function loadAttachmentBuffer(
   }
   // 通过网络服务按不可信网址下载
   if (isWebUrl(source)) {
-    const res = await network.fetchUntrusted(source, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-    });
+    const res = await network.fetchUntrusted(source, { signal });
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
       throw new Error(`HTTP ${res.status}`);
@@ -94,6 +92,8 @@ async function loadAttachmentBuffer(
  * 失败时返回 null，原因经 failed 交出一次。中止、临时目录创建或清理失败、store 写入异常向调用方传播。
  * - audio：先 ffmpeg → 16kHz mono WAV，再入库（用户期望转码后存储，方便后续 LLM 反复分析；同时避免下游每次重转码）。
  * - 其他 kind：原样落盘，扩展名由会话附件按内容判出。
+ * downloading 是下载认的中止信号，缺省在 signal 之外另限 30 秒：收到的消息要等附件存下才交出，同一会话后到的都排在它后面。没有人在
+ * 等的（按需取回，等多久由工具执行器管）只给 signal。
  */
 export async function cacheOneAttachment(
   storage: StorageService,
@@ -106,6 +106,7 @@ export async function cacheOneAttachment(
   maxBytes: number,
   signal: AbortSignal,
   failed: (reason: TextRef) => void,
+  downloading: AbortSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
 ): Promise<string | null> {
   const fail = (reason: TextRef) => {
     failed(reason);
@@ -115,7 +116,7 @@ export async function cacheOneAttachment(
   try {
     buf =
       typeof source === 'string'
-        ? await loadAttachmentBuffer(storage, proc, network, source, maxBytes, signal)
+        ? await loadAttachmentBuffer(storage, proc, network, source, maxBytes, downloading)
         : source;
   } catch (err) {
     // 中止不是取不到：抛中止原因，调用方停下

@@ -1689,6 +1689,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     ...sessionRead,
+    // 慢的连接上大文件要下很久：等多久由执行器的让出时限管
+    background: {},
     handler: async (args, callCtx) => {
       const { index = 1 } = args as { index?: number };
       if (!Number.isInteger(index) || index < 1) {
@@ -1877,6 +1879,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     ...sessionRead,
+    background: {},
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       if (!args.file_id || !args.name) throw new Error('参数错误：缺少 file_id 或 name');
