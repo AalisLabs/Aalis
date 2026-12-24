@@ -5,6 +5,7 @@ import {
   entryIdOf,
   estimateMsgTokens,
   estimateTextTokens,
+  fitPage,
   idleTimeout,
   largestFitting,
   MODEL_REF_TEXT,
@@ -304,4 +305,19 @@ it('largestFitting：文字照原文估、别的按 JSON 估，取放得下的�
   expect(largestFitting(0, 9, n => ({ n, text: '字'.repeat(n) }), 14).n).toBe(5);
   expect(largestFitting(2, 9, n => '字'.repeat(n), 1)).toHaveLength(2);
   expect(largestFitting(0, 9, n => '字'.repeat(n))).toHaveLength(9);
+});
+
+it('fitPage：放得下时照 limit 给，放不下时给放得下的几条、至少一条；后面还有时写明下一页从哪起，超出末尾的是空的一页', () => {
+  const list = ['甲', '乙', '丙', '丁', '戊'];
+  const page = (offset: number, limit: number, maxTokens?: number) =>
+    fitPage(list, { offset, limit, maxTokens }, (names, paging) => ({ ...paging, names }));
+  const more = { matched: 5, limit: 2, offset: 1, returned: 2, has_more: true, next_offset: 3, names: ['乙', '丙'] };
+  expect(JSON.parse(page(1, 2))).toStrictEqual(more);
+  const last = { matched: 5, limit: 9, offset: 3, returned: 2, has_more: false, names: ['丁', '戊'] };
+  expect(JSON.parse(page(3, 9))).toStrictEqual(last);
+  // 三条正好放得下、四条放不下
+  const three = estimateTextTokens(page(0, 3));
+  expect(JSON.parse(page(0, 4, three))).toMatchObject({ returned: 3, next_offset: 3, names: ['甲', '乙', '丙'] });
+  expect(JSON.parse(page(3, 5, 1))).toMatchObject({ returned: 1, next_offset: 4, names: ['丁'] });
+  expect(JSON.parse(page(7, 5, 1))).toMatchObject({ returned: 0, has_more: false, names: [] });
 });

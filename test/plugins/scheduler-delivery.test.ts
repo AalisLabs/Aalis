@@ -13,6 +13,7 @@ import { formatTimeLabel } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
+import { readPages } from '../fixtures/paging.js';
 import { provideSchedulerAgent, provideSchedulerDeps, provideSchedulerTools } from '../fixtures/scheduler.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -166,8 +167,26 @@ it('任务列表按关键词和状态过滤后分页，只返回命中页的调�
     offset: 1,
     returned: 1,
     has_more: true,
+    keyword: 'job',
+    status: 'enabled',
     jobs: [{ name: 'job3', schedule: '每 5s', lastRun: local(now), runCount: 1 }],
   });
+});
+
+it('任务列表的一页放不下时少给几条，照 next_offset 翻到底每个任务各给一次', async () => {
+  const names = Array.from({ length: 130 }, (_, i) => `每天早上的第${i}件事`);
+  const { handlers } = await boot(names.map(name => ({ ...basic, name, cron: '@daily' })));
+  // 32K 的窗口
+  const list = async (offset: number, resultMaxTokens?: number) =>
+    String(
+      await handlers.get('scheduler_list_jobs')!(
+        { limit: 100, offset },
+        toolContext({ sessionId: 'target', resultMaxTokens }),
+      ),
+    );
+  const seen = await readPages<{ name: string }>(offset => list(offset, 4_800), 'jobs', 4_800);
+  expect(seen.map(job => job.name)).toEqual(names);
+  expect(JSON.parse(await list(0))).toMatchObject({ returned: 100, has_more: true, next_offset: 100 });
 });
 
 it('scheduler_list_jobs 带上没排上的原因；写坏的一次性时间照原文列出', async () => {

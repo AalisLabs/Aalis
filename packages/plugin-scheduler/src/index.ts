@@ -4,6 +4,7 @@ import { contributions } from '@aalis/api-contributions';
 import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
+import { fitPage } from '@aalis/api-llm';
 import { accessOf, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
@@ -1431,7 +1432,7 @@ async function run(caps: Caps): Promise<void> {
       function: {
         name: 'scheduler_list_jobs',
         description:
-          '列出定时任务及其状态，支持按名称关键词、启用状态过滤与分页。任务多时务必使用 keyword 或翻页（offset+limit）避免返回过多数据。翻页：下次调用传 offset = 上次 offset + limit，直到返回的 has_more=false。没排上、不会运行的任务带 unscheduled，写明原因。',
+          '列出定时任务及其状态，支持按名称关键词、启用状态过滤与分页。任务多时务必使用 keyword 或翻页（offset+limit）避免返回过多数据。一页放不下时少给几条。翻页：下次调用传 offset = 上次结果的 next_offset，直到 has_more=false。没排上、不会运行的任务带 unscheduled，写明原因。',
         parameters: {
           type: 'object',
           properties: {
@@ -1449,7 +1450,7 @@ async function run(caps: Caps): Promise<void> {
     },
     // 列表包含会话 ID，不含任务正文。
     policy: { level: 2, confirm: false },
-    handler: async args => {
+    handler: async (args, callCtx) => {
       type ListArgs = { keyword?: string; status?: string; limit?: number; offset?: number };
       const { keyword: query, status = 'all', limit: size, offset: start } = args as ListArgs;
       const all = service.getJobs();
@@ -1464,9 +1465,8 @@ async function run(caps: Caps): Promise<void> {
       });
       const limit = Math.max(1, Math.floor(size || 30));
       const offset = Math.max(0, Math.floor(start || 0));
-      const matched = filtered.length;
       const now = Date.now();
-      const jobs = filtered.slice(offset, offset + limit).map(j => {
+      const summary = (j: (typeof all)[number]) => {
         const runAt = j.runAt && validTime(j.runAt) ? formatTimeLabel(Date.parse(j.runAt), now) : j.runAt;
         const blocked = unscheduled.get(j.name) ?? retiredTargets.get(j.name);
         return {
@@ -1480,18 +1480,14 @@ async function run(caps: Caps): Promise<void> {
           lastRun: j.lastRun ? formatTimeLabel(j.lastRun, now) : null,
           runCount: j.runCount,
         };
-      });
-      return JSON.stringify({
+      };
+      return fitPage(filtered, { offset, limit, maxTokens: callCtx.resultMaxTokens }, (given, paging) => ({
         total: all.length,
-        matched,
-        limit,
-        offset,
-        returned: jobs.length,
-        has_more: offset + jobs.length < matched,
+        ...paging,
         ...(keyword ? { keyword } : {}),
         ...(status !== 'all' ? { status } : {}),
-        jobs,
-      });
+        jobs: given.map(summary),
+      }));
     },
   });
 

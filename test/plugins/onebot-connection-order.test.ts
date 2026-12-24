@@ -1059,7 +1059,13 @@ it('群成员列表先筛选角色，再按关键词统计匹配数', async () =
     { user_id: 3, role: 'admin', nickname: '乙' },
   ]);
   const result = await call('onebot_get_group_member_list', { role: 'admin', keyword: '甲' });
-  expect(JSON.parse(String(result))).toMatchObject({ groupTotal: 3, matched: 1, members: [{ user_id: 1 }] });
+  expect(JSON.parse(String(result))).toMatchObject({
+    groupTotal: 3,
+    role: 'admin',
+    matched: 1,
+    keyword: '甲',
+    members: [{ user_id: 1 }],
+  });
 });
 
 it('按群名筛选后切页，匹配数按全部结果计算', async () => {

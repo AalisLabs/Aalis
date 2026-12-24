@@ -178,6 +178,8 @@
 - @aalis/plugin-webui-client：表身的一格里写了带竖线的 `$` 公式（如 `| $P(A|B)$ | 2 |`、`| $|x|$ | 2 |`）、这一行因此比表头多出几格时，照公式显示，后面的格子也在。原先公式拆成两三格，后面的格子不见。`$` 也用来写金额，所以只在竖线不算就正好与表头一样多格时才这样；表头里的照旧是列线，写成 `\mid` 或 `\vert`。
 - @aalis/plugin-webui-client：正在输出时，价格区间（「$10-$20」「$5/$8」「$1,000~$2,000」）写到第二个 `$`、一行里第二个同一档的价位写到 `$$` 时，不再闪成公式、下一个字到了又变回。`$x$` 与 `$$x$$` 因此在后面写到下一个字时才画，最后一个公式在输出完时画；`\(x\)` 照旧当场画。
 - @aalis/plugin-tool-system、@aalis/plugin-skills：`file_list` 与 `list_skills` 的一页放不进单条工具结果的上限（缺省是模型窗口的 15%）时少给几条，结果里的 `next_offset` 写明下一页从哪起。原先照要的条数给，尾部被截掉，她照「上次 offset + limit」往下翻，截掉的几条就漏了：32K 的窗口里列 50 个中文长文件名、128K 的窗口里一次要 200 个都会超。
+- @aalis/plugin-tool-system、@aalis/plugin-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-onebot：`file_list`、`list_skills`、`scheduler_list_jobs`，以及 OneBot 列群成员、群、好友与自己被禁言的群的四个工具，一页放不进单条工具结果的上限（缺省是模型窗口的 15%）时少给几条，结果里的 `next_offset` 写明下一页从哪起。原先照要的条数给，尾部被截掉，她照「上次 offset + limit」往下翻，截掉的几条就漏了：32K 的窗口里列 50 个中文长文件名、一次要 200 个群成员，128K 的窗口里一次要 200 个中文长文件名都会超。
+- @aalis/api-llm：加 `largestFitting`、`fitEntries` 与 `fitPage`，工具的结果据 `resultMaxTokens` 定给多少时用。
 - @aalis/plugin-usage-stats：启动时读回用量账本期间结束的模型调用照样记账。原先读完才开始听，账本越长漏记的窗口越长，当天的用量与花费少算这几次。
 - @aalis/plugin-webui-client：同一句失败提示还挂着时不再往上加一条（来源不同的、带「撤销」这类操作的照加）。原先自动重复的失败一条条堆起来，如数据盘写满时每来一条回复就多一条「没标成已读」，不会自己消失，手机上盖住页面，得一条一条关。
 - @aalis/plugin-webui-client：连文件回滚（或撤销回滚）有几处没回去时，提示里把各处连原因都列出来，「查看日志」打开检查点插件的日志。原先只写第一处，另外几个文件是哪几个看不到；「查看日志」打开的是会话服务的日志，写着全部原因的那一行不在那里。
@@ -220,7 +222,6 @@
 - @aalis/plugin-tool-session、@aalis/plugin-memory-summary、@aalis/api-memory（破坏性）、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb、@aalis/plugin-memory-files、@aalis/plugin-memory-inmemory：新工具 `session_search_messages` 在会话记录里按字、按人、按时间找原话，含归档的与她调工具的参数，能搜哪些会话由参数 `sessions` 写明，规则与 `recent_messages` 相同。`MemoryService` 加方法 `searchMessages`，自写的记忆后端要实现它，会话与时间之外的几项交给 api-memory 导出的 `searchMatcher` 判。
 - @aalis/plugin-tool-session、@aalis/plugin-tool-onebot、@aalis/api-session-history：`session_get_history` 不写会话 ID 就是本会话；她调了工具的那条接着写出每次调用的名字与参数，`session_read_message` 接着取的也含这些。`onebot_get_session_history` 同样带上。原先这些条的 `content` 只有正文，跑过的命令、写过的文件取不回。整个结果放不下时，长的各条先截短、写明从哪接着取，还放不下就少给几条、带 `truncated`，按条数读的留最近的；原先从尾部截，丢的正是最近的几句。按时间读没给全时带 `next`，`since` 照抄它接着读，不重不漏；原先只能猜着缩小时间窗。各条不再带存档记的整份 `metadata`（里面常有正文或调用参数的又一份），只留平台的消息编号（写在 `messageId`）与程序派的那条的来源（写在 `source`，如定时任务）。按时间读不再受记忆后端一次给几条（`rangeQueryLimit`，默认 500）的限制，原先超出的不给也不说。契约的结果加 `next`，参数加 `skip`。
 - @aalis/plugin-memory-history：`recent_messages` 整个结果放不下时，长的各条先截短、写明从哪接着看，还放不下就少给更早的几条、开头写明。原先从尾部截，丢的正是最近的几句，也看不出少了。
-- @aalis/api-llm：加 `largestFitting` 与 `fitEntries`，工具的结果据 `resultMaxTokens` 定给多少时用。
 - @aalis/plugin-memory-summary：压缩摘要后面写明原文还在会话记录里、用哪个工具找回，这一轮没有那个工具时不写。原先她不知道压缩掉的内容还找得到。
 - @aalis/schema-config、@aalis/plugin-network：标了 `secret: true` 的单行字段（`string`）夹着换行或别的控制字符（制表符除外）时按无效处理，写明是哪一项、不带值：WebUI 保存时拦下，插件读配置时报错，必填或标 `onInvalid: 'error'` 的拒绝激活；网络服务照常起，不用密码填坏的那个出口，指着它的出站一律拒绝。首尾的换行去掉再交给插件，只有换行的算没填。原先照收：API key 粘贴时带进来一个换行，拼进请求头时报错里带着整串原值，进日志、「需要处理」与给模型看的错误。问题清单的 `code` 加 `control-character`。
 - @aalis/plugin-media：音频识别的「识别后端」下拉打开时现算。原先只在模型与语音识别服务增减时更新：模型的能力就地改了（Ollama 晚启动后补探测到能力、账号插件换了账号）时，新能听的模型不在下拉里、不能听了的还在，要等别的模型增减。

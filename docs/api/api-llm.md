@@ -274,6 +274,14 @@ export function chatModelPicker(
 ```ts
 export function estimateTextTokens(text: string): number;
 export function largestFitting<T>(least: number, most: number, part: (n: number) => T, maxTokens?: number): T;
+export function fitPage<T>(
+  items: readonly T[],
+  { offset, limit, maxTokens }: { offset: number; limit: number; maxTokens?: number },
+  write: (
+    given: T[],
+    paging: { matched: number; limit: number; offset: number; returned: number; has_more: boolean; next_offset?: number },
+  ) => object,
+): string;
 export function fitEntries<E, T>(
   entries: readonly E[],
   keep: 'earliest' | 'latest',
@@ -288,6 +296,7 @@ export function estimateMsgTokens(msg: Message): number;
 
 - `estimateTextTokens`：中日韩文字与全角符号每个按 1.5 token，其余字符每连续的一段按 ⌈长度 ÷ 3.5⌉ 计，合计向上取整。
 - `largestFitting`：`part(n)` 里 `n` 最大、估出来又不超过 `maxTokens`（缺省不限）的那一份，都放不下时取 `least`。工具的结果据工具调用上下文的 `resultMaxTokens` 定给多少时用它。
+- `fitPage`：翻页的一页，写成 JSON。`items` 从 `offset` 起至多 `limit` 条，放不进 `maxTokens` 时少给几条，至少一条。`write` 拿这一页的几条与翻页的几项写出整个结果；`next_offset` 是下一页的 `offset`，后面还有时才带。`file_list`、`list_skills`、`scheduler_list_jobs` 与 OneBot 的四个列表工具共用。
 - `fitEntries`：按时间排好的几条写成一个不超过 `maxTokens` 的结果，读历史的 `session_get_history` 与 `recent_messages` 共用。放不下时长的各条先一起截短，都截到 240 个字还放不下才少给几条（至少一条），留 `keep` 那一头的；`lengthOf` 是一条有几个字，`write` 拿留下的几条与每条至多几个字来写。
 - `estimateMsgTokens`：每条消息固定 4 token，加正文、工具调用（序列化成 JSON 之后）与思考内容各自的 `estimateTextTokens`；图片不按 base64 长度算，每张按 800 计。
 

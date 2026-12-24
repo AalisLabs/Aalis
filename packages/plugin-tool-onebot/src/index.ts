@@ -1,3 +1,4 @@
+import { fitPage } from '@aalis/api-llm';
 import { type AttachmentKind, media } from '@aalis/api-media';
 import {
   flashCardText,
@@ -443,27 +444,32 @@ const LIST_PARAMS = {
   offset: { type: 'number', description: '跳过前 N 条用于翻页，默认 0' },
   self_id: SELF_ID_PARAM,
 };
-function pageParams(args: Record<string, unknown>) {
+const PAGE_HINT = '一页放不下时少给几条。翻页：下次调用传 offset = 上次结果的 next_offset，直到 has_more=false。';
+function pageParams(args: Record<string, unknown>, { resultMaxTokens: maxTokens }: ToolCallContext) {
   return {
+    maxTokens,
     limit: Math.min(200, Math.max(1, Math.floor((args.limit as number | undefined) || 30))),
     offset: Math.max(0, Math.floor((args.offset as number | undefined) || 0)),
   };
 }
 
-function page<T>(args: Record<string, unknown>, list: T[], key: string, search: (item: T) => string) {
+/** 列表工具的结果：about 是翻页之外、写在最前的几项，这一页的几条放在 key 下 */
+function page<T>(
+  args: Record<string, unknown>,
+  callCtx: ToolCallContext,
+  about: object,
+  key: string,
+  list: T[],
+  search: (item: T) => string,
+) {
   const keyword = ((args.keyword as string | undefined) ?? '').trim().toLowerCase();
-  const { limit, offset } = pageParams(args);
   const matches = keyword ? list.filter(item => search(item).toLowerCase().includes(keyword)) : list;
-  const items = matches.slice(offset, offset + limit);
-  return {
-    matched: matches.length,
-    limit,
-    offset,
-    returned: items.length,
-    has_more: offset + items.length < matches.length,
+  return fitPage(matches, pageParams(args, callCtx), (given, paging) => ({
+    ...about,
+    ...paging,
     ...(keyword ? { keyword } : {}),
-    [key]: items,
-  };
+    [key]: given,
+  }));
 }
 
 /** 实现端回的列表：每项都是对象，不是时报返回格式认不出（what 是列表的名字） */
@@ -1502,7 +1508,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       function: {
         name: 'onebot_get_group_member_list',
         description:
-          '查询群的成员列表，支持按昵称/群名片/QQ号关键词搜索、按角色筛选、分页返回。大群（数百上千人）务必使用 keyword 或 role 过滤，避免一次拉取过多数据。可传 group_id 跨群查询。翻页：下次调用传 offset = 上次 offset + limit，直到 has_more=false。',
+          '查询群的成员列表，支持按昵称/群名片/QQ号关键词搜索、按角色筛选、分页返回。大群（数百上千人）务必使用 keyword 或 role 过滤，避免一次拉取过多数据。可传 group_id 跨群查询。' +
+          PAGE_HINT,
         parameters: {
           type: 'object',
           properties: {
@@ -1529,11 +1536,9 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       }));
       const { role } = args;
       const filtered = role ? all.filter(m => m.role === role) : all;
-      return JSON.stringify({
-        groupTotal: all.length,
-        ...(role ? { role } : {}),
-        ...page(args, filtered, 'members', item => `${item.user_id} ${item.nickname} ${item.card}`),
-      });
+      const about = { groupTotal: all.length, ...(role ? { role } : {}) };
+      const search = (m: (typeof all)[number]) => `${m.user_id} ${m.nickname} ${m.card}`;
+      return page(args, callCtx, about, 'members', filtered, search);
     },
   });
 
@@ -1596,6 +1601,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
           '列出机器人自身当前被禁言的所有群（基于已收到的禁言事件 + 启动后从 shut_up_timestamp 恢复的状态快照）。' +
           '可在任何会话（包括私聊）调用，用于自查「我目前在哪些群里被禁言、还剩多久」。' +
           '支持 limit/offset 翻页（最近会过期的在最前）。' +
+          PAGE_HINT +
           '注意：未收到事件且未触发过的群可能不在列表中，最权威的方式仍是 onebot_get_self_mute_status(group_id)。',
         parameters: {
           type: 'object',
@@ -1608,7 +1614,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 0, confirm: false },
-    handler: async args => {
+    handler: async (args, callCtx) => {
       // getSelfMutes 不在平台契约内；每个实例只记自己账号的禁言，汇总所有实例
       type SelfMuteAdapter = PlatformAdapter & {
         getSelfMutes(): Array<{ selfId: string; groupId: string; untilTs: number; remainingSec: number }>;
@@ -1622,23 +1628,18 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
           '未找到支持记录自身禁言状态的 OneBot 适配器（getSelfMutes 不在平台契约内，第三方适配器可不提供）',
         );
       }
-      const { limit, offset } = pageParams(args);
       const mutes = supporting.flatMap(a => a.getSelfMutes()).sort((a, b) => a.remainingSec - b.remainingSec);
-      const total = mutes.length;
-      const sliced = mutes.slice(offset, offset + limit);
-      return JSON.stringify({
+      return fitPage(mutes, pageParams(args, callCtx), (given, { matched: total, returned: count, ...paging }) => ({
         total,
-        offset,
-        limit,
-        count: sliced.length,
-        has_more: offset + sliced.length < total,
-        mutes: sliced.map(m => ({
+        count,
+        ...paging,
+        mutes: given.map(m => ({
           selfId: m.selfId,
           groupId: m.groupId,
           untilIso: new Date(m.untilTs).toISOString(),
           remainingSeconds: m.remainingSec,
         })),
-      });
+      }));
     },
   });
 
@@ -2004,7 +2005,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
           '获取机器人加入的所有群列表（OneBot v11：get_group_list）。' +
           '支持按群名/群号关键词搜索、分页返回。' +
           '可在任何会话调用（包括私聊），用于查询「我在哪些群」。' +
-          '翻页：下次调用传 offset = 上次 offset + limit，直到 has_more=false。',
+          PAGE_HINT,
         parameters: {
           type: 'object',
           properties: {
@@ -2025,10 +2026,8 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         member_count: g.member_count,
         max_member_count: g.max_member_count,
       }));
-      return JSON.stringify({
-        accountTotal: all.length,
-        ...page(args, all, 'groups', item => `${item.group_id} ${item.group_name}`),
-      });
+      const about = { accountTotal: all.length };
+      return page(args, callCtx, about, 'groups', all, g => `${g.group_id} ${g.group_name}`);
     },
   });
 
@@ -2041,7 +2040,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         description:
           '获取机器人的好友列表（OneBot v11：get_friend_list）。' +
           '支持按昵称/备注/QQ号关键词搜索、分页返回。' +
-          '翻页：下次调用传 offset = 上次 offset + limit，直到 has_more=false。',
+          PAGE_HINT,
         parameters: {
           type: 'object',
           properties: {
@@ -2061,10 +2060,8 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         nickname: nickname(f.nickname) ?? '',
         remark: String(f.remark ?? ''),
       }));
-      return JSON.stringify({
-        accountTotal: all.length,
-        ...page(args, all, 'friends', item => `${item.user_id} ${item.nickname} ${item.remark}`),
-      });
+      const about = { accountTotal: all.length };
+      return page(args, callCtx, about, 'friends', all, f => `${f.user_id} ${f.nickname} ${f.remark}`);
     },
   });
 

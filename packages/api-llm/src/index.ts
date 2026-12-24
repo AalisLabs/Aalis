@@ -924,6 +924,35 @@ export function largestFitting<T>(least: number, most: number, part: (n: number)
   return part(given);
 }
 
+/** 翻页的一页写进结果的几项：next_offset 是下一页的 offset，后面还有时才带 */
+interface Paging {
+  matched: number;
+  limit: number;
+  offset: number;
+  returned: number;
+  has_more: boolean;
+  next_offset?: number;
+}
+
+/**
+ * 翻页的一页，写成 JSON：items 从 offset 起至多 limit 条，放不进 maxTokens（缺省不限）时少给几条。至少给一条，接着取总能往前走。
+ * write 拿这一页的几条与翻页的几项，写出整个结果
+ */
+export function fitPage<T>(
+  items: readonly T[],
+  { offset, limit, maxTokens }: { offset: number; limit: number; maxTokens?: number },
+  write: (given: T[], paging: Paging) => object,
+): string {
+  const most = items.slice(offset, offset + limit).length;
+  const part = (returned: number) => {
+    const next = offset + returned;
+    const has_more = next < items.length;
+    const paging = { matched: items.length, limit, offset, returned, has_more, ...(has_more && { next_offset: next }) };
+    return JSON.stringify(write(items.slice(offset, next), paging));
+  };
+  return largestFitting(Math.min(1, most), most, part, maxTokens);
+}
+
 /** 几条合成一个结果放不下时，长的一条至少留这么多个字 */
 const BRIEF_CHARS = 240;
 

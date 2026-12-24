@@ -6,7 +6,6 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { parseSkillMd, type SkillDir, type SkillInfo, skills } from '../../packages/api-skills/src/index.js';
@@ -21,6 +20,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { readPages } from '../fixtures/paging.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -165,22 +165,10 @@ it('list_skills 的一页放不进单条结果的上限时少给几个，照 nex
   const names = Array.from({ length: 45 }, (_, i) => `zz-${String(i).padStart(2, '0')}`);
   for (const name of names) writeSkill(pack, name, { description: '说'.repeat(200) });
   const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
-  const seen: string[] = [];
-  let offset: number | undefined = 0;
-  while (offset !== undefined) {
-    // 32K 的窗口
-    const page: { skills: { name: string }[]; next_offset?: number } = await s.call(
-      'list_skills',
-      { offset },
-      's-1',
-      4_800,
-    );
-    expect(estimateTextTokens(JSON.stringify(page))).toBeLessThanOrEqual(4_800);
-    expect(page).toMatchObject({ returned: page.skills.length, has_more: 'next_offset' in page });
-    seen.push(...page.skills.map(({ name }) => name));
-    offset = page.next_offset;
-  }
-  expect(seen).toEqual(names);
+  // 32K 的窗口
+  const list = async (offset: number) => JSON.stringify(await s.call('list_skills', { offset }, 's-1', 4_800));
+  const seen = await readPages<{ name: string }>(list, 'skills', 4_800);
+  expect(seen.map(({ name }) => name)).toEqual(names);
   expect(await s.call('list_skills', { offset: 3 }, 's-1', 10)).toMatchObject({ returned: 1, next_offset: 4 });
   expect(await s.call('list_skills', {})).toMatchObject({ returned: 30, next_offset: 30 });
   expect(await s.call('list_skills', { offset: 99 }, 's-1', 10)).toMatchObject({ returned: 0, has_more: false });

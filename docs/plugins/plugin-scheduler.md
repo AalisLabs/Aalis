@@ -51,7 +51,7 @@ export default definePlugin({
 | 工具 | 说明 |
 |---|---|
 | `scheduler_create_job` | 创建定时/周期/一次性任务（`cron`、`interval`、`delaySeconds`、`runAt` 四选一；不传 `sessionId`/`platform` 时用当前会话，子会话里例外，见下文）。`cron` 按服务所在的时区算，工具说明里写着是哪个时区 |
-| `scheduler_list_jobs` | 列出任务及状态，可按名称关键词、状态过滤并分页。没排上、不会运行的任务带 `unscheduled`，写明原因（调度方式写错，或目标会话已删除） |
+| `scheduler_list_jobs` | 列出任务及状态，可按名称关键词、状态过滤并分页：一页放不进单条工具结果的上限时少给几条，下一页从结果里的 `next_offset` 接着。没排上、不会运行的任务带 `unscheduled`，写明原因（调度方式写错，或目标会话已删除） |
 | `scheduler_remove_job` | 删除任务 |
 | `scheduler_pause_job` | 暂停任务 |
 | `scheduler_resume_job` | 恢复已暂停的任务 |
