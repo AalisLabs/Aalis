@@ -224,6 +224,24 @@ function getModelMaxOutput(llm: LLMModel): number {
   return Math.min(llm.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(llm.contextLength / 4));
 }
 
+/**
+ * 一条模型登记连同它此刻的样子。它的插件重载、登记撤下之后，读 use 上的值会抛错，从 llm 照旧读得出；llm 的两个调用打到这一条登记
+ */
+const holdModel = ({ id, use }: ProviderEntry<LLMModel>) => {
+  const { providerId, contextLength, maxOutputTokens, capabilities, thinking, chat, chatStream } = use;
+  const llm: LLMModel = {
+    id: use.id,
+    providerId,
+    contextLength,
+    maxOutputTokens,
+    capabilities,
+    thinking,
+    chat,
+    chatStream,
+  };
+  return { id, use, llm };
+};
+
 const attemptedTools = (reply: ChatResponse) => !!reply.toolCalls?.length || reply.finishReason === 'tool_calls';
 const staleFollowUp = () => new DOMException('追问的会话上下文已失效', 'AbortError');
 
@@ -397,7 +415,10 @@ class DefaultAgent implements AgentService {
   /** 清理可以重叠，每次只撤下自己的范围。 */
   private readonly clears = new Set<{ ids?: readonly string[] }>();
 
-  /** 本插件的按会话字段：每一轮按会话现读（新消息进来的方式在每条输入到时读）；模型没设时的 actual 是服务此刻为本插件挑的那一个 */
+  /**
+   * 本插件的按会话字段：每一轮按会话现读（新消息进来的方式在每条输入到时读）；模型没设时的 actual 是服务此刻为本插件挑的那一个，偏好
+   * 指着的那一个在重载时是它
+   */
   readonly fields: SessionFieldReader<typeof configSchema>;
 
   constructor(
@@ -414,6 +435,9 @@ class DefaultAgent implements AgentService {
     });
     this.fields = caps.sessionFields.use.fields(configSchema, caps, {
       llm: () => {
+        // 服务这时落到别的模型，偏好指着的回来就不作数了；建子会话时照交出的这个值写下
+        const preferred = this.preferredModel();
+        if (this.isReloading(preferred)) return { value: preferred };
         const entry = this.resolveLLM(undefined);
         return entry && { value: { provider: entry.use.providerId, model: entry.use.id } };
       },
@@ -432,7 +456,7 @@ class DefaultAgent implements AgentService {
    *
    * 「模型」的全局层是本插件的 llm 偏好，哪一层都没设时不给值，由 resolveLLMModel 落到本插件此刻选中的那一个（本插件偏好 >
    * 全局偏好 > 提供者优先级 > 位次）。这时该生效的偏好指向的模型不在（模型删了、提供者停用或激活失败），服务落到别的模型上：
-   * 照常用它，每个（偏好，实际）组合告警一次。提供者在重载的先等它，见 {@link providerSettled}。
+   * 照常用它，每个（偏好，实际）组合告警一次。提供者在重载的先等它，见 {@link onceModelSettled}。
    *
    * 返回 llm 的提供者条目（id 与这一家的业务句柄 use），条目固定那一个模型。
    */
@@ -458,27 +482,47 @@ class DefaultAgent implements AgentService {
     return { own, preferred: own ?? this.caps.services.use.preferred(llmService) };
   }
 
+  /** 该生效的偏好指着的模型 */
+  private preferredModel(): ModelRef | undefined {
+    return modelRefOf(this.llmPreference().preferred ?? '');
+  }
+
+  /** 这个模型不在，而它的提供者正在关或在起（改了它的配置、换了代码） */
+  private isReloading(model: ModelRef | undefined): boolean {
+    if (!model?.provider || resolveLLMModel(this.caps.llm, model, ['chat'])) return false;
+    const state = this.caps.plugins.use.getPlugin(model.provider)?.state;
+    return state === 'activating' || state === 'deactivating';
+  }
+
   /**
-   * 该用的模型不在、它的提供者正在关或在起（改了它的配置、换了代码）时，等它落定；等满 {@link PROVIDER_WAIT_MS} 或 signal 断了就不等。
-   * 重载的那几秒里不等的话，来的话会得一句「模型不存在」，或由别的模型答
+   * 该用的模型在重载时等到它落定，再取 pick 的（与最后那次判断同一拍）；等满 {@link PROVIDER_WAIT_MS} 或 signal 断了就不等。重载的那
+   * 几秒里不等的话，来的话会得一句「模型不存在」，或由别的模型答。该用哪个由 wanted 现读：等的时候插件的状态、会话的设置或偏好变了就
+   * 重看，换了模型的当场照新的来
    */
-  private async providerSettled(ref: ModelRef | undefined, signal: AbortSignal): Promise<void> {
-    const wanted = ref ?? modelRefOf(this.llmPreference().preferred ?? '');
-    const plugins = this.caps.plugins.use;
-    const isReloading = () => {
-      if (!wanted?.provider || resolveLLMModel(this.caps.llm, wanted, ['chat'])) return false;
-      const state = plugins.getPlugin(wanted.provider)?.state;
-      return state === 'activating' || state === 'deactivating';
-    };
-    if (!isReloading()) return;
-    let off = () => {};
-    const settled = new Promise<void>(resolve => {
-      off = plugins.watch(() => {
-        if (!isReloading()) resolve();
+  private async onceModelSettled<T>(
+    wanted: () => ModelRef | undefined,
+    pick: () => T,
+    signal: AbortSignal,
+  ): Promise<T> {
+    const { plugins, events, document } = this.caps;
+    let limit: AbortSignal | undefined;
+    for (;;) {
+      // 看着不在重载的再过一拍才算数：关完与再起之间有一拍，那时排着的评估做完，条件成立的都已在起（见 PluginManagerService.watch）
+      if (!this.isReloading(wanted())) await Promise.resolve();
+      if (limit?.aborted || !this.isReloading(wanted())) return pick();
+      limit ??= AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_WAIT_MS)]);
+      let offs: Array<() => void> = [];
+      const changed = new Promise<void>(resolve => {
+        // 改偏好算服务变更，由插件管理面通知；平台档的设置在宿主配置文档里，会话与场所的由会话设置发事件
+        offs = [
+          plugins.use.watch(resolve),
+          events.use.on('session-settings:changed', () => resolve()),
+          document.follow(doc => doc.watch(resolve)),
+        ];
       });
-    });
-    await untilStopped(settled, AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_WAIT_MS)]));
-    off();
+      await untilStopped(changed, limit);
+      for (const off of offs) off();
+    }
   }
 
   /** 解析失败时说清**为什么**（取数在此，措辞在 helpers 的 describeLLMFailure，纯函数便于单测）。 */
@@ -1197,12 +1241,23 @@ class DefaultAgent implements AgentService {
     const endStream = () => this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, done: true });
 
     // 这一轮的设置在开轮时读一次（下一轮再读，改了不必重载）：插进来的输入不重读，同一轮里换模型或工具列表会改掉之后各次调用的
-    // 前缀。同一会话的输入会话相同，入口平台只对没有出生平台的会话起作用，取开轮那条的。逐条处理期间被停下的不读设置、不解析模型
-    const settings = signal.aborted ? undefined : this.fields.get(sessionId, { platform });
-    if (settings) await this.providerSettled(settings.llm, signal);
-    const resolved = settings && this.resolveLLM(settings.llm);
+    // 前缀。同一会话的输入会话相同，入口平台只对没有出生平台的会话起作用，取开轮那条的。该用的模型在重载的，等它落定再读。逐条处理
+    // 期间被停下的不读设置、不解析模型
+    const readSettings = () => this.fields.get(sessionId, { platform });
+    const opening = signal.aborted
+      ? undefined
+      : await this.onceModelSettled(
+          () => readSettings().llm ?? this.preferredModel(),
+          () => {
+            const settings = readSettings();
+            const entry = this.resolveLLM(settings.llm);
+            return { settings, resolved: entry && holdModel(entry) };
+          },
+          signal,
+        );
+    const { settings, resolved } = opening ?? {};
     // 这一轮的主模型能不能亲眼看图：按模型服务登记的能力（端点报告或单模型能力覆盖），工具上下文与 agent:llm:before 同一个值
-    const acceptsImages = resolved?.use.capabilities.includes(LLMCapabilities.Vision) === true;
+    const acceptsImages = resolved?.llm.capabilities.includes(LLMCapabilities.Vision) === true;
     // 开轮等图片描述写回再归档，被停下时不再等。插话只取不必等的前缀。交原图或媒体服务缺席时不等。
     const media = this.caps.media;
     const ready = (message: IncomingMessage) =>
@@ -1239,10 +1294,28 @@ class DefaultAgent implements AgentService {
       }
       return end('error', { error: why });
     }
-    const llm = resolved.use;
-
-    // 上下文长度与推理档位用时现读：服务商重取模型列表（如换了账号）时就地换成新的
-    const maxTokens = getModelMaxOutput(llm);
+    let { use: registered, llm } = resolved;
+    let maxTokens = getModelMaxOutput(llm);
+    const wanted: ModelRef = { provider: llm.providerId, model: llm.id };
+    /**
+     * 换成这个模型此刻的登记，不在时抛出模型不在的说明。它的插件重载过的是另一条登记，服务商重取模型列表（如换了账号）时是就地换的值：
+     * 上下文长度、输出上限与推理档位都照新的。能不能看图、给哪些工具照开轮时定的，已经写进了这一轮的提示与上文
+     */
+    const renewModel = async () => {
+      const now = await this.onceModelSettled(
+        () => wanted,
+        () => {
+          const entry = listLLMModels(this.caps.llm, { caps: ['chat'] }).find(({ id }) => id === resolved.id);
+          return entry && holdModel(entry);
+        },
+        signal,
+      );
+      if (!now) throw new TextError(this.explainLLMFailure(wanted));
+      ({ use: registered, llm } = now);
+      maxTokens = getModelMaxOutput(llm);
+    };
+    /** 请求发给的那条登记撤下了：出错是因为它的插件停下，不是太长 */
+    const isWithdrawn = () => !this.caps.llm.list().some(({ use }) => use === registered);
 
     try {
       const { maxToolIterations, historyLimit } = settings;
@@ -1408,6 +1481,9 @@ class DefaultAgent implements AgentService {
        * 裁短了发。每次调用各自这样来，至多发四次
        */
       const requestModel = async (call: ModelCall, toolChoice?: 'none') => {
+        // 组提示、等图片描述、跑工具的时候它的插件可能重载；刚换好又撤下的再换一次
+        do await renewModel();
+        while (isWithdrawn());
         const { tools } = call;
         const start = Date.now();
         sentTools = tools;

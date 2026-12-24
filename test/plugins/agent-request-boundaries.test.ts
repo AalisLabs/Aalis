@@ -732,7 +732,8 @@ it('一轮里模型的上下文长度与推理档位换了（如换了账号）�
   expect(model.requests.map(r => r.think)).toEqual(['deep', undefined, undefined]);
   expect(limits).toEqual([122, 90]);
   expect(usage.map(u => u.contextWindow)).toEqual([4096, 3000, 3000]);
-  expect(usage[0].tokenBudget - usage[1].tokenBudget).toBe(4096 - 3000);
+  // 给输出留的位置至多为窗口的四分之一，跟着现在的窗口算
+  expect(usage[0].tokenBudget - usage[1].tokenBudget).toBe(4096 - 1024 - (3000 - 750));
 });
 
 it('接着委派轮追问，compose 应认出已经存下且出现在请求里的任务', async () => {
