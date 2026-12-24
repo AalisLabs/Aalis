@@ -44,7 +44,7 @@ export default defineLocale<Source>()({
     'Used for mechanical background tasks such as summaries, session titles, information extraction and image recognition; must be one of the thinking levels, otherwise the instance goes into error. Unused when the thinking levels are empty.',
   fallbacksLabel: 'Server-side fallback',
   fallbacksDescription:
-    'When the model declines for safety-policy reasons, the service lets its default fallback model continue (the request carries fallbacks: "default"). A relay may reject the field with a 400; turn this off then.',
+    'When the model declines for safety-policy reasons, the service lets its default fallback model continue (the request carries fallbacks: "default"). Applies only to models the service reports as having fallback models; most relays report none, so requests through them do not carry it.',
   eagerToolInputLabel: 'Stream tool input as generated',
   eagerToolInputDescription:
     'Tool input streams back as it is generated (tool definitions carry eager_input_streaming), so long input (such as file contents to write) does not arrive only after it is complete: the idle timeout does not misfire and the tool card shows progress. A relay may reject the field with a 400; turn this off then.',

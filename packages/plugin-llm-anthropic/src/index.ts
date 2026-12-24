@@ -106,7 +106,7 @@ const ADAPTIVE_THINKING = {
   block_binding: { prefix_mismatch_behavior: 'drop_block' },
 } as const;
 const THINKING_BETA = 'thinking-binding-controls-2026-08-01';
-/** fallbacks 写 'default'（服务端回退用模型的缺省备用模型）要带的 beta */
+/** fallbacks 写 'default'（服务端回退用模型的缺省备用模型）要带的 beta；带着它问，Models API 才报各模型许用的备用模型 */
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 /** 第一条不是 user 时补在最前面的一条：Messages API 要求第一条是 user，历史按条数截断时可能从 assistant 开始 */
@@ -269,10 +269,12 @@ interface ModelReport {
   contextLength?: number;
   maxOutputTokens?: number;
   capabilities?: LLMCapability[];
+  /** 有许用的备用模型，请求收 fallbacks */
+  fallbacks: boolean;
 }
 
 /**
- * Models API 的应答没人核：上下文与输出上限不是正整数的当没报，能力不是对象的当没报。Messages API 对所有模型都收工具，
+ * Models API 的应答没人核：上下文与输出上限不是正整数的当没报，能力不是对象的当没报，许用的备用模型不是列表的当没有。Messages API 对所有模型都收工具，
  * Models API 的能力表里也没有这一项，照加 tool_calling；能看图（image_input）加 vision，收 adaptive 思考加 thinking
  */
 function reportOf(info: unknown): ModelReport {
@@ -280,6 +282,7 @@ function reportOf(info: unknown): ModelReport {
     max_input_tokens?: unknown;
     max_tokens?: unknown;
     capabilities?: unknown;
+    allowed_fallback_models?: unknown;
   };
   const count = (value: unknown) =>
     Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : undefined;
@@ -287,6 +290,7 @@ function reportOf(info: unknown): ModelReport {
     | { image_input?: { supported?: unknown }; thinking?: { types?: { adaptive?: { supported?: unknown } } } }
     | null
     | undefined;
+  const allowed = data.allowed_fallback_models;
   return {
     contextLength: count(data.max_input_tokens),
     maxOutputTokens: count(data.max_tokens),
@@ -299,6 +303,7 @@ function reportOf(info: unknown): ModelReport {
           ...(caps.thinking?.types?.adaptive?.supported === true ? [Thinking] : []),
         ]
       : undefined,
+    fallbacks: Array.isArray(allowed) && allowed.length > 0,
   };
 }
 
@@ -337,21 +342,21 @@ class AnthropicClient {
   }
 
   /**
-   * Models API 报的这个模型的上下文、输出上限与能力，登记时用。10 秒内没应答、应答不是 2xx 时记 warn、交回空的报告（按配置登记）；
+   * Models API 报的这个模型的上下文、输出上限、能力与收不收 fallbacks，登记时用。10 秒内没应答、应答不是 2xx 时记 warn、按配置登记；
    * signal（这次激活的）中止时抛它的中止原因
    */
   async report(id: string): Promise<ModelReport> {
     try {
-      const info = await this.client.models.retrieve(id, undefined, {
-        signal: AbortSignal.any([AbortSignal.timeout(10_000), this.activation]),
-      });
+      const info = await this.client.beta.models.retrieve(
+        id,
+        { betas: this.fallbacks ? [FALLBACK_BETA] : undefined },
+        { signal: AbortSignal.any([AbortSignal.timeout(10_000), this.activation]) },
+      );
       return reportOf(info);
     } catch (err) {
-      const again =
-        limit.aborted ||
-        err instanceof APIConnectionError ||
-        (err instanceof APIError && failureIn(err) === TransientError);
-      return { err, again };
+      this.activation.throwIfAborted();
+      this.logger.warn(`取不到模型 ${id} 的信息，按配置登记:`, err);
+      return { fallbacks: false };
     }
   }
 
@@ -651,7 +656,7 @@ class AnthropicClient {
   ): Promise<MessageCreateParamsStreaming> {
     const { system, messages } = await this.conversation(request);
     const thinking = model.capabilities.includes(Thinking);
-    const betas = [...(thinking ? [THINKING_BETA] : []), ...(this.fallbacks ? [FALLBACK_BETA] : [])];
+    const betas = [...(thinking ? [THINKING_BETA] : []), ...(model.fallbacks ? [FALLBACK_BETA] : [])];
     return {
       model: model.id,
       max_tokens: request.maxTokens ?? model.maxOutputTokens,
@@ -668,7 +673,7 @@ class AnthropicClient {
         : {}),
       ...(thinking ? { thinking: ADAPTIVE_THINKING } : {}),
       ...(level !== undefined ? { output_config: { effort: level as BetaOutputConfig['effort'] } } : {}),
-      ...(this.fallbacks ? { fallbacks: 'default' as const } : {}),
+      ...(model.fallbacks ? { fallbacks: 'default' as const } : {}),
       ...(betas.length > 0 ? { betas } : {}),
     };
   }
@@ -793,6 +798,8 @@ class AnthropicModelHandle implements LLMModel {
     readonly contextLength: number,
     readonly maxOutputTokens: number,
     readonly capabilities: readonly LLMCapability[],
+    /** 请求带 fallbacks：回退开着、模型服务报了它有备用模型 */
+    readonly fallbacks: boolean,
     /** 能思考的模型才有：档位取实例配置 */
     readonly thinking?: ThinkingLevels,
   ) {}
@@ -869,6 +876,7 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
       report.contextLength ?? cfg.contextLength,
       report.maxOutputTokens ?? cfg.maxTokens,
       capabilities,
+      cfg.fallbacks && report.fallbacks,
       capabilities.includes(Thinking) ? thinking : undefined,
     );
     provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {

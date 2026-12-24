@@ -124,18 +124,20 @@ function replyEvents(
   return events;
 }
 
-/** 有 Vision 与 Thinking、上下文一百万、输出上限十二万八的模型信息 */
+/** 有 Vision 与 Thinking、上下文一百万、输出上限十二万八、有备用模型的模型信息 */
 const FULL_MODEL = {
   type: 'model',
   id: 'm',
   max_input_tokens: 1_000_000,
   max_tokens: 128_000,
   capabilities: { image_input: { supported: true }, thinking: { types: { adaptive: { supported: true } } } },
+  allowed_fallback_models: ['m2'],
 };
 
-/** 全局 fetch 的替身：GET /v1/models/<id> 按 models 答（没有的 404），其余交给 state.reply；每个请求记进 sent */
+/** 全局 fetch 的替身：GET /v1/models/<id> 按 models 答（没有的 404）、请求头记进 asked，其余交给 state.reply、每个请求记进 sent */
 function stubFetch(models: Record<string, unknown> = { m: FULL_MODEL }) {
   const sent: Sent[] = [];
+  const asked: Headers[] = [];
   const state: { reply: Reply } = { reply: () => sseResponse(replyEvents([{ type: 'text', text: ['好'] }])) };
   vi.stubGlobal(
     'fetch',
@@ -149,6 +151,7 @@ function stubFetch(models: Record<string, unknown> = { m: FULL_MODEL }) {
       };
       const model = /\/v1\/models\/([^/?]+)/.exec(url)?.[1];
       if (model !== undefined) {
+        asked.push(record.headers);
         const info = models[decodeURIComponent(model)];
         return info
           ? Response.json(info)
@@ -158,7 +161,7 @@ function stubFetch(models: Record<string, unknown> = { m: FULL_MODEL }) {
       return state.reply(record);
     }),
   );
-  return { sent, state };
+  return { sent, asked, state };
 }
 
 async function start(config: Record<string, unknown> = {}) {
@@ -228,12 +231,30 @@ describe('请求体', () => {
   });
 
   it('请求带的档位与输出上限照用；关掉回退时不带 fallbacks 与它的 beta', async () => {
-    const { sent } = stubFetch();
+    const { sent, asked } = stubFetch();
     const { handle } = await start({ fallbacks: false });
 
     await collect(handle, { ...ASK, think: 'max', maxTokens: 500 });
 
     expect(sent[0].body).toMatchObject({ max_tokens: 500, output_config: { effort: 'max' } });
+    expect(sent[0].body).not.toHaveProperty('fallbacks');
+    expect(sent[0].headers.get('anthropic-beta')).toBe('thinking-binding-controls-2026-08-01');
+    expect(asked.map(headers => headers.has('anthropic-beta'))).toEqual([false]);
+  });
+
+  it.each([
+    ['报的备用模型是空的', { ...FULL_MODEL, allowed_fallback_models: [] }],
+    ['没报这一项（中转服务自己答的）', { ...FULL_MODEL, allowed_fallback_models: undefined }],
+    ['报的不是列表', { ...FULL_MODEL, allowed_fallback_models: 'm2' }],
+    ['取不到这个模型的信息', undefined],
+  ])('开着回退，%s：不带 fallbacks 与它的 beta', async (_what, info) => {
+    const { sent, asked } = stubFetch(info ? { m: info } : {});
+    const { handle } = await start();
+
+    await collect(handle, ASK);
+
+    // 带着这个 beta 问，Models API 才报备用模型
+    expect(asked.map(headers => headers.get('anthropic-beta'))).toEqual(['server-side-fallback-2026-07-01']);
     expect(sent[0].body).not.toHaveProperty('fallbacks');
     expect(sent[0].headers.get('anthropic-beta')).toBe('thinking-binding-controls-2026-08-01');
   });
@@ -1577,7 +1598,7 @@ describe('模型能力按 Models API 的报告', () => {
 
     expect(sent[0].body).not.toHaveProperty('thinking');
     expect(sent[0].body).not.toHaveProperty('output_config');
-    expect(sent[0].headers.get('anthropic-beta')).toBe('server-side-fallback-2026-07-01');
+    expect(sent[0].headers.has('anthropic-beta')).toBe(false);
   });
 
   it('取不到（404）：记 warn，按配置的上下文、输出上限与缺省能力登记；单模型能力覆盖写了的以覆盖为准', async () => {
