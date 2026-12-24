@@ -56,7 +56,7 @@ interface ChatModelRequest {
 }
 ```
 
-每次调用结束、服务商报了用量时发 `llm:usage`（服务商、模型、调用方、会话、用途、输入、缓存命中、输出），由服务商登记时套的 `metered` 发出，见 [api-llm 的记账](../api/api-llm.md#记账)。连不上、超时、读应答途中断开与 5xx 由登记时套的 `retrying` 退避重试，重试期间带会话 id 的请求报 `session:step`（kind `llm-retry`），见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)。
+每次调用结束、服务商报了用量时发 `llm:usage`（服务商、模型、调用方、会话、用途、输入、缓存命中、输出），由服务商登记时套的 `metered` 发出，见 [api-llm 的记账](../api/api-llm.md#记账)。连不上、超时、读应答途中断开、429 与 5xx 由登记时套的 `retrying` 退避重试，重试期间带会话 id 的请求报 `session:step`（kind `llm-retry`），见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)。
 
 `ChatResponse`：`{ content: string | null; toolCalls?: ToolCall[]; reasoningContent?: string | null; usage?: { promptTokens, completionTokens, totalTokens, cachedPromptTokens?, cacheWritePromptTokens?, reasoningTokens? }; finishReason?: 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other'; replay?: ProviderReplay }`。`cachedPromptTokens` 是 `promptTokens` 中命中 provider 前缀缓存的部分（≤ `promptTokens`），provider 不支持或本次无命中时省略；`undefined`（不可知）与 `0`（明确无命中）语义不同，消费方不要用 `?? 0` 抹平。`cacheWritePromptTokens` 是 `promptTokens` 中这次写进缓存的部分，省略的语义同上。`reasoningTokens` 是 `completionTokens` 中思考用的部分，provider 不报时省略，同样不要抹成 `0`。`toolCalls` 里的函数名是 Aalis 里的原名，发出时的改写与交回之前的换回由服务商适配负责，见 [api-llm 的函数名](../api/api-llm.md#关键类型)。`replay` 是 provider 要随这条回复原样带回的数据，调用方再交回这条 assistant 消息时写进它的 `replay`，见 [api-llm 的要带回的数据](../api/api-llm.md#关键类型)。`finishReason` 是服务商报的结束原因，没报时没有（不可知）；`'length'` 是在输出上限处停下，消费方认截断只看它。翻译线上的值的规则见 [api-llm 的结束原因](../api/api-llm.md#关键类型)。
 
@@ -171,7 +171,7 @@ export default definePlugin({
 - 不要传 `priority`，默认 `0` 即可；用户通过 preference 选默认 model（见 §5）。同名多 provider 并存时，消费方选中哪一家按本插件偏好 > 全局偏好 > priority > 位次（[服务模型](../concepts/service-model.md)）。
 - `capabilities` 要**如实**反映该 model 实际能力——它驱动 media 的多模态处理器注册与前端过滤（§6）。
 - `provide.use` 返回 dispose 函数；实现 `refresh()` 时缓存它以便增删 entry（`packages/plugin-llm-ollama/src/index.ts`）。
-- 登记时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`：拿到用量的调用发 `llm:usage`，自己的 `chat` 与 `chatStream` 不用管记账（[api-llm 的记账](../api/api-llm.md#记账)）；连不上、超时、读应答途中断开与 5xx 报成 `TransientError`，由 `retrying` 退避重试（[api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)）。
+- 登记时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`：拿到用量的调用发 `llm:usage`，自己的 `chat` 与 `chatStream` 不用管记账（[api-llm 的记账](../api/api-llm.md#记账)）；连不上、超时、读应答途中断开、429 与 5xx 报成 `TransientError`，由 `retrying` 退避重试（[api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)）。
 - 模型取自远端列表的，启动时可能临时取不到：照常激活，用 `modelListKeeper` 在后台再取并告诉人原因（[util-openai-compat 的取不到模型列表时](../utils/util-openai-compat.md#取不到模型列表时)）。
 
 ## 5. 消费方标准用法

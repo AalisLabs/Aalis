@@ -110,8 +110,8 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 /** 第一条不是 user 时补在最前面的一条：Messages API 要求第一条是 user，历史按条数截断时可能从 assistant 开始 */
 const EARLIER_CONTEXT = '[系统提示]\n更早的对话不在上下文里';
 
-/** 流里报这两种错误时可以原样重发：过载、服务端内部错误 */
-const TRANSIENT_STREAM_ERRORS = new Set(['overloaded_error', 'api_error']);
+/** 流里报这几种错误时可以原样重发：过载、服务端内部错误、限速 */
+const TRANSIENT_STREAM_ERRORS = new Set(['overloaded_error', 'api_error', 'rate_limit_error']);
 
 /** 线上的结束原因翻成契约的；没列的（如 pause_turn）记 other */
 const FINISH_REASONS: Partial<Record<BetaStopReason, ChatResponse['finishReason']>> = {
@@ -343,7 +343,7 @@ class AnthropicClient {
 
   /**
    * 请求没拿到完整回复时抛出的错误。调用方中止的抛它的中止原因、本插件停用或重载的报中途停下，都不记日志；其余原始错误记 warn：
-   * 停顿超时、连不上、读流途中连接断开、5xx 与流里的过载报成可以重发的 TransientError，别的 API 错误报给人看的错误（状态码、
+   * 停顿超时、连不上、读流途中连接断开、429、5xx 与流里的过载、限速报成可以重发的 TransientError，别的 API 错误报给人看的错误（状态码、
    * 提示与上游说明；400 且这次写了思考档位时末尾写明模型、档位与怎么改），再别的原样抛出。SDK 在信号中止时报的是它自己的
    * 中止错误，这里按信号判是谁中止的
    */
@@ -373,7 +373,7 @@ class AnthropicClient {
     }
     const key = statusHint(err.status);
     const hint = key && t(key);
-    const Failure = err.status >= 500 ? TransientError : TextError;
+    const Failure = err.status === 429 || err.status >= 500 ? TransientError : TextError;
     return new Failure(
       textClauses([
         hint ? t('apiErrorHint', { status: err.status, hint }) : t('apiError', { status: err.status }),

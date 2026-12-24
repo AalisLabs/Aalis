@@ -20,7 +20,7 @@ export default defineLocale<Source>()({
   imageStatus: 'The image request was answered with {status}',
   imageEmpty: 'The image response is empty',
   imageTooLarge: 'The image is larger than the limit of {max} bytes',
-  retryWaiting: 'Lost the connection to the model; retry {n} in {seconds} s',
+  retryWaiting: 'The model request failed; retry {n} in {seconds} s',
   retryRecovered: 'Connection to the model restored',
   retryFailed: 'Retry {n} failed',
   retryStopped: 'Retrying stopped',

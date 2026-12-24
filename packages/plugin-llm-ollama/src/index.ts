@@ -288,12 +288,12 @@ class OllamaClient {
   }
 
   /**
-   * 对话请求的非 2xx 应答：截断后的响应体记 warn，抛出的错误见 httpErrorMessage，5xx 报成可以重发的 TransientError。level 是
+   * 对话请求的非 2xx 应答：截断后的响应体记 warn，抛出的错误见 httpErrorMessage，429 与 5xx 报成可以重发的 TransientError。level 是
    * 这次写进请求的思考档位，不能调的模型没有、没写思考字段
    */
   private apiError(status: number, body: string, model: string, level?: string, label = `Ollama API 错误 (${status})`) {
     this.logger.warn(`${label}: ${bodyExcerpt(body)}`);
-    const Failure = status >= 500 ? TransientError : TextError;
+    const Failure = status === 429 || status >= 500 ? TransientError : TextError;
     const rejected = level === undefined ? undefined : t('thinkingRejected', { model, level });
     return new Failure(httpErrorMessage('Ollama', status, body, rejected));
   }

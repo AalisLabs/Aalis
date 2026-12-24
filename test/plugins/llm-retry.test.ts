@@ -689,6 +689,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
           },
         },
         { kind: '读应答体时连接断开', reply: () => brokenBody(new TypeError('terminated')) },
+        { kind: '429', reply: () => Response.json({ error: { message: 'slow down' } }, { status: 429 }) },
         { kind: '500', reply: () => Response.json({ error: { message: 'down' } }, { status: 500 }) },
         { kind: '503', reply: () => Response.json({ error: { message: 'down' } }, { status: 503 }) },
       ].map(failure => ({ ...c, ...failure })),
@@ -729,7 +730,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
 
   it.each(
     ALL_PATHS.flatMap(c =>
-      [400, 401, 429].map(status => ({
+      [400, 401, 403].map(status => ({
         ...c,
         kind: String(status),
         reply: () => Response.json({ error: { message: 'no' } }, { status }),

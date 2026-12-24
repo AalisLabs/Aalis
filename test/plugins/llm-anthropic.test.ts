@@ -1185,7 +1185,7 @@ describe('函数名至多 128 个字符、只含字母、数字、_ 与 -', () =
 });
 
 describe('出错与重试', () => {
-  it.each([500, 503, 529])('%s：报成可以重发的错误，共发 4 次', async status => {
+  it.each([429, 500, 503, 529])('%s：报成可以重发的错误，共发 4 次', async status => {
     const { sent, state } = stubFetch();
     state.reply = () => Response.json({ type: 'error', error: { type: 'api_error', message: 'down' } }, { status });
     const { app, handle } = await start();
@@ -1197,14 +1197,17 @@ describe('出错与重试', () => {
     expect(sent).toHaveLength(4);
   });
 
-  it('流里报 overloaded_error（还没交出任何一段）：报成可以重发的错误，重发成功', async () => {
+  it.each([
+    'overloaded_error',
+    'rate_limit_error',
+  ])('流里报 %s（还没交出任何一段）：报成可以重发的错误，重发成功', async type => {
     const { sent, state } = stubFetch();
     let first = true;
     state.reply = () => {
       if (!first) return sseResponse(replyEvents([{ type: 'text', text: ['好'] }]));
       first = false;
       const [start] = replyEvents([]);
-      return sseResponse([start, { type: 'error', error: { type: 'overloaded_error', message: 'busy' } }]);
+      return sseResponse([start, { type: 'error', error: { type, message: 'busy' } }]);
     };
     const { app, handle } = await start();
     restore.push(skipRetryWaits(app));
@@ -1218,7 +1221,7 @@ describe('出错与重试', () => {
   it.each([
     { status: 400, hint: undefined },
     { status: 401, hint: '密钥无效或没有权限' },
-    { status: 429, hint: '请求过多或额度不足' },
+    { status: 404, hint: '模型或地址不对' },
   ])('$status：不重试，报状态码、提示与上游说明', async ({ status, hint }) => {
     const { sent, state } = stubFetch();
     state.reply = () =>
