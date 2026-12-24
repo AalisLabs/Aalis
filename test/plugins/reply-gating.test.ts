@@ -109,6 +109,8 @@ interface SetupOptions {
   rooms?: string[];
   /** 会话设置的替身：会话 id → 本会话层的值 */
   sessions?: Record<string, Record<string, unknown>>;
+  /** 各平台档的设置 */
+  platforms?: Record<string, Record<string, unknown>>;
   /** owner 的账号（权限服务的替身，只用 isOwner） */
   owner?: string;
 }
@@ -172,7 +174,7 @@ async function setup(opts: SetupOptions = {}): Promise<Harness> {
     await app.plugins.register(sessionManagerPlugin, {});
   }
 
-  if (opts.sessions) await app.plugins.register(sessionValuesPlugin(opts.sessions), {});
+  if (opts.sessions) await app.plugins.register(sessionValuesPlugin(opts.sessions, opts.platforms), {});
   if (opts.owner) {
     host.provide.use(authority, { isOwner: (_: string, userId?: string) => userId === opts.owner } as never);
   }
@@ -792,6 +794,41 @@ describe('冷却与限速', () => {
     await advance(1_000);
     await h.send(msg('冷却中的第二条'));
     expect(h.contents()).toEqual(['第一条']);
+  });
+
+  it('冷却取得到平台档设的', async () => {
+    const h = await setup({
+      flow: { cooldownSeconds: 0 },
+      sessions: {},
+      platforms: { onebot: { cooldownSeconds: 30 } },
+      rooms: [sid('20001')],
+    });
+    await h.reply(sid('20001'));
+    expect(h.flow().isCoolingDown(sid('20001'))).toBe(true);
+  });
+
+  it('冷却按此刻的设置算：回复之后调小、关掉、调大、打开，下一条消息起都生效', async () => {
+    const G = '20001';
+    const settings = { cooldownSeconds: 600 };
+    const h = await setup({
+      flow: { cooldownSeconds: 0 },
+      sessions: { [sid(G)]: settings },
+      rooms: [sid(G)],
+      trigger: { intervalMode: 'fixed', fixedInterval: 1 },
+    });
+    await h.reply(sid(G));
+    await advance(20_000);
+    for (const [cooldownSeconds, content] of [
+      [600, '原来的 600 秒'],
+      [30, '调小，还没到'],
+      [15, '调小，已经过了'],
+      [0, '关掉'],
+      [60, '重新打开，还没到'],
+    ] as const) {
+      settings.cooldownSeconds = cooldownSeconds;
+      await h.send(groupMsg(G, content));
+    }
+    expect(h.contents()).toEqual(['调小，已经过了', '关掉']);
   });
 
   it('非 agent 出站（指令回复）不设冷却', async () => {

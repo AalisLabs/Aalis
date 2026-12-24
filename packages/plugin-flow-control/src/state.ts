@@ -8,7 +8,8 @@ export interface MutableFlowSessionState {
   /** 所在聊天窗口的多方标记：真人消息经过本相位或回复计数时记下；还不知道时为 undefined */
   multiParty?: boolean;
   mutedUntil: number;
-  cooldownUntil: number;
+  /** 上次回复的时刻；冷却没过没过按判的那一刻的设置算 */
+  lastReplyAt: number;
   /** 滑动窗口内的回复时间戳（用于限速） */
   replyTimestamps: number[];
   /** 各人（账号）窗口内点名她的时间戳 */
@@ -22,7 +23,7 @@ export function createState(platform: string, multiParty?: boolean): MutableFlow
     platform,
     multiParty,
     mutedUntil: 0,
-    cooldownUntil: 0,
+    lastReplyAt: 0,
     replyTimestamps: [],
     calls: new Map(),
     lastSeenAt: Date.now(),
@@ -46,14 +47,14 @@ export function countCall({ calls }: MutableFlowSessionState, userId: string, no
   return mine.length;
 }
 
-/** 会话状态的保留期：超过它未见且无挂起禁言/冷却即淘汰 */
+/** 会话状态的保留期：超过它未见且无挂起禁言即淘汰 */
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** 删除无挂起禁言/冷却且超过 TTL 未见的会话状态，返回删除数 */
+/** 删除无挂起禁言且超过 TTL 未见的会话状态，返回删除数 */
 export function sweepStaleStates(states: Map<string, MutableFlowSessionState>, now: number): number {
   let cleaned = 0;
   for (const [sid, s] of states) {
-    if (s.mutedUntil > now || s.cooldownUntil > now) continue;
+    if (s.mutedUntil > now) continue;
     if (now - s.lastSeenAt > SESSION_TTL_MS) {
       states.delete(sid);
       cleaned++;

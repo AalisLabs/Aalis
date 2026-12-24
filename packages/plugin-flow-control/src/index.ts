@@ -164,12 +164,12 @@ async function run(caps: Caps): Promise<void> {
     window.multiParty !== undefined &&
     audienceIncludes(settingsOf(sessionId, window.platform).audience, window.multiParty);
 
-  /** agent 真实回复一次：补全会话元数据，设冷却、记限速时间戳 */
+  /** agent 真实回复一次：补全会话元数据，记下这一刻（冷却从它算起）与限速时间戳 */
   function recordReply(sessionId: string, platform: string, multiParty?: boolean): void {
     const s = getOrCreate(sessionId, platform, multiParty);
     const e = settingsOf(sessionId, s.platform);
     const now = Date.now();
-    if (e.cooldownSeconds > 0) s.cooldownUntil = now + e.cooldownSeconds * 1000;
+    s.lastReplyAt = now;
     s.replyTimestamps.push(now);
     // 裁剪：只留限速窗口内的，否则活跃会话会无界增长。限速关闭(window<=0)时根本不被读，直接清空。
     s.replyTimestamps = e.rateLimitWindow > 0 ? s.replyTimestamps.filter(t => t > now - e.rateLimitWindow * 1000) : [];
@@ -195,7 +195,7 @@ async function run(caps: Caps): Promise<void> {
     },
     isCoolingDown(sessionId) {
       const s = states.get(sessionId);
-      return !!s && Date.now() < s.cooldownUntil;
+      return !!s && Date.now() < s.lastReplyAt + settingsOf(sessionId, s.platform).cooldownSeconds * 1000;
     },
     isRateLimited(sessionId) {
       const s = states.get(sessionId);
@@ -303,7 +303,7 @@ async function run(caps: Caps): Promise<void> {
     recordReply(msg.sessionId, window.platform, window.multiParty);
   });
 
-  // 长寿进程下避免 states 无限增长：每天扫描一次，清理 30 天未见且无禁言/冷却挂起的会话
+  // 长寿进程下避免 states 无限增长：每天扫描一次，清理 30 天未见且无禁言挂起的会话
   const SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
   const sweepTimer = setInterval(() => {
     const cleaned = sweepStaleStates(states, Date.now());

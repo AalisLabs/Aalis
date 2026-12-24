@@ -70,7 +70,7 @@ describe('flow-control state', () => {
     const s = createState('cli');
     expect(s.platform).toBe('cli');
     expect(s.mutedUntil).toBe(0);
-    expect(s.cooldownUntil).toBe(0);
+    expect(s.lastReplyAt).toBe(0);
     expect(s.replyTimestamps).toEqual([]);
   });
 
@@ -97,7 +97,7 @@ describe('flow-control state', () => {
 });
 
 describe('flow-control TTL 清扫', () => {
-  it('超过 TTL 未见且无挂起禁言/冷却的会话被删，其余保留', () => {
+  it('超过 TTL 未见且无挂起禁言的会话被删，其余保留', () => {
     const now = Date.now();
     const stale = createState('onebot');
     stale.lastSeenAt = now - SESSION_TTL_MS - 1;
@@ -106,21 +106,17 @@ describe('flow-control TTL 清扫', () => {
     const muted = createState('onebot');
     muted.lastSeenAt = now - SESSION_TTL_MS - 1;
     muted.mutedUntil = now + 60_000;
-    const cooling = createState('onebot');
-    cooling.lastSeenAt = now - SESSION_TTL_MS - 1;
-    cooling.cooldownUntil = now + 1_000;
     const states = new Map([
       ['stale', stale],
       ['recent', recent],
       ['muted', muted],
-      ['cooling', cooling],
     ]);
 
     expect(sweepStaleStates(states, now)).toBe(1);
-    expect([...states.keys()].sort()).toEqual(['cooling', 'muted', 'recent']);
+    expect([...states.keys()].sort()).toEqual(['muted', 'recent']);
   });
 
-  it('禁言/冷却到期后同一会话在下一次清扫时被删', () => {
+  it('禁言到期后同一会话在下一次清扫时被删', () => {
     const now = Date.now();
     const s = createState('onebot');
     s.lastSeenAt = now - SESSION_TTL_MS - 1;
