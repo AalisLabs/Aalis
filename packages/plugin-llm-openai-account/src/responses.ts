@@ -144,7 +144,7 @@ const toolOf = (tool: ToolDefinition): Item => ({
 
 /**
  * 一条消息（prepareLLMMessages 之后只有四种角色）写成的输入条目：assistant 带着这个登记（clientId）的 replay 时原样放回它的输出
- * 条目，否则写正文与函数调用；tool 写成 function_call_output；user 写正文与图（images 是取好的）；后面的 system 写成 developer
+ * 条目，否则写正文与函数调用；tool 写成 function_call_output；user 写正文与图（images 是取好的）；system 写成 developer
  * （system 角色的条目不收）
  */
 function itemsOf(m: Message, images: Item[], clientId: string): Item[] {
@@ -284,10 +284,15 @@ export class ResponsesClient {
     const timer = idleTimeout(this.timeout, requestSignal(request, AbortSignal.any([this.activation, untilSignOut])));
     let received = false;
     try {
-      const { res, grant } = await sendAs(this.account, timer.signal, ({ token, clientId }) =>
+      const { res, grant } = await sendAs(this.account, timer.signal, async ({ token, clientId }) =>
         this.network.fetchFixed(`${RESOURCE}/responses`, {
           method: 'POST',
-          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+            // 服务端按它认同一段对话：不带时前缀缓存很少命中
+            ...(request.sessionId ? { 'session-id': await this.account.conversationId(request.sessionId) } : {}),
+          },
           body: JSON.stringify(bodyFor(clientId)),
           signal: timer.signal,
         }),
@@ -404,8 +409,8 @@ export class ResponsesClient {
 
   /**
    * 交回按登记写请求体的函数：历史里的 replay 只带给产生它的登记（见 itemsOf），用哪个登记发要到取得令牌、或回 401 换了令牌才知道，
-   * 图在这之前取好。开头连续的系统消息进 instructions，之后的写成输入条目；requireImages 时整个请求一张图都没留下就抛。不发采样
-   * 参数与输出上限（订阅额度下不收），能推理的模型写档位，推理的加密内容要回来（store: false 下带回下一轮靠它）。
+   * 图在这之前取好。系统消息都写成输入条目，不用 instructions：从 GPT-6.2 起它不进前缀缓存。requireImages 时整个请求一张图都没
+   * 留下就抛。不发采样参数与输出上限（订阅额度下不收），能推理的模型写档位，推理的加密内容要回来（store: false 下带回下一轮靠它）。
    * 档位来自发起时的模型列表，发出时已经换了账号的不写（那个账号的列表里可能没有这一档），由服务端定
    */
   private async body(
@@ -415,23 +420,14 @@ export class ResponsesClient {
   ): Promise<(clientId: string) => Record<string, unknown>> {
     const { listedFor } = this;
     const prepared = prepareLLMMessages(request.messages);
-    let head = 0;
-    while (head < prepared.length && prepared[head].role === 'system') head++;
-    const instructions = prepared
-      .slice(0, head)
-      .map(m => m.content ?? '')
-      .filter(content => content.trim())
-      .join('\n\n');
-    const rest = prepared.slice(head);
     const images = await Promise.all(
-      rest.map(m => (m.role === 'user' && m.images?.length ? this.images(m.images, request) : [])),
+      prepared.map(m => (m.role === 'user' && m.images?.length ? this.images(m.images, request) : [])),
     );
     if (request.requireImages && images.every(kept => kept.length === 0))
       throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
     return clientId => ({
       model,
-      ...(instructions ? { instructions } : {}),
-      input: rest.flatMap((m, i) => itemsOf(m, images[i], clientId)),
+      input: prepared.flatMap((m, i) => itemsOf(m, images[i], clientId)),
       ...(request.tools?.length
         ? { tools: request.tools.map(toolOf), ...(request.toolChoice && { tool_choice: request.toolChoice }) }
         : {}),

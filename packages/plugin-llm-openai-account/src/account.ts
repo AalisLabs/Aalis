@@ -290,6 +290,17 @@ export class Account {
   }
 
   /**
+   * 会话 sessionId 告诉模型服务用的编号，登录过才有：由这台机器的标识与会话 id 算出，写成 UUID，同一个会话每次、重启之后都一样，不另存。
+   * 会话 id 里有聊天账号，不直接发
+   */
+  async conversationId(sessionId: string): Promise<string> {
+    const { hostId } = this.creds as Credentials;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${hostId}\n${sessionId}`));
+    const hex = Buffer.from(digest).toString('hex');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  }
+
+  /**
    * 模型请求用的 access token：现在的快到期了、或正是 rejected（服务端拒了的那一枚）时排队续期，rejected 已经换掉了的不看它。
    * 同时要换同一枚的几个请求共用排着或在途的那一次，成没成都交给每个等它的，它落定之前不另排；没登录（含点了退出登录、还没
    * 排到）、登录失效时抛给人看的错。signal 先结束时只是这个请求不再等，按它的原因抛出，续期照旧做完、存好

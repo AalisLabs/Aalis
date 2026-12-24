@@ -747,7 +747,7 @@ describe('登记模型', () => {
 });
 
 describe('请求体', () => {
-  it('流式发到 /v1/responses：带令牌与模型，store 关掉，开头的系统消息进 instructions，默认档位，不发采样与输出上限', async () => {
+  it('流式发到 /v1/responses：带令牌与模型，store 关掉，默认档位，不发采样与输出上限', async () => {
     const { handles, sent } = await start({ credentials: signedIn() });
 
     await collect(first(handles()), {
@@ -764,8 +764,10 @@ describe('请求体', () => {
     expect(request.headers.get('authorization')).toBe('Bearer at-1');
     expect(request.json).toEqual({
       model: 'gpt-a',
-      instructions: '你是 Aalis',
-      input: [{ role: 'user', content: '在吗' }],
+      input: [
+        { role: 'developer', content: '你是 Aalis' },
+        { role: 'user', content: '在吗' },
+      ],
       reasoning: { effort: 'medium' },
       include: ['reasoning.encrypted_content'],
       store: false,
@@ -773,7 +775,23 @@ describe('请求体', () => {
     });
   });
 
-  it('后面的系统消息写成 developer；图片内联成 data URL（网址形式的经网络服务取回）', async () => {
+  it('会话的编号写在 session-id 头里：同一个会话重启之后也一样，别的会话、别的机器不一样，不带会话 id 本身', async () => {
+    const saved = signedIn();
+    const idOf = async (credentials: ReturnType<typeof signedIn>, sessionId?: string) => {
+      const { handles, sent } = await start({ credentials });
+      await collect(first(handles()), { ...ASK, sessionId });
+      return responsesOf(sent)[0].headers.get('session-id');
+    };
+    const id = await idOf(saved, 'onebot:10000:private:20001');
+
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(await idOf(saved, 'onebot:10000:private:20001')).toBe(id);
+    expect(await idOf(saved, 'onebot:10000:private:20002')).not.toBe(id);
+    expect(await idOf({ ...saved, hostId: 'urn:uuid:other' }, 'onebot:10000:private:20001')).not.toBe(id);
+    expect(await idOf(saved)).toBeNull();
+  });
+
+  it('系统消息都写成 developer，留在原处；图片内联成 data URL（网址形式的经网络服务取回）', async () => {
     const { handles, sent } = await start({ credentials: signedIn() });
 
     await collect(first(handles()), {

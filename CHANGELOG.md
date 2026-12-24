@@ -145,6 +145,7 @@
 - @aalis/plugin-network：经代理出口没建成隧道的当场失败，报错写明是哪个出口、到哪里、为什么。原先代理正常断开（代理地址填成了 SOCKS 端口就会）或应答不对时，两道 fetch 不停地重连代理，直到请求的时限；`http_request` 报的只有一句 `fetch failed`，连接时才判出目标不许访问的也是。
 - @aalis/plugin-tools：「受限工具执行」的日志里，参数至多写 2000 字，超出的截掉、写明一共多少字。原先整份写，画图的标记、写文件的正文可以有几百 KB，日志很快被占满。
 - @aalis/api-vectorstore（破坏性）、@aalis/plugin-vectorstore-flat、@aalis/plugin-vectorstore-lancedb：`VectorStoreService` 新增必须实现的 `list(filter)`：交回匹配的向量的 metadata，一条向量一份，不带向量与分数，次序不定；没有匹配的交回空数组，空对象匹配全部，匹配规则与 `search`、`deleteByFilter` 相同。自己提供向量库的插件要补上它。
+- @aalis/plugin-llm-openai-account、@aalis/api-llm：用 ChatGPT 账号的模型时，同一段对话的前缀缓存命中得了：请求带上按会话算出的编号（`session-id` 头），系统提示改写成输入开头的 `developer` 条目。原先几乎每次都按没缓存的计用量。会话 id 不发出去，里面有聊天账号。
 - @aalis/plugin-tool-onebot、@aalis/plugin-adapter-onebot：新工具 `onebot_get_recent_msgs`（`onebot-daily` 分组，随 `groupInfo.enabled`）：看当前会话那个 QQ 群或私聊在平台上最近的几条消息，缺省 10 条、至多 20 条，她自己发的也在内。发的消息、转发、文件没等到回执（「结果未知」）时，靠它核实到底发出去没有，原先只能干等或重发，重发可能出两份。只看当前会话的，不收目标参数；取回来的不进会话历史、不触发回复。门槛同 `onebot_get_msg`：0 级、不确认。适配器把取历史的应答里各条的正文归一成消息段，实现端写成带 CQ 码的一串时读出来一样。
 - @aalis/plugin-tool-onebot、@aalis/plugin-adapter-onebot、@aalis/api-platform：新工具 `onebot_get_recent_msgs`（`onebot-daily` 分组，随 `groupInfo.enabled`）：看当前会话那个 QQ 群或私聊在平台上最近的几条消息，缺省 10 条、至多 20 条，她自己发的也在内，时间写到秒；放不进单条结果的上限时写明更早的几条没给。发的消息、转发、文件没等到回执（「结果未知」）时，靠它核实到底发出去没有，原先只能干等或重发，重发可能出两份。只看当前会话的，不收目标参数；取回来的不进会话历史、不触发回复。门槛同 `onebot_get_msg`：0 级、不确认。适配器把取历史的应答里各条的正文归一成消息段，实现端写成带 CQ 码的一串时读出来一样。api-platform 新增 `oneBotSentAt`：实现端给的发送时间（秒，数字或数字串）换成毫秒，两个插件用同一个认法。
 - @aalis/plugin-tool-onebot：精华列表与当场获取的合并转发里，文件写成 `[文件:名字]`，原先写 `[file]`，看不出是什么文件。

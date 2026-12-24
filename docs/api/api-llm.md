@@ -21,7 +21,7 @@ interface ChatModelRequest {
   requireImages?: boolean;       // 整份请求至少要留下一张图片，否则不发请求
   think?: string;                // 深度思考的档位 id，见下文「深度思考的档位」
   purpose?: string;              // 记账：这次调用做什么用，见下文「记账」
-  sessionId?: string;            // 记账：所在的会话
+  sessionId?: string;            // 所在的会话：记账，提供方也可以拿它让服务商认出同一段对话
   caller?: string;               // 记账：调用方的插件实例，由绑定接口填
 }
 // 不含 model / provider——entry 本身已绑定到具体 model
