@@ -1108,11 +1108,13 @@ it.each([2 ** 53, 2.5])('邻居时间戳 %s 非法时，召回只保留命中并
   await w.live(2, '命中');
   const read = vi
     .spyOn(mem, 'readEntries')
+    // 先看命中还在不在历史里
+    .mockResolvedValueOnce([entry(reply(2, '命中'))])
     .mockResolvedValueOnce([reply(2, '命中'), reply(timestamp, '坏时间')].map(entry));
   const result = await w.recall();
   expect(result.results[0].text).toContain('命中');
   expect(result.results[0].context).toBeUndefined();
-  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it('召回读完第一页后切换后端，后续页和回合截断点仍取自开始时的后端', async () => {
@@ -2964,13 +2966,15 @@ it('命中点在页尾时继续取后文，凑够扩窗条数不再翻页', asyn
   const w = await start({ window: 1 });
   await w.live(2, '命中');
   const read = vi.spyOn(mem, 'readEntries');
+  // 先看命中还在不在历史里
+  read.mockResolvedValueOnce([entry(reply(2, '命中'))]);
   read.mockResolvedValueOnce([reply(1, '前文'), reply(2, '命中')].map(entry));
   read.mockResolvedValueOnce([entry(reply(3, '紧随'))]);
   expect((await w.recall()).results[0].context).toMatchObject([
     { text: expect.stringContaining('前文') },
     { text: expect.stringContaining('紧随') },
   ]);
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(3);
 });
 
 it('清空前读出的页在恢复后才返回，不误判为时间倒退，也不漏掉等待中的新消息', async () => {

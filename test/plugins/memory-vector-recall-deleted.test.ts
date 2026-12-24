@@ -1,0 +1,224 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { contributions } from '../../packages/api-contributions/src/index.js';
+import { embedding } from '../../packages/api-embedding/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
+import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
+import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
+import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
+import { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { recordToolCalls } from '../fixtures/tool-call.js';
+import { turnInput } from '../fixtures/turn-input.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
+
+// ════════════════════════════════════════════════════════════
+// 召回的命中以会话历史为准：它的位置在历史里已经没有、而历史里还有比它更早的，就是回滚或单条删掉的，不收，名额让给下一个。
+// 历史里没有更早的（只清过消息历史、换过记忆后端）、历史读不出来、记忆服务不在时照旧收。开轮自动带进来的与 memory_recall 同一处
+// 判断，每条用例两处都看。向量库是平面库，各条向量由用例直接写进去：删除的通知没听到时库里就是这个样子
+// ════════════════════════════════════════════════════════════
+
+const A = 'webui:a';
+const B = 'webui:b';
+const line = (sessionId: string, timestamp: number) => `${sessionId} 第 ${timestamp} 句`;
+const apps: App[] = [];
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+});
+
+/** topK 是 3。vectors 是库里的各条，从最像检索词的到最不像的；history 是历史里还有的 */
+async function setup({
+  vectors,
+  history,
+}: {
+  vectors: readonly (readonly [sessionId: string, timestamp: number])[];
+  /** null 时没有记忆服务 */
+  history: readonly (readonly [sessionId: string, timestamp: number])[] | null;
+}) {
+  const warns: string[] = [];
+  const logger = {
+    ...silentLogger(),
+    warn: (message: string) => void warns.push(message),
+    child: () => logger,
+  } as Logger;
+  const app = new App({ logger });
+  apps.push(app);
+  await registerHubs(app);
+  const host = app.bind({ provide, contributions, events, services });
+  const store = new FlatVectorStore(memoryStorage(new Map()), 'data:/vectors.json');
+  for (const [i, [sessionId, timestamp]] of vectors.entries()) {
+    const score = 0.9 - i * 0.05;
+    const metadata = { sessionId, role: 'user', timestamp, content: line(sessionId, timestamp) };
+    await store.add([score, Math.sqrt(1 - score * score)], metadata);
+  }
+  const { service, handlers } = recordToolCalls();
+  host.provide.use(tools, service);
+  const provideEmbedding = () => host.provide.use(embedding, { embed: async () => [1, 0] });
+  const withdrawEmbedding = provideEmbedding();
+  host.provide.use(vectorstore, store);
+  host.provide.use(sessionManager, sessionTableManager([{ id: A }, { id: B }]));
+  let mem: MemoryService | undefined;
+  if (history) {
+    await app.plugins.register(memoryInMemory);
+    mem = host.services.use.get(memory)!;
+    for (const [sessionId, timestamp] of history)
+      await mem.saveMessage(sessionId, { role: 'user', content: '历史里的', timestamp });
+  }
+  const readEntries = mem && vi.spyOn(mem, 'readEntries');
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(memoryVector, {
+    search: { topK: 3, timeWeight: 0, minScore: 0 },
+    contextExpand: { window: 0 },
+    crossSessionRecall: true,
+  });
+  // 启动时依次补收两个会话，各读一次；读到后一个之后清零，之后数的都是召回读的
+  if (readEntries) await vi.waitFor(() => expect(readEntries).toHaveBeenCalledWith(B, expect.anything()));
+  readEntries?.mockClear();
+  /** 开轮自动带进来的与 memory_recall 各召回一次，交回两处各召回到哪几句 */
+  async function recalled(signal?: AbortSignal) {
+    const spec = host.contributions.use.collect('agent:prompt').find(v => v.spec.id === 'memory-vector')!.spec;
+    const archived = { role: 'user' as const, content: '检索词' };
+    const block = await spec.build({
+      sessionId: A,
+      inputs: [turnInput({ sessionId: A, platform: 'webui', content: archived.content }, archived)],
+      messages: [],
+      platform: 'webui',
+      dryRun: false,
+      tools: new Set(),
+      signal,
+    });
+    const passiveReads = readEntries?.mock.calls.length;
+    const tool = JSON.parse(
+      await handlers.get('memory_recall')!({ query: '检索词' }, { sessionId: A, platform: 'webui', signal }),
+    );
+    const found = (text: unknown) => (String(text ?? '').match(/webui:\w 第 \d+ 句/g) ?? []).sort();
+    return {
+      passive: found(block),
+      tool: tool.error ?? found(tool.results.map((r: { text: string }) => r.text).join('\n')),
+      passiveReads,
+    };
+  }
+  return { app, warns, bus: host.events.use, provideEmbedding, withdrawEmbedding, store, mem, recalled };
+}
+
+/** 会话 A 的历史读不出来，读之前先叫 before */
+function failReads(mem: MemoryService, before: () => void) {
+  const { readEntries } = Object.getPrototypeOf(mem) as MemoryService;
+  vi.spyOn(mem, 'readEntries').mockImplementation(async (sessionId, page) => {
+    if (sessionId !== A) return readEntries.call(mem, sessionId, page);
+    before();
+    throw new Error('SQLITE_BUSY: database is locked');
+  });
+}
+
+describe('召回以会话历史为准', () => {
+  it('历史里已经没有、而还有更早的：不收，名额让给下一个；向量不在召回里删', async () => {
+    const { store, recalled } = await setup({
+      vectors: [
+        [A, 30],
+        [A, 40],
+        [A, 20],
+        [B, 30],
+        [A, 10],
+      ],
+      history: [
+        [A, 10],
+        [A, 20],
+        [B, 10],
+        [B, 30],
+      ],
+    });
+    const expected = [line(A, 10), line(A, 20), line(B, 30)];
+    expect(await recalled()).toMatchObject({ passive: expected, tool: expected });
+    expect(await store.size()).toBe(5);
+  });
+
+  it('嵌入服务不在、向量记忆等着它的那段时间回滚：它听不到，嵌入回来之后也召回不到', async () => {
+    const sentences = [
+      [A, 20],
+      [A, 10],
+    ] as const;
+    const w = await setup({ vectors: sentences, history: sentences });
+    w.withdrawEmbedding();
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin(memoryVector.name)?.state).toBe('pending');
+    await w.mem!.deleteMessagesByTimestamps(A, [20]);
+    await w.bus.emit('memory:messages-deleted', { sessionId: A, timestamps: [20] });
+    w.provideEmbedding();
+    await pluginsSettled(w.app);
+    expect(await w.store.size()).toBe(2);
+    expect(await w.recalled()).toMatchObject({ passive: [line(A, 10)], tool: [line(A, 10)] });
+  });
+
+  it('历史里没有更早的照旧收：会话的历史清空了，清空之后又说了话，或从头换过一份', async () => {
+    const { recalled } = await setup({
+      vectors: [
+        [A, 10],
+        [A, 20],
+        [B, 10],
+      ],
+      history: [[B, 50]],
+    });
+    const expected = [line(A, 10), line(A, 20), line(B, 10)];
+    expect(await recalled()).toMatchObject({ passive: expected, tool: expected });
+  });
+
+  it('历史读不出来的会话照旧收、只试一次，别的会话照判', async () => {
+    const { recalled, mem, warns } = await setup({
+      vectors: [
+        [A, 20],
+        [A, 30],
+        [B, 20],
+        [B, 10],
+      ],
+      history: [
+        [A, 10],
+        [B, 10],
+      ],
+    });
+    failReads(mem!, () => {});
+    const expected = [line(A, 20), line(A, 30), line(B, 10)];
+    expect(await recalled()).toMatchObject({ passive: expected, tool: expected });
+    const failure = `读会话历史失败，分不出删掉的，这个会话的命中照旧收 (session=${A}):`;
+    // 两处各召回一次
+    expect(warns).toEqual([failure, failure]);
+  });
+
+  it('读历史的途中这一轮被停下、读随之失败：不告警', async () => {
+    const { recalled, mem, warns } = await setup({ vectors: [[A, 20]], history: [[A, 10]] });
+    const turn = new AbortController();
+    failReads(mem!, () => turn.abort());
+    expect(await recalled(turn.signal)).toMatchObject({ passive: [], tool: '调用已中止' });
+    expect(warns).toEqual([]);
+  });
+
+  it('没记时间戳的向量认不出位置：不去读历史，memory_recall 照旧收', async () => {
+    const { store, recalled } = await setup({ vectors: [], history: [[A, 10]] });
+    await store.add([1, 0], { sessionId: A, role: 'user', content: line(A, 0) });
+    expect(await recalled()).toEqual({ passive: [], tool: [line(A, 0)], passiveReads: 0 });
+  });
+
+  it('记忆服务不在时照旧收', async () => {
+    const { recalled } = await setup({ vectors: [[A, 20]], history: null });
+    expect(await recalled()).toMatchObject({ passive: [line(A, 20)], tool: [line(A, 20)] });
+  });
+
+  it('都还在历史里时，每个命中只读一次；有删掉的时候，每个会话的第一条也只读一次', async () => {
+    const sentences = [
+      [A, 20],
+      [A, 30],
+      [A, 40],
+    ] as const;
+    const intact = await setup({ vectors: sentences, history: [[A, 10], ...sentences] });
+    expect((await intact.recalled()).passiveReads).toBe(3);
+    const rolledBack = await setup({ vectors: sentences, history: [[A, 10]] });
+    expect(await rolledBack.recalled()).toEqual({ passive: [], tool: [], passiveReads: 4 });
+  });
+});

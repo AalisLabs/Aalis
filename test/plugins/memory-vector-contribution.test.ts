@@ -1569,7 +1569,7 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
 
 describe('扩窗的读量：每个命中只读它附近的一段', () => {
   const MINUTE = 60_000;
-  /** 被动召回一次，交回 readEntries 读回的条数、调用次数、各次读回的正文与条数上限，以及注入的片段 */
+  /** 被动召回一次，交回扩窗时 readEntries 读回的条数、调用次数、各次读回的正文与条数上限，以及注入的片段 */
   async function recallOnce(rows: Array<[content: string, timestamp: number]>, hitAt: number[]) {
     const { host, assembly } = await setup({
       withMemory: true,
@@ -1585,7 +1585,10 @@ describe('扩窗的读量：每个命中只读它附近的一段', () => {
     const pages: Array<{ limit: number; contents: string[] }> = [];
     vi.spyOn(mem, 'readEntries').mockImplementation(async (...args) => {
       const page = await read(...args);
-      pages.push({ limit: args[1].limit, contents: page.map(entry => String(entry.message.content)) });
+      const { after = 0, limit } = args[1];
+      // 扩窗之前先看各命中还在不在历史里，每个命中读它那一条，不算
+      if (limit > 1 || !hitAt.includes(after + 1))
+        pages.push({ limit, contents: page.map(entry => String(entry.message.content)) });
       return page;
     });
     const messages = baseMessages();
@@ -1677,9 +1680,9 @@ describe('扩窗的读量：每个命中只读它附近的一段', () => {
     expect(read.shown).toEqual(['前#2', '前#3', '命中0', '后#1', '后#2']);
   });
 
-  it('命中所在的会话里已经没有消息：读一次空页、问一次会话开头就停', async () => {
+  it('命中所在的会话里已经没有消息：判它是不是删掉的问一次会话开头，扩窗读一次空页、再问一次会话开头就停', async () => {
     const read = await recallOnce([], [BASE_TS]);
-    expect({ rows: read.rows, calls: read.calls }).toEqual({ rows: 0, calls: 2 });
+    expect({ rows: read.rows, calls: read.calls }).toEqual({ rows: 0, calls: 3 });
   });
 
   it('后一个命中前一小时里没有消息：向前扩读到前一段读到的地方为止，不重读前一段，每页至多 500 条', async () => {

@@ -447,7 +447,28 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 检索并排序：search → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序取前 topK 名。
+   * 命中的这一句是不是从历史里删掉的（回滚、单条删除）：它的位置上已经没有消息，而历史里还有比它更早的。向量还没删成、删的时候
+   * 向量记忆不在，靠这里不召回；只是不收，不删向量。历史里没有更早的不算：只清过消息历史、换过记忆后端的，向量是有意留着的；
+   * 历史读不出来也不算。firsts 记各会话历史里第一条的时间戳，没有历史、读不出来的记 Infinity：每个会话只问一次
+   */
+  async function isDeleted(mem: MemoryService, hit: RankedHit, firsts: Map<string, number>, signal?: AbortSignal) {
+    const { sessionId, timestamp } = hit.metadata as { sessionId: string; timestamp: unknown };
+    const next = async (after?: number) =>
+      (await mem.readEntries(sessionId, { after, limit: 1 }))[0]?.message.timestamp ?? Number.POSITIVE_INFINITY;
+    if (!isTimestamp(timestamp) || (firsts.get(sessionId) ?? timestamp - 1) >= timestamp) return false;
+    try {
+      if ((await next(timestamp - 1)) === timestamp) return false;
+      if (!firsts.has(sessionId)) firsts.set(sessionId, await next());
+    } catch (err) {
+      signal?.throwIfAborted();
+      firsts.set(sessionId, Number.POSITIVE_INFINITY);
+      logger.use.warn(`读会话历史失败，分不出删掉的，这个会话的命中照旧收 (session=${sessionId}):`, err);
+    }
+    return firsts.get(sessionId)! < timestamp;
+  }
+
+  /**
+   * 检索并排序：search → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序取前 topK 名，删掉的不占名额。
    * 所在会话：由存储只在 sessions 的向量里找（search 的 filter），别的会话的高分向量占满全库最近的那一批时照样召回到。它在查询向量
    * 算好之后才取：算的途中（一次模型请求）删掉的、移出范围的会话不找。
    * present 里的向量（`<会话>|<时间戳>`，按条列出）当作库里没有：检索按它们的条数多取，去掉之后仍只留最近的 topK 乘以倍数那么多条
@@ -525,7 +546,13 @@ async function run(caps: Caps): Promise<void> {
           '不再需要时可用指令 clear all -t vector 清空向量库，由新消息重建。',
       );
     }
-    return ranked.sort((a, b) => b.finalScore - a.finalScore).slice(0, topK);
+    const kept: RankedHit[] = [];
+    const firsts = new Map<string, number>();
+    for (const hit of ranked.sort((a, b) => b.finalScore - a.finalScore)) {
+      if (kept.length >= topK) break;
+      if (!mem || !(await isDeleted(mem, hit, firsts, signal))) kept.push(hit);
+    }
+    return kept;
   }
 
   /**
