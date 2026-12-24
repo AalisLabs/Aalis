@@ -231,6 +231,30 @@ describe('请求', () => {
     }
   });
 
+  it('没有字、没有图、没有工具调用的 user、assistant、system 消息不发；工具结果与带工具调用的空着照发', async () => {
+    const sent = stubFetch();
+    const { model } = await start({ sendsReasoning: true });
+    const call = { id: 'c1', type: 'function' as const, function: { name: 'zz_time', arguments: '{}' } };
+    const messages: ChatModelRequest['messages'] = [
+      { role: 'system', content: '' },
+      { role: 'user', content: '' },
+      { role: 'assistant', content: ' \n', reasoningContent: '想了想' },
+      { role: 'assistant', content: null },
+      // 图一张都没取到
+      { role: 'user', content: '', images: ['data:image/png;base64,'] },
+      { role: 'user', content: '几点了' },
+      { role: 'assistant', content: '', toolCalls: [call] },
+      { role: 'tool', content: '', toolCallId: 'c1' },
+    ];
+    for (const body of await bodiesOf(model('zz-think'), sent, ask({ messages }))) {
+      expect(body.messages).toEqual([
+        { role: 'user', content: '几点了' },
+        { role: 'assistant', content: '', tool_calls: [call] },
+        { role: 'tool', content: '', tool_call_id: 'c1' },
+      ]);
+    }
+  });
+
   it('sendsReasoning 开着时消息里的思考写成 reasoning_content（没有思考的不写），关着不写', async () => {
     const messages: ChatModelRequest['messages'] = [
       { role: 'user', content: '几点了' },
@@ -305,10 +329,10 @@ describe('图', () => {
     }
   });
 
-  it('user 消息只有图、没有文字时只发图片段', async () => {
+  it.each(['', ' \n'])('user 消息只有图、文字是 %j 时只发图片段', async content => {
     const sent = stubFetch();
     const { model } = await start();
-    const request = ask({ messages: [{ role: 'user', content: '', images: [IMAGE] }] });
+    const request = ask({ messages: [{ role: 'user', content, images: [IMAGE] }] });
     for (const body of await bodiesOf(model('zz-think'), sent, request)) {
       expect(body.messages[0].content).toEqual([imagePart]);
     }

@@ -56,6 +56,20 @@ describe('Ollama 兼容接口的音频格式', () => {
     ]);
   });
 
+  it('没有字的消息正文写成空串：兼容接口只在带工具调用时收 null，否则整份请求按 400 拒', async () => {
+    const { model, sent } = await start();
+    const call = { id: 'c1', type: 'function' as const, function: { name: 'zz_t', arguments: '{}' } };
+    await model.chat({
+      messages: [
+        { role: 'user', content: '' },
+        { role: 'assistant', content: null, toolCalls: [call] },
+        { role: 'tool', content: '', toolCallId: 'c1' },
+        ...ask('data:audio/wav;base64,AAAA').messages,
+      ],
+    });
+    expect(sent[0]?.messages.slice(0, 3).map(m => m.content)).toEqual(['', '', '']);
+  });
+
   const DATA_URL_ONLY = 'Ollama 兼容接口的音频只收 data:audio/<格式>;base64, 形式（插件不读本地路径与链接）';
   it.each([
     ['认不出的音频类型', 'data:audio/flac;base64,AAAA', 'Ollama 兼容接口不接受 flac 音频'],

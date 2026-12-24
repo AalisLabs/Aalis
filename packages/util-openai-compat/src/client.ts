@@ -369,7 +369,8 @@ export class CompatClient {
       clash => new TextError(t('toolNameClash', { provider: this.dialect.provider, limit: NAME_LIMIT, ...clash })),
     );
     const prepared = prepareLLMMessages(request.messages);
-    const messages = await Promise.all(prepared.map(m => this.toAPIMessage(m, request)));
+    const converted = await Promise.all(prepared.map(m => this.toAPIMessage(m, request)));
+    const messages = converted.filter(m => m !== undefined);
     if (
       request.requireImages &&
       !messages.some(m => Array.isArray(m.content) && m.content.some(part => part.type === 'image_url'))
@@ -699,9 +700,10 @@ export class CompatClient {
 
   /**
    * 转成线上的消息格式。调用方已经 prepareLLMMessages 处理过：role 已是 WellKnownRole，自定义 role 与 kind 的前缀已拼进
-   * content
+   * content。没有字、没有图（含一张都没取到的）、没有工具调用的什么也没说，不发：有的端点为一条空消息拒掉整份请求，历史里留着
+   * 一条，这个会话之后的每次请求都被拒。工具结果要与调用配对，空着照发
    */
-  private async toAPIMessage(msg: Message, request: ChatModelRequest): Promise<APIMessage> {
+  private async toAPIMessage(msg: Message, request: ChatModelRequest): Promise<APIMessage | undefined> {
     const apiMsg: APIMessage = {
       role: msg.role,
       content: msg.content,
@@ -712,14 +714,14 @@ export class CompatClient {
       msg.images && msg.images.length > 0 && msg.role === 'user' ? await this.inlineImages(msg.images, request) : [];
     if (images.length > 0) {
       const parts: APIMessagePart[] = [];
-      if (msg.content) {
+      if (isNonBlank(msg.content)) {
         parts.push({ type: 'text', text: msg.content });
       }
       for (const img of images) {
         parts.push({ type: 'image_url', image_url: { url: img } });
       }
       apiMsg.content = parts;
-    }
+    } else if (!isNonBlank(msg.content) && !msg.toolCalls?.length && msg.role !== 'tool') return undefined;
 
     if (this.dialect.sendsReasoning && msg.reasoningContent) {
       apiMsg.reasoning_content = msg.reasoningContent;

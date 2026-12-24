@@ -701,9 +701,8 @@ class OllamaClient {
         if (m.content) {
           blocks.push({ type: 'text', text: m.content });
         }
-        // 纯文本 → string；有多模态 → array
-        const content =
-          blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks.length ? blocks : null;
+        // 纯文本 → string；有多模态 → array。没有内容的写空串：只有带工具调用的消息收 null，别的写 null 时整份请求被拒
+        const content = blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks.length ? blocks : '';
         return { role, content, tool_calls: m.toolCalls?.map(copyToolCall), tool_call_id: m.toolCallId, name: m.name };
       }),
     );
