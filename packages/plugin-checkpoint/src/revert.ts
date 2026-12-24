@@ -301,16 +301,15 @@ export async function revert(
     }
     const content = blob === undefined ? undefined : await backups.read(blob);
     // 之后有人改过、换掉的，比不了的，那一份不动，删掉了的回不来：有备份的在原处另写一份
-    let kept = !item.gone && held(item.at);
+    const kept = !item.gone && held(item.at);
     let now = item.gone || kept ? undefined : await look(view, item.at);
     // 刚列进改过的，照改过的重来
     if (!item.gone && !kept && late(item.at, now)) return giveBack(item);
     if (now && content !== undefined && irreplaceable(item, now)) {
       const reason = new TextError(t('foreignLarge'));
       if (atHome) throw reason;
-      // 那一份不动，同改过的一样在原处另写一份
+      // 那一份不动，在原处另写一份
       report(item.at, reason);
-      kept = true;
       now = undefined;
     }
     let comes = now !== undefined && kindOf(now) === kind;

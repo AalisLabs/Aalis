@@ -365,6 +365,21 @@ describe('命令换过、改过她写的一份，超过备份上限', () => {
     expect(disk.reasons()).toEqual([KEPT]);
   });
 
+  it('留在顶着删掉的空目录的那一个里：只报这一份，目录就用那一个，不报', async () => {
+    disk.put('d/x', 'x0');
+    disk.put('f', 'f0');
+    await disk.turn(async () => {
+      await disk.files.move('d/x', 'y');
+      await disk.files.rmdir('d');
+      await disk.files.mkdir('d');
+      await disk.files.move('f', 'd/out');
+      disk.put('d/out', BIG);
+    });
+    const tree = { 'd/': null, 'd/out': BIG, 'd/x': 'x0', f: 'f0' };
+    expect(await disk.rollback()).toEqual({ tree, errors: ['d/out'], conflicts: [] });
+    expect(disk.reasons()).toEqual([KEPT]);
+  });
+
   it('她自己写的大文件照删，命令换上去的小文件照样盖掉、删掉', async () => {
     disk.put('small', '小');
     await disk.turn(async () => {
