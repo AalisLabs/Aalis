@@ -43,7 +43,8 @@ const CHANGED =
   '与最近一次记下的改动之后不一样：有人手改过、被命令改过，或那次改动没有记录（改它的会话已经删了、不留备份）';
 const ELSEWHERE = '在别处时（这里读不得那个路径）';
 const HIDDEN = '这一份当时在别处，这里读不得那个路径，看不了也恢复不了。对方知道它原来在哪的，path 写那个路径再来';
-const HONEST = '照实告诉对方恢复不了；要重写一份，先说明是重写的，不是恢复。';
+const HONEST = '照实告诉对方恢复不了，有 git 的可以看提交过的；要重写一份，先说明是重写的，不是恢复。';
+const NEARBY = `nearby 里的有旧版本（路径从上级目录写起），看要的是不是其中一个；都不是的，${HONEST}`;
 
 let dirs: ReachDirs;
 let savedHome: string | undefined;
@@ -381,8 +382,8 @@ describe('列出旧版本', () => {
     expect((await versions('大')).note).toMatch(/^from 到 to/);
   });
 
-  it('现在在那里的是目录、链接的写明', async () => {
-    const { proj, session, files, turn, at, put, versions } = await ready();
+  it('现在在那里的是目录、链接的写明；链接指到的地方读得了的写出来，叫她列那里', async () => {
+    const { session, files, turn, cards, at, put, versions } = await ready();
     put('a', '一');
     put('b', '乙');
     await turn(session, '删', async () => {
@@ -390,9 +391,31 @@ describe('列出旧版本', () => {
       await files.delete(at('b'));
     });
     mkdirSync(at('a'));
-    symlinkSync(join(proj, 'a'), at('b'));
+    symlinkSync('a', at('b'));
     expect(await versions('a')).toMatchObject({ now: '现在在那里的是目录', matched: 1 });
-    expect(await versions('b')).toMatchObject({ now: '现在在那里的是链接', matched: 1, path: at('b') });
+    expect(await versions('b')).toMatchObject({
+      now: `现在在那里的是链接，指到 ${at('a')}`,
+      matched: 1,
+      path: at('b'),
+    });
+    // 链接自己没有旧版本的
+    put('d/正文.md', '一');
+    await turn(session, '改', () => files.writeFile(at('d/正文.md'), '二'));
+    symlinkSync('d/正文.md', at('简称'));
+    const linked = await versions('简称');
+    expect(linked.now).toBe(`现在在那里的是链接，指到 ${at('d/正文.md')}`);
+    expect(linked.note).toContain('要链接指到的那个文件的，path 写 now 里的那个路径；');
+    // 读不得的、成环的，只说是链接，不为它出卡
+    symlinkSync('.env', at('暗'));
+    symlinkSync('环', at('环'));
+    cards.length = 0;
+    for (const path of ['暗', '环']) {
+      const listed = await versions(path);
+      expect(listed.now).toBe('现在在那里的是链接');
+      expect(listed.note).not.toContain('链接指到');
+      expect(JSON.stringify(listed)).not.toContain('.env');
+    }
+    expect(cards.flatMap(asks)).toEqual([]);
   });
 
   it('经链接到的目录、相对的写法，都按真实路径找', async () => {
@@ -423,7 +446,7 @@ describe('列出旧版本', () => {
       now: { size: 1 },
       note:
         '这个文件没有留下旧版本。只有用文件工具改、删、移动之前才留；命令改的、人手改的没有，超出保留数的、随会话删掉的已清理。' +
-        '照实告诉对方恢复不了；有 git 的可以看提交过的。要重写一份，先说明是重写的，不是恢复。',
+        HONEST,
     });
     expect(await call('file_versions', { path: join(dirs.base, 'proj/data.csv') }, GROUP)).toMatchObject({
       ...empty,
@@ -445,13 +468,35 @@ describe('列出旧版本', () => {
     });
     const few = await versions('计画.md');
     expect(few.nearby).toEqual(['预算.md']);
-    expect(few.note).toContain('同一目录下 nearby 这几个有旧版本，看是不是写错了名字');
+    expect(few.note).toContain(NEARBY);
     await turn(session, '改', async () => {
       for (const name of names) await files.writeFile(at(name), '二');
     });
     expect((await versions('计画.md')).nearby).toEqual(names.toReversed().slice(0, 10));
     // 有旧版本的不列
     expect((await versions('计划0.md')).nearby).toBeUndefined();
+  });
+
+  it('列出的几份都没有备份的，也给同一目录下有旧版本的；写的是目录时给它里面的，删掉了的目录一样', async () => {
+    const { session, files, turn, at, put, versions } = await ready();
+    for (const name of ['旧项目/方案.md', '旧项目/附/表.csv', '旧项目/.env', '别的.md']) put(name, '一');
+    await turn(session, '改', async () => {
+      for (const name of ['旧项目/附/表.csv', '旧项目/方案.md', '旧项目/.env', '别的.md'])
+        await files.writeFile(at(name), '二');
+    });
+    const inside = ['旧项目/方案.md', '旧项目/附/表.csv'];
+    const there = await versions('旧项目');
+    expect(there).toMatchObject({ now: '现在在那里的是目录', nearby: inside });
+    expect(there.note).toContain(NEARBY);
+    await turn(session, '不要了', () => files.delete(at('旧项目')));
+    expect(await versions('旧项目')).toMatchObject({ now: '没有这个文件了', nearby: inside });
+    // 这个文件从来没有过，看不出来，当它随目录删了
+    const missed = await versions('旧项目/计划.md');
+    expect(missed).toMatchObject({ versions: [{ none: expect.stringContaining('整个删掉') }], nearby: ['方案.md'] });
+    expect(missed.note).toBe(`这几份都没有备份。${NEARBY}`);
+    // 里面没有的，给同一个目录里的
+    mkdirSync(at('空目录'));
+    expect((await versions('空目录')).nearby).toEqual(['别的.md']);
   });
 
   it('翻页：每页至多二十份，放不进结果上限时少给几份，照 next_offset 接得上', async () => {

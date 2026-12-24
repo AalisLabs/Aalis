@@ -11,12 +11,12 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { foldsCase } from '../../packages/api-reach/src/index.js';
 import type { MutationReader } from '../../packages/api-storage/src/index.js';
 import { Ledger } from '../../packages/plugin-checkpoint/src/ledger.js';
-import { type Backup, distinct, lineage, savedIn } from '../../packages/plugin-checkpoint/src/versions.js';
+import { type Backup, distinct, lineage, savedNear } from '../../packages/plugin-checkpoint/src/versions.js';
 import { makeCheckpointService } from '../fixtures/checkpoint-disk.js';
 import { realDiskCheckpoint } from '../fixtures/real-disk-checkpoint.js';
 
@@ -628,7 +628,8 @@ describe('列出旧版本', () => {
     renameSync(disk.at('读我.txt'), disk.at('读我.TXT'));
     writeFileSync(disk.at('读我.TXT'), '手改的');
     expect(await changed('读我.TXT', await version('读我.TXT', '一'))).toBe(true);
-    expect(savedIn(await disk.svc.history(), dirname(disk.at('读我.TXT')))).toEqual([disk.at('读我.TXT')]);
+    expect(savedNear(await disk.svc.history(), disk.at('没有的'))).toEqual([disk.at('读我.TXT')]);
+    expect(savedNear(await disk.svc.history(), disk.at('DIR'))).toEqual([disk.at('Dir/Note.md')]);
   });
 });
 

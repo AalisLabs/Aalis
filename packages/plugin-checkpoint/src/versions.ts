@@ -213,10 +213,12 @@ export const isChanged = async (
   after: PathState | undefined,
 ): Promise<boolean> => after !== undefined && !(await unchanged(view, path, now, after).catch(() => true));
 
-/** 目录 dir 里有旧版本的各个文件的路径，新动过的在前 */
-export function savedIn(changes: readonly Change[], dir: string): string[] {
+/** path 自己没有旧版本时，附近有旧版本的文件的路径，新动过的在前：path 是目录的给它里面的，里面没有的、不是目录的给同一个目录里的 */
+export function savedNear(changes: readonly Change[], path: string): string[] {
+  const asked = key(path);
   const found = new Map<string, string>();
-  for (const { path, saved } of changes.toReversed())
-    if (saved && key(dirname(path)) === key(dir) && !found.has(key(path))) found.set(key(path), path);
-  return [...found.values()];
+  for (const { path: at, saved } of changes.toReversed()) if (saved && !found.has(key(at))) found.set(key(at), at);
+  const all = [...found];
+  const inside = all.filter(([at]) => isInside(asked, at));
+  return (inside.length > 0 ? inside : all.filter(([at]) => dirname(at) === dirname(asked))).map(([, at]) => at);
 }

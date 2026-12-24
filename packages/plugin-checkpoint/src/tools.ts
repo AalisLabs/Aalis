@@ -6,7 +6,7 @@
 // ════════════════════════════════════════════════════════════
 
 import { isUtf8 } from 'node:buffer';
-import { basename, dirname } from 'node:path';
+import { dirname, relative } from 'node:path';
 import type { Judgment } from '@aalis/api-authority';
 import { fitPage, largestFitting } from '@aalis/api-llm';
 import { type MemoryService, visibleText } from '@aalis/api-memory';
@@ -27,7 +27,7 @@ import {
   distinct,
   isChanged,
   lineage,
-  savedIn,
+  savedNear,
 } from './versions.js';
 
 interface ToolDeps {
@@ -42,16 +42,17 @@ interface ToolDeps {
 const POLICY = { level: 'owner', inScope: 0, confirm: false } as const;
 /** 每页至多列这么多份 */
 const PAGE = 20;
-/** 至多给这么多个写错名字时的线索 */
+/** 没有能用的旧版本时，至多给这么多个附近另有旧版本的 */
 const NEARBY = 10;
 /** 换掉它的那一轮说的话至多写这么多个字 */
 const ASKED_CHARS = 60;
 /** 调用方没给上限时，一次至多给这么多 token 的内容 */
 const RESULT_TOKENS = 20_000;
 
-const HONEST = '照实告诉对方恢复不了；要重写一份，先说明是重写的，不是恢复。';
+const HONEST = '照实告诉对方恢复不了，有 git 的可以看提交过的；要重写一份，先说明是重写的，不是恢复。';
 const CHANGED =
   '与最近一次记下的改动之后不一样：有人手改过、被命令改过，或那次改动没有记录（改它的会话已经删了、不留备份）';
+const LINK = '现在在那里的是链接';
 /** 读不得的路径换成的话 */
 const ELSEWHERE = '在别处时（这里读不得那个路径）';
 const HIDDEN = '这一份当时在别处，这里读不得那个路径，看不了也恢复不了。对方知道它原来在哪的，path 写那个路径再来';
@@ -201,25 +202,28 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
     );
 
     const nearby: string[] = [];
-    if (versions.length === 0)
-      for (const each of savedIn(changes, dirname(path)))
-        if (nearby.length < NEARBY && (await readable(each))) nearby.push(basename(each));
+    if (!versions.some(each => 'saved' in each))
+      for (const each of savedNear(changes, path))
+        if (nearby.length < NEARBY && (await readable(each))) nearby.push(relative(dirname(path), each));
+    // 链接指到的地方：读不得的、解析不出的不说
+    const target =
+      now?.link === undefined ? undefined : await credential.permitted('read', path).catch(() => undefined);
 
     const about = {
-      now: await describe(view, now, after, versions.length > 0),
+      now: target ? `${LINK}，指到 ${target}` : await describe(view, now, after, versions.length > 0),
       movedTo: there || moved?.more ? moved?.path : undefined,
       nearby: nearby.length > 0 ? nearby : undefined,
       note: [
-        noteOf(
-          rows.length,
-          path,
-          rows.some(each => 'saved' in each),
-        ),
+        rows.some(each => 'saved' in each)
+          ? 'from 到 to 是这份内容在用的时间，asked 是换掉它、给它改名的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。'
+          : noneOf(rows.length, path, [
+              ...(target ? ['要链接指到的那个文件的，path 写 now 里的那个路径；'] : []),
+              ...(nearby.length > 0 ? ['nearby 里的有旧版本（路径从上级目录写起），看要的是不是其中一个；'] : []),
+            ]),
         ...(there ? ['文件现在在 movedTo，要改它就把 path 写成它；照旧名恢复会另建一份。'] : []),
         ...(!there && moved?.more
           ? ['文件改名之后又改过，最后在 movedTo，现在也不在那里了：改名之后的旧版本，把 path 写成 movedTo 来列。']
           : []),
-        ...(nearby.length > 0 ? ['同一目录下 nearby 这几个有旧版本，看是不是写错了名字。'] : []),
       ].join(''),
     };
     return fitPage(rows, { offset, limit: PAGE, maxTokens: callCtx.resultMaxTokens }, ({ length }, paging) => ({
@@ -233,22 +237,21 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
   /** 现在在那里的是什么；known 为这个路径有过记录 */
   async function describe(view: LocalFiles, now: LocalItem | undefined, after: PathState | undefined, known: boolean) {
     if (!now) return known ? '没有这个文件了' : '没有这个文件';
-    if (now.link !== undefined) return '现在在那里的是链接';
+    if (now.link !== undefined) return LINK;
     if (now.isDirectory) return '现在在那里的是目录';
     const changed = (await isChanged(view, now.path, now, after)) ? CHANGED : undefined;
     return { size: now.size, modified: label(Date.parse(now.mtime)), changed };
   }
 
-  function noteOf(total: number, path: string, usable: boolean): string {
-    if (usable)
-      return 'from 到 to 是这份内容在用的时间，asked 是换掉它、给它改名的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。';
-    if (total > 0) return `这几份都没有备份。${HONEST}`;
+  /** 能用的一份都没有：写明为什么；elsewhere 是还能到哪里找 */
+  function noneOf(total: number, path: string, elsewhere: readonly string[]): string {
     const why = service.unsavable(path)?.none;
-    if (why !== undefined) return `这个文件没有留下旧版本：${why}。${HONEST}`;
-    return (
-      '这个文件没有留下旧版本。只有用文件工具改、删、移动之前才留；命令改的、人手改的没有，超出保留数的、随会话删掉的已清理。' +
-      '照实告诉对方恢复不了；有 git 的可以看提交过的。要重写一份，先说明是重写的，不是恢复。'
-    );
+    const none =
+      why === undefined
+        ? '。只有用文件工具改、删、移动之前才留；命令改的、人手改的没有，超出保留数的、随会话删掉的已清理。'
+        : `：${why}。`;
+    const honest = elsewhere.length > 0 ? `${elsewhere.join('')}都不是的，${HONEST}` : HONEST;
+    return (total > 0 ? '这几份都没有备份。' : `这个文件没有留下旧版本${none}`) + honest;
   }
 
   const handler =
