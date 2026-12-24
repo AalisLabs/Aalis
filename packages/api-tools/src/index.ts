@@ -127,13 +127,13 @@ export interface ToolCallContext {
   /**
    * 取用判定，执行器给每次调用一份，只给声明了 {@link RegisteredTool.touches} 的工具用：处理函数在取之前调一次，交这次要取的全部
    * 目标各自的判定（不取别的会话的东西的交空列表），执行器连同这次调用交给权限守卫判（门槛、确认与出卡），过了放行，过不了回它的
-   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。声明了 {@link RegisteredTool.inOrder} 的过了还要等
+   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。{@link RegisteredTool.inOrder} 为 true 的过了还要等
    * 轮到它
    */
   approveFor(judgments: readonly Judgment[]): Promise<Verdict>;
   /**
-   * 同一回合里先交来的、声明了 {@link RegisteredTool.inOrder} 的还有没返回的，这次调用在 approveFor 里才轮到；只给连同
-   * {@link RegisteredTool.touches} 声明了 inOrder 的工具。轮到之前看到的状态会被它们改掉：在不在、重不重名这类据状态报错的检查留到
+   * 同一回合里先交来的、声明了 {@link RegisteredTool.inOrder} 的还有没返回的，这次调用在 approveFor 里才轮到；只给声明了
+   * {@link RegisteredTool.touches}、inOrder 为 true 的工具。轮到之前看到的状态会被它们改掉：在不在、重不重名这类据状态报错的检查留到
    * approveFor 放行之后。不看状态就知道写错的参数照旧在 approveFor 之前回错
    */
   queued?: true;
@@ -255,12 +255,19 @@ export interface RegisteredTool {
    */
   touches?: readonly [string, ...string[]];
   /**
-   * 同一回合里声明了它的几次按交来的先后做，效果与一次一次叫一样（模型常在同一步里先写后追加、先写后编辑同一个文件）。改本机文件的、
-   * 改同一份内存里的东西（如打开着的文档）的工具声明它。过守卫照旧不等，几张审批卡一起出；过了之后等先交来的都返回（没批的、出错的
-   * 也算，转后台的到转的那一刻）再做：声明了 {@link touches} 的在 {@link ToolCallContext.approveFor} 里等，别的在交给处理函数之前等。
-   * 改完就重载自己所属插件的不要声明：排在后面的几次会随撤回登记而不执行
+   * 同一回合（{@link ToolCallContext.turnId}）里的先后，按交来的先后算，效果与一次一次叫一样。先交来的没批、出错了同样算返回，转后台的
+   * 到转的那一刻算。
+   * - `true`：声明了它的几次一件一件做，别的照旧与它们同时做。改同一份东西的声明它：改本机文件的、改打开着的文档的（模型常在同一步里
+   *   先写后追加、先写后编辑同一个文件）。过守卫照旧不等，几张审批卡一起出；过了之后等先交来的都返回再做：声明了 {@link touches} 的在
+   *   {@link ToolCallContext.approveFor} 里等，别的在交给处理函数之前等。
+   * - `'barrier'`：先交来的不论哪种工具，都返回了它才开始；后交来的不论哪种工具，都等它返回才开始，连守卫都不先过。改了之后，同一步里
+   *   后面的调用就换了意思的，与做了之后前面还在做的就没了着落的声明它：如换当前目录，后面的相对路径都指向新目录；如删掉子代理，前面可能
+   *   正等着它的结果。它前后的几次不能同时做，后面的审批卡也晚出，只是改到同一份东西的用 `true`。
+   *
+   * 处理函数里再调 `execute` 的，不要带自己的 `turnId`：叫到声明了它的，会等自己先返回，一直等到这一轮停下。
+   * 改完就重载自己所属插件的两种都不要声明：排在后面的几次会随撤回登记而不执行
    */
-  inOrder?: true;
+  inOrder?: true | 'barrier';
   /**
    * 起命令的工具：命令按会话的档位进沙箱，调用可以在 `_approval` 的 `request` 里申请出沙箱（{@link SandboxEscape}）。执行器给它的
    * `_approval` 补上 `request`，核对写法后经 {@link ToolCallContext.escape} 交给处理函数；处理函数连同命令交判定，一般也声明

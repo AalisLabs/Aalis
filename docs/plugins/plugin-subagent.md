@@ -85,7 +85,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 `subagent_wait`、`subagent_set_setting`、`subagent_stop`、`subagent_delete` 只认调用所在会话的直接子代理（会话记录的 `parentId` 是调用所在会话）：孙代理、别的会话的子代理、根会话与不存在的 id 一律回「子代理不存在」，不交出状态、任务与结果，也不执行。
 
-`subagent_create` 与 `subagent_delete` 声明 `inOrder`（见 [api-tools](../api/api-tools.md#按叫的先后做)）：模型在同一步里先删掉再按同名派、先写好文件再派子代理去看的，前面的做完才派，还在等批时也等。派只送出任务、不等它做完，同一步里派的几个照样同时做事。
+`subagent_create` 声明 `inOrder`（见 [api-tools](../api/api-tools.md#按叫的先后做)）：模型在同一步里先写好文件再派子代理去看的，前面的做完才派，还在等批时也等。派只送出任务、不等它做完，同一步里派的几个照样同时做事。`subagent_set_setting` 与 `subagent_delete` 声明 `inOrder: 'barrier'`：同一步里先叫的都返回了它才开始，后叫的都等它返回。改了设置接着 `session_send` 的，那一轮按改过的设置跑；先 `subagent_wait` 再删的，等到了才删；先删掉再按同名派的，删完才派；一步里改几项或删几个的，审批卡一张批过再出下一张。
 
 `workflow_define`、`workflow_run`、`workflow_remove` 只有 owner、要确认：工作流存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话，与 `subagent_create` 同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（运行的原因带会话 id，私聊会话的 id 带对方账号，与 `scheduler_list_jobs` 同一档）。批了 `workflow_run` 只让这次运行启动，运行里的步骤照「定义者与运行身份」按运行身份判。
 

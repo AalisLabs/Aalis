@@ -65,7 +65,7 @@ export default definePlugin({
 | `onebot_group_ban` | 禁言群成员（duration=0 解除） |
 | `onebot_group_whole_ban` | 全员禁言开关 |
 | `onebot_group_kick` | 踢出群成员 |
-| `onebot_leave_group` | 机器人主动退群 |
+| `onebot_leave_group` | 机器人主动退群；同一步里先叫的都做完才退（如先发一段合并转发） |
 | `onebot_set_group_card` | 设置群名片 |
 | `onebot_set_group_name` | 修改群名 |
 | `onebot_set_group_special_title` | 设置专属头衔 |

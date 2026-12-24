@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Verdict } from '../../packages/api-authority/src/index.js';
 import type { RegisteredTool, ToolCallRequest } from '../../packages/api-tools/src/index.js';
+import type { BackgroundTasks } from '../../packages/plugin-tools/src/background.js';
 import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { toolRequest } from '../fixtures/tool-call.js';
@@ -245,11 +246,172 @@ describe('等着前一次时中止', () => {
   });
 });
 
+describe('声明了 barrier 的', () => {
+  /** 'zz_free' 与 'zz_free2' 没声明先后，'cd' 与 'cd2' 声明 barrier */
+  beforeEach(() => {
+    for (const name of ['zz_free', 'zz_free2']) register(name, { inOrder: undefined });
+    for (const name of ['cd', 'cd2']) register(name, { inOrder: 'barrier' });
+  });
+
+  it('先交来的不论哪种都返回了才开始，后交来的不论哪种都等它返回才开始，连守卫都不先问；之后照旧并行或排队', async () => {
+    const names = ['a', 'zz_free', 'cd', 'b', 'c', 'zz_free2'];
+    for (const name of names) approve(name);
+    const calls = names.map(name => run(name));
+    await macrotask();
+    expect(log.splice(0)).toEqual(['问 a', '问 zz_free', '做 a', '做 zz_free']);
+    finish('a');
+    await macrotask();
+    expect(log.splice(0), '前面还有一次没返回').toEqual(['完 a']);
+    finish('zz_free');
+    await macrotask();
+    expect(log.splice(0)).toEqual(['完 zz_free', '问 cd', '做 cd']);
+    finish('cd');
+    await macrotask();
+    expect(log.splice(0)).toEqual(['完 cd', '问 b', '问 c', '问 zz_free2', '做 b', '做 zz_free2']);
+    for (const name of ['c', 'zz_free2', 'b']) finish(name);
+    expect(await Promise.all(calls)).toEqual(names);
+    expect(log.slice(-2)).toEqual(['做 c', '完 c']);
+  });
+
+  it('它没批、抛错：后面的照做', async () => {
+    register('zz_bad', { inOrder: 'barrier', handler: () => Promise.reject(new Error('没有这个目录')) });
+    for (const name of ['zz_free', 'zz_free2']) finish(name);
+    const calls = ['cd', 'zz_free', 'zz_bad', 'zz_free2'].map(name => run(name));
+    at(verdicts, 'cd').resolve({ ok: false, reason: '没批' });
+    for (const name of ['zz_free', 'zz_free2']) approve(name);
+    expect(await Promise.all(calls)).toEqual([
+      JSON.stringify({ error: '没批' }),
+      'zz_free',
+      JSON.stringify({ error: '没有这个目录' }),
+      'zz_free2',
+    ]);
+  });
+
+  it('连着两次：后一次等前一次做完才问守卫，再后面的等两次都做完', async () => {
+    for (const name of ['cd', 'cd2', 'zz_free']) approve(name);
+    const calls = ['cd', 'cd2', 'zz_free'].map(name => run(name));
+    for (const name of ['zz_free', 'cd2']) finish(name);
+    await macrotask();
+    expect(log).toEqual(['问 cd', '做 cd']);
+    finish('cd');
+    await Promise.all(calls);
+    expect(log.slice(2)).toEqual(['完 cd', '问 cd2', '做 cd2', '完 cd2', '问 zz_free', '做 zz_free', '完 zz_free']);
+  });
+
+  it('没声明 touches 的一样：前后的都不同时做', async () => {
+    const handler: RegisteredTool['handler'] = async (_args, ctx) => {
+      log.push(`做 ${ctx.callId}`);
+      await at(work, ctx.callId as string).promise;
+      log.push(`完 ${ctx.callId}`);
+      return '';
+    };
+    const names = ['zz_x', 'zz_wall', 'zz_y'];
+    for (const name of names) {
+      register(name, { touches: undefined, inOrder: name === 'zz_wall' ? 'barrier' : undefined, handler });
+      approve(name);
+    }
+    const calls = names.map(name => run(name));
+    for (const name of [...names].reverse()) finish(name);
+    await Promise.all(calls);
+    expect(log).toEqual(names.flatMap(name => [`问 ${name}`, `做 ${name}`, `完 ${name}`]));
+  });
+
+  it('queued 只看它之后的：它自己与它后面第一次排队的不带，再后面排队的带', async () => {
+    const queued: unknown[] = [];
+    const handler: RegisteredTool['handler'] = async (_args, ctx) => {
+      queued.push([ctx.callId, ctx.queued]);
+      return ctx.approveFor([]).then(() => '');
+    };
+    const names = ['zz_1', 'zz_2', 'zz_wall', 'zz_3', 'zz_4'];
+    for (const name of names) {
+      register(name, { inOrder: name === 'zz_wall' ? 'barrier' : true, handler });
+      approve(name);
+    }
+    await Promise.all(names.map(name => run(name)));
+    expect(queued).toEqual([
+      ['zz_1', undefined],
+      ['zz_2', true],
+      ['zz_wall', undefined],
+      ['zz_3', undefined],
+      ['zz_4', true],
+    ]);
+  });
+
+  it('前面转到了后台的算返回了；后面可转后台的，等的时间不算进让出时限，要立即转的等到它返回才转', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const names = ['zz_before', 'cd', 'zz_long', 'zz_now'];
+    for (const name of ['zz_before', 'zz_long', 'zz_now'])
+      register(name, { inOrder: undefined, background: { yieldSeconds: 30 } });
+    for (const name of names) approve(name);
+    const returned: string[] = [];
+    const calls = names.map(name =>
+      run(name, {}, name === 'zz_now' ? { runInBackground: true } : {}).then(content => {
+        returned.push(name);
+        return content;
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(log.splice(0)).toEqual(['问 zz_before', '做 zz_before']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(returned).toEqual(['zz_before']);
+    expect(log.splice(0)).toEqual(['问 cd', '做 cd']);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(returned).toEqual(['zz_before']);
+    finish('cd');
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(returned).toEqual(['zz_before', 'cd', 'zz_now']);
+    finish('zz_long');
+    expect(await calls[2]).toBe('zz_long');
+  });
+
+  it('等着时这一轮停下：都当场回「回合已中止」，不问守卫', async () => {
+    const turn = new AbortController();
+    approve('a');
+    const calls = ['a', 'cd', 'zz_free'].map(name => run(name, { signal: turn.signal }));
+    await macrotask();
+    turn.abort();
+    for (const call of calls.slice(1)) expect(JSON.parse(await call)).toEqual({ error: '回合已中止，未执行' });
+    expect(log).toEqual(['问 a', '做 a']);
+    finish('a');
+    await calls[0];
+  });
+
+  it('等着时它自己撤回了登记：当场结束、不问守卫；后面的仍等它前面的做完', async () => {
+    const withdraw = register('zz_gone', { inOrder: 'barrier' });
+    for (const name of ['a', 'b', 'zz_free']) approve(name);
+    const calls = ['a', 'zz_gone', 'b', 'zz_free'].map(name => run(name));
+    await macrotask();
+    await withdraw();
+    expect(JSON.parse(await calls[1])).toEqual({
+      error: '工具 zz_gone 已撤回登记（所属插件停用或重载），未执行',
+    });
+    await macrotask();
+    expect(log.splice(0)).toEqual(['问 a', '做 a']);
+    for (const name of ['a', 'b', 'zz_free']) finish(name);
+    await Promise.all(calls);
+    expect(log[0]).toBe('完 a');
+  });
+
+  it('等着的可转后台的调用随会话删除中止：当场结束，不问守卫', async () => {
+    register('zz_long', { inOrder: undefined, background: {} });
+    approve('cd');
+    const calls = ['cd', 'zz_long'].map(name => run(name));
+    await macrotask();
+    await (Reflect.get(registry, 'tasks') as BackgroundTasks).stopSessions(['s']);
+    expect(JSON.parse(await calls[1])).toEqual({ error: '调用已中止，未执行' });
+    expect(log).toEqual(['问 cd', '做 cd']);
+    finish('cd');
+    await calls[0];
+  });
+});
+
 describe('不排的', () => {
   it.each<[string, Partial<RegisteredTool>, Partial<ToolCallRequest>]>([
     ['没声明的', { inOrder: undefined }, {}],
     ['别的回合的', {}, { turnId: 't2' }],
     ['不在回合里的', {}, { turnId: undefined, inbound: undefined }],
+    ['声明了 barrier、别的回合的', { inOrder: 'barrier' }, { turnId: 't2' }],
+    ['声明了 barrier、不在回合里的', { inOrder: 'barrier' }, { turnId: undefined, inbound: undefined }],
   ])('%s：不等前面的，也不挡后面的', async (_what, spec, request) => {
     register('zz_other', spec);
     for (const name of ['a', 'zz_other', 'b']) approve(name);
@@ -265,11 +427,22 @@ describe('不排的', () => {
     await other;
   });
 
+  it('都不在回合里的几次（如工作流的各个工具节点）互不等', async () => {
+    register('zz_wall', { inOrder: 'barrier' });
+    const names = ['a', 'zz_wall', 'b'];
+    for (const name of names) approve(name);
+    const calls = names.map(name => run(name, { turnId: undefined, inbound: undefined }));
+    await macrotask();
+    expect(log.slice(3)).toEqual(['做 a', '做 zz_wall', '做 b']);
+    for (const name of names) finish(name);
+    await Promise.all(calls);
+  });
+
   it('一个回合的都返回之后不留记录', async () => {
     for (const name of ['a', 'b']) approve(name);
     for (const name of ['a', 'b']) finish(name);
     await Promise.all([run('a'), run('b')]);
     await macrotask();
-    expect(Reflect.get(registry, 'ordered')).toEqual(new Map());
+    expect(Reflect.get(registry, 'unreturned')).toEqual(new Map());
   });
 });

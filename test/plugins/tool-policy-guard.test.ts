@@ -578,15 +578,17 @@ describe('声明了 touches 的工具', () => {
     });
   });
 
-  it('办公文档的全部、别的改本机文件的（碰本机的写、不起命令）、运行工作流、派与删子代理、改定时任务、发布与下线网页、撤回自己的消息、发附件声明按叫的先后做；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
+  it('办公文档的全部、别的改本机文件的（碰本机的写、不起命令）、运行工作流、派子代理、改定时任务、发布与下线网页、撤回自己的消息、发附件声明按叫的先后做；换当前目录、改子代理的设置、删子代理与退群声明 barrier；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
     const { registered: documents } = await plugins.boot(office);
     expect(documents.length).toBeGreaterThan(20);
     expect(documents.filter(tool => !tool.inOrder)).toEqual([]);
     const changing: Omit<RegisteredTool, 'pluginName'>[] = [];
     const others: Omit<RegisteredTool, 'pluginName'>[] = [];
+    const barriers: Omit<RegisteredTool, 'pluginName'>[] = [];
     const boot = async (definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) => {
       const { registered } = await plugins.boot(definition, config, around);
-      others.push(...registered.filter(tool => tool.inOrder && !tool.touches?.includes('local:write')));
+      others.push(...registered.filter(tool => tool.inOrder === true && !tool.touches?.includes('local:write')));
+      barriers.push(...registered.filter(tool => tool.inOrder === 'barrier'));
       changing.push(
         ...registered.filter(tool => tool.touches?.includes('local:write') && !tool.touches.includes('local:exec')),
       );
@@ -600,8 +602,13 @@ describe('声明了 touches 的工具', () => {
     await boot(scheduler);
     await boot(publishReview, {}, worksHost);
     await boot(imageSender);
-    expect(others.map(tool => tool.definition.function.name)).toEqual([
+    expect(barriers.map(tool => tool.definition.function.name)).toEqual([
+      'cd',
+      'subagent_set_setting',
       'subagent_delete',
+      'onebot_leave_group',
+    ]);
+    expect(others.map(tool => tool.definition.function.name)).toEqual([
       'subagent_create',
       'workflow_run',
       'onebot_recall_self',

@@ -1248,6 +1248,8 @@ export function registerSubagents(
     groups: ['subagent'],
     // 模型给自己派的子会话放权等于自己给自己授权：只限 owner、要确认，项的门槛另按这一轮的人逐项判
     policy: { level: 'owner', confirm: true },
+    // 同一步里接着给它传话的，它那一轮按改过的跑
+    inOrder: 'barrier',
     definition: {
       type: 'function',
       function: {
@@ -1344,7 +1346,8 @@ export function registerSubagents(
     groups: ['subagent'],
     // 销毁子代理连同它没做完的事：与 subagent_create 同一规则
     policy: { level: 'owner', confirm: true },
-    inOrder: true,
+    // 同一步里先等它做完再删的，等到了才删
+    inOrder: 'barrier',
     definition: {
       type: 'function',
       function: {

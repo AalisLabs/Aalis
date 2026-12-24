@@ -144,6 +144,12 @@ interface Entry {
   running: Set<Promise<ToolExecutionResult>>;
 }
 
+/** 同一回合里还没返回的一次调用：返回时兑现 returned，转到后台的到转的那一刻算返回 */
+interface OpenCall {
+  readonly inOrder: RegisteredTool['inOrder'];
+  readonly returned: Promise<void>;
+}
+
 /** 一条登记此刻露出的样子：露出的名字，与在它可见的范围里用着原名、排在它前面的同名登记（它露出 alias 时有） */
 export interface Exposure {
   entry: Entry;
@@ -245,8 +251,8 @@ export class ToolRegistry implements ToolService {
   private readonly shadowed = new Map<Entry, { winner: Entry; notice: NoticeHandle }>();
   private logger: Logger;
   private readonly tasks: BackgroundTasks;
-  /** 回合 id → 这一回合交来的、声明了 inOrder 的调用都返回的时刻；都返回了的不留 */
-  private readonly ordered = new Map<string, Promise<unknown>>();
+  /** 回合 id → 这一回合里还没返回的各次调用，按交来的先后；都返回了的不留 */
+  private readonly unreturned = new Map<string, Set<OpenCall>>();
   private _guard?: ExecutionGuard;
 
   constructor(
@@ -644,19 +650,8 @@ export class ToolRegistry implements ToolService {
     // 同一会话里在跑的可转后台调用满了时，在过守卫之前就拒绝（不为执行不了的调用发审批）
     const call = plan && this.tasks.admit(callCtx, entry, plan);
     if (typeof call === 'string') return { content: call };
-    // 声明了 inOrder 的排在这一回合先交来的后面：从进来到这里没有等待，记下的先后就是交来的先后
-    const turnId = tool.inOrder ? callCtx.turnId : undefined;
-    const earlier = turnId === undefined ? undefined : this.ordered.get(turnId);
-    let leave = () => {};
-    if (turnId !== undefined) {
-      const left = new Promise<void>(resolve => {
-        leave = resolve;
-      });
-      const returned = Promise.all([earlier, left]).then(() => {
-        if (this.ordered.get(turnId) === returned) this.ordered.delete(turnId);
-      });
-      this.ordered.set(turnId, returned);
-    }
+    // 从进来到这里没有等待，记下的先后就是交来的先后
+    const { before, earlier, leave } = this.enter(callCtx.turnId, tool.inOrder);
     // 占到的位置没交给 run 的（守卫拒绝或抛错、已中止）一律让出
     let handedOver = false;
     try {
@@ -665,6 +660,15 @@ export class ToolRegistry implements ToolService {
       const withdrawn = entry.withdrawn.signal;
       const signal = callCtx.signal ? AbortSignal.any([callCtx.signal, withdrawn]) : withdrawn;
       const guarded = call ? AbortSignal.any([signal, call.controller.signal]) : signal;
+      // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
+      // 它；同名的新登记也不接手，审批按的是这个登记的声明
+      const ended = () =>
+        withdrawn.aborted ? notRun(withdrawn) : call?.controller.signal.aborted ? '调用已中止，未执行' : undefined;
+      if (before) {
+        await within(before, undefined, guarded);
+        const reason = ended() ?? (guarded.aborted ? TURN_STOPPED : undefined);
+        if (reason) return failure(reason);
+      }
       // 声明了 touches 的在处理函数交判定时过守卫（approveFor）
       if (!tool.touches) {
         const verdict = await this.guard(
@@ -675,10 +679,8 @@ export class ToolRegistry implements ToolService {
           undefined,
           earlier,
         );
-        // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
-        // 它；同名的新登记也不接手，审批按的是这个登记的声明
-        if (withdrawn.aborted) return failure(notRun(withdrawn));
-        if (call?.controller.signal.aborted) return failure('调用已中止，未执行');
+        const reason = ended();
+        if (reason) return failure(reason);
         if (!verdict.ok) return failure(toSource(verdict.reason));
       }
 
@@ -724,6 +726,36 @@ export class ToolRegistry implements ToolService {
       leave();
       if (call && !handedOver) this.tasks.release(call);
     }
+  }
+
+  /**
+   * 把这次调用排进它的回合（见 {@link RegisteredTool.inOrder}），不在回合里的不排。before 都返回了它才开始：声明了 barrier 的等先交来的
+   * 全部；别的等最后一个声明了 barrier 的，连同它前面的（它等着时撤回登记的先返回了，前面的还在做）。earlier 都返回了、它又过了守卫
+   * 才做：在那之后交来的几次里按先后做的。没有要等的，两样都没有值。它返回时调 leave
+   */
+  private enter(turnId: string | undefined, inOrder: RegisteredTool['inOrder']) {
+    if (turnId === undefined) return { leave() {} };
+    const calls = this.unreturned.get(turnId) ?? new Set();
+    this.unreturned.set(turnId, calls);
+    const ahead = [...calls];
+    let markReturned = () => {};
+    const returned = new Promise<void>(resolve => {
+      markReturned = resolve;
+    });
+    const call: OpenCall = { inOrder, returned };
+    calls.add(call);
+    const from = inOrder === 'barrier' ? ahead.length : ahead.findLastIndex(each => each.inOrder === 'barrier') + 1;
+    const all = (waited: readonly OpenCall[]) =>
+      waited.length > 0 ? Promise.all(waited.map(each => each.returned)) : undefined;
+    return {
+      before: all(ahead.slice(0, from)),
+      earlier: inOrder && all(ahead.slice(from).filter(each => each.inOrder)),
+      leave: () => {
+        markReturned();
+        calls.delete(call);
+        if (calls.size === 0) this.unreturned.delete(turnId);
+      },
+    };
   }
 
   /**

@@ -998,6 +998,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       },
     },
     ...GROUP_ADMIN,
+    // 同一步里先往群里发话再退的，发完才退
+    inOrder: 'barrier',
     handler: async (args, callCtx) => {
       const { selfId, groupId } = groupWindow(caps, callCtx, args);
       if (!groupId) throw notInRoom(sessionManager, '请提供 group_id，或在要退出的群聊中调用此工具');

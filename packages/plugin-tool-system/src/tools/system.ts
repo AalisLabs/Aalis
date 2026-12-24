@@ -203,7 +203,8 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
       type: 'function',
       function: {
         name: 'cd',
-        description: '切换当前目录（每个会话各一份）。接受绝对路径，或相对当前目录的路径（如 ../other）。',
+        description:
+          '切换当前目录（每个会话各一份），同一步里排在它后面的调用都按新目录。接受绝对路径，或相对当前目录的路径（如 ../other）。',
         parameters: {
           type: 'object',
           properties: {
@@ -219,6 +220,8 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:read'],
+    // 同一步里后面的相对路径都指向新目录，前面的指向旧目录
+    inOrder: 'barrier',
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
