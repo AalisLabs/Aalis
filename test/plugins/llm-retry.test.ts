@@ -901,6 +901,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
         },
         ...Object.entries({
           error: '服务商没说原因',
+          network_error: '服务商没说原因',
           insufficient_system_resource: '服务商的推理资源不足',
           aborted: '生成被服务商打断',
           abort: '生成被服务商打断',

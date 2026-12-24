@@ -49,7 +49,7 @@ OpenAI 和 DeepSeek 兼容端点的工具调用在一次回复内各有唯一标
 
 **要带回的数据**：`replay`（类型 `ProviderReplay`，在 `@aalis/schema-message`）是服务商在一次回复里交出、要原样带回同一个服务商的数据，如带签名的思考块。调用方把这次回复作为 assistant 消息再交给模型时写进消息的 `replay`；认得它的 `format` 的服务商按它还原这次回复，别的服务商忽略。工具调用的参数断在半路、解析不了的，服务商写 `replay` 时就换成空对象，调用方把消息里那次调用的 `arguments` 同样换成 `{}`，照带 `replay`；别处改过正文或工具调用、要让服务商看到的，去掉它。存不存由调用方定。
 
-**结束原因**由模型插件按协议转换，服务商没报时 `finishReason` 为 `undefined`，无法归类时为 `other`。`length` 表示在输出上限处停下，`content_filter` 表示被服务商的内容审查拦下，这两种正文可能不完整、也可能没有；消费方只据此认截断，不按用量或内容猜测。兼容端点原样保留 `stop`、`length`、`tool_calls` 和 `content_filter`，`null` 与 `undefined` 视为没报。[Anthropic](../plugins/plugin-llm-anthropic.md) 把 `max_tokens` 和 `model_context_window_exceeded` 记为 `length`，`tool_use` 记为 `tool_calls`，`refusal` 记为 `content_filter`。
+**结束原因**由模型插件按协议转换，服务商没报时 `finishReason` 为 `undefined`，无法归类时为 `other`。`length` 表示在输出上限处停下，`content_filter` 表示被服务商的内容审查拦下，这两种正文可能不完整、也可能没有；消费方只据此认截断，不按用量或内容猜测。兼容端点原样保留 `stop`、`length`、`tool_calls` 和 `content_filter`，`null` 与 `undefined` 视为没报；[智谱](https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8)的 `sensitive` 记为 `content_filter`，`model_context_window_exceeded` 记为 `length`。[Anthropic](../plugins/plugin-llm-anthropic.md) 把 `max_tokens` 和 `model_context_window_exceeded` 记为 `length`，`tool_use` 记为 `tool_calls`，`refusal` 记为 `content_filter`。
 
 ## 服务接口
 

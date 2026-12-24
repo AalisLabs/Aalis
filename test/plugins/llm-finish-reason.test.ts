@@ -28,6 +28,13 @@ const CASES: Array<[string | undefined, ChatResponse['finishReason']]> = [
   [undefined, undefined],
 ];
 
+/** OpenAI 兼容的端点自己的写法 */
+const COMPAT_CASES: typeof CASES = [
+  ...CASES,
+  ['sensitive', 'content_filter'],
+  ['model_context_window_exceeded', 'length'],
+];
+
 /** SSE 响应；done 为假时不写 data: [DONE]，流在 EOF 处直接结束 */
 const sse = (frames: unknown[], done = true) =>
   new Response(`${frames.map(f => `data: ${JSON.stringify(f)}`).join('\n\n')}\n\n${done ? 'data: [DONE]\n\n' : ''}`, {
@@ -87,13 +94,13 @@ const AUDIO: ChatModelRequest = {
 };
 
 describe('回复的结束原因', () => {
-  it.each(CASES)('OpenAI：finish_reason %s → %s', async (raw, expected) => {
+  it.each(COMPAT_CASES)('OpenAI：finish_reason %s → %s', async (raw, expected) => {
     stubOpenAICompatible('gpt-4o', raw);
     const { model } = await start(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' });
     expect(await reasons(model('gpt-4o'), TEXT)).toEqual({ chat: expected, stream: [expected] });
   });
 
-  it.each(CASES)('DeepSeek：finish_reason %s → %s', async (raw, expected) => {
+  it.each(COMPAT_CASES)('DeepSeek：finish_reason %s → %s', async (raw, expected) => {
     stubOpenAICompatible('deepseek-chat', raw);
     const { model } = await start(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
     expect(await reasons(model('deepseek-chat'), TEXT)).toEqual({ chat: expected, stream: [expected] });

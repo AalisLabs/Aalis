@@ -170,15 +170,23 @@ export function errorIn(body: string): unknown {
 }
 
 /**
- * 候选的结束原因里说明生成半路断开、内容没说完的几种，与给人看的说法：中转站的 error，DeepSeek 的推理资源不足与生成被打断，vLLM 的
- * 请求被服务端停下
+ * 候选的结束原因里说明生成半路断开、内容没说完的几种，与给人看的说法：中转站的 error，智谱的推理异常（network_error），DeepSeek 的推理
+ * 资源不足与生成被打断，vLLM 的请求被服务端停下
  */
 const BROKEN_OFF: ReadonlyMap<unknown, 'brokenOff' | 'outOfResources' | 'interrupted'> = new Map([
   ['error', 'brokenOff'],
+  ['network_error', 'brokenOff'],
   ['insufficient_system_resource', 'outOfResources'],
   ['aborted', 'interrupted'],
   ['abort', 'interrupted'],
 ]);
+
+/** 智谱的两种写法：被内容审查拦下，写到了窗口尽头 */
+const REASON_ALIASES: ReadonlyMap<unknown, string> = new Map([
+  ['sensitive', 'content_filter'],
+  ['model_context_window_exceeded', 'length'],
+]);
+const finishReasonOf = (raw: unknown) => readFinishReason(REASON_ALIASES.get(raw) ?? raw);
 
 /** 应答里能写错误的一层 */
 interface Reporting {
@@ -483,7 +491,7 @@ export class CompatClient {
     const result: ChatResponse = {
       content: content || null,
       reasoningContent: parts.reasoning || undefined,
-      finishReason: readFinishReason(choice.finish_reason),
+      finishReason: finishReasonOf(choice.finish_reason),
     };
 
     if (hasCalls) result.toolCalls = calls;
@@ -622,7 +630,7 @@ export class CompatClient {
         if (data?.choices === undefined ? !data?.usage : !Array.isArray(data.choices)) throw incompleteStream();
         const chunk: ChatStreamChunk = {};
         const choice = firstChoice(data.choices);
-        finishReason = readFinishReason(choice?.finish_reason) ?? finishReason;
+        finishReason = finishReasonOf(choice?.finish_reason) ?? finishReason;
         if (usage) chunk.usage = usage;
         const progress: ToolCallProgress[] = [];
         const delta = choice?.delta;
