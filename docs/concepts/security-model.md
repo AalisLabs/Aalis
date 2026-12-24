@@ -339,7 +339,7 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 含等级 0，都能经自然语言驱动）。onebot 里分三种：群管九个（含 `onebot_group_ban` / `onebot_group_kick` / `onebot_set_group_admin` /
 `onebot_approve_join_request`）对这个会话所在的群 0 级、不确认，对别的群 2 级、要确认；发、删群公告对这个会话所在的群 0 级，对
 别的群 1 级、要确认；按群号或 QQ 号查资料、群打卡、戳一戳、发合并转发、原样转发消息、`onebot_recall_self` 与不按会话判的（`onebot_delete_msg` 等）
-不论目标在哪都是 0 级，按会话判的目标在范围外时要确认（见下文「对别的会话做事」），要转发的消息在范围外的会话里时要 owner 批。onebot 读别的会话的八个工具与 office 读写本机文件的工具（各格式的保存、插图、
+不论目标在哪都是 0 级，按会话判的目标在范围外时要确认（见下文「对别的会话做事」），要转发的消息在范围外的会话里时要 owner 批。onebot 读会话里的东西的九个工具与 office 读写本机文件的工具（各格式的保存、插图、
 `pdf_convert`）普通门槛只有 owner，不在此列。
 
 这是**明确的取舍，不是遗漏**。对 onebot 而言尤其是设计核心而非疏忽：
@@ -414,7 +414,7 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 - **工具**：碰别的会话的工具声明 `touches`（读的写 `session:read`，操作的写 `session:operate`），做之前把判定经 `approveFor` 交给
   权限守卫。判不出来历的拒、不出卡；要碰的全部在范围内（判定的 `inRange`）时按范围内门槛与 `confirm`，否则按普通门槛、一律要
   确认。读的工具范围内门槛是：`session_get_history`、`session_read_message`、
-  `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_download_attachment`、`onebot_get_forward_msg`、
+  `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_get_recent_msgs`（只看当前会话的）、`onebot_download_attachment`、`onebot_get_forward_msg`、
   `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`、`send_attachment`、
   `analyze_image`、`transcribe_audio`、`read_uploaded_file`、`file_versions`、`file_restore` 0 级；普通门槛都只有 owner。后两个用别的会话
   留下的旧版本时，会话的判定与给的路径的判定一起交、一张卡，在范围外的要 owner 批：旧内容里可能有后来删掉的密钥。旧版本当时在这个会话

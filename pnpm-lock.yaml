@@ -4021,6 +4021,9 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.12.2 <1.0.0
         version: link:../schema-message
+      '@aalis/util-text-normalize':
+        specifier: workspace:>=0.6.0 <1.0.0
+        version: link:../util-text-normalize
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*

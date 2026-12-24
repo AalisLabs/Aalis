@@ -1,4 +1,4 @@
-import { fitPage } from '@aalis/api-llm';
+import { fitEntries, fitPage } from '@aalis/api-llm';
 import { type AttachmentKind, media } from '@aalis/api-media';
 import {
   flashCardText,
@@ -7,6 +7,7 @@ import {
   getPlatformAdapters,
   getPlatformNames,
   oneBotMessageId,
+  oneBotSentAt,
   type PlatformAdapter,
   participantsForModel,
   platform as platformService,
@@ -21,7 +22,15 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
-import { escapeMarkup, joinRendered, labelName, type RenderedPart } from '@aalis/schema-message';
+import {
+  escapeMarkup,
+  formatTimeLabel,
+  getSenderLabel,
+  joinRendered,
+  labelName,
+  type RenderedPart,
+} from '@aalis/schema-message';
+import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
 // ===== 插件元数据 =====
@@ -207,18 +216,19 @@ function trimArg(value: unknown) {
   return (value as string | undefined)?.trim();
 }
 
+/** 当前会话是哪个 OneBot 窗口：子会话不算，会话管理不在时判不出 */
+function currentRoom(sessionManager: SessionRef, callCtx: ToolCallContext) {
+  const address = sessionManager.present ? roomAddressOf(sessionManager.use.getSession(callCtx.sessionId)) : undefined;
+  return address?.platform === 'onebot' ? address : undefined;
+}
+
 /**
  * 本次调用用哪个机器人账号：写明的 self_id；否则当前 OneBot 会话的账号；都没有时汇总各 OneBot 实例的已知账号（不论在不在线），
  * 恰好一个才用它，多个时报错列出账号、要求写明。子会话不算 OneBot 会话，账号不从根会话推
  */
 function resolveAccount(caps: TargetCaps, callCtx: ToolCallContext, args: Record<string, unknown>, needRoom = false) {
   const fromArgs = trimArg(args.self_id);
-  const { sessionManager } = caps;
-  const address =
-    (!fromArgs || needRoom) && sessionManager.present
-      ? roomAddressOf(sessionManager.use.getSession(callCtx.sessionId))
-      : undefined;
-  const current = address?.platform === 'onebot' ? address : undefined;
+  const current = !fromArgs || needRoom ? currentRoom(caps.sessionManager, callCtx) : undefined;
   const selfId = fromArgs || current?.selfId;
   if (selfId) return { selfId, current };
   const known = new Map(
@@ -473,11 +483,12 @@ function page<T>(
   }));
 }
 
+const isEntry = (item: unknown): item is Record<string, unknown> =>
+  item !== null && typeof item === 'object' && !Array.isArray(item);
+
 /** 实现端回的列表：每项都是对象，不是时报返回格式认不出（what 是列表的名字） */
 function listOf(data: unknown, what: string): Record<string, unknown>[] {
-  if (!Array.isArray(data) || !data.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))) {
-    throw new Error(`${what}的返回格式认不出`);
-  }
+  if (!Array.isArray(data) || !data.every(isEntry)) throw new Error(`${what}的返回格式认不出`);
   return data;
 }
 
@@ -678,6 +689,10 @@ function formatMessageContent(content: unknown, images?: Map<string, string>): s
           return '[语音]';
         case 'video':
           return '[视频]';
+        case 'file': {
+          const name = nickname(data.file, data.file_name);
+          return name ? `[文件:${escapeMarkup(labelName(name))}]` : '[文件]';
+        }
         case 'flash_file':
           return flashCardText(data);
         case 'share':
@@ -1710,6 +1725,117 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       }
       return JSON.stringify(
         await adapter.fetchMessageAttachment(selfId, callCtx.sessionId, data, index - 1, callCtx.signal),
+      );
+    },
+  });
+
+  // ---- 当前窗口在平台上最近的几条 ----
+  /** 至多给几条。向实现端总是取这么多：取得少时，最近几条在平台上取不到的话会一条都不回 */
+  const RECENT_MOST = 20;
+  /** 每条正文至多给这么多字：认得出是哪一句就够 */
+  const RECENT_CHARS = 500;
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_get_recent_msgs',
+        description:
+          '看当前这个 QQ 群或私聊在平台上最近的几条消息，从早到晚，你自己发的带 self。' +
+          '发的消息、转发、文件回「结果未知」时，用它核实到底发出去没有；平台上刚说的与你看到的历史对不上时也用。平时看聊天记录用读历史的工具。' +
+          '有一条带 self、时间不早于你发的时候、内容也一样，就是发出去了；一条回复在平台上可能是几条，转发只看得到占位，靠 self、时间与先后认。' +
+          '没看到的，先看最早一条是不是比你发的时候还早，不是就把 limit 调大，写着「放不下」时调大也没用，直接问对方；' +
+          '是的隔几秒再看一次，还没有的也可能晚到，问过对方再重发。' +
+          '看不了别的群和更早的。',
+        parameters: {
+          type: 'object',
+          properties: { limit: { type: 'number', description: `最近多少条，默认 10，最多 ${RECENT_MOST}` } },
+          required: [],
+          additionalProperties: false,
+        },
+      },
+    },
+    ...sessionRead,
+    handler: async (args, callCtx) => {
+      const room = currentRoom(sessionManager, callCtx);
+      if (room?.type !== 'group' && room?.type !== 'private') {
+        throw notInRoom(
+          sessionManager,
+          '当前会话不是 QQ 的群或私聊（网页、终端、子代理的会话都不算），这个工具只看当前会话的',
+        );
+      }
+      const { type, targetId } = room;
+      const { selfId } = resolveAccount(caps, callCtx, {});
+      const verdict = await callCtx.approveFor([
+        accessOf(sessionManager, callCtx.sessionId, callCtx.sessionId, 'read'),
+      ]);
+      if (!verdict.ok) throw new Error(toSource(verdict.reason));
+
+      const limit = Math.max(1, Math.min(RECENT_MOST, Math.floor((args.limit as number | undefined) || 10)));
+      const [action, target] =
+        type === 'group' ? ['get_group_msg_history', 'group_id'] : ['get_friend_msg_history', 'user_id'];
+      let data: unknown;
+      try {
+        data = await callAction(platform, selfId, action, { [target]: Number(targetId), count: RECENT_MOST });
+      } catch (err) {
+        const what = (err as OneBotActionFailure).unsupported
+          ? '实现端不支持取历史消息，在平台上查不了'
+          : '没取到平台上的消息';
+        throw new Error(`${what}：${err instanceof Error ? err.message : String(err)}`);
+      }
+      const listed = (data as { messages?: unknown } | null)?.messages;
+      // 不成形的跳过，别的照给；一条成形的也没有的，按格式认不出报
+      const shaped = Array.isArray(listed) && listed.some(isEntry) ? listed.filter(isEntry) : listed;
+      const recent = listOf(shaped, '最近消息')
+        .map(message => {
+          const sender = (message.sender ?? {}) as Record<string, unknown>;
+          return { message, sender, userId: identifier(sender.user_id ?? message.user_id)?.toString() };
+        })
+        // 应答里写明在别处的不给：类型不同（没写类型的按有没有群号认；写了私聊又带群号的是临时会话）、别的群、发给别的账号的，私聊里
+        // 发送者不是这两个人的，她发给别人的。没写的留着；收件人有的实现端总写对方，对方发来的写着她或对方都算
+        .filter(({ message, userId }) => {
+          const is = (value: unknown, ...ids: string[]) => value == null || ids.includes(String(value));
+          const kind = message.message_type ?? message.detail_type ?? (message.group_id == null ? type : 'group');
+          if (kind !== type) return false;
+          if (!is(message.self_id ?? (message.self as { user_id?: unknown } | undefined)?.user_id, selfId))
+            return false;
+          if (type === 'group') return is(message.group_id, targetId);
+          return is(userId, selfId, targetId) && is(message.target_id, targetId, userId === selfId ? targetId : selfId);
+        })
+        .slice(-limit)
+        .map(({ message, sender, userId }) => {
+          const from = getSenderLabel(nickname(sender.card, sender.nickname), userId);
+          const { message: content } = message;
+          const quoted = Array.isArray(content) ? content.find(segment => segment?.type === 'reply') : undefined;
+          const at = oneBotSentAt(message);
+          return {
+            message_id: identifier(message.message_id),
+            // 写到秒：同一分钟里说过同样的话时，分得出是哪一句
+            time:
+              at === undefined
+                ? undefined
+                : `${formatTimeLabel(at, Date.now())}:${String(new Date(at).getSeconds()).padStart(2, '0')}`,
+            from: from && escapeMarkup(from),
+            ...(userId === selfId ? { self: true } : {}),
+            reply_to: identifier(quoted?.data?.id),
+            text: formatMessageContent(content) || '[空消息]',
+          };
+        });
+      // 放不下时少给的是早的：要核实的多半是最后几条
+      return fitEntries(
+        recent,
+        'latest',
+        ({ text }) => text.length,
+        (given, maxChars) =>
+          JSON.stringify({
+            note: given.length < recent.length ? `放不下，更早的 ${recent.length - given.length} 条没给` : undefined,
+            count: given.length,
+            messages: given.map(({ text, ...message }) => {
+              const shown = truncateChars(text, Math.min(RECENT_CHARS, maxChars));
+              const left = text.length - shown.length;
+              return { ...message, text: left ? `${shown}…[已截断，还剩 ${left} 个字符未展示]` : text };
+            }),
+          }),
+        callCtx.resultMaxTokens,
       );
     },
   });

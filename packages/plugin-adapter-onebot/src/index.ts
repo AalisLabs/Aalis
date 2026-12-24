@@ -24,6 +24,7 @@ import {
 import { network } from '@aalis/api-network';
 import {
   oneBotMessageId,
+  oneBotSentAt,
   type PlatformAdapter,
   type PlatformConnection,
   platform,
@@ -593,12 +594,6 @@ const SENDING_ACTIONS = new Map<string, { type: 'group' | 'private'; preview: st
 ]);
 /** 每个适配器实例记下的消息号上限 */
 const RECEIVED_IDS_MAX = 5000;
-/** 实现端给的发送时间（秒），换成毫秒；没给、不能换算成安全整数的没有 */
-const sentAt = ({ time }: { time?: unknown }): number | undefined => {
-  if (typeof time !== 'number' && !(typeof time === 'string' && time.trim())) return undefined;
-  const at = Number(time) * 1000;
-  return Number.isSafeInteger(at) ? at : undefined;
-};
 const messageKey = (sessionId: string, id: string) => `${sessionId}:${id}`;
 function rememberId(set: Set<string>, key: string) {
   if (set.has(key)) return false;
@@ -1711,8 +1706,9 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 以账号 selfId 向实现端发一个动作：连接不可用时抛错。合并转发先查收到时记下的条目（展开结果与收到它的会话），没展开过的交给
-   * 工具过了取用判定再按 id 获取。取账号信息的应答同连上时取的一样经 takeAccount 认（发出之后换了号的不认）；发出的合并转发同
-   * 发出的消息记进可撤回的记录
+   * 工具过了取用判定再按 id 获取。取账号信息的应答同连上时取的一样经 takeAccount 认（发出之后换了号的不认）；取历史的应答里各条的
+   * 正文同当场获取的转发一样归一成消息段（实现端可能写成带 CQ 码的一串），形状不对的由工具认；发出的合并转发同发出的消息记进可撤回的
+   * 记录
    */
   async function accountAction(
     selfId: string | undefined,
@@ -1750,11 +1746,18 @@ function runAdapter(caps: Caps): void {
 
     if (sending && target) return sendInto(state, target, sending.preview, action, params);
     const epoch = state.accountEpoch;
-    const data = await sendAction(state, action, params);
+    const history = action === 'get_group_msg_history' || action === 'get_friend_msg_history';
+    // 取历史等应答时换过号的作废（见 sendAction）：回来的是新账号看得到的
+    const data = await sendAction(state, action, params, history ? epoch : undefined);
     if (state.accountEpoch === epoch && action === state.protocol.getSelfInfoAction()) {
       takeAccount(state, state.protocol.parseSelfInfo(data).userId, 'login');
     } else if (action === 'delete_msg') {
       sentTracker.forget(selfId, String(params.message_id));
+    } else if (history) {
+      const messages = (data as { messages?: unknown } | null)?.messages;
+      for (const message of Array.isArray(messages) ? messages : [])
+        if (message && typeof message === 'object')
+          message.message = normalizeOneBotMessage(message.message, message.raw_message);
     }
     return data;
   }
@@ -2656,7 +2659,7 @@ function runAdapter(caps: Caps): void {
           )
             continue;
           seen.add(id);
-          const at = sentAt(raw);
+          const at = oneBotSentAt(raw);
           if (reached(id, at)) return;
           if (event.userId === selfId || at === undefined) continue;
           if (event.detailType === 'private' && isGroupInviteCard(event.message)) continue;
@@ -3067,19 +3070,13 @@ function runAdapter(caps: Caps): void {
     const sessionId = roomOf(event.selfId, { sessionType, groupId, userId: event.userId });
     /** 群与私聊：补存档的只有它们 */
     const canBackfill = sessionType === 'group' || sessionType === 'private';
-    if (event.messageId) {
-      const key = messageKey(sessionId, event.messageId);
-      // 补进过的迟到帧与同一窗口重复的实时帧都只交一次
-      if (backfilled.has(key) || !rememberId(received, key)) return;
-      // 列出会话后才新建的群和私聊没有待补缺口，实时入站照常算停止点
-      if (canBackfill && state.backfill.pending?.has(sessionId) !== false) {
-        if (!liveSince.has(sessionId)) {
-          // 缺口补完之前不往后记（hasGap）：先把手上的写下，补到它就停
-          void lastReceived.save();
-          liveSince.set(sessionId, Date.now());
-        }
-      }
-    }
+    // 补进过的迟到帧与同一窗口重复的实时帧都只交一次
+    if (event.messageId && !rememberId(received, messageKey(sessionId, event.messageId))) return;
+    const at = oneBotSentAt(raw);
+    const arrival =
+      canBackfill && event.messageId && at !== undefined
+        ? lastReceived.received(sessionId, { id: event.messageId, at })
+        : undefined;
     // 交之前的查询按收件时的账号发（见 ask）
     const on = { state, epoch: state.accountEpoch };
 

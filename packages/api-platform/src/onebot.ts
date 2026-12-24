@@ -8,6 +8,13 @@ export function oneBotMessageId(id: string): number | string {
   return Number.isSafeInteger(n) && String(n) === id ? n : id;
 }
 
+/** 实现端给的发送时间（秒），换成毫秒；没给、不能换算成安全整数的没有 */
+export function oneBotSentAt({ time }: { time?: unknown }): number | undefined {
+  if (typeof time !== 'number' && !(typeof time === 'string' && time.trim())) return undefined;
+  const at = Number(time) * 1000;
+  return Number.isSafeInteger(at) ? at : undefined;
+}
+
 /** 网址，或 base64 的 data URL：`data:` 后面紧跟 MIME 类型（`data:/` 开头的是存储地址，带着「;base64,」也不算） */
 const SEGMENT_SOURCE = /^(?:https?:\/\/|data:[\w.+-]+\/[\w.+-]+(?:;[^;,]*)*;base64,)/i;
 

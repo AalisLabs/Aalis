@@ -32,7 +32,7 @@ export default definePlugin({
 
 ## 跨会话调用
 
-多数群/私聊相关工具接受可选的 `group_id`（目标群号）或 `user_id`（目标 QQ 号，私聊场景）；不传时回退到当前 OneBot 会话。用到机器人账号的工具都有可选参数 `self_id`（`onebot_list_self_mutes` 汇总全部账号，没有它）：在 OneBot 会话里可以省，不在 OneBot 会话里且有多个账号时必填。
+多数群/私聊相关工具接受可选的 `group_id`（目标群号）或 `user_id`（目标 QQ 号，私聊场景）；不传时回退到当前 OneBot 会话。用到机器人账号的工具都有可选参数 `self_id`（`onebot_list_self_mutes` 汇总全部账号，`onebot_get_recent_msgs` 只看当前会话的窗口，这两个没有它）：在 OneBot 会话里可以省，不在 OneBot 会话里且有多个账号时必填。
 
 解析优先级：
 
@@ -47,6 +47,7 @@ export default definePlugin({
 按会话判的工具把判定经 `approveFor` 交给权限守卫（会话管理的 `accessOf`，见 [session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)），对窗口做事的判定在查机器人的群角色与发出动作之前，不放行时回它的原因、不做；读的工具什么时候向实现端取见下面各工具的说明。按群号或 QQ 号给目标的，交的是目标窗口的聊天地址：会话表里没有这个窗口也判得出，当前会话判不出时按范围外。
 
 - **读别的会话的东西**（`touches: ['session:read']`）：`onebot_get_session_history`、`onebot_get_msg`、`onebot_download_attachment`、`onebot_get_forward_msg`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file` 交目标会话的读的判定。目标在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级）、不确认，否则按普通门槛（只有 owner）、要确认，门槛不够与要确认的出卡（见[安全模型](../concepts/security-model.md)的「对别的会话做事」）。
+- **看当前窗口在平台上最近的几条**（`onebot_get_recent_msgs`，`touches: ['session:read']`）：交当前会话自己的读的判定，总在范围内：门槛与 `onebot_get_msg` 同一份，0 级、不确认。看得到的是这个窗口里的人在 QQ 里本来就看得到的；没有人的一轮（定时任务、她自己开口）也叫得动，发出去没等到回执时都核实得了。
 - **撤回自己的消息**（`onebot_recall_self`，`touches: ['session:read', 'session:operate']`）：交目标会话的读与操作两项判定（回执里带着她在那里说的话），两行都是 0 级，范围内不确认，范围外要确认。
 - **原样转发一条消息**（`onebot_forward_single_msg`，`touches: ['session:read', 'session:operate']`）：交消息所在会话的读与目标窗口的操作两项判定，两行都是 0 级。消息在范围内、转到当前窗口的不确认；转到别处要确认；消息在范围外的会话里（如别人的私聊）时要 owner 批，卡上写明是把别的会话里的消息转出来。
 - **按群号或 QQ 号查资料**（`touches: ['session:read']`）：`onebot_get_group_info`、`onebot_get_group_member_info`、`onebot_get_group_member_list`、`onebot_get_self_mute_status`、`onebot_get_group_honor_info`、`onebot_get_group_shut_list`、`onebot_get_group_join_requests`、`onebot_get_stranger_info` 与 `onebot_resolve_session_id` 按目标窗口交读的判定，两行都是 0 级，范围内不确认，范围外要确认；范围外那一行 owner 可以在权限页单独调高。
@@ -86,6 +87,7 @@ export default definePlugin({
 | `onebot_get_group_honor_info` | 群荣誉（龙王、群聊之火等） |
 | `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话判：工具优先选收到它且允许读取的当前会话，其次选范围内的会话，再选能判定的其他会话，把选中会话的读判定经 `approveFor` 交给权限守卫：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
 | `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话的读的判定经工具调用上下文的 `approveFor` 交给权限守卫，过不了时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）与那里没有会话的拒绝，报错不带号码 |
+| `onebot_get_recent_msgs` | 看当前会话那个群或私聊在平台上最近的几条，她自己发的也在内；`limit` 缺省 10，至多 20，不翻更早的。见[行为说明](#行为说明)的「核实发没发出去」 |
 | `onebot_download_attachment` | 按历史消息或事件里的 `message_id`（必填）取回图片、语音、视频、文件或 QQ 闪传里的文件。`index` 按附件出现的顺序从 1 起，默认 1；闪传里的文件接在附件后面数，写正文里列出的序号；没列的（如引用里的），接在那条消息的附件后面数。工具按 `onebot_get_msg` 的规则判定，放行后只下载选中的附件，存入调用所在会话，交回 `{ ref, kind, name }` |
 | `onebot_get_self_mute_status` | 查询机器人在某群被禁言剩余时长，缺少有效到期时刻时报告无法核实 |
 | `onebot_list_self_mutes` | 列出机器人被禁言的群，最近会过期的在最前 |
@@ -161,6 +163,7 @@ export default definePlugin({
 
 - **adapter 调用**：平台动作按账号找实例：工具从各实例的 `getConnections` 中选出该账号的连接，优先在线且已确认账号的，其次在线，最后才选其余连接。工具经适配器的非标准扩展 `callActionAs(selfId, action, params)` 发出，适配器再按账号定位连接，与目标会话无关。同一账号只在一个 OneBot 适配器实例里配置，工具把动作发到账号所在的实例；没有实例认得这个账号时报错，列出各实例已知的账号与连接状态。
 - **结局**：失败一律报错（执行层按失败记，日志与 WebUI 的工具卡显示失败，模型拿到的是带 `error` 的结果），成功才返回结果。`onebot_recall_self` 全部撤回失败时报错，部分失败仍返回成功并列出失败项。报错只带适配器的原话，不猜原因。
+- **核实发没发出去**：没等到回执的，她的回复与经工具发的，给模型的话不同，会话历史里有没有也不同。她的回复照常在会话历史里，另记一条「[投递回报]」，写明哪几部分没等到确认、可能已经送达、先不要重发。经工具发的写在那次调用的结果里：本插件转发消息的工具写「结果未知」「先不要重做」，发附件的 `send_attachment` 写「附件发送结果未知」「先不要重发」；会话历史里只有这次调用，没有发出去的那一条。两种都用 `onebot_get_recent_msgs` 核实：它向实现端取平台上此刻的，有一条是她自己发的、时间不早于这次发送、内容也一样，就是发出去了；一条回复在平台上可能是几条，转发只看得到占位，靠是不是她自己发的、时间与先后认；应答里没有发送状态，实现端把没发成功的也列出来时分不出来。看不到的说不准，可能晚到，说明里让她隔几秒再看一次，还没有的问过对方再重发。群走 `get_group_msg_history`，私聊走 `get_friend_msg_history`，一次调用只取一次，不论要几条都取 20 条（取得少时，最近几条在平台上取不到的话，实现端可能一条都不回）。只看当前会话的窗口，不收目标参数，写了别的参数的报错；当前会话不是 QQ 的群或私聊（网页、终端、频道，子会话也不算）时报错。结果是 `{ count, messages }`，从早到晚，应答里写明在别处的（类型不同、别的群、发给别的机器人账号的，私聊里发送者或她发给的人不是对方）不给，没写类型的按有没有群号认，不成形的跳过；等应答时这条连接换过号的报错，取回来的不给；每条有 `message_id`、`time`（写到秒）、`from`（昵称(账号)，群里先取群名片）与 `text`，她自己发的带 `self: true`，引用了别的消息的带 `reply_to`（被引用的那条的 id）；`text` 的写法同精华列表，超过 500 字的截短并写明还剩多少字，没有内容的写 `[空消息]`。放不进单条工具结果的上限时先把长的一起截短，再少给早的，结果最前面加一项 `note`：「放不下，更早的 N 条没给」，这时 `limit` 调大也看不到更早的。取回来的不进会话历史，不触发回复，也不算收到过：漏收的之后照常由补存档补进来。实现端不支持这个动作、没取到（账号没登录、连接断了、超时，带适配器的原话）、返回格式认不出时分别报错。已撤回的没有通用的字段标，实现端还列着的照给，看不出撤回了。
 - **扩展方法按实例取**：撤回自己发的消息（`onebot_recall_self`）按目标会话找到发出消息的实例；处理好友申请、加群申请与入群邀请按当前会话记下的（或 `self_id` 写明的）账号找到收到申请的实例，经它的扩展方法 `handleFriendRequest`、`handleGroupRequest` 处理（缺了报这个实例不支持处理申请），申请通知注入在收到它的账号的会话里，在那里调用即落到对的实例。`onebot_list_self_mutes` 汇总所有实例记下的自身禁言。
 - **列表翻页**：`onebot_get_group_member_list`、`onebot_get_group_list`、`onebot_get_friend_list` 与 `onebot_list_self_mutes` 按 `limit`（缺省 30，至多 200）与 `offset` 分页。一页放不进单条工具结果的上限（调用上下文的 `resultMaxTokens`，由模型窗口算出）时少给几条，至少一条；后面还有时结果带 `next_offset`，是下一页的 `offset`。
 - **按需取回附件**适用于历史里只有占位或网址、没有 `attachments:/` 地址，或网址已过期的消息，以及到达时不下载的 QQ 闪传（见 [plugin-adapter-onebot](./plugin-adapter-onebot.md#qq-闪传)）。`onebot_download_attachment` 只查一次消息，把判过的原始消息交给适配器的 `fetchMessageAttachment`。`onebot_download_group_file` 用 `fetchGroupFile` 取列表里的群文件。两者都按账号找实例，缺少扩展时报错。适配器经网络服务下载，单文件上限为 `attachmentCache.fetchMaxBytes`（默认 100 MiB），与到达时的自动保存上限分开。两个工具都声明可转后台：下载不另设时限，等多久由[工具执行器](./plugin-tools.md#转后台与后台任务)的让出时限管，停只认这次调用的中止信号与适配器停用（见 [plugin-adapter-onebot](./plugin-adapter-onebot.md#按需取回附件)）。模型在同一步里取几个的，取完一个再取下一个，再列、再读会话附件的等它们取完；要同时取的各带 `runInBackground`。取回后可用 `read_uploaded_file` 读文档、`analyze_image` 看图，或用 `file_take` 取进本机目录。

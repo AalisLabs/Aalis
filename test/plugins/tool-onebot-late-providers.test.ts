@@ -172,6 +172,7 @@ describe('会话管理不在', () => {
       '没有会话管理服务，找不到群 20002的会话，请启用 @aalis/plugin-session-manager',
     );
     await expect(call('onebot_get_group_info', {})).rejects.toThrow('没有会话管理服务');
+    await expect(call('onebot_get_recent_msgs', {})).rejects.toThrow('没有会话管理服务');
     expect(actions).toEqual([]);
   });
 });

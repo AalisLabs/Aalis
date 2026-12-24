@@ -233,6 +233,7 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
 const ONEBOT_TAKE = [
   'onebot_get_session_history',
   'onebot_get_msg',
+  'onebot_get_recent_msgs',
   'onebot_download_attachment',
   'onebot_get_forward_msg',
   'onebot_get_essence_msg_list',
@@ -248,7 +249,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
-  it('读历史的三个 1 级；取消息与附件、取转发、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件、画图引用会话里的图 0 级', async () => {
+  it('读历史的三个 1 级；取消息与附件、看平台上最近几条、取转发、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件、画图引用会话里的图 0 级', async () => {
     const found = {
       ...pick(await policiesOf(sessionTools), [
         'session_get_history',
@@ -267,6 +268,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       session_search_messages: ['owner', 1],
       onebot_get_session_history: ['owner', 1],
       onebot_get_msg: ['owner', 0],
+      onebot_get_recent_msgs: ['owner', 0],
       onebot_download_attachment: ['owner', 0],
       onebot_get_forward_msg: ['owner', 0],
       onebot_get_essence_msg_list: ['owner', 0],
@@ -560,6 +562,7 @@ describe('声明了 touches 的工具', () => {
         onebot_get_group_files: session,
         onebot_get_group_notice: session,
         onebot_get_msg: session,
+        onebot_get_recent_msgs: session,
         onebot_download_attachment: session,
         onebot_get_session_history: session,
         onebot_recall_self: ['session:read', 'session:operate'],

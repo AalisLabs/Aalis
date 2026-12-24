@@ -253,6 +253,7 @@ export {
   forwardSender,
   forwardSenderId,
   oneBotMessageId,
+  oneBotSentAt,
   parseCqParams,
   participantsForModel,
   segmentSource,
