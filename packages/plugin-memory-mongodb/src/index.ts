@@ -278,7 +278,7 @@ export class MongoMemoryService implements MemoryService {
   async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]> {
     const docs = await this.collection
       .find({ sessionId, timestamp: { $gte: fromTs, $lte: toTs } })
-      .sort({ timestamp: 1 })
+      .sort({ timestamp: 1, _id: 1 })
       .limit(this.rangeQueryLimit)
       .toArray();
     return docs.map(doc => this.docToMessage(doc));

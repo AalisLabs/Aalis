@@ -43,7 +43,7 @@ getFullHistory(sessionId, limit?): Promise<Message[]>;             // 含已归�
 countHistory(sessionId): Promise<number>;                          // 活跃对话消息的条数（不含 CONTROL_KINDS），与 getHistory 按条数读同一口径
 
 // 范围查询（按时间区间读历史、按时间戳取一条用）
-getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]>; // [fromTs,toTs] 升序
+getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]>; // [fromTs,toTs] 升序，同毫秒按写入序
 
 // 跨会话最近 N 条（跨会话历史注入用）
 getRecentMessagesAcrossSessions(

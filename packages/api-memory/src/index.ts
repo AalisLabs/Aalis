@@ -324,7 +324,7 @@ export interface MemoryService {
 
   // ----- 范围查询（后端可限制单次返回条数，超出部分静默截断） -----
 
-  /** 范围查询：取指定会话内 [fromTs, toTs] 区间的消息（按时间升序）。 */
+  /** 范围查询：取指定会话内 [fromTs, toTs] 区间的消息（按时间升序，同毫秒按写入序）。 */
   getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]>;
 
   /**

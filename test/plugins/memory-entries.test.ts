@@ -160,6 +160,18 @@ describe.each(MEMORY_BACKENDS)('%s：拷贝用的读写', (_name, open) => {
     expect(await mem.readEntries('none', { limit: 1 })).toEqual([]);
   });
 
+  it('getMessagesBySessionRange 按时间升序，同毫秒按写入序', async () => {
+    const mem = await fresh();
+    for (const [content, timestamp] of [
+      ['一', 5],
+      ['二', 5],
+      ['三', 5],
+      ['先', 1],
+    ] as const)
+      await mem.saveMessage('s', { role: 'user', content, timestamp });
+    expect((await mem.getMessagesBySessionRange('s', 1, 5)).map(m => m.content)).toEqual(['先', '一', '二', '三']);
+  });
+
   it('commitMetadata 的 put 给了 updatedAt 时照它记（毫秒），没给时记此刻；saveMetadata 记此刻', async () => {
     const mem = await fresh();
     const before = Date.now();
