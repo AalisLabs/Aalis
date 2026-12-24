@@ -454,11 +454,50 @@ export const storage = defineService<StorageService, BoundStorage>('storage', po
   });
 });
 
+/** 一次调用要碰的一个目标；写的一项里，dir 为要建的是目录，整个换掉的（whole）与它之外的是写文件 */
+export type LocalRequest = ReachRequest & { readonly dir?: true };
+
 /** 碰本机的一次工具调用（{@link localCall}）：模型给的路径经凭据的 at 取绝对路径 */
 export interface LocalCall {
   readonly credential: ReachCredential;
-  /** 这次调用要碰的全部目标一起交判定，过了开本机文件视图；不许时抛错，消息是回给模型的话 */
-  open(requests: readonly ReachRequest[]): Promise<LocalFiles>;
+  /** 这次调用要碰的全部目标先经 {@link refuseLinks} 看过，再一起交判定，过了开本机文件视图；不许时抛错，消息是回给模型的话 */
+  open(requests: readonly LocalRequest[]): Promise<LocalFiles>;
+}
+
+/**
+ * 要写的文件、要建的目录那里现在是链接的，不交判定就抛错，消息是回给模型的话：视图不写链接，批了也做不成；判定跟随链接，卡上与拒的话里会写出
+ * 它指到哪。要建目录、链接指到目录的除外：算已经在了；指到的地方读不得的，看不出是不是目录，照跟随链接的判。
+ *
+ * 这个路径自己读不得的，不说那里是不是链接：要写的文件改成判它本身，同一次里读它的那一项也是；要建的目录照跟随链接的判，指到目录的批了
+ * 就算已经在了。交回要交判定的各项。{@link LocalCall.open} 先经它；与命令一起交判定的，自己先经它
+ */
+export async function refuseLinks(
+  credential: Pick<ReachCredential, 'permitted'>,
+  files: Pick<LocalFiles, 'lstat' | 'stat'>,
+  requests: readonly LocalRequest[],
+): Promise<ReachRequest[]> {
+  /** 要写的文件里自己读不得的 */
+  const unseen = new Set<string>();
+  await Promise.all(
+    requests.map(async request => {
+      if (request.effect !== 'write' || request.whole) return;
+      const { path, dir } = request;
+      const at = await credential.permitted('read', path, true);
+      if (at === undefined) {
+        if (!dir) unseen.add(path);
+        return;
+      }
+      if ((await files.lstat(at).catch(() => undefined))?.link === undefined) return;
+      if (dir) {
+        const target = await credential.permitted('read', path);
+        if (target === undefined || (await files.stat(target).catch(() => undefined))?.isDirectory) return;
+      }
+      throw new Error('不允许写入符号链接');
+    }),
+  );
+  return requests.map(({ dir, ...request }) =>
+    'path' in request && unseen.has(request.path) ? { ...request, whole: true } : request,
+  );
 }
 
 /**
@@ -475,7 +514,8 @@ export async function localCall(
   return {
     credential,
     async open(requests) {
-      const verdict = await credential.require(requests, call.approveFor);
+      const judged = await refuseLinks(credential, deps.storage.local(credential), requests);
+      const verdict = await credential.require(judged, call.approveFor);
       if (!verdict.allowed) throw new Error(verdict.message);
       return deps.storage.local(credential);
     },

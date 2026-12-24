@@ -32,6 +32,7 @@ async function start(
     reach: {
       forCall: async () => ({
         at: (name: string) => name,
+        permitted: async () => undefined,
         require: async () => {
           await approve();
           return { allowed: true };

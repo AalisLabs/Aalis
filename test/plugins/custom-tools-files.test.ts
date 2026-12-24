@@ -61,7 +61,12 @@ async function boot(
     config: { use: {} },
     logger: { use: silentLogger() },
     storage: { use: { content: { mkdir: async () => {}, resolveLocalPath: async () => dir }, local } },
-    reach: { use: { shareReadRoot() {}, forCall: async () => ({ require: async () => ({ allowed: true }) }) } },
+    reach: {
+      use: {
+        shareReadRoot() {},
+        forCall: async () => ({ permitted: async () => undefined, require: async () => ({ allowed: true }) }),
+      },
+    },
     sessionManager: {
       present: !!beforeMove,
       use: { listWorkspaces, placeOf: (id: string) => ({ key: `workspace:${id}` }) },
