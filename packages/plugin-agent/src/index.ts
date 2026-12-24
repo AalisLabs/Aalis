@@ -1375,8 +1375,8 @@ class DefaultAgent implements AgentService {
         // 会话里的工具卡留在调用处。各次的结果在这一批都返回之后写下
         const savedCall = await this.saveToMemory(sessionId, { ...assistantToolMessage, timestamp: Date.now() });
         // 将 assistant 消息 (含 toolCalls) 加入历史，带上存档记下的时间戳（followUp 据此认出请求里的存档消息）。服务商要带回的
-        // replay 只交给这一轮的下一次请求、不随落库的那条存：每轮的易变块不落库，上一轮的思考块到下一轮总对不上，带回去只会让
-        // 服务商把之后的思考块一并丢掉
+        // replay（里面解析不了的参数由服务商换掉）只交给这一轮的下一次请求、不随落库的那条存：每轮的易变块不落库，上一轮的思考块到
+        // 下一轮总对不上，带回去只会让服务商把之后的思考块一并丢掉
         base.push({
           ...assistantToolMessage,
           replay: response.replay,

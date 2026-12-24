@@ -11,6 +11,7 @@ import {
   responseLines,
   TransientError,
   tokenUsage,
+  toolArgumentsObject,
 } from '@aalis/api-llm';
 import type { Network } from '@aalis/api-network';
 import { isWebUrl } from '@aalis/api-storage';
@@ -170,8 +171,14 @@ interface Outcome {
   response: Record<string, unknown>;
 }
 
+/** 带回的输出条目：参数解析不了的函数调用（回复没写完就停下时，最后那次可能断在半路）换成 {}，别的原样 */
+const replayable = (item: Item): Item =>
+  item.type === 'function_call' && !Object.keys(toolArgumentsObject(String(item.arguments))).length
+    ? { ...item, arguments: '{}' }
+    : item;
+
 /**
- * 结局写成 done 那一段：工具调用（original 把名字换回原名）、结束原因、用量与 replay（输出条目原样，为空时不带，调用方按正文
+ * 结局写成 done 那一段：工具调用（original 把名字换回原名）、结束原因、用量与 replay（输出条目见 replayable，为空时不带，调用方按正文
  * 带回；clientId 是这次请求所用登记的，见 replayFormat）
  */
 function doneOf({ status, response }: Outcome, clientId: string, original: (wire: string) => string): ChatStreamChunk {
@@ -211,7 +218,7 @@ function doneOf({ status, response }: Outcome, clientId: string, original: (wire
             ? 'content_filter'
             : 'other',
     usage: tokens,
-    replay: output.length ? { format: replayFormat(clientId), data: output } : undefined,
+    replay: output.length ? { format: replayFormat(clientId), data: output.map(replayable) } : undefined,
   };
 }
 
