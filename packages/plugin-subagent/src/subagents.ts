@@ -274,11 +274,21 @@ interface Shared {
     flush(to: string): void;
   };
 }
-/** 每个宿主一份 */
-const hosts = new WeakMap<object, Shared>();
-/** 注入了的通知 */
-const notices = new WeakSet<IncomingMessage>();
-const scope = new AsyncLocalStorage<Delivery>();
+const makeStore = () => ({
+  /** 每个宿主一份 */
+  hosts: new WeakMap<object, Shared>(),
+  /** 注入了的通知 */
+  notices: new WeakSet<IncomingMessage>(),
+  scope: new AsyncLocalStorage<Delivery>(),
+});
+/**
+ * 进程内本模块的各份共用（经全局符号表取同一个对象）：从市场更新本插件时换上的新代码是另起的一份模块，旧代码里还在跑的回合、没落定的
+ * 送达与攒着的结果由它接着交。里面哪一样的形状变了，符号名一起换：新代码接上旧形状的会读错
+ */
+const STORE = Symbol.for('@aalis/plugin-subagent.store');
+const kept = globalThis as Record<symbol, ReturnType<typeof makeStore> | undefined>;
+kept[STORE] ??= makeStore();
+const { hosts, notices, scope } = kept[STORE];
 
 /**
  * onRunSpent：一次工作流运行的节点子代理用完预算时调，交运行 id。onAnchorStopped：全部停止点在工作流的锚会话上时调，交工作流 id

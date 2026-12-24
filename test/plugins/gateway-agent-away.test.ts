@@ -4,7 +4,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, pluginsService, provide, services } from '../../packages/core/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -164,7 +164,19 @@ describe('宿主注入的话到时 agent 不在', () => {
     expect(s.calls).toEqual(['她:<提醒>']);
   });
 
-  it('网关重载前后各留着一条：回来时照样按到达的先后交', async () => {
+  it.each([
+    ['重载', async () => gatewayPlugin],
+    [
+      '换上新代码（模块另起一份）',
+      async () => {
+        const { default: definition } = await vi.importActual<{ default: typeof gatewayPlugin }>(
+          '../../packages/plugin-gateway/src/index.js?updated',
+        );
+        expect(definition, '确是另一份').not.toBe(gatewayPlugin);
+        return definition;
+      },
+    ],
+  ])('网关%s前后各留着一条：回来时照样按到达的先后交', async (_how, code) => {
     const s = await setup();
     const stopped = deferred();
     const down = s.agentUp('她', async () => {
@@ -174,7 +186,7 @@ describe('宿主注入的话到时 agent 不在', () => {
     s.inject('<先到>');
     await tick();
     down();
-    await s.app.plugins.reload(gatewayPlugin.name);
+    expect(await s.app.plugins.reload(gatewayPlugin.name, { definition: await code() })).toBe(true);
     s.inject('<后到>');
     await tick();
     stopped.resolve();
@@ -183,6 +195,17 @@ describe('宿主注入的话到时 agent 不在', () => {
     await vi.waitFor(() => expect(s.calls).toHaveLength(3));
     expect(s.calls).toEqual(['她:<先到>', '重载后的她:<先到>', '重载后的她:<后到>']);
   });
+});
+
+it('换上的新代码接着用的那份状态长这样：哪一项的形状变了，表的符号名一起换', async () => {
+  const { app } = await setup();
+  const hosts = Reflect.get(globalThis, Symbol.for('@aalis/plugin-gateway.hosts')) as WeakMap<object, object>;
+  const inbound = hosts.get(app.bind({ services }).services.use.get(pluginsService)!)!;
+  expect(Object.entries(inbound).map(([key, value]) => `${key}: ${value.constructor.name}`)).toEqual([
+    'lines: Map',
+    'held: Set',
+    'arrivals: Number',
+  ]);
 });
 
 describe('agent 停下时把还没进一轮的注入交回来', () => {

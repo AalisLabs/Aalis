@@ -4,7 +4,7 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { BACKGROUND_TASK_NOTICE, tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin } from '../../packages/core/src/index.js';
+import { type App, definePlugin, pluginsService, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -130,6 +130,17 @@ async function setup({
   const send = (from: string, to: string, message: string) =>
     hub.call('session_send', { to, message }, { sessionId: from, platform: 'webui', inbound: {}, turnId: 'tx' });
   const reload = (name: string) => plugins.reload(name);
+  /** 从市场更新本插件：它的模块另起一份（包外的依赖仍是同一份），换进同一个宿主 */
+  const update = async () => {
+    const subagents = '../../packages/plugin-subagent/src/subagents.js';
+    vi.doMock(subagents, () => vi.importActual(`${subagents}?updated`));
+    const { default: definition } = await vi.importActual<{ default: typeof subagentPlugin }>(
+      '../../packages/plugin-subagent/src/index.js?updated',
+    );
+    vi.doUnmock(subagents);
+    expect(definition, '确是另一份').not.toBe(subagentPlugin);
+    expect(await plugins.reload(subagentPlugin.name, { definition })).toBe(true);
+  };
   /** 后台页的「全部停止」：先发事件、等监听器做完，再逐个停 */
   const stopAll = async (id: string, below: string[]) => {
     await hub.host.events.use.emit('session:stopping', id, below);
@@ -150,6 +161,7 @@ async function setup({
     textsOf,
     outbound,
     reload,
+    update,
     stopAll,
   };
 }
@@ -707,9 +719,11 @@ describe('通知已经注入、排在别的话后面：开轮时按那时还攒�
     ['<短活>', 'completed', '，之后本插件重载过'],
     ['<短活>', 'completed', '，在这之前本插件重载过'],
     ['<出错的活>', 'error', '，在这之前本插件重载过'],
+    ['<短活>', 'completed', '，在这之前本插件换过代码'],
   ])('那句话的一轮里用 subagent_wait 取走了%s的结果（%s）%s：不再说一遍', async (work, status, reloaded) => {
     const { h, finish } = await queued(h => h.send(ROOM, h.child, work));
-    if (reloaded.includes('之前')) await h.reload(subagentPlugin.name);
+    if (reloaded.includes('换过代码')) await h.update();
+    else if (reloaded.includes('之前')) await h.reload(subagentPlugin.name);
     expect(await h.hub.call('subagent_wait', { ids: [h.child] }, ctx)).toMatchObject({ subagents: [{ status }] });
     if (reloaded.includes('之后')) await h.reload(subagentPlugin.name);
     expect(await finish()).toEqual([]);
@@ -988,8 +1002,13 @@ describe('本插件停用、重载', () => {
   const ctx = { sessionId: ROOM, platform: 'webui', inbound: {}, turnId: 'tx' };
   /** 本插件的告警；记忆替身不收正文，存不下的不算 */
   const warned = (h: Awaited<ReturnType<typeof setup>>) => h.hub.warns.filter(line => !line.includes('saveMessage'));
+  const restart = (h: Awaited<ReturnType<typeof setup>>, how: string) =>
+    how === '重载' ? h.reload(subagentPlugin.name) : h.update();
 
-  it('派它的会话在跑一轮时重载：攒着的结果、在跑的一轮之后的结果、订的空闲通知照样等它这一轮结束再交，各交一次', async () => {
+  it.each([
+    '重载',
+    '换上新代码',
+  ])('派它的会话在跑一轮时%s：攒着的结果、在跑的一轮之后的结果、订的空闲通知照样等它这一轮结束再交，各交一次', async how => {
     const h = await setup({ holds: ['<长活>', '<对方的活>'] });
     h.say(ROOM, '<长活>');
     await h.running(ROOM);
@@ -998,7 +1017,7 @@ describe('本插件停用、重载', () => {
     await h.send(ROOM, ROOM_B, '<对方的活>');
     await h.running(ROOM_B);
     await h.subscribe(ROOM, ROOM_B);
-    await h.reload(subagentPlugin.name);
+    await restart(h, how);
     h.release('<对方的活>');
     await vi.waitFor(() => expect(h.turnsOf(ROOM_B)).toHaveLength(1));
     await h.quiet();
@@ -1013,16 +1032,18 @@ describe('本插件停用、重载', () => {
   });
 
   it.each([
-    ['子代理', 1],
-    ['子代理', 2],
-    ['别的会话', 1],
-  ])('派给%s的活在跑时重载 %i 次：做完了，派它的会话收到一次', async (what, times) => {
+    ['子代理', '重载', 1],
+    ['子代理', '重载', 2],
+    ['别的会话', '重载', 1],
+    ['子代理', '换上新代码', 1],
+    ['别的会话', '换上新代码', 1],
+  ])('派给%s的活在跑时%s %i 次：做完了，派它的会话收到一次', async (what, how, times) => {
     const h = await setup({ holds: ['<交的活>'] });
     const to = what === '子代理' ? h.child : ROOM_B;
     await h.send(ROOM, to, '<交的活>');
     await h.running(to);
     for (let i = 0; i < times; i++) {
-      await h.reload(subagentPlugin.name);
+      await restart(h, how);
       await h.quiet();
     }
     expect(h.turnsOf(ROOM)).toEqual([]);
@@ -1031,6 +1052,27 @@ describe('本插件停用、重载', () => {
     expect(h.turnsOf(to)).toEqual(['subagent:message replied']);
     expect(h.turnsOf(ROOM)).toEqual([RESULT]);
     expect(h.textsOf(ROOM)[0]).toContain('这一轮回复了：\n<回复>');
+  });
+
+  it('换上的新代码接着用的那份状态长这样：哪一项的形状变了，它的符号名一起换', async () => {
+    const h = await setup({ holds: [] });
+    const { hosts } = Reflect.get(globalThis, Symbol.for('@aalis/plugin-subagent.store')) as {
+      hosts: WeakMap<object, object>;
+    };
+    const { live: _live, ...shared } = hosts.get(
+      h.hub.app.bind({ services }).services.use.get(pluginsService)!,
+    ) as Record<string, object>;
+    expect(Object.entries(shared).map(([key, value]) => `${key}: ${value.constructor.name}`)).toEqual([
+      'held: Set',
+      'idleWatch: Set',
+      'returning: Set',
+      'stilled: Map',
+      'outcomes: Map',
+      'lastTurns: Map',
+      'counts: Map',
+      'unseen: Map',
+      'recorded: Map',
+    ]);
   });
 
   it.each(['派的活', '人在它的会话里直接说的话'])('%s刚开轮、还没走到本插件时重载：做完了照样交回复', async what => {

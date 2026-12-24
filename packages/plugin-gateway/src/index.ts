@@ -71,8 +71,14 @@ interface Inbound {
   /** 到达序号记到几：每条入站在所有相位之前加一，留着的注入按它排先后，日志按它关联 */
   arrivals: number;
 }
-/** 按宿主身份记，弱引用不延长宿主寿命 */
-const hosts = new WeakMap<object, Inbound>();
+/**
+ * 按宿主身份记，弱引用不延长宿主寿命。进程内本模块的各份共用一张表（经全局符号表取同一个对象）：从市场更新本插件时换上的新代码是另起
+ * 的一份模块，旧代码留着的注入由它接着交。Inbound 的形状变了，符号名一起换：新代码接上旧形状的会读错
+ */
+const HOSTS = Symbol.for('@aalis/plugin-gateway.hosts');
+const kept = globalThis as Record<symbol, WeakMap<object, Inbound> | undefined>;
+kept[HOSTS] ??= new WeakMap();
+const hosts = kept[HOSTS];
 
 export default definePlugin({
   name: '@aalis/plugin-gateway',
