@@ -3300,6 +3300,8 @@ function runAdapter(caps: Caps): void {
         : roomOf(notice.selfId, { sessionType: 'private', userId: notice.userId });
       const operatorId = notice.data?.operatorId as string | undefined;
       const messageId = notice.data?.messageId as string | undefined;
+      // 撤的是她自己发的也去掉（群管理撤的、她在别的设备上撤的），不然撤回自己的消息时先去撤这条已经没了的
+      if (messageId) sentTracker.forget(notice.selfId, messageId);
       deliverInOrder('archive', sessionId, 'recall 入档异常', async () => {
         const userNick = await resolveNickname(on, notice.userId, notice.groupId);
         const opNick = isGroup ? await resolveNickname(on, operatorId, notice.groupId) : undefined;

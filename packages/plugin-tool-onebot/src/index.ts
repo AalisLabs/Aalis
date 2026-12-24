@@ -1152,6 +1152,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       },
     },
     policy: { level: 0, confirm: false },
+    // 撤的可能是她自己最近那条：同一步里接着叫的 onebot_recall_self 等它撤完再数
+    inOrder: true,
     handler: async (args, callCtx) => {
       // 不限制必须是群聊；只要能找到可用的 OneBot 账号即可
       const { selfId } = resolveAccount(caps, callCtx, args);

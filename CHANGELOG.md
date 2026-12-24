@@ -134,7 +134,7 @@
 - @aalis/plugin-memory-summary：压缩因摘要模型停在输出上限而没成的，原因里写明该调哪一项。
 - @aalis/plugin-llm-openai-account、@aalis/plugin-llm-ollama：对方回了 401、错误状态或吊销成功之后就断开连接的，照应答的状态码办：换一枚令牌重发、写明状态码、回已退出登录。原先丢弃应答正文时抛的错盖过了它：对话那次请求直接失败，退出登录说成远端没确认吊销。
 - @aalis/plugin-adapter-onebot：一轮里先有戳一戳、群文件上传或表情回应、后有别人说的话时，给她的说明写明是谁、哪个时刻的那一条是平台通知。原先写的是「这条消息」，又贴在最后一条输入前面，别人真说的话被她当成通知。
-- @aalis/plugin-tool-onebot：她在同一步里叫两次 `onebot_recall_self`，撤的是最近的两条，与一步一次叫一样。原先两次撤的是同一条，都回「已撤回」，要撤的另一条还在群里。同一步里前面还有改文件、改办公文档这类按先后做的调用时，撤回等它们返回。
+- @aalis/plugin-tool-onebot、@aalis/plugin-adapter-onebot：`onebot_recall_self` 不把已经撤掉的算进最近的几条：同一步里先叫的 `onebot_recall_self` 与 `onebot_delete_msg` 撤完再数，与一步一次叫一样；群管理撤掉的、她在别的设备上撤掉的，收到撤回通知就不再算。原先去撤的是同一条或早就没了的那条，要撤的另一条还在群里。同一步里前面还有改文件、改办公文档这类按先后做的调用时，这两个撤回工具等它们返回。
 - @aalis/plugin-network：取不可信网址跟随跳转时，对方回了跳转就断开连接的，照去跳转后的地址。原先取消跳转应答的正文会抛错，整次请求按失败交回。
 - @aalis/plugin-subagent、@aalis/plugin-tool-session：工作流 `once` 的 `runAt`、会话工具的 `since` 与 `until` 读不成时间的，报错写明该怎么写（年月日写全、有这一天，时分各两位）。原先一律说要写明年月日，写了 `2026-02-30T08:00` 或 `2026-12-22T8:00` 的照着报错改不对。
 - @aalis/plugin-commands：QQ 群里敲 `/skills 名字 后面的话`，禁言关键词只查后面的话里发言人写的字。原先查的是整条指令原文：技能名里有禁言关键词时，这句话没交给她，群也跟着禁言。别的交回 `continueWith` 的指令同样。

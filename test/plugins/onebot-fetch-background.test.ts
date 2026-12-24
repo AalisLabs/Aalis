@@ -22,8 +22,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 按需取回消息附件与群文件（onebot_download_attachment、onebot_download_group_file）：下载不另设时限，两个工具可转后台，等多久由
-// 执行器管；停只认这次调用的中止信号与适配器停用。收到消息时的自动保存仍限 30 秒：同一会话后到的消息在等它。同一步里叫几次
-// 撤回自己的消息，按叫的先后一次撤完再撤下一次。
+// 执行器管；停只认这次调用的中止信号与适配器停用。收到消息时的自动保存仍限 30 秒：同一会话后到的消息在等它。撤回自己的消息
+// 不把已经撤掉的算进最近的几条：同一步里先叫的撤完再数，收到撤回通知的不算。
 // 执行器、会话管理、适配器与工具都是真的；实现端、网络与存储是内存里的替身，正文由用例决定何时来，不监听端口、不联网。
 // ════════════════════════════════════════════════════════════
 
@@ -48,9 +48,15 @@ let answers: Record<string, Frame>;
 const deleted: unknown[] = [];
 vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', async () => {
   const { onebotWire } = await import('../fixtures/onebot-wire.js');
-  return onebotWire(({ action, params }) => {
-    if (action === 'delete_msg') deleted.push(params.message_id);
-    return ok(answers[action] ?? { user_id: 10000, nickname: '机器人' });
+  return onebotWire(({ action, params, echo }) => {
+    if (action !== 'delete_msg') return ok(answers[action] ?? { user_id: 10000, nickname: '机器人' });
+    deleted.push(params.message_id);
+    // 撤回的回执隔一阵才到
+    void (async () => {
+      for (let i = 0; i < 20; i++) await drain();
+      push({ ...ok(null), echo });
+    })();
+    return undefined;
   });
 });
 
@@ -274,15 +280,51 @@ it('同一步取几个：各自换到地址就开始下载，不等前一个下�
   expect(files().sort()).toEqual(refs.sort());
 });
 
-it('同一步里叫两次撤回自己的消息：撤掉最近的两条，不是两次都撤最近那条', async () => {
-  const { room, run, host } = await start();
-  for (const [at, content] of ['更早的', '第一句', '第二句'].entries()) {
-    answers.send_group_msg = { message_id: at + 1 };
-    const message: OutgoingMessage = { platform: 'onebot', sessionId: room, content, source: 'agent' };
-    await host.events.use.emit('outbound:message', message);
-    await message.delivery;
+describe('撤回自己的消息：最近的几条按发出的记录数', () => {
+  /** 她在群里（或另写的窗口里）说过三句，消息号是 1、2、3 */
+  async function said(target?: { type: string; targetId: string }) {
+    const started = await start();
+    const { host } = started;
+    const sessionId = target
+      ? host.sessionManager.use.openRoom({ platform: 'onebot', selfId: '10000', ...target }).id
+      : started.room;
+    await host.sessionManager.use.roomSettled(sessionId);
+    for (const [at, content] of ['更早的', '第一句', '第二句'].entries()) {
+      answers.send_group_msg = answers.send_private_msg = { message_id: at + 1 };
+      const message: OutgoingMessage = { platform: 'onebot', sessionId, content, source: 'agent' };
+      await host.events.use.emit('outbound:message', message);
+      await message.delivery;
+    }
+    return started;
   }
-  const told = await Promise.all([run('onebot_recall_self', {}), run('onebot_recall_self', {})]);
-  expect(deleted).toEqual([3, 2]);
-  expect(told).toEqual(['已撤回机器人发送的 1 条消息：「第二句」', '已撤回机器人发送的 1 条消息：「第一句」']);
+
+  it('同一步里叫两次：撤掉最近的两条，不是两次都撤最近那条', async () => {
+    const { run } = await said();
+    const told = await Promise.all([run('onebot_recall_self', {}), run('onebot_recall_self', {})]);
+    expect(deleted).toEqual([3, 2]);
+    expect(told).toEqual(['已撤回机器人发送的 1 条消息：「第二句」', '已撤回机器人发送的 1 条消息：「第一句」']);
+  });
+
+  it('同一步里先按编号撤最近那条：接着撤的是再往前的一条', async () => {
+    const { run } = await said();
+    const told = await Promise.all([run('onebot_delete_msg', { message_id: '3' }), run('onebot_recall_self', {})]);
+    expect(deleted).toEqual([3, 2]);
+    expect(told).toEqual(['已撤回消息 3', '已撤回机器人发送的 1 条消息：「第一句」']);
+  });
+
+  it.each([
+    ['群里', undefined, { notice_type: 'group_recall', group_id: 20001, user_id: 10000, operator_id: 30001 }, {}],
+    [
+      '私聊',
+      { type: 'private', targetId: '30001' },
+      { notice_type: 'friend_recall', user_id: 30001 },
+      { user_id: '30001' },
+    ],
+  ])('%s最近那条已经被撤掉（收到了撤回通知）：撤的是再往前的一条', async (_where, target, notice, args) => {
+    const { run } = await said(target);
+    push({ post_type: 'notice', self_id: 10000, message_id: 3, time: MESSAGE.time, ...notice });
+    await drain();
+    expect(await run('onebot_recall_self', args)).toBe('已撤回机器人发送的 1 条消息：「第一句」');
+    expect(deleted).toEqual([2]);
+  });
 });

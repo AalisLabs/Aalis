@@ -578,7 +578,7 @@ describe('声明了 touches 的工具', () => {
     });
   });
 
-  it('办公文档的全部、别的改本机文件的（碰本机的写、不起命令）、运行工作流、派子代理、改定时任务、发布与下线网页、撤回自己的消息、发附件声明按叫的先后做；换当前目录、改子代理的设置、删子代理与退群声明 barrier；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
+  it('办公文档的全部、别的改本机文件的（碰本机的写、不起命令）、运行工作流、派子代理、改定时任务、发布与下线网页、撤回消息的两个、发附件声明按叫的先后做；换当前目录、改子代理的设置、删子代理与退群声明 barrier；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
     const { registered: documents } = await plugins.boot(office);
     expect(documents.length).toBeGreaterThan(20);
     expect(documents.filter(tool => !tool.inOrder)).toEqual([]);
@@ -611,6 +611,7 @@ describe('声明了 touches 的工具', () => {
     expect(others.map(tool => tool.definition.function.name)).toEqual([
       'subagent_create',
       'workflow_run',
+      'onebot_delete_msg',
       'onebot_recall_self',
       'scheduler_create_job',
       'scheduler_remove_job',
