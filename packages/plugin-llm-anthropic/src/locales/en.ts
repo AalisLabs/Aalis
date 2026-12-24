@@ -10,6 +10,8 @@ export default defineLocale<Source>()({
   apiError: 'Anthropic API error ({status})',
   apiErrorHint: 'Anthropic API error ({status}): {hint}',
   streamError: 'Anthropic reported an error mid-reply ({type})',
+  schemaFailed:
+    'Anthropic could not finish this reply: the tool arguments did not match the required format, so the whole reply was discarded. Try again; if this keeps happening, switch to another model',
   upstreamMessage: 'upstream message: {message}',
   seeLogs: 'see the logs for details',
   thinkingRejected:

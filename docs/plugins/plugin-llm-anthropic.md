@@ -60,6 +60,9 @@ definePlugin({
   | `tool_use` | `tool_calls` |
   | `refusal` | `content_filter` |
   | 其余（如 `pause_turn`） | `other` |
+  | `schema_enforcement_failed` | 不交回复，按失败报 |
+
+  `schema_enforcement_failed` 是比 Claude 5.5 新的模型写不成严格工具规定的格式：[文档](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting#schema-enforcement-failed)要求丢弃整次应答、不执行里面的工具调用，同一个请求可以再发。插件报 `TransientError`，写明是工具参数不合格式：还没交出内容的等着重发，已经交出的这一轮按出错收尾；用量照记
 
 - **错误信息**：对话请求失败时的错误信息会经 agent 发回会话：非 2xx 时写状态码，401/403、402、404、429、5xx 各加一句提示（密钥无效或没有权限、余额不足或需要付费、模型或地址不对、请求过多或额度不足、上游服务故障），并附上游说明（折成一行后截断到 500 个字符），取不到说明时写「详情见日志」。回复途中流里报错时写「Anthropic 回复途中报错 (\<错误类型>)」与上游说明。400 且这次写了思考档位时末尾再加一句，写明模型、档位与怎么改。超时、连不上、读应答途中连接断开、插件已停用或重载各一句；对话请求另接本插件这次激活的中止信号，停用或重载时在飞的请求随之停下。原始错误只记 warn 日志
 - **图片输入**：带图的 user 消息在文字之后写 base64 图片块，只收 jpeg、png、gif、webp，别的类型丢掉这张并记一条 warn。网址形式的图先经网络服务的 `fetchUntrusted` 在本机取回、内联成 data URL 再发（见 [api-llm 的网址形式的图片](../api/api-llm.md#网址形式的图片)），取不到的丢掉这张并记一条 warn；请求带 `requireImages` 时一张都没留下就报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求。工具结果里的图由 `prepareLLMMessages` 挪到这段工具应答之后的 user 消息上

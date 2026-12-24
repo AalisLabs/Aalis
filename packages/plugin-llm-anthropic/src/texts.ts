@@ -11,6 +11,7 @@ const SOURCE = {
   apiError: 'Anthropic API 错误 ({status})',
   apiErrorHint: 'Anthropic API 错误 ({status})：{hint}',
   streamError: 'Anthropic 回复途中报错 ({type})',
+  schemaFailed: 'Anthropic 没写成这次回复：工具参数不合规定的格式，整次作废。再试一次；常这样就换一个模型',
   upstreamMessage: '上游说明：{message}',
   seeLogs: '详情见日志',
   thinkingRejected:

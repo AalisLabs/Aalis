@@ -115,6 +115,12 @@ const TRANSIENT_STREAM_ERRORS = new Set(['overloaded_error', 'api_error', 'timeo
 /** 每月花费到顶时 details.error_code 写的：状态码与错误类型同限速（429、rate_limit_error），到下个月才恢复，重发没用 */
 const SPEND_LIMIT = 'enforced_spend_limit_reached';
 
+/**
+ * 严格工具写不成规定的格式时的结束原因，SDK 的类型里还没有。文档要求丢弃整次应答、不执行里面的工具调用，请求本身没有错、可以原样再发，
+ * 所以不翻成契约的结束原因，按失败抛
+ */
+const SCHEMA_FAILED: string = 'schema_enforcement_failed';
+
 /** 线上的结束原因翻成契约的；没列的（如 pause_turn）记 other */
 const FINISH_REASONS: Partial<Record<BetaStopReason, ChatResponse['finishReason']>> = {
   end_turn: 'stop',
@@ -595,6 +601,7 @@ class AnthropicClient {
     }
     timer.signal.throwIfAborted();
     if (!stopped) throw incompleteStream();
+    if (stopReason === SCHEMA_FAILED) throw new TransientError(t('schemaFailed'));
 
     // 拒答：拒答可能把工具调用截在半途，这一轮的工具不执行，也不带回
     const refused = stopReason === 'refusal';

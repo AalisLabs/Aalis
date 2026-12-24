@@ -1071,6 +1071,49 @@ describe('一块没有收尾就停下', () => {
   });
 });
 
+describe('严格工具写不成规定的格式（结束原因 schema_enforcement_failed）', () => {
+  const events = replyEvents(
+    [
+      { type: 'text', text: ['我查一下。'] },
+      { type: 'tool_use', id: 'toolu_1', name: 'probe', json: ['{"q":"a"}'] },
+    ],
+    { stop_reason: 'schema_enforcement_failed' },
+    { input: 40, output: 9 },
+  );
+
+  it.each([
+    ['收了尾', events],
+    ['没收尾', events.filter(event => event.type !== 'content_block_stop' || event.index !== 1)],
+  ])('流式，工具调用%s：整次应答作废，不交工具调用，报写明原因的 TransientError，用量照记', async (_, reply) => {
+    const { state } = stubFetch();
+    state.reply = () => sseResponse(reply);
+    const { handle, usages } = await start();
+    const chunks: ChatStreamChunk[] = [];
+    const { error } = await outcome(
+      (async () => {
+        for await (const chunk of handle.chatStream!(ASK)) chunks.push(chunk);
+      })(),
+    );
+
+    expect(isTransient(error), String(error)).toBe(true);
+    expect(String(error)).toContain('工具参数不合规定的格式');
+    expect(doneOf(chunks)).toBeUndefined();
+    expect(usages).toMatchObject([{ inputTokens: 40, outputTokens: 9 }]);
+  });
+
+  it('整段：原样重发，成了交回那一次的，只记那一次的用量', async () => {
+    const { sent, state } = stubFetch();
+    state.reply = () => sseResponse(sent.length === 1 ? events : replyEvents([{ type: 'text', text: ['好'] }]));
+    const { app, handle, usages } = await start();
+    const undo = skipRetryWaits(app);
+    const response = await handle.chat({ ...ASK, sessionId: 's1' }).finally(undo);
+
+    expect(response).toMatchObject({ content: '好', finishReason: 'stop' });
+    expect(sent).toHaveLength(2);
+    expect(usages).toMatchObject([{ inputTokens: 3, outputTokens: 2 }]);
+  });
+});
+
 describe('函数名至多 128 个字符、只含字母、数字、_ 与 -', () => {
   /** 名字 length 个字符、前 60 个字符相同的工具名 */
   const named = (length: number) => `zz_${'x'.repeat(57)}${String(length).padStart(length - 60, '_')}`;
