@@ -218,12 +218,12 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
     });
   });
 
-  it('浏览器的写类 1 级（页面池进程级共享，取页时不校验会话归属），只读的 0 级', async () => {
+  it('浏览器里动页面的 1 级（会话里在场的人共用页面与登录态），打开网页与只读的 0 级', async () => {
     const all = await policiesOf(browser);
-    for (const name of ['browser_navigate', 'browser_click', 'browser_type', 'browser_close_page']) {
+    for (const name of ['browser_click', 'browser_type', 'browser_close_page']) {
       expect(all.get(name), name).toEqual({ level: 1, confirm: false });
     }
-    for (const name of ['browser_get_text', 'browser_get_links']) {
+    for (const name of ['browser_navigate', 'browser_get_text', 'browser_get_links', 'browser_screenshot']) {
       expect(all.get(name), name).toEqual({ level: 0, confirm: false });
     }
   });

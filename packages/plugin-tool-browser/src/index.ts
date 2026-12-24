@@ -99,7 +99,7 @@ const configSchema = defineConfig({
   sandbox: {
     type: 'boolean',
     label: t('sandboxLabel'),
-    default: false,
+    default: true,
     onInvalid: 'error',
     description: t('sandboxDescription'),
   },
@@ -428,7 +428,7 @@ function runBrowserTools(caps: Caps): void {
       // 报错已写明安装命令，自动下载失败的已附上
       const sandboxHint =
         config.sandbox && err instanceof ChromiumLaunchError
-          ? '；若是沙箱不可用（如 Linux 上以 root 运行、容器里），可在浏览器工具的配置里关掉「Chromium 沙箱」（sandbox）'
+          ? '；若是沙箱不可用（如 Linux 上以 root 运行、容器里、Ubuntu 23.10 起的缺省设置），可在浏览器工具的配置里关掉「Chromium 沙箱」（sandbox）'
           : '';
       throw new Error(`浏览器启动失败：${msg}${sandboxHint}`);
     }
@@ -622,9 +622,9 @@ function runBrowserTools(caps: Caps): void {
   tools.use.register({
     groups: ['browser'],
     // 页面与登录态归打开它的根会话（见 ownerOf），会话里在场的人共用：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面，
-    // 带着别人在这个会话里登录的身份访问网站。写类浏览器操作一律 1 级起可用。
-    // 导航的目标由网络服务的本机代理按出口策略判，但仍会占用进程级共享的页面槽位（maxPages）。
-    policy: { level: 1, confirm: false },
+    // 带着别人在这个会话里登录的身份访问网站，所以动页面的（点击、输入、关闭）1 级起可用。打开网页谁都能用：目标由网络服务的本机
+    // 代理按出口策略判，网页在 Chromium 沙箱里跑，但仍会占用进程级共享的页面槽位（maxPages）。
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {

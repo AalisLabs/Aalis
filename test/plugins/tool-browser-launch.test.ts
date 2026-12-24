@@ -144,7 +144,8 @@ describe('浏览器进程', () => {
 
 describe('浏览器本身启动失败', () => {
   it('报启动失败的原话，不附安装 Chrome 的命令', async () => {
-    const { app, handlers } = await startBrowserTools();
+    // 带沙箱时另提怎么关沙箱（见 tool-browser-sandbox）
+    const { app, handlers } = await startBrowserTools(silentLogger(), { sandbox: false });
     try {
       fake.launch.mockRejectedValueOnce(new Error('zz-launch 失败'));
       const out = await navigate(handlers);

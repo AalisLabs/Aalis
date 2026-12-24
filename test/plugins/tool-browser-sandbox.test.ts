@@ -13,9 +13,10 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 是否带 Chromium 沙箱由配置 sandbox 决定：
-// - 不配（默认 false）：带 --no-sandbox --disable-setuid-sandbox 启动。
-// - 配 true：不带这两项启动；无法启动就报启动失败，报错写明可以在配置里关掉沙箱，不加 --no-sandbox 再启动，
-//   下次调用照样带沙箱启动（不记住失败）。还没启动 Chromium 就失败的（下载不成、建不了用户数据目录）报错不提沙箱。
+// - 不配（默认带）：不带 --no-sandbox --disable-setuid-sandbox 启动；无法启动就报启动失败，报错写明可以在配置里关掉沙箱，
+//   不加 --no-sandbox 再启动，下次调用照样带沙箱启动（不记住失败）。还没启动 Chromium 就失败的（下载不成、建不了用户数据
+//   目录）报错不提沙箱。
+// - 配 false：带这两项启动。
 // puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器，缓存根是这个文件自己的临时目录；网络服务默认直连，只用来给启动参数里的本机代理。
 // ════════════════════════════════════════════════════════════
 
@@ -108,20 +109,20 @@ const noSandboxFlags = () =>
   ]);
 
 describe('Chromium 沙箱', () => {
-  it('不配：带 --no-sandbox --disable-setuid-sandbox 启动', async () => {
+  it('不配：带沙箱，不带 --no-sandbox --disable-setuid-sandbox 启动', async () => {
     const call = await navigate();
-    expect((await call()).error).toBeUndefined();
-    expect(noSandboxFlags()).toEqual([[true, true]]);
-  });
-
-  it('配 true：不带这两项启动', async () => {
-    const call = await navigate({ sandbox: true });
     expect((await call()).error).toBeUndefined();
     expect(noSandboxFlags()).toEqual([[false, false]]);
   });
 
-  it('配 true 启动失败：报启动失败并写明可在配置里关掉沙箱，不回落；下次调用照样带沙箱启动', async () => {
-    const call = await navigate({ sandbox: true });
+  it('配 false：带这两项启动', async () => {
+    const call = await navigate({ sandbox: false });
+    expect((await call()).error).toBeUndefined();
+    expect(noSandboxFlags()).toEqual([[true, true]]);
+  });
+
+  it('带沙箱启动失败：报启动失败并写明可在配置里关掉沙箱，不回落；下次调用照样带沙箱启动', async () => {
+    const call = await navigate();
     fake.launch.mockRejectedValueOnce(new Error('No usable sandbox!（模拟）'));
     const failed = await call();
     expect(failed.error).toContain('浏览器启动失败：No usable sandbox!（模拟）');
@@ -135,8 +136,8 @@ describe('Chromium 沙箱', () => {
     ]);
   });
 
-  it('配 true、启动之前就失败（自带的 Chrome 没装、下载不成）：报错不提沙箱', async () => {
-    const call = await navigate({ sandbox: true, executablePath: '' });
+  it('启动之前就失败（自带的 Chrome 没装、下载不成）：报错不提沙箱', async () => {
+    const call = await navigate({ executablePath: '' });
     const failed = await call();
     // 下载要经 process 服务跑命令行，这里没有提供
     expect(failed.error).toContain('浏览器启动失败：服务 "process" 不可用');
@@ -144,8 +145,8 @@ describe('Chromium 沙箱', () => {
     expect(fake.launch).not.toHaveBeenCalled();
   });
 
-  it('不配时启动失败：报错不提沙箱', async () => {
-    const call = await navigate();
+  it('配 false 时启动失败：报错不提沙箱', async () => {
+    const call = await navigate({ sandbox: false });
     fake.launch.mockRejectedValueOnce(new Error('zz-launch 失败'));
     const failed = await call();
     expect(failed.error).toContain('浏览器启动失败：zz-launch 失败');

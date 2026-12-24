@@ -125,6 +125,8 @@
 - @aalis/plugin-webui-client：设置里点开一行、又打开它的选择框，再点别处，这一行跟着收起。原先选择框关掉之后这一行一直开着，再点哪里都收不回。
 - @aalis/plugin-webui-client：设置里有一行开着时，点它下面的开关、按钮与别的行都点得中。原先按下的那一刻上面的行就收起，下面的往上移，这一下点空，要再点一次。
 - @aalis/api-network：新增 `neverSent`：两道 fetch 的报错是不是出在请求发出之前。连接没建成的（域名解析不了、没连上、TLS 握手没完成、证书不对、代理没给建成隧道），@aalis/plugin-network 在报错或它的 `cause` 上标 `requestSent: false`，它照这个标认。@aalis/plugin-tool-system 的 `http_request` 用它：证书不对、TLS 握手没完成、代理没给建成隧道的写请求只报失败，原先还写对方可能已经执行。@aalis/util-openai-compat：新增 `errorIn`、`quotaExhausted`：从应答体里取出 `error`，判它写明的是不是额度用完。
+- @aalis/plugin-tool-browser（破坏性）：「Chromium 沙箱」（`sandbox`）默认打开，原先默认关。Linux 上以 root 运行、容器里或 Ubuntu 23.10 起的缺省设置下没有可用的沙箱时浏览器启动不了，报错写明可在配置里关掉；配置里写了这一项的按写的。
+- @aalis/plugin-tool-browser：`browser_navigate` 的门槛由 1 级降到 0 级，开了 `browser` 组的会话里任何人都能叫她打开公网上的网页看内容（聊天平台的会话缺省不开这一组）；点击、输入、关页面仍是 1 级。@aalis/plugin-mcp-server 按缺省的 `maxLevel: 0` 也随之暴露它。
 - @aalis/plugin-reach：默认工作区的会话也带项目指令（全局的 `AALIS.md`、默认工作区目录与它往下到当前目录的各层），子会话随根会话；原先只有登记的项目工作区的会话带。群与私聊的会话照旧不带。
 - @aalis/plugin-reach：项目根在用户主目录里面时，从用户主目录往下到项目根每层目录各取一份指令文件，排在全局的之后；原先只从项目根开始。项目根不在主目录里面的与默认工作区不往上找。
 - @aalis/plugin-reach：一轮中间她用文件工具碰到项目根下面别的目录（读、改文件，列目录、搜索，cd），那里还没给过的指令文件在下一次模型调用之前接在消息末尾，不进会话历史；原先要先 cd 进去。只认判定放行、存储动了手的，命令里碰的不算。可选依赖加 `hooks`。

@@ -18,7 +18,7 @@ const SOURCE = {
     'Chrome 的绝对路径。留空时用 puppeteer 配置里的可执行文件，没配置时用 puppeteer 自带的 Chrome。',
   sandboxLabel: 'Chromium 沙箱',
   sandboxDescription:
-    '打开后 Chromium 带沙箱启动，网页即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行或容器里没有可用的沙箱时，打开后浏览器无法启动。',
+    '打开时 Chromium 带沙箱启动，网页即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行、容器里或 Ubuntu 23.10 起的缺省设置下可能没有可用的沙箱，浏览器启动不了，要关掉这一项。关掉之后谁都能叫她打开的网页就没有这一层拦着，宜把 browser_navigate 的门槛调高。',
   maxContentLengthLabel: '最大内容长度',
   maxContentLengthDescription: '返回给 Agent 的页面文本最大字符数。',
   allowedProtocolsLabel: '允许的协议',

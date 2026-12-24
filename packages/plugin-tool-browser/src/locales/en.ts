@@ -17,7 +17,7 @@ export default defineLocale<Source>()({
     'Absolute path to Chrome. Left empty, the executable in the puppeteer configuration is used, or the Chrome bundled with puppeteer if none is configured.',
   sandboxLabel: 'Chromium sandbox',
   sandboxDescription:
-    'When on, Chromium starts with its sandbox, so a web page that takes over the renderer process still cannot leave it. As root on Linux, or in a container without a usable sandbox, the browser then cannot start.',
+    'When on, Chromium starts with its sandbox, so a web page that takes over the renderer process still cannot leave it. As root on Linux, in a container, or with the default settings of Ubuntu 23.10 and later, there may be no usable sandbox and the browser cannot start until this is turned off. With it off, nothing contains the pages anyone can ask her to open, so raise the threshold of browser_navigate.',
   maxContentLengthLabel: 'Max content length',
   maxContentLengthDescription: 'Maximum number of characters of page text returned to the agent.',
   allowedProtocolsLabel: 'Allowed protocols',

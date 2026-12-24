@@ -337,8 +337,8 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 
 ### 官方插件里刻意设成 0 级的那些
 
-`plugin-tool-onebot` 的群管与查询工具、`plugin-office` 不碰本机文件的工具、`plugin-maimai` 的全部工具是 0 级、不确认（任意群成员，
-含等级 0，都能经自然语言驱动）。onebot 里分三种：群管九个（含 `onebot_group_ban` / `onebot_group_kick` / `onebot_set_group_admin` /
+`plugin-tool-onebot` 的群管与查询工具、`plugin-office` 不碰本机文件的工具、`plugin-maimai` 的全部工具、`plugin-tool-browser` 的打开网页
+与只读工具（见下文「浏览器工具」一段）是 0 级、不确认（任意群成员，含等级 0，都能经自然语言驱动）。onebot 里分三种：群管九个（含 `onebot_group_ban` / `onebot_group_kick` / `onebot_set_group_admin` /
 `onebot_approve_join_request`）对这个会话所在的群 0 级、不确认，对别的群 2 级、要确认；发、删群公告对这个会话所在的群 0 级，对
 别的群 1 级、要确认；按群号或 QQ 号查资料、群打卡、戳一戳、发合并转发、原样转发消息、`onebot_recall_self` 与不按会话判的（`onebot_delete_msg` 等）
 不论目标在哪都是 0 级，按会话判的目标在范围外时要确认（见下文「对别的会话做事」），要转发的消息在范围外的会话里时要 owner 批。onebot 读会话里的东西的九个工具与 office 读写本机文件的工具（各格式的保存、插图、
@@ -381,7 +381,7 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 > 分组闸在列举面与执行面是同一判据：`ToolRegistry.execute` 在调用方传了 `selection`（分组与开关）时没选上即拒，被提示注入的模型
 > 叫出一个本回合没下发给它的名字也执行不了。
 
-定门槛的纪律：引用其他工具的门槛作判据前先读其注释的真实理由（`browser_navigate` 的 1 级
+定门槛的纪律：引用其他工具的门槛作判据前先读其注释的真实理由（`browser_click` 的 1 级
 源于会话里在场的人共用这个会话的页面与登录态，`file_read` 只有 owner 源于本机隐私，均与「出网」无关）。
 
 执行器的后台任务工具（`plugin-tools`）里，`background_list`、`background_output`、`background_wait`、`background_stop` 声明 0 级、不确认，
@@ -391,9 +391,11 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 浏览器工具（`plugin-tool-browser`）的页面与登录态都归打开它的根会话，子会话归它的根会话。每个根会话用自己的浏览器上下文，
 cookie、localStorage 与缓存不跨会话，别的会话打开同一站点不带这个会话的登录态。同一根会话里的页面能取、能关，别的会话取不到，
 回的与不存在的页面一样，不确认存在与否；带别的会话的 `pageId` 导航开的是新页面。不在会话表里的会话（mcp-server 等）
-按它自己算，没有会话的调用共用一个上下文。会话删除时关掉它的上下文，连同页面与登录态。写类操作（navigate、click、type、
+按它自己算，没有会话的调用共用一个上下文。会话删除时关掉它的上下文，连同页面与登录态。动页面的操作（click、type、
 close_page）是 1 级：会话里在场的人共用这个会话的页面与登录态，群聊等多人会话里，谁都能带着别人在这个会话里登录的
-身份访问网站。页面数上限 `maxPages` 是进程级的，超出时关闭的是全部页面里没有调用在用的那些当中最久没访问的那个，可能属于
+身份操作网站。打开网页（navigate）与只读的是 0 级：owner 给群开了 `browser` 组（缺省不开）之后，任意群成员都能叫她打开公网上的任意网页，看得到用
+这个会话的登录态打开的页面，也看得出浏览器出口的公网地址。拦着网页的是三层：目标只许公网（网络服务的出口策略），页面触发的下载不落盘，
+网页跑在 Chromium 沙箱里（配置 `sandbox`，缺省打开；关掉时宜把 `browser_navigate` 的门槛调高）。页面数上限 `maxPages` 是进程级的，超出时关闭的是全部页面里没有调用在用的那些当中最久没访问的那个，可能属于
 别的会话；有调用正在上面做事的页面不关，都在用时不开新页面。WebUI 的「浏览器」页是 owner 的管理面，列出并能关闭全部页面。
 
 对别的会话做事另行处理：读别的会话、操作别的会话只有一条规则，在会话管理（[session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)
