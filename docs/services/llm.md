@@ -196,7 +196,7 @@ try {
 
 ### 可选依赖处理
 
-消费方若把 LLM 当可选增强，用 `uses optional`，`resolveLLMModel` 返回 `undefined`（或 `llm.present` 为 `false`）时降级（如上）。若是硬依赖，用 `uses` 必选，并在 ref 解析不到时报错。agent 以 optional 声明 llm，没有模型时照常激活，取不到模型的回合报出原因。
+消费方若把 LLM 当可选增强，用 `uses optional`，`resolveLLMModel` 返回 `undefined`（或 `llm.present` 为 `false`）时降级（如上）。若是硬依赖，用 `uses` 必选，并在 ref 解析不到时报错。agent 以必选声明 llm：一个模型都没有时停在等待启动，登记上之后自动起来；有模型、但没有一个带对话能力时，回合报出原因。
 
 ### 流式消费
 
