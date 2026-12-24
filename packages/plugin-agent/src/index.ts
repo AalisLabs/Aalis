@@ -1334,13 +1334,17 @@ class DefaultAgent implements AgentService {
         iterations++;
         this.logger.debug(`工具调用迭代 ${iterations}: ${response.toolCalls.map(tc => tc.function.name).join(', ')}`);
 
-        // 先解析各次调用的参数：解析不了的，写进本回合消息与存档的那次调用的 arguments 换成 {}（见 parseToolArguments）
+        // 先解析各次调用的参数：解析不了的，写进本回合消息与存档的那次调用的 arguments 换成 {}（见 parseToolArguments）。各次按模型写的
+        // 先后排：回复没写完就停下时，断在半路的只会是最后一次，前面的都写完了
         const ids = new Set<string>();
-        const parsedCalls = response.toolCalls.map(call => {
+        const parsedCalls = response.toolCalls.map((call, position, { length }) => {
           // 同一批的调用与结果按 id 配对。保留首次出现的非空 id，空号和重号在归档和执行前统一换号。
           const id = !call.id || ids.has(call.id) ? crypto.randomUUID() : call.id;
           ids.add(id);
-          return parseToolArguments(id === call.id ? call : { ...call, id }, response.finishReason);
+          return parseToolArguments(
+            id === call.id ? call : { ...call, id },
+            position === length - 1 ? response.finishReason : undefined,
+          );
         });
         const toolCalls = parsedCalls.map(parsed => parsed.toolCall);
 

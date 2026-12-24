@@ -293,9 +293,9 @@ export const CUT_SHORT: ReadonlyMap<
 ]);
 
 /**
- * 解析一次工具调用的参数。arguments 不是 JSON 对象时回 error（回给模型的错误，带截断的原文；finishReason 是这次回复的结束原因，在
- * CUT_SHORT 里的多半是参数没写完），调用里的 arguments 换成 `{}`：这次调用随 assistant 消息进本回合的消息与存档，下一轮会被模型服务
- * 插件原样发回，坏 JSON 不能跟着重放。
+ * 解析一次工具调用的参数。arguments 不是 JSON 对象时回 error（回给模型的错误，带截断的原文；finishReason 是这次回复的结束原因，只给
+ * 可能断在半路的那一次，在 CUT_SHORT 里的多半是参数没写完），调用里的 arguments 换成 `{}`：这次调用随 assistant 消息进本回合的消息
+ * 与存档，下一轮会被模型服务插件原样发回，坏 JSON 不能跟着重放。
  * 无参工具的 arguments 常是空串（流式路径没有 argument delta 时拼出来就是 ''），按空对象算，原样保留；没写完就停下的除外，那是还没
  * 写到参数
  */

@@ -19,8 +19,9 @@ export * from './provider.js';
 export interface ChatResponse {
   content: string | null;
   /**
-   * 模型的工具调用。函数名是 Aalis 里的原名（请求的工具声明与历史里写的名字）：服务商收的函数名格式不同时，发出时的改写与交回
-   * 之前的换回由服务商适配负责（共用的写法见 schema-message 的 wireFunctionName）
+   * 模型的工具调用，按模型写的先后排：回复没写完就停下时，参数断在半路的只会是最后一次。函数名是 Aalis 里的原名（请求的工具声明与历史
+   * 里写的名字）：服务商收的函数名格式不同时，发出时的改写与交回之前的换回由服务商适配负责（共用的写法见 schema-message 的
+   * wireFunctionName）
    */
   toolCalls?: ToolCall[];
   reasoningContent?: string | null;

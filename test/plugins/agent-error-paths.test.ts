@@ -226,6 +226,43 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
   });
 
   it.each([
+    'length',
+    'content_filter',
+  ] as const)('一次回复里几次调用、停在 %s：只有最后一次可能断在半路，前面没写参数的本来就不要参数，照常执行', async finishReason => {
+    const app = new App({ logger: silentLogger() });
+    const recorder: ChatModelRequest[] = [];
+    const call = (id: string, args: string) => ({
+      id,
+      type: 'function' as const,
+      function: { name: 'probe', arguments: args },
+    });
+    const cut: ChatResponse = {
+      content: '',
+      toolCalls: [call('call-bare', ''), call('call-bad', '{"a": '), call('call-cut', '')],
+      finishReason,
+    };
+    await bootAgentStack(app, createMockLLMPlugin({ responses: [cut, { content: '好了' }], recorder }), true);
+    const calls = observeCalls(app);
+
+    await app.bind({ agent }).agent.use.handleMessage({
+      content: '查一下再写文件',
+      sessionId: 'test:cut-last',
+      platform: 'test',
+      userId: 'u1',
+      sessionType: 'private',
+    });
+    await app.stop();
+
+    expect(calls.length).toBe(1);
+    const results = recorder[1].messages.filter(m => m.role === 'tool').map(m => String(m.content));
+    expect(results).toEqual([
+      '{"ok":true}',
+      expect.stringContaining('不是合法 JSON 对象'),
+      expect.stringContaining('工具参数写到一半就'),
+    ]);
+  });
+
+  it.each([
     ['null', 'null'],
     ['[1,2]', '数组'],
     ['42', 'number'],
