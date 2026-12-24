@@ -345,7 +345,7 @@ class OllamaClient {
 
   /**
    * 查某模型的真实能力(Ollama /api/show 的 `capabilities`,如 completion/vision/audio/tools/thinking）。
-   * 答了却没报能力的（没有这个模型、版本旧）返回 null，登记时由 resolveCapabilities 按单模型覆盖或默认能力处理。连不上、超时、
+   * 答了却没报能力的（没有这个模型、版本旧）返回 null，登记时由 resolveCapabilities 按默认能力处理。连不上、超时、
    * 读到一半断开、429 与 5xx 报 TransientError，过一会儿再问可能就有。
    */
   async fetchModelCapabilities(modelId: string): Promise<string[] | null> {
@@ -834,7 +834,7 @@ function mapOllamaCapabilities(caps: string[]): LLMCapability[] {
 
 /**
  * 解析某模型能力。优先级(高→低):
- *   1. 用户 per-model 覆盖(modelCapabilities,∪ provider 默认)——逃生舱,最高
+ *   1. 用户 per-model 覆盖(modelCapabilities,∪ provider 默认)——逃生舱,最高,写了的不探测
  *   2. Ollama /api/show 真实能力(detected)——权威;不再叠加 provider 默认,避免误标
  *   3. 探测不到时 Chat + ToolCalling + Streaming,∪ provider 默认——不按模型名猜
  */
@@ -843,7 +843,7 @@ function resolveCapabilities(
   providerCaps: LLMCapability[],
   detected: LLMCapability[] | undefined,
 ) {
-  if (!userOverride && detected) return detected.includes(Chat) ? detected : [];
+  if (detected) return detected.includes(Chat) ? detected : [];
   const base = userOverride ?? [Chat, ToolCalling, Streaming];
   return [...new Set([...base, ...providerCaps])];
 }
@@ -901,7 +901,7 @@ async function start({
   const client = new OllamaClient(cfg, logger.use, proc.use, network.use, lifecycle.use.signal);
   const baseLabel = `Ollama (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
 
-  /** 登记着的条目；probed 是 /api/show 报过它的能力，没报过的按默认能力登记，重新发现时再探测 */
+  /** 登记着的条目；probed 是 /api/show 报过它的能力，没报过的重新发现时再探测（能力手写的除外） */
   const registered = new Map<string, { handle: ModelHandle; withdraw: () => void; probed: boolean }>();
 
   /** 最近一次没取到模型列表的原因，取到之后为空 */
@@ -938,15 +938,20 @@ async function start({
     return ids;
   }
 
-  /** 并行探测这些模型的能力，按顺序交回，没有结果的为 null；有临时失败的，unprobed 是其中一个的原因 */
+  /**
+   * 并行探测这些模型的能力，按顺序交回，没有结果的为 null；有临时失败的，unprobed 是其中一个的原因。写了单模型覆盖的能力照写的来，
+   * 不探测
+   */
   async function probe(ids: string[]) {
     let unprobed: unknown;
     const detected = await Promise.all(
       ids.map(id =>
-        client.fetchModelCapabilities(id).catch((err: unknown) => {
-          unprobed = err;
-          return null;
-        }),
+        modelCapabilities.has(id)
+          ? null
+          : client.fetchModelCapabilities(id).catch((err: unknown) => {
+              unprobed = err;
+              return null;
+            }),
       ),
     );
     lifecycle.use.signal.throwIfAborted();
@@ -961,7 +966,7 @@ async function start({
       logger.use.debug(`跳过 model entry「${modelId}」: /api/show 未报告对话能力(embedding 等非对话模型)`);
       return false;
     }
-    if (mapped && !mapped.includes(ToolCalling) && !capabilities.includes(ToolCalling)) {
+    if (mapped && !mapped.includes(ToolCalling)) {
       logger.use.info(
         `模型「${modelId}」的端点报告它不会用工具，对话代理不给它工具；要强制给，在单模型能力覆盖里写 tool_calling`,
       );

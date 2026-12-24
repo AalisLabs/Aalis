@@ -455,6 +455,34 @@ describe('llm-ollama 关着模型发现、比 Aalis 晚启动：customModels 先
     expect(world.warns).toEqual([]);
   });
 
+  it('能力手写了的：照手写的登记，不探测；都手写了时不告警、不在后台再取', async () => {
+    const world = await start(
+      { plugin: llmOllama, config: { ...config, modelCapabilities: 'plain: chat\nviewer: chat, vision' } },
+      refused,
+      status(502),
+    );
+    expect(world.models().map(m => m.capabilities)).toEqual([
+      [LLMCapabilities.Chat],
+      [LLMCapabilities.Chat, LLMCapabilities.Vision],
+    ]);
+    expect(world.probed).toEqual([]);
+    expect(world.warns).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('只有一部分手写了能力：没写的没问到时照样再探测，手写的不跟着探测', async () => {
+    const world = await start(
+      { plugin: llmOllama, config: { ...config, modelCapabilities: 'viewer: chat, vision' } },
+      refused,
+      refused,
+    );
+    world.show = capabilities;
+    await world.pass(2_000);
+    expect(world.probed).toEqual(['plain', 'plain']);
+    expect(world.models()[1].capabilities).toEqual([LLMCapabilities.Chat, LLMCapabilities.Vision]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('连上之后发现都不是对话模型：条目留着，停下，告警点名它们', async () => {
     const world = await start(OLLAMA, refused, refused);
     world.show = () => Response.json({ capabilities: ['embedding'] });
