@@ -371,6 +371,17 @@ describe('附件识别没落定时归档不等它', () => {
     expect(inline).not.toContain('ref:');
   });
 
+  it.each([
+    ['音频', { kind: 'audio', data: 'attachments:/s/v.ogg', name: 'v.ogg' }, '[音频 | ref:attachments:/s/v.ogg]'],
+    ['视频', { kind: 'video', data: 'attachments:/s/v.mp4' }, '[视频 | ref:attachments:/s/v.mp4]'],
+    ['文件', { kind: 'file', data: 'attachments:/s/a.txt', name: 'a.txt' }, '[文件 | ref:attachments:/s/a.txt]'],
+  ] as const)('只发一个%s、没有描述：写成它的引用，不留一条空的', async (_kind, attachment, pointer) => {
+    const s = await setup({ recognize: async () => [] });
+    await s.archive.archiveIncoming({ ...picture('', ''), attachments: [attachment] });
+    await s.settled();
+    expect((await s.history())[0].content).toContain(pointer);
+  });
+
   it('判完先补：不等识别就兑现，交回这时的样子（不带描述、不再带 Arrived）；识别落定后按同一个时间戳补上描述，这时才发一次入站已归档，不发改写通知', async () => {
     const description = deferred<string>();
     const s = await setup({ recognize: async () => [await description.promise] });
@@ -421,7 +432,7 @@ describe('附件识别没落定时归档不等它', () => {
     await s.settled();
     const [after] = await s.history();
     expect(after.content).toBe(
-      row.content!.replace('已有文字', '语音\n已有文字').replace('[图片 | ref:attachments:/s/e.png]', '图片'),
+      row.content!.replace('[音频 | ref:data:/sound.wav]', '语音').replace('[图片 | ref:attachments:/s/e.png]', '图片'),
     );
     expect(after.metadata?.attachments).toEqual(attachments);
     expect(s.archived).toEqual([after]);

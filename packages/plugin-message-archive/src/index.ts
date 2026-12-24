@@ -23,7 +23,7 @@ import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, type TextRef, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import type { ArchivedAttachment, IncomingMessage, Message, OutgoingMessage } from '@aalis/schema-message';
 import {
-  AttachmentRefKind,
+  ATTACHMENT_REF_KINDS,
   buildIncomingContent,
   extractMentions,
   formatAttachmentRef,
@@ -66,9 +66,13 @@ function attachmentList(incoming: IncomingMessage): ArchivedAttachment[] {
   });
 }
 
+/** 附件写成它的引用，desc 不给时是空着的；地址不明的没有 */
+const pointerTo = ({ kind, ref }: ArchivedAttachment, desc?: string) =>
+  ref ? formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[kind], ref, desc }) : undefined;
+
 /**
- * 附件描述位，描述还没写好（识别还没落定）的图先写成它的引用：读上文的一方看得到这里有张图、按需看找得到它，识别落定之后存档补成
- * 带描述的样子。地址见 {@link attachmentList}；地址不明的，与正文里已有它的引用的（适配器按消息段写下的）不写
+ * 附件描述位，没有描述的（识别还没落定、不识别这一种、提供描述的插件不在）写成它的引用：读上文的一方看得到这里有个附件、按需看找得到
+ * 它，识别落定之后存档补成带描述的样子。地址见 {@link attachmentList}；地址不明的，与正文里已有它的引用的（适配器按消息段写下的）不写
  */
 function describedOrReferenced(
   incoming: IncomingMessage,
@@ -77,11 +81,9 @@ function describedOrReferenced(
   const descriptions = incoming._attachmentDescriptions;
   let inContent: Set<string> | undefined;
   const slots = attachments.map((attachment, i) => {
-    if (descriptions?.[i] || attachment.kind !== 'image') return descriptions?.[i];
-    const { ref } = attachment;
-    if (!ref) return undefined;
+    if (descriptions?.[i]) return descriptions[i];
     inContent ??= new Set(parseAttachmentRefs(incoming.content).map(r => r.ref));
-    return !inContent.has(ref) ? formatAttachmentRef({ kind: AttachmentRefKind.Image, ref }) : undefined;
+    return attachment.ref && inContent.has(attachment.ref) ? undefined : pointerTo(attachment);
   });
   return slots.some(Boolean) ? slots : descriptions;
 }
@@ -611,18 +613,17 @@ function createArchiveService(
           if (!text || text === prior || old.description || !recognized[i]) return old;
           const { name: _, ...next } = recognized[i];
           if (old.kind !== next.kind || (old.ref && old.ref !== next.ref)) return old;
-          const ref = old.ref;
-          const pointer = old.kind === 'image' && ref && formatAttachmentRef({ kind: AttachmentRefKind.Image, ref });
+          const pointer = pointerTo(old);
           if (prior && prior !== pointer) return old;
           if (pointer && (!intact || !prior)) {
             if (!content.includes(pointer)) return old;
             // 正文里已有引用时，媒体服务只交描述。就地填图须带回引用，不能把描述里的替换符当指令。
             const replacement = next.description
-              ? formatAttachmentRef({ kind: AttachmentRefKind.Image, ref, desc: next.description })
-              : parseAttachmentRefs(text).some(r => r.ref === ref)
+              ? pointerTo(old, next.description)
+              : parseAttachmentRefs(text).some(r => r.ref === old.ref)
                 ? text
                 : `${pointer} ${text}`;
-            content = content.replace(pointer, () => replacement);
+            content = content.replace(pointer, () => replacement as string);
           } else edits[i] = text;
           return { ...old, ...next };
         });

@@ -173,7 +173,8 @@ it.each(['定稿前', '定稿后'])('%s改写一张图，存档保留人工说�
   if (when === '定稿前') await archive.recordArrival(msg);
   else await archive.archiveIncoming(msg);
   expect(await update(first)).toBe('已更新 1 处图片描述');
-  const manual = `[图片: 人工确认 | ref:${first}] [图片 | ref:${second}]`;
+  const voice = `[音频 | ref:${audio}]`;
+  const manual = `[图片: 人工确认 | ref:${first}] [图片 | ref:${second}]\n${voice}`;
   expect((await history())[0].content).toBe(manual);
   if (when === '定稿前') {
     const result = await archive.archiveIncoming({ ...msg, triggerType: 'direct' });
@@ -184,7 +185,9 @@ it.each(['定稿前', '定稿后'])('%s改写一张图，存档保留人工说�
   gate.resolve('自动$&');
   await tick();
   const [after] = await history();
-  expect(after.content).toBe(`[图片: 人工确认 | ref:${first}] [图片: 自动$& | ref:${second}]\n[音频] 今天晴天`);
+  expect(after.content).toBe(
+    `[图片: 人工确认 | ref:${first}] [图片: 自动$& | ref:${second}]\n${voice} [音频] 今天晴天`,
+  );
   expect(after.metadata?.attachments).toEqual([
     { kind: 'image', ref: first },
     { kind: 'image', ref: second, description: '自动$&' },
@@ -244,7 +247,11 @@ it('定稿前已识别且清单被改写，存档保留人工描述并补上其�
     attachments[1],
     { ...attachments[2], description: '自动描述' },
   ]);
-  expect(after.content).toBe(`${row.content!.replace(pointer, `[图片: 自动描述 | ref:${other}]`)}\n[音频] 今天晴天`);
+  expect(after.content).toBe(
+    row
+      .content!.replace(pointer, `[图片: 自动描述 | ref:${other}]`)
+      .replace('[音频 | ref:attachments:/s/a.wav]', '[音频] 今天晴天'),
+  );
 });
 
 it('定稿前已移除的清单和图片占位不随识别结果恢复', async () => {

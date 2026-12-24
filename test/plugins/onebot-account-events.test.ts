@@ -1230,7 +1230,10 @@ it.each([
   });
   push(frame(3, '[CQ:reply,id=2]三'));
   await drain();
-  expect(inbox[0].replyTo?.content).toBe(['二', ...descriptions].filter(Boolean).join('\n'));
+  // 没转写的语音在历史里是它的引用
+  expect(inbox[0].replyTo?.content).toBe(
+    ['二', ...descriptions.map(line => line ?? '[音频 | ref:attachments:/s/voice.wav]')].join('\n'),
+  );
 });
 
 it('引用末尾未登记在本条附件里的引用行不能从超深的引文带出', async () => {
