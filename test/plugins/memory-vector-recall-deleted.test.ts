@@ -33,14 +33,17 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** topK 是 3。vectors 是库里的各条，从最像检索词的到最不像的；history 是历史里还有的 */
+/** topK 缺省是 3，候选取 12 条。vectors 是库里的各条，从最像检索词的到最不像的；history 是历史里还有的 */
 async function setup({
   vectors,
   history,
+  ...search
 }: {
   vectors: readonly (readonly [sessionId: string, timestamp: number])[];
   /** null 时没有记忆服务 */
   history: readonly (readonly [sessionId: string, timestamp: number])[] | null;
+  topK?: number;
+  timeWeight?: number;
 }) {
   const warns: string[] = [];
   const logger = {
@@ -54,7 +57,7 @@ async function setup({
   const host = app.bind({ provide, contributions, events, services });
   const store = new FlatVectorStore(memoryStorage(new Map()), 'data:/vectors.json');
   for (const [i, [sessionId, timestamp]] of vectors.entries()) {
-    const score = 0.9 - i * 0.05;
+    const score = 0.9 * (1 - i / vectors.length);
     const metadata = { sessionId, role: 'user', timestamp, content: line(sessionId, timestamp) };
     await store.add([score, Math.sqrt(1 - score * score)], metadata);
   }
@@ -74,13 +77,14 @@ async function setup({
   const readEntries = mem && vi.spyOn(mem, 'readEntries');
   await app.plugins.register(sessionValuesPlugin({}));
   await app.plugins.register(memoryVector, {
-    search: { topK: 3, timeWeight: 0, minScore: 0 },
+    search: { topK: 3, timeWeight: 0, minScore: 0, ...search },
     contextExpand: { window: 0 },
     crossSessionRecall: true,
   });
   // 启动时依次补收两个会话，各读一次；读到后一个之后清零，之后数的都是召回读的
   if (readEntries) await vi.waitFor(() => expect(readEntries).toHaveBeenCalledWith(B, expect.anything()));
   readEntries?.mockClear();
+  const searching = vi.spyOn(store, 'search');
   /** 开轮自动带进来的与 memory_recall 各召回一次，交回两处各召回到哪几句 */
   async function recalled(signal?: AbortSignal) {
     const spec = host.contributions.use.collect('agent:prompt').find(v => v.spec.id === 'memory-vector')!.spec;
@@ -95,6 +99,7 @@ async function setup({
       signal,
     });
     const passiveReads = readEntries?.mock.calls.length;
+    const passiveLimits = searching.mock.calls.map(([, limit]) => limit);
     const tool = JSON.parse(
       await handlers.get('memory_recall')!({ query: '检索词' }, { sessionId: A, platform: 'webui', signal }),
     );
@@ -103,6 +108,7 @@ async function setup({
       passive: found(block),
       tool: tool.error ?? found(tool.results.map((r: { text: string }) => r.text).join('\n')),
       passiveReads,
+      passiveLimits,
     };
   }
   return { app, warns, bus: host.events.use, provideEmbedding, withdrawEmbedding, store, mem, recalled };
@@ -202,7 +208,7 @@ describe('召回以会话历史为准', () => {
   it('没记时间戳的向量认不出位置：不去读历史，memory_recall 照旧收', async () => {
     const { store, recalled } = await setup({ vectors: [], history: [[A, 10]] });
     await store.add([1, 0], { sessionId: A, role: 'user', content: line(A, 0) });
-    expect(await recalled()).toEqual({ passive: [], tool: [line(A, 0)], passiveReads: 0 });
+    expect(await recalled()).toMatchObject({ passive: [], tool: [line(A, 0)], passiveReads: 0 });
   });
 
   it('记忆服务不在时照旧收', async () => {
@@ -219,6 +225,80 @@ describe('召回以会话历史为准', () => {
     const intact = await setup({ vectors: sentences, history: [[A, 10], ...sentences] });
     expect((await intact.recalled()).passiveReads).toBe(3);
     const rolledBack = await setup({ vectors: sentences, history: [[A, 10]] });
-    expect(await rolledBack.recalled()).toEqual({ passive: [], tool: [], passiveReads: 4 });
+    expect(await rolledBack.recalled()).toMatchObject({ passive: [], tool: [], passiveReads: 2 });
+  });
+
+  /** 会话 A 里从 from 起的 count 句 */
+  const run = (from: number, count: number) => Array.from({ length: count }, (_, i) => [A, from + i] as const);
+
+  it.each([
+    { deleted: 12, limits: [12, 15] },
+    { deleted: 40, limits: [12, 43] },
+    { deleted: 1000, limits: [12, 48, 192, 768, 1003] },
+  ])('连着删掉的 $deleted 句占满了候选：接着往下取到历史里还有的，检索只有几次，历史也只问几次，不论哪一头更像', async ({
+    deleted,
+    limits,
+  }) => {
+    const left = run(1, 3);
+    const passive = left.map(([id, timestamp]) => line(id, timestamp));
+    const oldestFirst = await setup({ vectors: [...run(100, deleted), ...left], history: left });
+    // 删掉的一段问一次、会话的第一条一次、收下的后两句各一次
+    expect(await oldestFirst.recalled()).toEqual({ passive, tool: passive, passiveReads: 4, passiveLimits: limits });
+    const newestFirst = await setup({ vectors: [...run(100, deleted).reverse(), ...left], history: left });
+    const { passiveReads, ...rest } = await newestFirst.recalled();
+    expect(rest).toEqual({ passive, tool: passive, passiveLimits: limits });
+    expect(passiveReads).toBeLessThan(50);
+  });
+
+  it('删掉的夹在还有的之间：只去掉删掉的，每段问一次', async () => {
+    const vectors = [20, 40, 30, 60, 50, 10].map(timestamp => [A, timestamp] as const);
+    const history = [5, 30, 60].map(timestamp => [A, timestamp] as const);
+    const { recalled } = await setup({ vectors, history });
+    const passive = [line(A, 30), line(A, 60)];
+    // 20 往后到 30、往前查一次，会话的第一条一次；40 往后到 60、往前查两次；30、60、50、10 都已经知道
+    expect(await recalled()).toMatchObject({ passive, tool: passive, passiveReads: 6 });
+  });
+
+  it('候选里还有的不够、接着往下取：先取到的那几条不重复', async () => {
+    const left = run(1, 4);
+    const [first, ...others] = left;
+    const { recalled } = await setup({ vectors: [first, ...run(100, 11), ...others], history: left });
+    expect(await recalled()).toMatchObject({ passive: [line(A, 1), line(A, 2), line(A, 3)], passiveLimits: [12, 15] });
+  });
+
+  it('取得到的会话的向量都取回了，还不够也不再取', async () => {
+    const others = Array.from({ length: 50 }, (_, i) => ['webui:没有了', i + 1] as const);
+    const { recalled } = await setup({ vectors: [...others, ...run(100, 5)], history: [[A, 1]] });
+    expect(await recalled()).toMatchObject({ passive: [], passiveLimits: [12] });
+  });
+
+  it('去掉删掉的之后还够：不再往下取', async () => {
+    const left = run(1, 20);
+    const { recalled } = await setup({ vectors: [...run(100, 9), ...left], history: left });
+    expect(await recalled()).toMatchObject({ passive: [line(A, 1), line(A, 2), line(A, 3)], passiveLimits: [12] });
+  });
+
+  it('全是删掉的：取到库里没有了为止', async () => {
+    const { recalled } = await setup({ vectors: run(100, 60), history: [[A, 1]] });
+    expect(await recalled()).toMatchObject({ passive: [], tool: [], passiveLimits: [12, 48, 60] });
+  });
+
+  it('候选条数带小数时照样往下取', async () => {
+    const left = run(1, 3);
+    const { recalled } = await setup({ vectors: [...run(100, 30), ...left], history: left, topK: 2.6 });
+    expect(await recalled()).toMatchObject({ passive: left.map(([id, timestamp]) => line(id, timestamp)) });
+  });
+
+  it('删掉多少条都不改变别的句子的名次：候选总是去掉它们之后最像的 12 条', async () => {
+    const now = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    // 只按时间排名，越不像的越近：候选多取一条，它就排到最前
+    const left = Array.from({ length: 13 }, (_, i) => [A, now - (20 - i) * day] as const);
+    const plain = await setup({ vectors: left, history: left, timeWeight: 1 });
+    const { passive } = await plain.recalled();
+    expect(passive).toEqual(left.slice(9, 12).map(([id, timestamp]) => line(id, timestamp)));
+    const vectors = [...run(now, 12), ...left];
+    const rolledBack = await setup({ vectors, history: left, timeWeight: 1 });
+    expect((await rolledBack.recalled()).passive).toEqual(passive);
   });
 });
