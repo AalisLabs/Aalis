@@ -838,6 +838,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
       { code: 'api_key_spend_limit_exceeded' },
       { code: 'organization_spend_limit_exceeded' },
       { code: 'organization_usage_limit_exceeded' },
+      { code: 'billing_not_active', type: 'billing_not_active' },
     ].map(error => ({ error, wrote: JSON.stringify(error) })),
   )('额度用完的 $wrote：按 429 报的、写在应答流里的都只发一次', async ({ error }) => {
     const [, { plugin, config, call }] = COMPAT;

@@ -110,7 +110,7 @@ export interface Dialect {
 
 const { bodyExcerpt, upstreamMessage, httpErrorMessage, discoverIds } = providerHttp(t, truncateChars);
 
-/** 额度用完（余额、花费或用量到顶）的几种，见于 error 的 code 或 type：状态码与限速一样是 429，重发没用 */
+/** 额度用完（余额、花费或用量到顶，或账号没有生效的付费）的几种，见于 error 的 code 或 type：状态码与限速一样是 429，重发没用 */
 const QUOTA_NAMES: ReadonlySet<unknown> = new Set([
   'insufficient_quota',
   'credit_balance_exhausted',
@@ -118,6 +118,7 @@ const QUOTA_NAMES: ReadonlySet<unknown> = new Set([
   'api_key_spend_limit_exceeded',
   'organization_spend_limit_exceeded',
   'organization_usage_limit_exceeded',
+  'billing_not_active',
 ]);
 
 /** 限速与服务端出错写成字符串的几种，见于 error 的 code 或 type */
