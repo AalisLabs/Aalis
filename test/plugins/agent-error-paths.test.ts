@@ -192,12 +192,15 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     expect(error).not.toContain('TailMarker');
   });
 
-  it('参数写到一半停在输出上限：不执行，告诉模型是写太长断了、要分几次写；调用前的那句话是完整的，不标', async () => {
+  it.each([
+    ['写到一半', '{"content":"很长'],
+    ['一个字没写', ''],
+  ])('参数%s停在输出上限：不执行，告诉模型是写太长断了、要分几次写；调用前的那句话是完整的，不标', async (_, raw) => {
     const app = new App({ logger: silentLogger() });
     const recorder: ChatModelRequest[] = [];
     const cut: ChatResponse = {
       content: '我来写文件。',
-      toolCalls: [{ id: 'call-cut', type: 'function', function: { name: 'probe', arguments: '{"content":"很长' } }],
+      toolCalls: [{ id: 'call-cut', type: 'function', function: { name: 'probe', arguments: raw } }],
       finishReason: 'length',
     };
     await bootAgentStack(app, createMockLLMPlugin({ responses: [cut, { content: '好了' }], recorder }), true);

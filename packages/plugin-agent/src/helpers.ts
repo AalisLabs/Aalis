@@ -270,7 +270,8 @@ const RAW_ARGUMENTS_MAX = 200;
  * 解析一次工具调用的参数。arguments 不是 JSON 对象时回 error（回给模型的错误，带截断的原文；isCut 为这次回复停在输出上限，多半是
  * 参数没写完，照原样再写还会断），调用里的 arguments 换成 `{}`：这次调用随 assistant 消息进本回合的消息与存档，下一轮会被模型服务
  * 插件原样发回，坏 JSON 不能跟着重放。
- * 无参工具的 arguments 常是空串（流式路径没有 argument delta 时拼出来就是 ''），按空对象算，原样保留
+ * 无参工具的 arguments 常是空串（流式路径没有 argument delta 时拼出来就是 ''），按空对象算，原样保留；停在输出上限的除外，那是还没
+ * 写到参数
  */
 export function parseToolArguments(
   toolCall: ToolCall,
@@ -278,7 +279,7 @@ export function parseToolArguments(
 ): { toolCall: ToolCall; args: Record<string, unknown> } | { toolCall: ToolCall; error: string } {
   const raw = toolCall.function.arguments;
   try {
-    const parsed: unknown = raw === '' ? {} : JSON.parse(raw);
+    const parsed: unknown = raw === '' && !isCut ? {} : JSON.parse(raw);
     // 工具按参数名取值：顶层是 null、数组或原始值的同坏 JSON 一样处理
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw new TypeError(`顶层是 ${parsed === null ? 'null' : Array.isArray(parsed) ? '数组' : typeof parsed}`);
