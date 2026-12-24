@@ -110,13 +110,14 @@ describe('坏数据只坏它自己', () => {
         lastReplyAt: null,
         lastTurn: null,
         tokens: null,
+        historyClearedAt: null,
       }),
       'webui:orphan': record('webui:orphan', { parentId: 'webui:missing', children: ['webui:nobody'] }),
       'webui:name': record('webui:name', { name: 7, lastTurn: { outcome: 'replied', endedAt: '2' } }),
       'webui:title': record('webui:title', { title: {}, tokens: { input: 1, output: '1' } }),
       'webui:turn': record('webui:turn', { status: 'error', lastTurn: 'x' }),
       'webui:tokens': record('webui:tokens', { tokens: { input: 'many', output: 1 } }),
-      'webui:flag': record('webui:flag', { idGenerated: 'false', lastReplyAt: '1' }),
+      'webui:flag': record('webui:flag', { idGenerated: 'false', lastReplyAt: '1', historyClearedAt: '1' }),
       'webui:metadata': record('webui:metadata', { metadata: 3, inputContext: [], result: 1 }),
       ...rejected,
     });
@@ -142,7 +143,7 @@ describe('坏数据只坏它自己', () => {
       'webui:title（title、tokens）',
       'webui:turn（lastTurn）',
       'webui:tokens（tokens）',
-      'webui:flag（idGenerated、lastReplyAt）',
+      'webui:flag（idGenerated、lastReplyAt、historyClearedAt）',
       'webui:metadata（metadata、inputContext、result）',
     ]) {
       expect(warned).toContain(dropped);

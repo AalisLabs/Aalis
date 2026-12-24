@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
@@ -23,7 +23,8 @@ import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 // 发 session:updated，全部做完再交出抛错，几处时摊平合成一个，各处带会话 id 记一条告警。删的是开始时认出的会话记录：途中被单独
 // 删掉、又按同一个 id 建回来的会话不删。会话的消息历史被清空（memory:clear 没指定类型或类型含 context，且消息历史那一行清成功）
 // 时它的子会话一并删除：范围为 session 删这个会话的，为 all 删全部子会话，结果里加一行「已删除 N 个子会话」，某个子会话的删除
-// 抛错同样不拦住其余的；只清别的类型、消息历史没清成、删除会话自己触发的清理都不删。场所记录带插件的 metadata，经 updatePlace
+// 抛错同样不拦住其余的；只清别的类型、消息历史没清成、删除会话自己触发的清理都不删。清成了还记下清完的时刻，往历史里写旧消息的
+// 一方经 betweenClears 与清空错开。场所记录带插件的 metadata，经 updatePlace
 // 合并式改；listPlaces 默认工作区在前。建会话时 metadata 里的 title、inputContext 不当成同名字段。读会话表时理顺成环或对不上的
 // 父子关系。
 // ════════════════════════════════════════════════════════════
@@ -661,6 +662,124 @@ describe('清空连带删除子会话', () => {
     await sm.deleteSession(childA.id);
     expect(sm.getSession(sibling.id)).toBeDefined();
     expect(sm.getSession(parent.id)?.children).toEqual([sibling.id]);
+  });
+});
+
+describe('上次清空消息历史的时刻与两次清空之间的一步', () => {
+  /** 像 /clear 那样清会话 id 的消息历史（没给时清全部）；清掉（wiped 为假时没清成）之后停住，交回的函数放开它，链落定才返回 */
+  async function clearing(
+    { host, order }: Awaited<ReturnType<typeof setup>>,
+    id?: string,
+    { wiped = true, broken = false, types }: { wiped?: boolean; broken?: boolean; types?: string[] } = {},
+  ) {
+    const held = deferred<void>();
+    const run: Clear = { scope: id === undefined ? 'all' : 'session', sessionId: id, types, results: [] };
+    const chain = host.hooks.use
+      .run('memory:clear', run, async () => {
+        order.push('清');
+        if (!types) run.results.push({ source: 'memory', type: 'context', success: wiped, message: '<消息历史>' });
+        await held.promise;
+        if (broken) throw new Error('清理链断了');
+      })
+      .catch(() => {});
+    await macrotask();
+    return async () => {
+      held.resolve();
+      await chain;
+    };
+  }
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: 1_000 }));
+  afterEach(() => void vi.useRealTimers());
+
+  it('清成了记下清完的时刻，1 秒后随会话落盘、重新激活之后还在；清全部时各会话都记，一次写下', async () => {
+    const ctx = await setup({}, { a: stored('a'), b: stored('b') });
+    const { sm, mem, app } = ctx;
+    const finish = await clearing(ctx, 'a');
+    vi.setSystemTime(2_000);
+    await finish();
+    expect([sm.getSession('a')?.historyClearedAt, sm.getSession('b')?.historyClearedAt]).toEqual([2_000, undefined]);
+    await app.plugins.reload(sessionManagerPlugin.name);
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: 3_000 });
+    const commits = vi.spyOn(mem, 'commitMetadata');
+    await (await clearing(ctx))();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const [ops] = commits.mock.calls[0];
+    expect(
+      ops.flatMap(op => (op.op === 'put' && op.namespace === 'sessions' ? [op.data?.historyClearedAt] : [])),
+    ).toEqual([3_000, 3_000]);
+    await app.plugins.reload(sessionManagerPlugin.name);
+    const again = ctx.host.sessionManager.use;
+    expect(['a', 'b'].map(id => again.getSession(id)?.historyClearedAt)).toEqual([3_000, 3_000]);
+  });
+
+  it.each([
+    ['消息历史没清成', { wiped: false }],
+    ['只清别的类型', { types: ['image'] }],
+  ])('%s：时刻不变，等着的一步照做', async (_what, options) => {
+    const { sm, ...ctx } = await setup({}, { a: stored('a', { historyClearedAt: 500 }) });
+    const finish = await clearing({ sm, ...ctx }, 'a', options);
+    const step = sm.betweenClears('a', async () => sm.getSession('a')?.historyClearedAt);
+    await finish();
+    expect(await step).toBe(500);
+  });
+
+  it('消息历史清掉之后清理链才断：照样记', async () => {
+    const ctx = await setup({}, { a: stored('a') });
+    await (await clearing(ctx, 'a', { broken: true }))();
+    expect(ctx.sm.getSession('a')?.historyClearedAt).toBe(1_000);
+  });
+
+  it('正在清这个会话时，betweenClears 等清完再跑，叠着的几次都等；清别的会话的不等', async () => {
+    const ctx = await setup({}, { a: stored('a'), b: stored('b') });
+    const { sm } = ctx;
+    const seen: unknown[] = [];
+    const step = (id: string) => sm.betweenClears(id, async () => seen.push([id, sm.getSession(id)?.historyClearedAt]));
+    const one = await clearing(ctx, 'a');
+    vi.setSystemTime(2_000);
+    const other = await clearing(ctx, 'a');
+    const waiting = step('a');
+    await step('b');
+    await one();
+    await macrotask();
+    expect(seen).toEqual([['b', undefined]]);
+    vi.setSystemTime(3_000);
+    await other();
+    await waiting;
+    expect(seen).toEqual([
+      ['b', undefined],
+      ['a', 3_000],
+    ]);
+  });
+
+  it('betweenClears 的一步在跑时开始的清空，等它落定才清（成败都算）；别的会话的不等，不清消息历史的也不等', async () => {
+    const ctx = await setup({}, { a: stored('a'), b: stored('b') });
+    const { sm, order } = ctx;
+    const held = deferred<void>();
+    const step = sm.betweenClears('a', async () => {
+      await held.promise;
+      order.push('做完');
+      throw new Error('没做成');
+    });
+    step.catch(() => {});
+    await (await clearing(ctx, 'b'))();
+    await (await clearing(ctx, 'a', { types: ['image'] }))();
+    const finish = await clearing(ctx);
+    expect(order).toEqual(['清', '清']);
+    held.resolve();
+    await expect(step).rejects.toThrow('没做成');
+    await finish();
+    expect(order).toEqual(['清', '清', '做完', '清']);
+  });
+
+  it('清到一半重载：等它清完、记下时刻才停下', async () => {
+    const ctx = await setup({}, { a: stored('a') });
+    const finish = await clearing(ctx, 'a');
+    const reloading = ctx.app.plugins.reload(sessionManagerPlugin.name);
+    await macrotask();
+    await finish();
+    await reloading;
+    expect(ctx.host.sessionManager.use.getSession('a')?.historyClearedAt).toBe(1_000);
   });
 });
 

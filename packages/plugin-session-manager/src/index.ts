@@ -218,6 +218,19 @@ interface Removal {
   failures: unknown[];
 }
 
+/** 在做的一件事：管到哪个会话（没有时管全部），做完时兑现（成败都算） */
+interface Ongoing {
+  sessionId?: string;
+  done: Promise<unknown>;
+}
+
+/** 把 work 记进 ongoing，做完去掉 */
+function track<T>(ongoing: Set<Ongoing>, sessionId: string | undefined, work: Promise<T>): Promise<T> {
+  const entry: Ongoing = { sessionId, done: Promise.allSettled([work]).then(() => ongoing.delete(entry)) };
+  ongoing.add(entry);
+  return work;
+}
+
 class SessionManager implements SessionManagerService {
   private sessions = new Map<string, SessionInfo>();
   /** 场所记录：键 → 记录。与会话表一同加载与落盘 */
@@ -307,6 +320,9 @@ class SessionManager implements SessionManagerService {
     string,
     { sessionId: string; session?: SessionInfo; outcome?: TurnOutcome; error?: string | TextRef; origin?: FromTurn }
   >();
+  /** 正在清的消息历史与在做的 betweenClears 的各步：互相等 */
+  private readonly clears = new Set<Ongoing>();
+  private readonly steps = new Set<Ongoing>();
   /** 正在解析所属实例的会话记录：同一条记录不并发解析，后到的调用不等它、直接返回 */
   private resolving = new WeakSet<SessionInfo>();
   /**
@@ -1270,6 +1286,37 @@ class SessionManager implements SessionManagerService {
     return this.removeAll(targets);
   }
 
+  async betweenClears<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
+    for (;;) {
+      const clear = [...this.clears].find(({ sessionId: id }) => id === undefined || id === sessionId);
+      if (!clear) return track(this.steps, sessionId, step());
+      await clear.done;
+    }
+  }
+
+  /**
+   * memory:clear 的一次（next 是链上余下的）：清消息历史的，等管到的会话在做的各步（{@link betweenClears}）落定再清，清成了给这些会话
+   * 记下此刻，清掉之后链上别处才出错的照样记。取清完时的不取开始时的：清空期间收到的由 agent 按住、放开才进历史，据它补旧消息的一方
+   * 不会把它们当成漏收的再补一份。只清别的类型的不登记也不等：写历史的一步可能正等着那次清空放开（如向量收录）
+   */
+  async clearHistory(data: HookContextMap['memory:clear'], next: () => Promise<void>): Promise<void> {
+    if (data.types && !data.types.includes('context')) return next();
+    const covers = (id: string | undefined) => data.scope === 'all' || id === data.sessionId;
+    const steps = [...this.steps].filter(({ sessionId }) => covers(sessionId)).map(({ done }) => done);
+    const work = async () => {
+      await Promise.all(steps);
+      try {
+        await next();
+      } finally {
+        if (historyCleared(data)) {
+          for (const session of this.sessions.values()) if (covers(session.id)) session.historyClearedAt = Date.now();
+          this.markDirty();
+        }
+      }
+    };
+    await track(this.clears, data.scope === 'all' ? undefined : data.sessionId, work());
+  }
+
   // ---- 树形操作 ----
 
   async createChildSession(parentId: string, opts?: Omit<NewSessionFields, 'parentId'>): Promise<SessionInfo> {
@@ -1586,8 +1633,11 @@ class SessionManager implements SessionManagerService {
    * 回合结束时的收口（{@link endTurn}）在这之前：agent 必需本插件，停机或单独停下本插件时 agent 先关完，停下的那一轮先经钩子
    * 记下结局。这里收的是回合钩子没收口的 active：没装 agent、或回合不经 agent 收尾时的；装了 agent 也有：建会话不给状态时
    * 一建就是 active（createChildSession 建的子会话即是），首轮还没开始就停机的由这里收成 completed。
+   *
+   * 先等在跑的清空清完：它记下的时刻与它接着删的子会话随这一次落盘。
    */
   async shutdown(): Promise<void> {
+    await Promise.all([...this.clears].map(({ done }) => done));
     while (this.removals.size) await Promise.allSettled(this.removals);
     this.closed = true;
     for (const session of this.sessions.values()) {
@@ -1757,6 +1807,7 @@ const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
     (value.error === undefined || asText(value.error) !== undefined) &&
     (value.origin === undefined || isFacts(value.origin)),
   tokens: value => isRecord(value) && Number.isFinite(value.input) && Number.isFinite(value.output),
+  historyClearedAt: Number.isFinite,
 };
 
 function firstWrong(record: Record<string, unknown>, required: Record<string, boolean>) {
@@ -2068,7 +2119,7 @@ async function run(caps: Caps): Promise<void> {
   // 删全部子会话，删了的在结果里加一行。只清别的类型、消息历史没清成时不删；会话不在表里（删除会话自己触发的那次清理，会话已
   // 先从表里摘掉）时什么都不做
   hooks.use.middleware('memory:clear', async (data, next) => {
-    await next();
+    await manager.clearHistory(data, next);
     if (!historyCleared(data)) return;
     const deleted = await manager.deleteChildren(data.scope === 'all' ? undefined : data.sessionId);
     if (deleted > 0) {

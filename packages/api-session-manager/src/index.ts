@@ -199,6 +199,11 @@ export interface SessionInfo {
   };
   /** 这个会话自己的模型调用累计的输入与输出 token（api-llm 的 llm:usage），不含子会话。由 session-manager 累加，不收调用方传值 */
   tokens?: { input: number; output: number };
+  /**
+   * 最近一次清成消息历史（memory:clear）的时刻，没清过的没有。发送时间比它早的不再往历史里补（见
+   * {@link SessionManagerService.betweenClears}）。由 session-manager 写入，不收调用方传值
+   */
+  historyClearedAt?: number;
 }
 
 /**
@@ -550,6 +555,12 @@ export interface SessionManagerService {
    * 按同一个 id 补建）。收录据它放掉入站（见 {@link recordInbound}）
    */
   isRetired(sessionId: string): boolean;
+  /**
+   * 在两次清消息历史之间做一步，交回它的结果：正在清这个会话的（含清全部会话的），等清完、清成了的记好
+   * {@link SessionInfo.historyClearedAt} 再做；做着时开始的清空，等这一步落定（抛错也算）才清，不设时限。所以这一步要短，里面不能等
+   * 清空（会互相等死）。往历史里写旧消息的一方经它写：取之前与写的这一步里各读一次 historyClearedAt，不同就重新取；取的过程放在外面
+   */
+  betweenClears<T>(sessionId: string, step: () => Promise<T>): Promise<T>;
 
   // ---- 对别的会话做事 ----
 

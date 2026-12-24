@@ -399,22 +399,6 @@ interface ReceivedOn {
   epoch: number;
 }
 
-/** 正在补存档的一个房间 */
-interface Filling {
-  readonly sessionId: string;
-  /** 往历史里写的那一步，开始写了才有 */
-  writing?: Promise<void>;
-  /** 补着时开始清空它的历史了：停下，清完重来 */
-  stopped?: boolean;
-}
-
-/** 正在跑的一次清空（见 memory:clear） */
-interface Clearing {
-  covers(sessionId: string): boolean;
-  /** 清完；清理链断了的抛错 */
-  readonly done: Promise<void>;
-}
-
 /**
  * TeaHare 的返回码：发消息、转发或传文件写出去之后断线或没等到结果，可能已经发出去了，它说不准，之后也不补报（确定没发成的回 100）
  */
@@ -1442,25 +1426,13 @@ function runAdapter(caps: Caps): void {
         report({ source: 'onebot-forward', success: false, message: t('forwardFailed', { error: textOf(err) }) });
       }
     }
-    // 先停下正在补的：已经在写的等它写完、随历史一起清掉，还没写的不再写，不然清掉之前漏收的又回到历史里。它与清着时才轮到的
-    // 都等清完再补（见 startBackfill）
-    const covers = (sessionId: string) => data.scope === 'all' || sessionId === data.sessionId;
-    const stopping = [...filling].filter(({ sessionId }) => covers(sessionId));
-    for (const room of stopping) room.stopped = true;
-    const clearing: Clearing = {
-      covers,
-      done: (async () => {
-        await Promise.allSettled(stopping.map(({ writing }) => writing));
-        try {
-          await next();
-        } finally {
-          // 历史清掉之后链上别处才出错的也忘掉，不然清掉之前漏收的照样补回来
-          if (historyCleared(data)) await lastReceived.forget(data.scope === 'all' ? undefined : data.sessionId);
-        }
-      })().finally(() => clearings.delete(clearing)),
-    };
-    clearings.add(clearing);
-    await clearing.done;
+    try {
+      await next();
+    } finally {
+      // 历史清掉了（之后链上别处才出错的也算）：清之前没能记下的算有了着落，不再补
+      if (historyCleared(data)) for (const arrival of earlier) arrival.landed = true;
+    }
+    if (historyCleared(data)) await lastReceived.forget(data.scope === 'all' ? undefined : data.sessionId);
   });
 
   // ----- Action 发送 -----
@@ -2397,18 +2369,8 @@ function runAdapter(caps: Caps): void {
     if (arrival) arrival.busy = true;
     try {
       await next();
-    } finally {
-      if (arrival) arrival.busy = false;
-    }
-  });
-  // 存档停下时在跑的补存档作废；回来时重新补，停着时没有谁记下的随之补上。账号没确认、没登录的，等它好了再补
-  messageArchive.watch(() => {
-    for (const state of states) {
-      if (state.accountConfirmed && !state.backfillPaused) startBackfill(state);
-    }
-  });
-  /** 正在跑的清空 */
-  const clearings = new Set<Clearing>();
+    });
+  }
   /** 每个账号最后排入的补存档。停用时等各账号的队尾落定。 */
   const backfills = new Map<string, Promise<void>>();
 
@@ -2429,33 +2391,7 @@ function runAdapter(caps: Caps): void {
     if (!archive) return;
     const { progress } = backfill;
     const going = () => state.backfill === backfill && !lifecycle.use.signal.aborted;
-    const on = { state, epoch: accountEpoch };
-    /**
-     * 补一个房间，交回补完了没有。正在清空它的历史时等清完再补，补着时开始清空的停下、清完重来一遍：清掉了的认不出从哪接、不补，
-     * 没清成的照补
-     */
-    const fill = async (sessionId: string, room: RoomAddress): Promise<boolean> => {
-      const clearing = [...clearings].find(({ covers }) => covers(sessionId));
-      if (clearing) {
-        await clearing.done.catch(() => {});
-        return fill(sessionId, room);
-      }
-      const current: Filling = { sessionId };
-      filling.add(current);
-      const done = await backfillRoom(
-        {
-          on,
-          protocol,
-          selfId,
-          going: () => going() && !current.stopped,
-          write: (...args) => (current.writing = write(...args)),
-          afterOnline,
-        },
-        sessionId,
-        room,
-      ).finally(() => filling.delete(current));
-      return current.stopped ? fill(sessionId, room) : done;
-    };
+    const run = { on: { state, epoch: accountEpoch }, protocol, selfId, going, write, afterOnline };
     const whenPlaced = async (sessionId: string, room: RoomAddress) => {
       await inboundTails.get(sessionId);
       // 等的是这一刻之前收到的；之后收到的在要补的后面
@@ -2473,46 +2409,51 @@ function runAdapter(caps: Caps): void {
       backfill.listedAt = Date.now();
       backfill.request = session => {
         const room = roomAddressOf(session);
-        if (room?.platform !== PLATFORM || room.selfId !== selfId) return;
-        if (room.type !== 'group' && room.type !== 'private') return;
-        const last = progress.get(session.id);
-        if (last === 'queued' || (typeof last === 'number' && Date.now() - last < BACKFILL_RETRY)) return;
-        progress.set(session.id, 'queued');
-        void whenPlaced(session.id, room);
-      };
-      for (const session of rooms.listSessions({ parentId: null })) backfill.request(session);
-    });
+        if (room?.platform !== PLATFORM || room.selfId !== selfId) continue;
+        if (room.type === 'group' || room.type === 'private') pending.set(session.id, room);
+      }
+      backfill.pending = pending;
+      for (const [sessionId, room] of pending) {
+        if (!going() || state.backfillPaused) return;
+        try {
+          // 等待写入期间离线、断开或换号，下一遍仍要从缺口前的消息开始补。
+          if (!(await backfillRoom(run, sessionId, room)) || !going()) continue;
+          pending.delete(sessionId);
+          liveSince.delete(sessionId);
+          lastReceived.saveSoon();
+        } catch (err) {
+          logger.use.warn(`OneBot 补存档失败，跳过会话 ${sessionId}`, err);
+        }
+      }
+    })()
+      .catch(err => logger.use.warn('OneBot 补存档出错，这条连接不再补:', err))
+      .finally(() => {
+        if (backfills.get(selfId) === done) backfills.delete(selfId);
+      });
+    backfills.set(selfId, done);
+    state.backfilling = done;
   }
 
   /**
    * 补一个房间（会话 sessionId，聊天窗口 room）：从最新往旧向实现端取历史（群 get_group_msg_history，私聊 get_friend_msg_history，
-   * 每页 BACKFILL_PAGE 条，第一页不给起点，之后的从上一页最旧的一条往前），取到落盘记着的点（lastReceived），或发送时间早于上次清空历史的
-   * （historyClearedAt，会话管理记着，本实例停用着时清的也认得）为止，最多 BACKFILL_LIMIT 条，交给存档的 backfillIncoming 补进历史、
-   * 标明补进来的，不交给网关。补满了还再往前看一条：有要补的才是更早的没补上（下次连上时补到这次补进的就停，也补不上了），交给存档的同时
-   * 给一条通知，记在补进的最早一条之前；正好补满、再往前就是收到过的不给。逐条记着的满了（RECEIVED_MAX）、点因此挪过的给另一句，没有要补的也给。
-   * 上次写到一半失败、通知已经写下的不再给：历史里认得出它，点越过了它的看 Point.told。
-   * 没收到过、也没有历史的房间认不出从哪接，不补。
-   * 补进的按发送时间排，夹在平台次序里它前后已在历史里的两条之间，也在 placedSince 起收到的之前；中间没有空着的毫秒时只保它在前一条
-   * 之后。两边的钟不一样、发送时间晚于此刻的按此刻算。
-   * 轮到写时正在清空，或取着、下着附件时清空过的，取到的不算数：让出队，清完整个房间重来一遍。
-   * 只看这个账号在这个窗口里的记录：解析出的收件账号、会话类型或目标不符的不当停止点，也不补。跳过：有了着落的与还在处理的（取历史、落盘
-   * 期间才收到的也算，不占名额）、历史里已有的（按消息 id 认：异常退出时没来得及落盘的靠它）、她自己发的（她的话由出站那条路记）、解析不出的与
-   * 私聊里的入群邀请卡片（同入站）、发送时间无效的消息。附件经 landAttachments 照收到的消息落盘，从新往旧一条落完再落下一条：补回的可能
-   * 有上百条，不一下子都开始下载；不取群名、不回查引用。
+   * 每页 BACKFILL_PAGE 条，第一页不给起点，之后的从上一页最旧的一条往前），取到收到过的消息为止：已有的（按消息 id 认：从存档最近的
+   * 记录往前读到 liveSince 那一刻之前有入站为止，读到的那一刻之前的入站），或落盘记着的最后收到的一条（lastReceived；它自己可能已被
+   * 撤回、历史里没有，发送时间比它早的同样算），或发送时间早于上次清空历史的（historyClearedAt，会话管理记着，本实例停用着时清的也
+   * 认得），最多 BACKFILL_LIMIT 条，交给存档的 backfillIncoming 按发送时间补进历史、标明补进来的，不交给网关。补满了还再往前看
+   * 一条：有要补的才是更早的没补上（下次连上时补到这次补进的就停，也补不上了），交给存档的同时给一条通知，记在补进的最早一条之前；
+   * 正好补满、再往前就是已有的不给。存档里这个会话那一刻之前一条带消息 id 的入站都没有、没有记着最后收到的一条、也没清过历史的
+   * （新建的）认不出从哪接，不补。取着、下着附件时清空了历史的，写之前认出来，整个房间重来一遍。
+   * 只看这个账号在这个窗口里的记录：解析出的收件账号、会话类型或目标不符的不当停止点，也不补。跳过：经本实例收到过的
+   * （received，经入站那条路交给网关，取历史、落盘期间才收到的也算，不占名额）、存档里那一刻之后记下的入站、她自己发的（她的话由
+   * 出站那条路记）、解析不出的与私聊里的入群邀请卡片（同入站）、发送时间无效或晚于此刻的消息。附件经 landAttachments 照收到的消息
+   * 落盘，从新往旧一条落完再落下一条：补回的可能有上百条，不一下子都开始下载；不取群名、不回查引用。
    * 实现端不认这个动作时这条连接不再为这一种房间取，记一条 info；回别的失败、连接断开、本插件停用时这个房间一条也不写：只写较新的
    * 一段的话，下次连上时它成了已有的，更早漏掉的就接不上了。
    * 交回这个房间补完了没有：补进了、没有要补的、认不出从哪接、会话删过的算补完，实现端不认这个动作、存档不能补记（没有 backfillIncoming）的
    * 也算（没有谁会来补）；没取完、没写成的不算；要重来的交回 undefined
    */
   async function backfillRoom(
-    {
-      on,
-      protocol,
-      selfId,
-      going,
-      write,
-      afterOnline,
-    }: {
+    run: {
       on: ReceivedOn;
       protocol: OneBotProtocol;
       selfId: string;
@@ -2524,6 +2465,7 @@ function runAdapter(caps: Caps): void {
     room: RoomAddress,
   ): Promise<boolean | undefined> {
     const { on, protocol, selfId, going, archive, afterOnline } = run;
+    const { on, protocol, selfId, going, write, afterOnline } = run;
     const { state } = on;
     const group = room.type === 'group';
     const action = group ? 'get_group_msg_history' : 'get_friend_msg_history';
@@ -2549,25 +2491,28 @@ function runAdapter(caps: Caps): void {
         if (exhausted || messages[0].timestamp! < floor()) return messages;
       }
     };
-    /** 历史里的入站，各自的时间戳 */
-    const recorded = new Map<string, number>();
-    const readRecorded = async () => {
-      const recent = await recentHistory();
-      for (const m of recent) {
-        const id = inboundId(m);
-        if (id !== undefined) recorded.set(id, m.timestamp!);
-      }
-      return recent;
-    };
-    if (!going()) return false;
-    const history = await readRecorded();
-    /** 这一遍开始时历史里已有的 */
-    const earlier = [...recorded.keys()];
-    /** 没有着落、也没有谁在处理它 */
-    const unseen = (id: string) => {
-      const arrival = arrivals.get(id);
-      return !recorded.has(id) && (!arrival || stateOf(arrival) === 'missed');
-    };
+    let since = sinceNow();
+    let recent = await recentHistory(since);
+    // 读完再核：读的期间才收到第一条实时消息的按它的时刻重读，读到的那条（若已写下）算在缺口之后、读到它不停
+    if (since !== sinceNow()) {
+      since = sinceNow();
+      recent = await recentHistory(since);
+    }
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const m = recent[i];
+      const id = inboundId(m);
+      if (id == null) continue;
+      if (m.timestamp! >= since) archived.add(String(id));
+      else known.set(String(id), m.timestamp);
+    }
+    const last = await lastReceived.read(sessionId);
+    /** 上次清空历史的时刻 */
+    const lastCleared = () => rooms.getSession(sessionId)?.historyClearedAt;
+    // 正在清的等清完再取历史：没清成时，清着时收到、由代理按住的先记进历史，补的才排得到它后面
+    const clearedAt = await rooms.betweenClears(sessionId, async () => lastCleared());
+    if (known.size === 0 && !last && clearedAt === undefined) return true;
+    /** 发送时间比它早的是收到过的，或清掉了的 */
+    const floor = Math.max(last?.at ?? 0, clearedAt ?? 0);
     const target = { [group ? 'group_id' : 'user_id']: Number(room.targetId) || room.targetId };
     const groupId = group ? room.targetId : undefined;
     /** 取历史失败或停下了：这个房间不写 */
@@ -2641,8 +2586,14 @@ function runAdapter(caps: Caps): void {
             continue;
           seen.add(id);
           const at = sentAt(raw);
-          if (reached(id, at)) return;
-          if (event.userId === selfId || at === undefined) continue;
+          if (known.has(id) || id === last?.id || (at !== undefined && at < floor)) {
+            // 停在不在历史里的一条上时，接在已有的最晚一条之后（known 从新往旧排）
+            previousAt = known.get(id) ?? known.values().next().value ?? -Infinity;
+            return;
+          }
+          if (event.userId === selfId) continue;
+          // 存档按发送时间排进历史：晚于此刻的不收
+          if (at === undefined || at > Date.now()) continue;
           if (event.detailType === 'private' && isGroupInviteCard(event.message)) continue;
           yield { event, id, at };
         }
@@ -2718,13 +2669,6 @@ function runAdapter(caps: Caps): void {
           latest.set(id, nextAt);
         }
       }
-      /**
-       * 平台次序里，还没排的各条前面已在历史里的最晚一条的时间戳：先是开始时已有、这次没翻到的，停下那一刻之后发的（在平台上撤回了）不算
-       */
-      let previousAt = -Infinity;
-      for (const id of earlier)
-        if (!order.has(id) && (arrivals.get(id)?.at ?? 0) <= (abandonedAt ?? floor()))
-          previousAt = Math.max(previousAt, recorded.get(id)!);
       /** 上次没写完、通知写下了的：它在历史里，前面的各条之后，不再给一条 */
       const told = history.some(m => m.kind === BACKFILL_NOTICE && m.timestamp! > previousAt);
       const fresh: Array<{ message: IncomingMessage; at: number }> = [];
@@ -2755,19 +2699,9 @@ function runAdapter(caps: Caps): void {
         text,
         platform: PLATFORM,
       };
-      /** 没写进历史的（写到一半出错时）不算 */
-      const finish = (left?: ReadonlySet<string>) => {
-        for (const { id, at } of settled) if (!left?.has(id)) arrivals.set(id, { id, at, landed: true });
-      };
-      if (!fresh.length && !notice) {
-        finish();
-        return true;
-      }
-      const placed = async () => {
-        if (!going() || rooms.isRetired(sessionId) || lastCleared() !== clearedAt) return false;
-        const added = new Set(
-          fresh.map(({ message }) => message.messageId!).filter(id => rememberId(received, messageKey(sessionId, id))),
-        );
+      const written = await rooms.betweenClears(sessionId, async () => {
+        if (!going() || lastCleared() !== clearedAt) return false;
+        for (const { message } of fresh) rememberId(backfilled, messageKey(sessionId, message.messageId!));
         try {
           if (fresh.length) await archive.backfillIncoming!(sessionId, fresh, notice);
           else await archive.archiveNotice?.({ sessionId, ...notice! });
@@ -2787,16 +2721,12 @@ function runAdapter(caps: Caps): void {
         }
         finish();
         return true;
-      };
-      try {
-        // 正在清空的不在队里等它清完。取着的途中清空过的，取到的里有清掉了的；会话删了的也重来，认出删过就停
-        if (rooms.isClearing(sessionId) || !(await rooms.betweenClears(sessionId, placed))) return undefined;
-      } finally {
-        // 写进历史的才登记收件，写到一半出错时已写进去的也登记：之后不再补它
-        for (const { message: m } of fresh)
-          if (m.recordedAt !== undefined)
-            await expandForwards(on, forwards.get(m.messageId!) ?? [], sessionId, undefined, m.messageId);
-      }
+      });
+      // 取着的途中清空过：取到的里有清掉了的，重新取一遍
+      if (!written) return going() && backfillRoom(run, sessionId, room);
+      // 取历史中途失败、被实时收件取代或未能写入的消息不登记。
+      for (const { message } of fresh)
+        await expandForwards(on, forwards.get(message.messageId!) ?? [], sessionId, undefined, message.messageId);
       logger.use.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${fresh.length} 条`);
       return true;
     } finally {
@@ -4095,20 +4025,18 @@ function runAdapter(caps: Caps): void {
     states.length = 0;
   });
 
-  // 关闭时先等补存档停下、在跑的清空清完（适配器重载之后起的补存档看不到它，会把清掉之前漏收的写回去），把排着的入站交完，再等在
-  // 后台写的转发原文落定，最后写下各房间最后收到的一条。信号断了之后连接虽还开着，新收到的事不再排进来（见事件分发），也不再开始
-  // 新的原文写入。清理按登记的逆序执行：这一段登记在关连接那一段之后，先于它执行。这时本插件对外的登记已经撤回；在途的下载（含域名
-  // 解析）、转码、模型调用与向实现端查资料、取历史的请求随信号落定；本机的存储、记忆、存档读写不认信号，卡在它们上的等它们做完，
-  // 不另设上限（停机的总上限由宿主管）
+  // 关闭时先等补存档停下，把排着的入站交完，再等在后台写的转发原文落定，最后写下各房间收到过哪些。信号断了之后连接虽还开着，
+  // 新收到的事不再排进来（见事件分发），也不再开始新的原文写入。清理按登记的逆序执行：这一段登记在关连接那一段之后，先于它执行。
+  // 这时本插件对外的登记已经撤回；在途的下载（含域名解析）、转码、模型调用与向实现端查资料、取历史的请求随信号落定；本机的存储、
+  // 记忆、存档读写不认信号，卡在它们上的等它们做完，不另设上限（停机的总上限由宿主管）
   lifecycle.use.onDispose(async () => {
     await Promise.all(backfills.values());
-    await Promise.allSettled([...clearings].map(({ done }) => done));
     await Promise.all(inboundTails.values());
     await forwardExpander.settled();
     // 指令触发的停机（/restart、/shutdown）：那条指令在请宿主停机之后的几个微任务里才处理完，让它先走完
     await new Promise(resolve => setImmediate(resolve));
     await lastReceived.save();
-  }, '等补存档停下、清空清完、排着的入站交完、转发原文与最后收到的一条落盘');
+  }, '等补存档停下、排着的入站交完、转发原文与各房间收到过哪些落盘');
 
   // 激活就连接，不等别的插件。建立连接时当场抛错（如凭据里有请求头放不下的字符）只挡住这一条：记下原因，别的连接与适配器照常
   for (const connConfig of connections) {
