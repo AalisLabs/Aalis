@@ -3721,3 +3721,219 @@ describe('重载适配器与没重载一样', () => {
     expect(await heard(room)).toEqual(['早', '拷了之后说的']);
   });
 });
+
+describe('消息存档停着的那一刻到的：它回来时补进来', () => {
+  type Booted = Awaited<ReturnType<typeof boot>>;
+  const away = ({ app }: Booted) => app.plugins.unload(messageArchivePlugin.name);
+  async function back({ app }: Booted) {
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await settle();
+  }
+
+  it('没叫她的话、叫她的话都在，排在之后说的前面；敲过的指令不补', async () => {
+    const t = await boot({ policy: true });
+    await say('早');
+    await away(t);
+    await say('没叫她');
+    await say('/help');
+    await say('有人吗', { user: OWNER });
+    await back(t);
+    await say('之后说的');
+    expect(await heard(await roomId())).toEqual(['早', '没叫她', '有人吗', '之后说的']);
+    expect(t.lines.filter(line => line.includes('补存档'))).toEqual([]);
+  });
+
+  it('一个群补到一半时它停了：不再去补下一个，也不为它们记告警', async () => {
+    const t = await boot();
+    for (const group of [GROUP, GROUP + 1]) await say('早', { group });
+    lag = 100;
+    await relogin();
+    expect(asked).toHaveLength(1);
+    await away(t);
+    for (let i = 0; i < 4; i++) await settle();
+    expect(asked).toHaveLength(1);
+    expect(t.lines).toEqual([]);
+  });
+
+  it('它刚回来、还没补完时又说了一句：先后不乱，各一份', async () => {
+    const t = await boot({ policy: true });
+    await say('早');
+    await away(t);
+    await say('没叫她');
+    lag = 100;
+    await t.app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await say('之后说的');
+    lag = 0;
+    await settle();
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早', '没叫她', '之后说的']);
+  });
+
+  it('到的时候它在，等前面的指令时它停了', async () => {
+    const t = await boot({ policy: true, hold: '/慢指令' });
+    await say('早');
+    await say('/慢指令');
+    await say('没叫她');
+    await away(t);
+    t.release();
+    await settle();
+    await back(t);
+    expect(await heard(await roomId())).toEqual(['早', '没叫她']);
+  });
+
+  it('停着时又说了一句，排在指令后面、它回来之后才记下：先后不乱', async () => {
+    const t = await boot({ policy: true, hold: '/慢指令' });
+    await say('早');
+    await away(t);
+    await say('没叫她');
+    await say('/慢指令');
+    await say('再说一句');
+    await back(t);
+    t.release();
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早', '没叫她', '再说一句']);
+  });
+
+  it('两句都在它停之前收到，前一句判完时它停着、没记下，后一句等到它回来才记下：前一句补在前面', async () => {
+    const t = await boot({ hold: '/慢指令' });
+    const judged = deferred<void>();
+    // 判下来不回、也没归档
+    t.host.hooks.use.middleware(INBOUND_PHASE.FLOW, ({ message }, next) =>
+      message.content === '前一句' ? judged.promise : next(),
+    );
+    for (const text of ['早', '/慢指令', '前一句', '后一句']) await say(text);
+    await away(t);
+    t.release();
+    await settle();
+    await back(t);
+    judged.resolve();
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早', '前一句', '后一句']);
+  });
+
+  it('它停着时判到一半、它回来之后才记下的一句：只有一份', async () => {
+    const t = await boot();
+    const judged = deferred<void>();
+    t.host.hooks.use.middleware(INBOUND_PHASE.FLOW, (_data, next) => judged.promise.then(next));
+    await say('早');
+    await away(t);
+    await say('在吗');
+    await back(t);
+    judged.resolve();
+    await settle();
+    expect((await heard(await roomId())).filter(text => text === '在吗')).toHaveLength(1);
+  });
+
+  it('漏收的还没补完、收到过一句，这时它停着又收到一句：回来之后从漏收的补起', async () => {
+    const first = await boot();
+    await say('早');
+    await first.stop();
+    post('漏掉的');
+    onHistory = () => ({ status: 'failed', retcode: 200, data: null });
+    const t = await boot({ policy: true });
+    await say('说了一句');
+    await away(t);
+    await say('没人记的');
+    onHistory = undefined;
+    await back(t);
+    expect(await heard(await roomId())).toEqual(['早', '漏掉的', '说了一句', '没人记的']);
+  });
+
+  it('它在、代理不在：平台又推来同一条，不再交一次', async () => {
+    const t = await boot({ agent: false });
+    clock(true);
+    const frame = post('在吗');
+    for (let i = 0; i < 2; i++) {
+      push(frame);
+      await flush();
+    }
+    expect(t.inbound).toHaveLength(1);
+  });
+
+  it('到的时候它在、记下了，判定途中它停了：平台又推来同一条，不再交一次', async () => {
+    const t = await boot();
+    const judged = deferred<void>();
+    t.host.hooks.use.middleware(INBOUND_PHASE.FLOW, (_data, next) => judged.promise.then(next));
+    const frame = post('没叫她');
+    push(frame);
+    await settle();
+    await away(t);
+    judged.resolve();
+    await settle();
+    push(frame);
+    await settle();
+    expect(t.inbound).toHaveLength(1);
+  });
+
+  it('账号离线时它停过又回来：不去取，上线之后才补', async () => {
+    const t = await boot();
+    clock(true);
+    await say('早');
+    await flush();
+    online(false);
+    await settle();
+    post('漏掉的');
+    await t.app.plugins.unload(messageArchivePlugin.name);
+    await t.app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await settle();
+    expect(asked).toEqual([]);
+    online(true);
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早', '漏掉的']);
+  });
+
+  it('账号还没确认时它停过又回来：确认之后才补', async () => {
+    const first = await boot();
+    await say('早');
+    await first.stop();
+    post('离线时说的');
+    unanswered.add('get_login_info');
+    clock(true);
+    const t = await boot();
+    await away(t);
+    await back(t);
+    expect(await heard(await roomId())).toEqual(['早']);
+    online(true);
+    // 没有回音的那次取账号信息到了时限
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+    expect(await heard(await roomId())).toEqual(['早', '离线时说的']);
+  });
+
+  it('owner 的私聊（不经触发判定）里说的', async () => {
+    const t = await boot({ policy: true });
+    const where = { user: OWNER, isPrivate: true };
+    await say('早', where);
+    await away(t);
+    await say('停着时说的', where);
+    await back(t);
+    await say('之后说的', where);
+    expect(await heard(await roomId(String(OWNER)))).toEqual(['早', '停着时说的', '之后说的']);
+  });
+
+  it('它停着时适配器也重载过', async () => {
+    const t = await boot({ policy: true });
+    await say('早');
+    await away(t);
+    await say('没叫她');
+    await reload(t);
+    await back(t);
+    expect(await heard(await roomId())).toEqual(['早', '没叫她']);
+  });
+
+  it('它停着时说的，适配器也停着的那一刻才判完', async () => {
+    const t = await boot({ hold: '/慢指令' });
+    await say('早');
+    await away(t);
+    await say('/慢指令');
+    await say('排在指令后面');
+    await t.app.plugins.unload(onebotPlugin.name);
+    t.release();
+    await settle();
+    await t.install();
+    await t.connect();
+    await say('装回之后说的');
+    await back(t);
+    expect(await heard(await roomId())).toEqual(['早', '排在指令后面', '装回之后说的']);
+  });
+});

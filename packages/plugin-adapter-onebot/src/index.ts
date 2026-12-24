@@ -2395,17 +2395,28 @@ function runAdapter(caps: Caps): void {
     },
     signal: lifecycle.use.signal,
   });
-  // 过了指令相位的会先到触发判定，owner-only 的房间跳过它、直接派发
-  for (const phase of [INBOUND_PHASE.TRIGGER, INBOUND_PHASE.DISPATCH] as const) {
-    caps.hooks.use.middleware(phase, async ({ message }, next) => {
-      lastReceived.passed(message);
-      const { sessionId, messageId, receivedAt, recordedAt } = message;
-      // 存档停着，没有谁把它记进历史：不算收到过，存档回来时当漏收的补。缺口从它算起，它之后收到、等存档回来才记下的不算停止点
-      if (recordedAt === undefined && !messageArchive.present && received.delete(messageKey(sessionId, `${messageId}`)))
-        liveSince.set(sessionId, Math.min(gapSince(sessionId), receivedAt!));
+  const findArrival = (sessionId: string, id: string | undefined) =>
+    id === undefined ? undefined : inbox.rooms.get(sessionId)?.arrivals.get(id);
+  caps.events.use.on('message-archive:written', ({ sessionId, message }) => {
+    const arrival = findArrival(sessionId, inboundId(message));
+    if (arrival) arrival.landed = true;
+  });
+  // 没能一到就记下的，开轮时还会归档：所在的一轮还没完之前不当没能记下
+  caps.hooks.use.middleware(INBOUND_PHASE.DISPATCH, async ({ message }, next) => {
+    const arrival = findArrival(message.sessionId, message.messageId);
+    if (arrival) arrival.busy = true;
+    try {
       await next();
-    });
-  }
+    } finally {
+      if (arrival) arrival.busy = false;
+    }
+  });
+  // 存档停下时在跑的补存档作废；回来时重新补，停着时没有谁记下的随之补上。账号没确认、没登录的，等它好了再补
+  messageArchive.watch(() => {
+    for (const state of states) {
+      if (state.accountConfirmed && !state.backfillPaused) startBackfill(state);
+    }
+  });
   /** 每个账号最后排入的补存档。停用时等各账号的队尾落定。 */
   const backfills = new Map<string, Promise<void>>();
   /** 同账号或同一条连接上的补存档一步接一步做，不会各按自己读到的已存消息把同一段写两次 */
@@ -2421,11 +2432,12 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 连上之后在后台补存档，不挡收发：这个账号在会话管理里的群与私聊逐个经 {@link backfillRoom} 补，补完了的移出待补集合、去掉
-   * 它在 liveSince 里的一项（之后实时收到的照常算停止点）。账号不明、存档不在或不能补记（没有 backfillIncoming）时不补；连接断了、
-   * 账号报离线、换号或本插件停用时停下。前面还有没落定的房间等它们落定（见 api-gateway 的 placed）、清空做完才排进队，先收到的才排得到
-   * 补的前面；队不等它，别的房间照补。补到一半碰上清空的同样让出队，在队外等清完再排一次。
-   * afterOnline：这一遍由明确在线的心跳的边沿起（见 backfillRoom 对未登录的处理）
+   * 连上之后、存档停过又回来之后在后台补存档，不挡收发：这个账号在会话管理里的群与私聊逐个经 {@link backfillRoom} 补，补完了的算接上了。
+   * 列出之后，还有缺口的房间（没补成，或补完之后又有没能记下的）又有一条有了着落时再排它一次（request）；没补成的隔 BACKFILL_RETRY 才再试。
+   * 上一遍随之作废。账号不明、存档不在时不补；连接断了、账号报离线或未登录、换号或本插件停用时停下。
+   * 前面还有没落定的房间等它们落定（见 api-gateway 的 placed）、清空做完才排进队，先收到的才排得到补的前面；队不等它，别的房间照补。
+   * 补到一半碰上清空的同样让出队，在队外等清完再排一次。
+   * afterOnline：这一遍由明确在线的心跳的边沿起（见 {@link loggedOut}）
    */
   function startBackfill(state: ConnectionState, afterOnline = false): void {
     const backfill: ConnectionState['backfill'] = { progress: new Map() };
