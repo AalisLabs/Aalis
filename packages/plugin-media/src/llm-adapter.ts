@@ -239,14 +239,21 @@ async function audioToBase64(data: string, signal: AbortSignal): Promise<string>
   }
 }
 
+/** 没写完就停下的结束原因，与末尾标的截断 */
+const CUT_SHORT: ReadonlyMap<ChatResponse['finishReason'], 'cutOff' | 'filteredOff'> = new Map([
+  ['length', 'cutOff'],
+  ['content_filter', 'filteredOff'],
+]);
+
 /**
- * 识别结果：正文去掉首尾空白；模型在输出上限处停下（finishReason 为 length）时末尾标出截断，不重试、不按字数再截，写进正文
- * 与描述缓存的都是带标记的这一句。标记先按原文语言，提示词改按读者语言时跟上
+ * 识别结果：正文去掉首尾空白；模型没写完就停下（见 CUT_SHORT）时末尾标出截断，不重试、不按字数再截，写进正文与描述缓存的都是
+ * 带标记的这一句。标记先按原文语言，提示词改按读者语言时跟上
  */
 function recognitionResult(resp: ChatResponse) {
   const raw = resp.content ?? '';
   const trimmed = raw.trim();
-  const text = trimmed && resp.finishReason === 'length' ? toSource(t('cutOff', { text: trimmed })) : trimmed;
+  const note = CUT_SHORT.get(resp.finishReason);
+  const text = trimmed && note ? toSource(t(note, { text: trimmed })) : trimmed;
   return { raw, trimmed, text, usedTokens: resp.usage?.totalTokens };
 }
 

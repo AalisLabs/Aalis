@@ -125,6 +125,7 @@ export default defineLocale<Source>()({
   typePrivate: 'Private chat',
   typeChannel: 'Channel',
   summaryCutOff: '{summary} (cut off at the length limit)',
+  summaryFilteredOff: '{summary} (cut off by the provider’s content filter)',
   forwardCleared: 'Cleared the original text of merged forwards ({count, plural, one {# entry} other {# entries}})',
   forwardFailed: 'Failed to clear the original text of merged forwards: {error}',
   notMedia: 'The content is not a sendable {kind} format (the file header does not match), so it was not sent',

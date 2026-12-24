@@ -1,4 +1,4 @@
-import { chatModelPicker, llm } from '@aalis/api-llm';
+import { type ChatResponse, chatModelPicker, llm } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
 import { tools, wrapUntrustedContent } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
@@ -234,6 +234,12 @@ function toStandardResults(data: SerperResponse): WebSearchResult[] {
 
 // ===== 插件入口 =====
 
+/** 压缩模型没写完就停下的结束原因，与摘要末尾标的截断 */
+const CUT_SHORT: ReadonlyMap<ChatResponse['finishReason'], string> = new Map([
+  ['length', '（已在长度上限处截断）'],
+  ['content_filter', '（已被服务商的内容审查截断）'],
+]);
+
 const uses = { tools: optional(tools), network, logger, config, lifecycle, provide, llm: optional(llm) };
 type Caps = BoundOf<typeof uses>;
 
@@ -262,9 +268,9 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
 
   /**
    * 使用 LLM 压缩搜索结果；没有能对话的模型时返回原始结果。模型取 llm 服务给本插件挑的能对话的那一个（见 chatModelPicker）。
-   * 输出上限不另设、用模型自己的：会思考的模型把思考也算在上限里，思考多长由模型定，写死的小上限会被思考用光、正文为空；模型在
-   * 上限处停下时末尾标出截断。压缩模型读的是网页原文，它的输出同样不可信：由这里包上标记，不靠提示词让模型自己加；截断说明接在
-   * 正文末尾，在标记之内（标记没有闭合）。signal 是这次工具调用的，中止时抛中止原因，不按压缩失败退回原始结果
+   * 输出上限不另设、用模型自己的：会思考的模型把思考也算在上限里，思考多长由模型定，写死的小上限会被思考用光、正文为空；模型
+   * 没写完就停下（见 CUT_SHORT）时末尾标出截断。压缩模型读的是网页原文，它的输出同样不可信：由这里包上标记，不靠提示词让模型自己
+   * 加；截断说明接在正文末尾，在标记之内（标记没有闭合）。signal 是这次工具调用的，中止时抛中止原因，不按压缩失败退回原始结果
    */
   async function compressResults(query: string, rawResults: string, signal: AbortSignal | undefined): Promise<string> {
     const entry = pickChatModel();
@@ -284,10 +290,7 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
       });
       const text = response.content?.trim();
       if (!text) return rawResults;
-      return wrapUntrustedContent(
-        response.finishReason === 'length' ? `${text}（已在长度上限处截断）` : text,
-        '网络搜索结果',
-      );
+      return wrapUntrustedContent(text + (CUT_SHORT.get(response.finishReason) ?? ''), '网络搜索结果');
     } catch (err) {
       signal?.throwIfAborted();
       const msg = err instanceof Error ? err.message : String(err);

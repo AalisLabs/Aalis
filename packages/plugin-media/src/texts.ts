@@ -100,6 +100,7 @@ const SOURCE = {
   descriptionsClearedSession: '当前会话{kind}描述缓存已清空（{count, number} 条）',
   descriptionsFailed: '{kind}描述缓存清空失败：{error}',
   cutOff: '{text}（已在长度上限处截断）',
+  filteredOff: '{text}（已被服务商的内容审查截断）',
   recognizingImage: '正在识图',
   recognizedImage: '识图完成',
   recognizing: '正在识别附件',

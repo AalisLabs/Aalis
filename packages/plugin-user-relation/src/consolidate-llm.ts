@@ -51,7 +51,9 @@ async function chatText(
     think: model.thinking?.background,
     signal,
   });
-  if (finishReason === 'length') throw new Error('整理模型输出被截断');
+  if (finishReason === 'length' || finishReason === 'content_filter') {
+    throw new Error(`整理模型输出被截断（${finishReason}）`);
+  }
   return typeof content === 'string' ? content : JSON.stringify(content);
 }
 

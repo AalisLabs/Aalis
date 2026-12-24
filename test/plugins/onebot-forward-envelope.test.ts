@@ -84,8 +84,8 @@ describe('forwardedChat：信封与给界面的事实', () => {
 
 // ════════════════════════════════════════════════════════════
 // 摘要不另设输出上限，用模型自己的：思考算在上限里的模型，写死的小上限会被思考用光。摘要模型因上限停下（finishReason
-// 'length'）时，信封里的摘要末尾标出「已在长度上限处截断」，按 host 读者的语言（与摘要的输出语言同一读者）；带标记的摘要进转发
-// 缓存。摘要模型用替身，记下收到的请求
+// 'length'）时，信封里的摘要末尾标出「已在长度上限处截断」，被服务商的内容审查拦在半路（'content_filter'）的写明是审查截断，
+// 按 host 读者的语言（与摘要的输出语言同一读者）；带标记的摘要进转发缓存。摘要模型用替身，记下收到的请求
 // ════════════════════════════════════════════════════════════
 
 const logger = silentLogger();
@@ -136,7 +136,7 @@ async function expand(
   return { forwards, envelope, requests, cached: await expander.getOrLoadForward(id) };
 }
 
-describe('合并转发摘要在长度上限处停下', () => {
+describe('合并转发摘要没写完就停下', () => {
   it('摘要输入上限为零时保留全部原文', async () => {
     const { requests } = await expand('stop', fixedRef<I18nService>(undefined), { summaryInputLimit: 0 }, [
       textNode('甲', '全文'),
@@ -159,10 +159,13 @@ describe('合并转发摘要在长度上限处停下', () => {
     expect(toSource(forward.fields.summaryMaxChars.label)).toBe('摘要最大字符数');
   });
 
-  it('报 length：信封与缓存里的摘要末尾带标记', async () => {
-    const { envelope, cached } = await expand('length', fixedRef<I18nService>(undefined));
-    expect(envelope).toContain('甲和乙在打招呼（已在长度上限处截断）\n</forward>');
-    expect(cached?.summary).toBe('甲和乙在打招呼（已在长度上限处截断）');
+  it.each([
+    ['length', '甲和乙在打招呼（已在长度上限处截断）'],
+    ['content_filter', '甲和乙在打招呼（已被服务商的内容审查截断）'],
+  ] as const)('报 %s：信封与缓存里的摘要末尾带标记', async (finishReason, summary) => {
+    const { envelope, cached } = await expand(finishReason, fixedRef<I18nService>(undefined));
+    expect(envelope).toContain(`${summary}\n</forward>`);
+    expect(cached?.summary).toBe(summary);
   });
 
   it('思考算在输出上限里的模型：不另设上限，按模型自己的上限，思考用掉几千 token 照样写得出摘要', async () => {
@@ -193,14 +196,17 @@ describe('合并转发摘要在长度上限处停下', () => {
     expect(envelope).toContain('甲和乙在打招呼\n</forward>');
   });
 
-  it('全局层设 en：标记按 host 读者的语言', async () => {
+  it.each([
+    ['length', '(cut off at the length limit)'],
+    ['content_filter', '(cut off by the provider’s content filter)'],
+  ] as const)('全局层设 en、报 %s：标记按 host 读者的语言', async (finishReason, note) => {
     const app = new App({ logger: silentLogger() });
     provideEvents(app);
     apps.push(app);
     provideHostLanguage(app, ['en']);
     await app.plugins.register(i18nPlugin);
-    const { envelope } = await expand('length', app.bind({ i18n }).i18n);
-    expect(envelope).toContain('甲和乙在打招呼 (cut off at the length limit)\n</forward>');
+    const { envelope } = await expand(finishReason, app.bind({ i18n }).i18n);
+    expect(envelope).toContain(`甲和乙在打招呼 ${note}\n</forward>`);
   });
 });
 

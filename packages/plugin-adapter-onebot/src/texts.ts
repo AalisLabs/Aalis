@@ -126,6 +126,7 @@ const SOURCE = {
   typePrivate: '私聊',
   typeChannel: '频道',
   summaryCutOff: '{summary}（已在长度上限处截断）',
+  summaryFilteredOff: '{summary}（已被服务商的内容审查截断）',
   forwardCleared: '合并转发原文已清空（{count, number} 条）',
   forwardFailed: '合并转发原文清空失败：{error}',
   // 投递失败的原因：附件拒发、发送路径的报错、实现端回的失败，与投递结果拼成的整句

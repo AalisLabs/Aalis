@@ -1347,6 +1347,24 @@ it.each(['还没开馆', '尚未开馆'])('模型返回「%s」时摘要已更�
   await app.stop();
 });
 
+it.each([
+  ['length', '图书馆尚'],
+  ['content_filter', '图书馆尚'],
+] as const)('摘要重写没写成（结束原因 %s、正文 %s）：原摘要与待重写标记都留着', async (finishReason, content) => {
+  const { app, service, store } = await setup();
+  const ent = await service.createEntity({
+    name: '图书馆',
+    entityKind: 'place',
+    summary: '尚未开馆',
+    evidence: evidence(1),
+  });
+  await store.upsertEntity({ ...ent, summaryStale: true });
+  const result = await service.consolidate(consolidationOptions(async () => ({ content, finishReason })));
+  expect(await store.getEntity(ent.id)).toMatchObject({ summary: '尚未开馆', summaryStale: true });
+  expect(result.summariesRewritten).toBe(0);
+  await app.stop();
+});
+
 it('摘要核验时实体被同编号的另一条记录取代，即使摘要相同也跳过写回', async () => {
   const { app, service, store } = await setup();
   const ent = await service.createEntity({

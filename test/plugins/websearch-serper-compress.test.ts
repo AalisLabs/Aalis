@@ -15,8 +15,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 网页搜索的结果压缩：不另设输出上限，用模型自己的（思考算在上限里的模型，写死的小上限会被思考用光）；模型在上限处停下（模型
-// 插件报 finishReason 'length'）时末尾标出截断，不重试；压缩模型读的是网页原文，它的输出由代码包上不可信标记；提示词的占位符
-// 一次换完；压缩按模型的后台档位思考。搜索接口与压缩模型都是替身
+// 插件报 finishReason 'length'）或被服务商的内容审查拦在半路（'content_filter'）时末尾标出截断与原因，不重试；压缩模型读的是
+// 网页原文，它的输出由代码包上不可信标记；提示词的占位符一次换完；压缩按模型的后台档位思考。搜索接口与压缩模型都是替身
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -28,7 +28,7 @@ afterEach(async () => {
 interface Setup {
   /** 压缩模型回的正文 */
   content?: string;
-  finishReason?: 'stop' | 'length';
+  finishReason?: ChatResponse['finishReason'];
   /** 搜索词 */
   query?: string;
   /** 搜索接口回的那条自然结果的摘要 */
@@ -95,9 +95,12 @@ async function setup({
 }
 
 describe('网页搜索的结果压缩：不另设输出上限，截断处标出，结果照样标为不可信', () => {
-  it('在上限处停下：截断标记在包好的结果末尾', async () => {
-    const { search } = await setup({ finishReason: 'length' });
-    expect(await search()).toBe(wrapUntrustedContent('<压缩后的结果>（已在长度上限处截断）', '网络搜索结果'));
+  it.each([
+    ['length', '（已在长度上限处截断）'],
+    ['content_filter', '（已被服务商的内容审查截断）'],
+  ] as const)('没写完就停下（结束原因 %s）：截断标记在包好的结果末尾', async (finishReason, note) => {
+    const { search } = await setup({ finishReason });
+    expect(await search()).toBe(wrapUntrustedContent(`<压缩后的结果>${note}`, '网络搜索结果'));
   });
 
   it('思考算在输出上限里的模型：不另设上限，按模型自己的上限，思考用掉几千 token 照样写得出正文', async () => {

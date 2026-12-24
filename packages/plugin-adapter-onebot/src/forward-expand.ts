@@ -1,6 +1,6 @@
 import { inOrder, type Tails } from '@aalis/api-gateway';
 import { type I18nService, localizeFor, outputLanguageFor } from '@aalis/api-i18n';
-import { chatModelPicker, type LLMModel } from '@aalis/api-llm';
+import { type ChatResponse, chatModelPicker, type LLMModel } from '@aalis/api-llm';
 import { type MediaService, settleBy } from '@aalis/api-media';
 import { clearMetadataNamespaces, type MemoryService } from '@aalis/api-memory';
 import type { Network } from '@aalis/api-network';
@@ -33,6 +33,12 @@ export const defaultForwardSummaryPrompt = (language: string): string =>
   '- 图片识别结果、链接、文件名等视觉 / 附件信息也要写进来；\n' +
   '- 不要寒暄、不要解释自己、不要使用 markdown 列表或标题；输出单段落纯文本；\n' +
   '- 控制在目标字数以内，优先保留互动细节与可引用发言，寒暄/重复信息略去。';
+
+/** 摘要模型没写完就停下的结束原因，与摘要末尾标的截断 */
+const CUT_SHORT: ReadonlyMap<ChatResponse['finishReason'], 'summaryCutOff' | 'summaryFilteredOff'> = new Map([
+  ['length', 'summaryCutOff'],
+  ['content_filter', 'summaryFilteredOff'],
+]);
 
 /** 一条合并转发的展开结果（完整原文、元信息、两个截断标志与嵌套转发的 id）与摘要 */
 type ForwardExpansion = Omit<ExpandedForward, 'id'> & { summary: string | null };
@@ -382,8 +388,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
   /**
    * 用 LLM 给一段 forward 原文生成摘要；失败/没有能对话的模型则返回 null。模型取 llm 服务给本插件挑的能对话的那一个
    * （见 chatModelPicker）。输出上限不另设、用模型自己的：会思考的模型把思考也算在上限里，思考多长由模型定，写死的小上限会被
-   * 思考用光、正文为空；摘要的长度由提示里的目标字数管。模型在上限处停下时末尾标出截断，标记与摘要的输出语言按同一读者（host），
-   * 带标记的摘要照常进缓存
+   * 思考用光、正文为空；摘要的长度由提示里的目标字数管。模型没写完就停下（见 CUT_SHORT）时末尾标出截断，标记与摘要的输出语言按
+   * 同一读者（host），带标记的摘要照常进缓存
    */
   async function summarizeForward(
     text: string,
@@ -421,10 +427,11 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         logger.debug(`forward 摘要返回空内容: model=${entry.id}, chars=${forwardCfg.summaryMaxChars}`);
         return null;
       }
-      if (resp.finishReason !== 'length') return out;
+      const note = CUT_SHORT.get(resp.finishReason);
+      if (!note) return out;
       return localizeFor(
         i18n,
-        t('summaryCutOff', { summary: out }),
+        t(note, { summary: out }),
         { host: true },
         {
           onError: err => logger.warn(`按全局层的语言渲染摘要的截断标记出错，按原文写: ${err}`),

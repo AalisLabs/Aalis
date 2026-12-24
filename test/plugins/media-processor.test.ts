@@ -204,7 +204,8 @@ describe('音频处理器的自动选择跟随模型偏好切换', () => {
 
 // ════════════════════════════════════════════════════════════
 // 识图与转写在输出上限处停下（finishReason 'length'；上限不填时是模型自己的，见 media-output-cap）时，描述与转写
-// 末尾标出「已在长度上限处截断」，不重试、不按字数再截；正常结束的不带。识别模型是替身，不连模型服务；转写的音频经内存里的
+// 末尾标出「已在长度上限处截断」，被服务商的内容审查拦在半路（'content_filter'）的写明是审查截断；不重试、不按字数再截，
+// 正常结束的不带。识别模型是替身，不连模型服务；转写的音频经内存里的
 // 存储与临时目录物化
 // ════════════════════════════════════════════════════════════
 
@@ -229,8 +230,9 @@ const WAV_DATA_URL = `data:audio/wav;base64,${Buffer.concat([
   Buffer.alloc(8),
 ]).toString('base64')}`;
 
-describe('LLM 识别在长度上限处停下', () => {
+describe('LLM 识别没写完就停下', () => {
   const CUT_OFF = '半截描述（已在长度上限处截断）';
+  const FILTERED_OFF = '半截描述（已被服务商的内容审查截断）';
   const OPTS = { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } };
 
   function processor(
@@ -267,6 +269,7 @@ describe('LLM 识别在长度上限处停下', () => {
 
   it.each([
     ['length', CUT_OFF],
+    ['content_filter', FILTERED_OFF],
     ['stop', '半截描述'],
     [undefined, '半截描述'],
   ] as const)('识图：结束原因 %s → %s', async (finishReason, expected) => {
@@ -275,6 +278,7 @@ describe('LLM 识别在长度上限处停下', () => {
 
   it.each([
     ['length', CUT_OFF],
+    ['content_filter', FILTERED_OFF],
     ['stop', '半截描述'],
   ] as const)('转写：结束原因 %s → %s', async (finishReason, expected) => {
     const text = await processor('audio', finishReason).transcribe?.({
