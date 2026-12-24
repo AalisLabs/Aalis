@@ -143,7 +143,8 @@ async function boot(
       recordInbound: async () => true,
       generationOf: (id: string) => generations.get(id) ?? 0,
       isRetired: () => false,
-      betweenClears: (_id: string, step: () => Promise<unknown>) => step(),
+      betweenClears: (_id: string, step: Promise<unknown> | (() => Promise<unknown>)) =>
+        typeof step === 'function' ? step() : step,
       isClearing: () => false,
     } as unknown as SessionManagerService);
   } else {

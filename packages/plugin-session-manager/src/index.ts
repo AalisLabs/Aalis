@@ -1297,14 +1297,16 @@ class SessionManager implements SessionManagerService {
     return this.clearOf(sessionId) !== undefined;
   }
 
-  async betweenClears<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
+  async betweenClears<T>(sessionId: string, step: Promise<T> | (() => Promise<T>)): Promise<T> {
+    // 早就在做的当场登记，这次调用不等清空：正在做的那次清空不等它，之后的才等得到它
+    if (typeof step !== 'function') return track(this.steps, sessionId, step);
     for (let clear = this.clearOf(sessionId); clear; clear = this.clearOf(sessionId)) await clear.done;
     return track(this.steps, sessionId, step());
   }
 
   /**
-   * 等到管到的会话没有在做的步才登记这次清空，等着的时候新来的步照做：agent 停下时才来登记的收尾早就在写了，拦下它就落在清空之后。
-   * 每个会话只这样等一回，步一件接一件的也轮得到
+   * 等到管到的会话没有在做的步才登记这次清空，等着的时候新来的步照做，每个会话只这样等一回，步一件接一件的也轮得到。登记之后
+   * 还没开始做的步等这次清空；早就在做的照样登记进来，这次清空也等它们：不会互相等，它们不等清空
    */
   async clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T> {
     const steps = () => [...this.steps].filter(step => sessionId === undefined || step.sessionId === sessionId);
@@ -1313,7 +1315,12 @@ class SessionManager implements SessionManagerService {
       for (const step of fresh) waited.add(step.sessionId);
       await Promise.all(fresh.map(({ done }) => done));
     }
-    return track(this.clears, sessionId, Promise.all(steps().map(({ done }) => done)).then(clear));
+    // 没有在做的步与开始清在同一拍：隔一拍的话，agent 恰在这一拍里停下，清理看不到它，不等它的收尾写完
+    const idle = async () => {
+      for (let rest = steps(); rest.length > 0; rest = steps()) await Promise.all(rest.map(({ done }) => done));
+      return clear();
+    };
+    return track(this.clears, sessionId, idle());
   }
 
   /**

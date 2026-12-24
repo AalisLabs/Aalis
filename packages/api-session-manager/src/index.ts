@@ -571,17 +571,18 @@ export interface SessionManagerService {
   isRetired(sessionId: string): boolean;
   /**
    * 清一个会话（sessionId 不给即全部会话）的消息历史，clear 是整次清空：连同停下并按住 agent、清完再放开；交回它的结果，抛的错照样
-   * 交出。先等管到的会话在做的各步（{@link betweenClears}）落定才清，等着的时候新来的步照做、也等它（agent 停下时的收尾早就在写了，这时
-   * 才来登记），每个会话只让一回，不会一直轮不到。经网关的 clearing 清的由网关调它，发起清空的一方不必另调；删会话清数据由会话管理自己
-   * 包着
+   * 交出。先等管到的会话在做的各步（{@link betweenClears}）落定才清，等着的时候新来的步照做、也等它，每个会话只让一回，不会一直轮不到。
+   * 经网关的 clearing 清的由网关调它，发起清空的一方不必另调；删会话清数据由会话管理自己包着
    */
   clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T>;
   /**
    * 在两次清消息历史之间做一步，交回它的结果：正在清这个会话的（含清全部会话的；还在等各步的不算），等整次清空（{@link clearing}）做完
    * 再做，清成了的这时记好了 {@link SessionInfo.historyClearedAt}；做着时开始的清空，等这一步落定（抛错也算）才清，不设时限。所以这一步
-   * 要短，里面不能等清空（会互相等死）。往历史里写旧消息的一方经它写：取之前与写的这一步里各读一次 historyClearedAt，不同就重新取；取的过程放在外面
+   * 要短，里面不能等清空（会互相等死）。往历史里写旧消息的一方经它写：取之前与写的这一步里各读一次 historyClearedAt，不同就重新取；取的过程放在外面。
+   * 早就在做、停不下来等清空的（agent 停下时在写的收尾），step 给它的 Promise：当场算在做的，不等正在清的那一次；那一次不等它，之后的
+   * 清空（含已经登记、还在等各步的）都等它落定才清
    */
-  betweenClears<T>(sessionId: string, step: () => Promise<T>): Promise<T>;
+  betweenClears<T>(sessionId: string, step: Promise<T> | (() => Promise<T>)): Promise<T>;
   /**
    * 此刻正在清这个会话的消息历史（含清全部会话的）：这时调 {@link betweenClears} 要等整次清空做完。一个接一个补几个会话的一方轮到写时先问
    * 它，正在清的先放下，别让后面的会话跟着等

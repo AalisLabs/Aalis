@@ -3,7 +3,7 @@ import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
+import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -134,6 +134,17 @@ const typing = async ({ app, send }: Setup) => {
   registry.setExecutionGuard(async () => ({ ok: true }));
   return (content: string, sessionId?: string) => send({ content, userId: 'console', ...(sessionId && { sessionId }) });
 };
+
+/** 界面上清这个会话的消息历史：不经指令，不等前面的话 */
+const clearHistory = ({ host, sessionId }: Setup) =>
+  host.gateway.use.clearing(sessionId, async () => {
+    const data: HookContextMap['memory:clear'] = { scope: 'session', sessionId, results: [] };
+    await host.hooks.use.run('memory:clear', data, async () => {
+      await host.services.use.get(memory)!.clearSession(sessionId);
+      data.results.push({ source: 'memory', type: 'context', success: true, message: '<清了>' });
+    });
+    return true;
+  });
 
 describe('交给了 agent、排在一轮后面的一次性提醒，网关也停下过', () => {
   it.each<[string, (h: Setup) => Promise<unknown>]>([
@@ -476,6 +487,38 @@ describe('会话清空了消息历史（/clear）：之前到的注入不再来'
     await Promise.all([clearing, reloading]);
     await quiet();
     expect(await store.getHistory(room, Infinity)).toEqual([]);
+  });
+
+  it.each<[string, (h: Setup) => Promise<unknown>]>([
+    ['清这个会话', async h => clearHistory(h)],
+    ['删这个会话', h => h.host.sessionManager.use.deleteSession(h.sessionId)],
+  ])('清全部等着在跑的一轮收尾时 agent 停下，那次没清成；其间又来一次%s：等收尾写完再清，历史里不留', async (_name, again) => {
+    const h = await setup();
+    const type = await typing(h);
+    const { id: other } = await h.host.sessionManager.use.createSession({ name: '<别的会话>' });
+    const store = h.host.services.use.get(memory)!;
+    vi.spyOn(store, 'clearAll').mockRejectedValue(new Error('<清不成>'));
+    const save = store.saveMessage.bind(store);
+    const [writing, go] = [deferred(), deferred()];
+    h.say('<先说的>');
+    await h.held.entered;
+    vi.spyOn(store, 'saveMessage').mockImplementation(async (id, message) => {
+      if (id === h.sessionId) {
+        writing.resolve();
+        await go.promise;
+      }
+      return save(id, message);
+    });
+    const first = type('/clear all', other);
+    await writing.promise;
+    const down = h.app.plugins.disable(agentPlugin.name);
+    await quiet();
+    const second = again(h);
+    await quiet();
+    go.resolve();
+    await Promise.all([first, second, down]);
+    await quiet();
+    expect(await store.getHistory(h.sessionId, Infinity)).toEqual([]);
   });
 
   it('agent 停着时清，清到一半它回来、别的会话又经它清全部：两次都清得完，提醒不再来，也不卡住', async () => {

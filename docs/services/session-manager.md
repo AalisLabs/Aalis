@@ -47,7 +47,7 @@ generationOf(sessionId: string): number | undefined;
 isRetired(sessionId: string): boolean;
 // 在两次清消息历史之间做一步：往历史里写旧消息的一方经它与清空错开（§2.5）
 clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T>;
-betweenClears<T>(sessionId: string, step: () => Promise<T>): Promise<T>;
+betweenClears<T>(sessionId: string, step: Promise<T> | (() => Promise<T>)): Promise<T>;
 // 此刻正在清这个会话的消息历史：一个接一个补几个会话的一方轮到写时先问它，正在清的先放下
 isClearing(sessionId: string): boolean;
 
@@ -151,7 +151,7 @@ interface SessionInfo {
 - **空记录**：`isUnfiled(root)` 判根会话是不是按 id 兜底建档留下的空记录（没有出生平台与创建来源）。会话设置对空记录不取场所层；会话协议的会话摘要对它不给场所；`placeOf` 对它照旧回默认工作区。参考实现与会话设置都用这一个判定。
 - **删除**：`deleteSession(id)` 连同下面各级子会话删除，先从表里摘掉、删完各级子会话，再调贡献点 `session:holdings` 登记的各份的 `stop` 叫停这个会话名下的事，一起发、全部落定之后才发 `session:deleted`、经 `memory:clear`（范围 `session`）清它的消息历史与各插件按会话存的数据。所以任何一方删文件、清数据之前，这个会话名下在跑的都已停下，回合中途落库的几条不会留在已删会话的归档里。`stop` 抛错与 `memory:clear` 报告的失败项都不拦住其余步骤，删完之后一起交给调用方。另一处先开始或中途开始删除子会话时，父会话也等它清完，失败由发起该次删除的一方报告。子会话的删除回调若反过来等父会话删除完成，双方就会互等。有要删的会话而贡献点服务不在时抛错，什么都不动。第一方登记的有三份：agent 停下在跑的一轮、放掉排着的输入，工具注册表停下它的后台任务（落成 stopped、不通知、等它们落定），定时任务删掉指着它的动态任务（配置文件里指着删过的会话的到点不执行、发提示；删除那一刻定时任务不在的，它激活时按 `generationOf` 认出来，见 [plugin-scheduler](../plugins/plugin-scheduler.md)）。`session:deleted` 的监听方在这里忘掉按会话记的状态：工具注册表删掉它的后台任务登记，子代理清掉它的定时器，触发策略停掉它的闲置定时器。摘掉之后整个删除（先删各级子会话，再叫停、发事件、清数据）经 agent 的 `clearing` 包住：删子会话之前就停下这个会话的回合并等它收尾（没有时限：不响应中止的工具会让删除一直等到它返回），按住到清完；叫停与别的监听方（临时区、上传文件、时间线）跑的时候回合已经停下。摘掉的同一步换这个会话的代号（`generationOf`），网关交给 agent 之前、agent 交给通道之前比它放掉删除之前的一代；删除期间到的同一会话的消息怎么处理（新的一代与旧的一代）见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`。参考实现删的是开始时认出的那几条会话记录，不在轮到时按 id 现取：一个会话的子会话在摘掉它之前取好（摘掉之后谁也挂不到它下面），删全部子会话（下一条）与取消登记工作区（§2.7）的目标在开始时取好；删一个要等，途中被单独删掉、又按同一个 id 建回来的会话（按 id 兜底建档，或在它的 id 上开子会话）不是那一条，连同它下面新开的子会话留着，也不算进删掉的个数。
 - **清空连带删除子会话**：一个会话的消息历史被清空（`memory:clear` 没指定类型或类型含 `context`，且消息历史那一行清成功，按 api-memory 的 `historyCleared` 判）时，参考实现在 `next()` 之后删除它的子会话：范围为 `session` 删这个会话的，为 `all` 删全部子会话。只清别的类型（如 `/clear -t image`）或消息历史没清成时不删。plugin-commands 的 `/clear` 回执据此多一行「已删除 N 个子会话」。
-- **清空与补旧消息错开**：清成了的给清到的会话记下此刻（`historyClearedAt`，随会话落盘，会话删了随之没有），没清成的不改。取清完时的，不取开始时的：清空期间收到的等清完才进历史，不会被当成漏收的再补一份。往历史里写旧消息的一方（平台适配器补存档）不补发送时间比它早的，写的那一步经 `betweenClears`，与清空互相等：只在这一步里再比一次时刻、写进历史，取消息与下附件放在外面，人敲 `/clear` 不用等它们。等的是整次清空（`clearing`，由网关的 `clearing` 包着调）做完、等着的都放开，不是历史清掉的那一刻：之后可能还在停子会话，这期间收到的还没进历史。清空还在等在做的各步时，新来的步照做、清空也等它，每个会话只让一回：agent 停下时才来登记的收尾早就在写了，拦下它，它写的就落在清空之后。会话管理停用时等在跑的清空清完，时刻随会话落盘。
+- **清空与补旧消息错开**：清成了的给清到的会话记下此刻（`historyClearedAt`，随会话落盘，会话删了随之没有），没清成的不改。取清完时的，不取开始时的：清空期间收到的等清完才进历史，不会被当成漏收的再补一份。往历史里写旧消息的一方（平台适配器补存档）不补发送时间比它早的，写的那一步经 `betweenClears`，与清空互相等：只在这一步里再比一次时刻、写进历史，取消息与下附件放在外面，人敲 `/clear` 不用等它们。等的是整次清空（`clearing`，由网关的 `clearing` 包着调）做完、等着的都放开，不是历史清掉的那一刻：之后可能还在停子会话，这期间收到的还没进历史。清空还在等在做的各步时，新来的步照做、清空也等它，每个会话只让一回。agent 停下时的收尾早就在写了，拦不下，交来的是它的 Promise：正在清的那一次不等它，之后的清空都等它写完，那一次没清成、又来一次的也清得干净。会话管理停用时等在跑的清空清完，时刻随会话落盘。
 - 调用方给 `createSession` 传入 `parentId` 时，父会话必须已在表里。找不到父会话时，服务抛错，不建子会话。
 - **删过的 id 不再建档**：`ensureSession` 遇到删过的 id（`isRetired`，删除进行中的也是）抛错、不建档，`createChildSession` 给还没建档的父会话兜底建档经它，同样抛错。等建档返回时，父记录已被删除或替换的，也抛错、不插入子会话。上面删除一条里途中被单独删掉、又按同一个 id 建回来的，只有没有 `idGenerated` 的记录建得回来。`ensureSession` 等这个 id 的删除清完才建档。
 
@@ -311,6 +311,8 @@ class MySessionManager implements SessionManagerService {
   private opening = new Map<string, Promise<boolean>>();
   /** betweenClears 的各步与各次清空排成一队，一件做完才做下一件（契约只要求同一个会话的互相等） */
   private turn: Promise<unknown> = Promise.resolve();
+  /** 早就在做、交来 Promise 的各步：不进队，清空开始之前等它们做完 */
+  private underway = new Set<Promise<void>>();
   /** 正在做的清空各清哪个会话，不给的是全部 */
   private clears = new Set<{ sessionId?: string }>();
   constructor(
@@ -463,16 +465,23 @@ class MySessionManager implements SessionManagerService {
   isRetired(id: string) {
     return this.retired.has(id);
   }
-  betweenClears<T>(_sessionId: string, step: () => Promise<T>): Promise<T> {
+  betweenClears<T>(_sessionId: string, step: Promise<T> | (() => Promise<T>)): Promise<T> {
+    if (typeof step !== 'function') {
+      const settled = () => void this.underway.delete(done);
+      const done: Promise<void> = step.then(settled, settled);
+      this.underway.add(done);
+      return step;
+    }
     const run = this.turn.then(step);
     this.turn = run.catch(() => {});
     return run;
   }
   async clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T> {
-    // 等在做的步的时候新来的（如 agent 停下时的收尾）排在清空前面
+    // 等在做的步的时候新来的排在清空前面
     await this.turn;
     const ongoing = { sessionId };
-    return this.betweenClears('', () => {
+    return this.betweenClears('', async () => {
+      while (this.underway.size > 0) await Promise.all(this.underway);
       this.clears.add(ongoing);
       return clear().finally(() => this.clears.delete(ongoing));
     });

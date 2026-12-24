@@ -213,7 +213,7 @@ export function roomsDouble(): Pick<
     recordInbound: async () => true,
     generationOf: () => 0,
     isRetired: () => false,
-    betweenClears: (_sessionId, step) => step(),
+    betweenClears: (_sessionId, step) => (typeof step === 'function' ? step() : step),
     isClearing: () => false,
     // 契约里会话管理不在时的退路
     canAccess: (current, target, action) =>

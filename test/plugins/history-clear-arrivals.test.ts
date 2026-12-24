@@ -620,6 +620,24 @@ it('清全部还在等一步补写时 agent 重载：在跑的一轮收尾写完
   expect(await s.history(s.chat)).toEqual([]);
 });
 
+it('一轮在跑、后面排着一条提醒时 agent 重载，不论关到哪一拍清全部：收尾写完了才清，历史里不留清空之前的', async () => {
+  for (let beat = -90; beat < 30; beat++) {
+    const s = await setup();
+    slowStore(s);
+    const held = s.model.hold(1);
+    void s.send(s.chat, '<先说的>');
+    await held.entered;
+    void s.send(s.chat, '<排着的提醒>', { source: 'scheduler' });
+    const steps = [() => s.app.plugins.reload(agentPlugin.name), () => s.send(s.other, '/clear all')];
+    if (beat < 0) steps.reverse();
+    const first = steps[0]();
+    await beats(Math.abs(beat));
+    await Promise.all([first, steps[1]()]);
+    expect(await s.history(s.chat), `第 ${beat} 拍`).toEqual([]);
+    await s.app.stop();
+  }
+});
+
 it('agent 停下时记过、随后被清空清掉的注入，再交之后又没轮到就停机：历史里留着它', async () => {
   const s = await setup();
   const first = s.model.hold(1);

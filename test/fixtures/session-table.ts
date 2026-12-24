@@ -17,7 +17,8 @@ export function sessionTableManager(sessions: readonly Record<string, unknown>[]
     generationOf: () => 0,
     isRetired: () => false,
     clearing: (_sessionId: string | undefined, clear: () => Promise<unknown>) => clear(),
-    betweenClears: (_sessionId: string, step: () => Promise<unknown>) => step(),
+    betweenClears: (_sessionId: string, step: Promise<unknown> | (() => Promise<unknown>)) =>
+      typeof step === 'function' ? step() : step,
     isClearing: () => false,
     canAccess: () => ({ ok: true, inRange: true, passive: true }),
     listWorkspaces: () => [],

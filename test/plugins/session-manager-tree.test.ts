@@ -883,6 +883,83 @@ describe('上次清空消息历史的时刻与两次清空之间的一步', () =
     expect(started).toBeLessThan(5);
   });
 
+  describe('早就在做的一步（交来的是 Promise）', () => {
+    /** 会话 id 早就在做的一步，做完记进 order */
+    const already = ({ sm, order }: Awaited<ReturnType<typeof setup>>, id: string) => {
+      const held = deferred<void>();
+      void sm.betweenClears(
+        id,
+        held.promise.then(() => void order.push('做完')),
+      );
+      return held.resolve;
+    };
+
+    it.each([
+      ['前一次还没清完', false],
+      ['前一次清完了', true],
+    ])('正在清时交来的不等那次清空，当场算在做的：之后的清空等它，%s也一样', async (_name, ended) => {
+      const ctx = await setup({}, { a: stored('a') });
+      const one = await clearing(ctx, 'a');
+      const end = already(ctx, 'a');
+      if (ended) await one();
+      const other = clearing(ctx, 'a');
+      await macrotask();
+      expect(ctx.order).toEqual(['清']);
+      end();
+      await (await other)();
+      expect(ctx.order).toEqual(['清', '做完', '清']);
+      await one();
+    });
+
+    it('清空已经登记、在等最后一步时才交来：也等它', async () => {
+      const ctx = await setup({}, { a: stored('a') });
+      const { sm } = ctx;
+      const steps = [deferred<void>(), deferred<void>()];
+      void sm.betweenClears('a', () => steps[0].promise);
+      const finish = clearing(ctx, 'a');
+      await macrotask();
+      void sm.betweenClears('a', () => steps[1].promise);
+      steps[0].resolve();
+      await macrotask();
+      expect(sm.isClearing('a')).toBe(true);
+      const end = already(ctx, 'a');
+      steps[1].resolve();
+      await macrotask();
+      expect(ctx.order).toEqual([]);
+      end();
+      await (await finish)();
+      expect(ctx.order).toEqual(['做完', '清']);
+    });
+
+    it('叠着清两次、其间两种步都来：各自清得完，等清空的一步在最后', async () => {
+      const ctx = await setup({}, { a: stored('a'), b: stored('b') });
+      const { sm, order } = ctx;
+      const one = await clearing(ctx, 'a');
+      const later = sm.betweenClears('a', async () => void order.push('补写'));
+      const end = already(ctx, 'a');
+      const all = clearing(ctx);
+      await macrotask();
+      end();
+      const finish = await all;
+      await macrotask();
+      expect(order).toEqual(['清', '做完', '清']);
+      await one();
+      await macrotask();
+      expect(order).toHaveLength(3);
+      await finish();
+      await later;
+      expect(order).toEqual(['清', '做完', '清', '补写']);
+    });
+
+    it('那一步没做成：照样算落定，错交给调用方', async () => {
+      const ctx = await setup({}, { a: stored('a') });
+      const failing = ctx.sm.betweenClears('a', Promise.reject(new Error('没写成')));
+      await expect(failing).rejects.toThrow('没写成');
+      await (await clearing(ctx, 'a'))();
+      expect(ctx.order).toEqual(['清']);
+    });
+  });
+
   it('清空还在等一步时重载：等它清完才停下', async () => {
     const ctx = await setup({}, { a: stored('a') });
     const step = deferred<void>();
