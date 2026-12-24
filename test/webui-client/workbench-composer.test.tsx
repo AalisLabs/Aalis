@@ -172,6 +172,26 @@ describe('输入框', () => {
     expect(within(main().getByRole('list', { name: '附件' })).getAllByRole('listitem')).toHaveLength(1);
   });
 
+  // 剪贴板里有哪几种：表格软件复制一段带文字、HTML 与它的图；网页上复制图片的 HTML 里只有一个 img，有的浏览器另带图片地址作文字；
+  // 复制文件没有 HTML，有的系统另带文件名作文字
+  it.each([
+    ['表格里的一段', '甲\t1', '<style>td { color: red }</style><table><tr><td>甲</td><td>1</td></tr></table>', false],
+    ['网页上的图片', '', '<meta charset="utf-8"><img src="https://example.com/a.png" alt="图">', true],
+    ['网页上的图片（带地址）', 'https://example.com/a.png', '<p>&nbsp;<img src="https://example.com/a.png"></p>', true],
+    ['文件', 'image.png', '', true],
+  ])('粘贴%s：剪贴板里带着一张图', async (_, plain, html, attached) => {
+    stubViewport(1440);
+    app = await renderApp('/s/s1', session);
+    await main().findByRole('region', { name: '对话' });
+    const clipboardData = {
+      files: [new File([new Uint8Array([137, 80, 78, 71])], 'image.png', { type: 'image/png' })],
+      getData: (type: string) => ({ 'text/plain': plain, 'text/html': html })[type] ?? '',
+    };
+    // 交给浏览器照常粘文字的不拦
+    expect(fireEvent.paste(input(), { clipboardData })).toBe(!attached);
+    expect(main().queryByRole('list', { name: '附件' }) !== null).toBe(attached);
+  });
+
   it('附件合计超过上限时写明原因，这次选的不加上', async () => {
     stubViewport(1440);
     app = await renderApp('/s/s1', session);

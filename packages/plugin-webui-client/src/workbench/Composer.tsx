@@ -189,9 +189,13 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   };
 
   const onPaste = (event: ClipboardEvent) => {
-    if (event.clipboardData.files.length === 0) return;
+    const { clipboardData } = event;
+    if (clipboardData.files.length === 0) return;
+    // 表格、文档软件复制一段时，除了文字还附一张它的图：HTML 里有字的照文字粘贴。网页上复制的图片，HTML 里只有一个 img；复制的文件没有 HTML
+    const html = new DOMParser().parseFromString(clipboardData.getData('text/html'), 'text/html');
+    if (html.body.textContent?.trim()) return;
     event.preventDefault();
-    add(event.clipboardData.files);
+    add(clipboardData.files);
   };
 
   // 文件拖到输入框所在的这一栏（会话的时间线与输入框）里就成为附件。不能用时也拦下默认处理，免得浏览器离开页面去打开文件
