@@ -205,7 +205,7 @@ export function createProgress(deps: ProgressDeps) {
     if (!retried && jobs.has(job)) failed.add(job);
   }
 
-  async function index(job: Job, key: string, controller: AbortController) {
+  async function index(job: Job, key: string, controller: AbortController, gone: boolean) {
     const { session: s, timestamp, rewrite } = job;
     const sessionId = s.id;
     let active = AbortSignal.any([signal, controller.signal]);
@@ -217,7 +217,7 @@ export function createProgress(deps: ProgressDeps) {
       do {
         if (active.aborted) return;
         job.changed = false;
-        const page = await mem.readEntries(sessionId, { after: timestamp - 1, limit: 1 });
+        const page = gone ? [] : await mem.readEntries(sessionId, { after: timestamp - 1, limit: 1 });
         stored = page.filter(({ message }) => message.timestamp === timestamp);
       } while (job.changed);
       const group = stored.filter(({ message }) => !arrived(message));
@@ -286,12 +286,12 @@ export function createProgress(deps: ProgressDeps) {
     }
   }
 
-  // 同一位置写着的那一笔写完才动手
-  function begin(job: Job, key: string) {
+  // recorded 给出时是回滚掉的：等它与这个位置上写着的那一笔完了，直接删向量，不读历史
+  function begin(job: Job, key: string, recorded?: Promise<unknown>) {
     const controller = new AbortController();
     job.controller = controller;
-    const run = () => index(job, key, controller);
-    const work = (indexing.get(key)?.then(run) ?? run()).finally(() => {
+    const run = () => index(job, key, controller, recorded !== undefined);
+    const work = (recorded ? Promise.all([recorded, indexing.get(key)]).then(run) : run()).finally(() => {
       if (indexing.get(key) === work) indexing.delete(key);
       jobs.delete(job);
       drain();
@@ -535,8 +535,8 @@ export function createProgress(deps: ProgressDeps) {
       }
     }),
     /**
-     * 历史里删掉了这些位置：撤掉它们的收录，各按插入重做一次。做的时候历史里没有它们，就只删向量；删之前先记下，没删成、停下或崩溃的
-     * 照记录再删。不排队等并发空位：删掉之前还召回得到
+     * 历史里删掉了这些位置：撤掉它们的收录，删掉向量。删之前先记下按插入重做，没删成、停下或崩溃的照记录再做，那时历史里没有它们，
+     * 就只删向量。各条的记录都写下了再一起删：同一刻存盘，向量库合成一次写。不排队等并发空位
      */
     async deleted(id: string, timestamps: number[]) {
       await ready;
@@ -555,13 +555,10 @@ export function createProgress(deps: ProgressDeps) {
       advance(s);
       void discard(job => job.session === s && removed.has(job.timestamp));
       if (!replace) return;
-      await Promise.all(
-        Array.from(removed, timestamp => {
-          const job = { session: s, timestamp, rewrite: saveRewrite(s, timestamp, true) };
-          jobs.add(job);
-          return begin(job, position(s, timestamp));
-        }),
-      );
+      const held = Array.from(removed, ts => ({ session: s, timestamp: ts, rewrite: saveRewrite(s, ts, true) }));
+      const recorded = Promise.all(held.map(({ rewrite }) => rewrite.saved));
+      for (const job of held) jobs.add(job);
+      await Promise.all(held.map(job => begin(job, position(s, job.timestamp), recorded)));
     },
     async forget(id: string) {
       await ready;

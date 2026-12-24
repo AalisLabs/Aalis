@@ -10,6 +10,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import type {} from '../../packages/api-message-archive/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
+import memoryFiles from '../../packages/plugin-memory-files/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import vectorstoreFlat from '../../packages/plugin-vectorstore-flat/src/index.js';
@@ -59,13 +60,13 @@ const saved = () =>
     .sort((a, b) => a.metadata.timestamp - b.metadata.timestamp)
     .map(({ metadata }) => metadata.content);
 
-async function start() {
+async function start(backend: typeof memorySqlite | typeof memoryFiles = memorySqlite) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, services, memory });
   host.provide.use(storage, diskStorage);
-  await app.plugins.register(memorySqlite);
+  await app.plugins.register(backend);
   const mem = host.services.use.get(memory)!;
   if (!(await mem.getMetadata('memory-vector', 'progress-floor')))
     await mem.saveMetadata('memory-vector', 'progress-floor', { at: 1 });
@@ -75,20 +76,20 @@ async function start() {
   await app.plugins.register(memoryVector);
   const bus = host.events.use;
   /** 收录闲下来：后台的读写都落定 */
-  const idle = async () => {
+  const quiet = async () => {
     for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
     await new Promise(resolve => setTimeout(resolve, 20));
   };
-  await idle();
+  await quiet();
   return {
     app,
     mem,
-    idle,
+    quiet,
     async say(timestamp: number, content: string) {
       const message = { role: 'assistant' as const, content, timestamp };
       await mem.saveMessage(S, message);
       await bus.emit('message-archive:written', { sessionId: S, message });
-      await idle();
+      await quiet();
     },
     async rewrite(timestamp: number, content: string) {
       await mem.replaceMessageAt(S, timestamp, content, {});
@@ -96,12 +97,12 @@ async function start() {
         sessionId: S,
         messages: [{ role: 'assistant', content, timestamp }],
       });
-      await idle();
+      await quiet();
     },
     async rollback(...timestamps: number[]) {
       await mem.deleteMessagesByTimestamps(S, timestamps);
       void bus.emit('memory:messages-deleted', { sessionId: S, timestamps });
-      await idle();
+      await quiet();
     },
     async clear(scope: 'all' | 'session') {
       const results: HookContextMap['memory:clear']['results'] = [];
@@ -190,6 +191,25 @@ it.each(['all', 'session'] as const)('盘写满时清空向量（%s）：报没�
     { success: false, message: '向量清空失败：ENOSPC: no space left on device, write' },
   ]);
   expect(saved()).toEqual(['原文']);
+});
+
+it.each([
+  ['sqlite', memorySqlite],
+  // 元数据一条一个文件，读历史按会话排队：各条落定的时刻错开
+  ['files', memoryFiles],
+])('一次回滚许多条，向量库只存盘一次（%s 记忆）', async (_, backend) => {
+  const w = await start(backend);
+  const timestamps = Array.from({ length: 200 }, (_, i) => i + 2);
+  for (const timestamp of timestamps)
+    await w.mem.saveMessage(S, { role: 'assistant', content: `第 ${timestamp} 句`, timestamp });
+  await w.say(300, '留着的');
+  await vi.waitFor(() => expect(saved()).toHaveLength(201), 5000);
+  await w.quiet();
+  Object.assign(disk, { ms: 5, writes: 0 });
+  await w.rollback(...timestamps);
+  await vi.waitFor(() => expect(saved()).toEqual(['留着的']), 5000);
+  await vi.waitFor(async () => expect(await w.redos()).toEqual([]), 5000);
+  expect(disk.writes).toBe(1);
 });
 
 describe.each(['all', 'session'] as const)('盘写满时回滚与改写，随后清空向量（%s）', scope => {
