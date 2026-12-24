@@ -34,7 +34,7 @@ definePlugin({
 | `providerCapabilities` | string | `''` | 适配器默认能力：给所有模型额外加上的能力，逗号分隔。例：chat,tool_calling,streaming |
 | `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。0 为不限。 |
 | `temperature` | number | `0.7` | 温度：0-2，越高越随机 |
-| `maxTokens` | number | `8192` | 最大 Token：单次回复最大生成 token 数，须为正整数，否则实例转为出错 |
+| `maxTokens` | number | `8192` | 最大 Token：单次回复最大生成 token 数，会思考的模型把思考也算在内；须为正整数，否则实例转为出错 |
 | `contextLength` | number | `131072` | 上下文长度：模型上下文窗口大小 |
 | `strictToolCalls` | boolean | `false` | Strict 工具调用：开启后所有工具定义都用 strict 模式，模型给的参数严格符合 JSON Schema。 |
 | `forceJsonOutput` | boolean | `false` | 强制 JSON 输出：开启后不带工具的请求要求模型输出 JSON，配合角色卡的输出格式使用。系统提示里须含 json 字样。 |

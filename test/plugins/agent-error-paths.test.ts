@@ -192,6 +192,34 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     expect(error).not.toContain('TailMarker');
   });
 
+  it('参数写到一半停在输出上限：不执行，告诉模型是写太长断了、要分几次写；调用前的那句话是完整的，不标', async () => {
+    const app = new App({ logger: silentLogger() });
+    const recorder: ChatModelRequest[] = [];
+    const cut: ChatResponse = {
+      content: '我来写文件。',
+      toolCalls: [{ id: 'call-cut', type: 'function', function: { name: 'probe', arguments: '{"content":"很长' } }],
+      finishReason: 'length',
+    };
+    await bootAgentStack(app, createMockLLMPlugin({ responses: [cut, { content: '好了' }], recorder }), true);
+    const calls = observeCalls(app);
+
+    await app.bind({ agent }).agent.use.handleMessage({
+      content: '写文件',
+      sessionId: 'test:cut-args',
+      platform: 'test',
+      userId: 'u1',
+      sessionType: 'private',
+    });
+    await app.stop();
+
+    expect(calls.length).toBe(0);
+    const { messages } = recorder[1];
+    expect(messages.find(m => m.toolCalls)?.content).toBe('我来写文件。');
+    const error = messages.find(m => m.role === 'tool')?.content;
+    expect(error).toContain('工具参数写到一半就停在了输出上限');
+    expect(error).toContain('分几次写');
+  });
+
   it.each([
     ['null', 'null'],
     ['[1,2]', '数组'],

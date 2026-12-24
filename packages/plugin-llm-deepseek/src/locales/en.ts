@@ -27,7 +27,7 @@ export default defineLocale<Source>()({
   temperatureDescription: '0-2; higher is more random',
   maxTokensLabel: 'Max tokens',
   maxTokensDescription:
-    'Maximum tokens generated per reply; must be a positive integer, otherwise the instance goes into error',
+    'Maximum tokens generated per reply, thinking included for models that think; must be a positive integer, otherwise the instance goes into error',
   contextLengthLabel: 'Context length',
   contextLengthDescription: "Size of the model's context window",
   strictToolCallsLabel: 'Strict tool calls',

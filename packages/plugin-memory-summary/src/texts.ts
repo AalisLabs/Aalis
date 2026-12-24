@@ -20,7 +20,8 @@ const SOURCE = {
   noChatModel: '没有可用的对话模型',
   modelFailed: '摘要模型调用失败：{error}',
   filtered: '摘要输出被过滤，无法压缩',
-  outputTruncated: '摘要模型在输出上限处停下，输出不完整',
+  outputTruncated:
+    '摘要模型在输出上限处停下，输出不完整。会思考的模型把思考也算在内：常这样就调大它的「最大 Token」（至多用上下文长度的四分之一），或把「后台调用档位」调低',
   emptySummary: '摘要模型返回了空内容',
   windowTooSmall: '摘要模型的上下文窗口（{contextLength}）装不下提示词、已有摘要与摘要的输出上限（{maxTokens}）',
   clearedDuring: '压缩期间会话被清空或回滚',

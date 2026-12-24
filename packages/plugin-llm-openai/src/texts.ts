@@ -27,7 +27,7 @@ const SOURCE = {
   temperatureDescription:
     '0-2，越高越随机。不填就不发温度，后台任务在请求里自带的温度也不发，一律按端点自己的默认；填了之后，自带温度的请求按它自带的发，其余按这里的。OpenAI 官方的推理模型只收默认温度，要空着。',
   maxTokensLabel: '最大 Token',
-  maxTokensDescription: '单次回复最大生成 token 数，须为正整数，否则实例转为出错',
+  maxTokensDescription: '单次回复最大生成 token 数，会思考的模型把思考也算在内；须为正整数，否则实例转为出错',
   maxTokensParamLabel: '输出上限的字段',
   maxTokensParamDescription:
     '「最大 Token」写进哪个字段。多数兼容端点认 max_tokens；OpenAI 官方的推理模型只认 max_completion_tokens。',

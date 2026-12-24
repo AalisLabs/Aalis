@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { isSessionSettingsError, sessionSettings } from '../../packages/api-session-settings/src/index.js';
@@ -23,11 +24,14 @@ import { callTool } from '../fixtures/step-llm.js';
 // - llm：字段类型 llm-ref 不经 schema-config 校验，形状由字段展开的 MODEL_REF_TEXT 核：服务与模型都是非空字符串。
 // ════════════════════════════════════════════════════════════
 
-const uses = { agent, sessionManager, sessionSettings, tools };
+const uses = { agent, events, sessionManager, sessionSettings, tools };
 type Host = BoundOf<typeof uses>;
 
-/** 模型每次回合都先连着要求调 calls 次工具，再给出回复；warns 收集告警 */
-async function boot(calls = 1): Promise<{
+/** 模型每次回合都先连着要求调 calls 次工具（finishReason 为这几次的结束原因），再给出回复；warns 收集告警 */
+async function boot(
+  calls = 1,
+  finishReason?: ChatResponse['finishReason'],
+): Promise<{
   app: App;
   host: Host;
   executed: () => number;
@@ -36,7 +40,7 @@ async function boot(calls = 1): Promise<{
   const warns: string[] = [];
   const app = new App({ logger: recordingLogger(warns) });
   await registerHubs(app);
-  const toolCall = callTool('probe', {}, 'c1');
+  const toolCall = { ...callTool('probe', {}, 'c1'), finishReason };
   // 按这一轮里已有几条工具结果给响应：不受标题生成等别的调用打乱
   const responses = (request: { messages: Array<{ role: string }> }): ChatResponse => {
     const results = request.messages.filter(m => m.role === 'tool').length;
@@ -114,6 +118,24 @@ describe('会话级 maxToolIterations', () => {
       expect(warns.filter(w => w.includes('工具调用达到上限 (3)'))).toHaveLength(1);
 
       for (const value of [0, 1.5]) await rejected(set(host, 'test:iter-zero', 'maxToolIterations', value));
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('到了次数上限的那次调用又停在输出上限：照样按到了次数上限收尾，不报「没有正文」', async () => {
+    const { app, host } = await boot(2, 'length');
+    const sent: string[] = [];
+    const ended: Array<boolean | undefined> = [];
+    host.events.use.on('outbound:message', message => void sent.push(message.content));
+    host.events.use.on('outbound:stream', chunk => {
+      if (chunk.done) ended.push(chunk.toolLimitReached);
+    });
+    try {
+      await set(host, 'test:iter-cut', 'maxToolIterations', 1);
+      await ask(host, 'test:iter-cut');
+      expect(sent).toEqual([]);
+      expect(ended).toEqual([true]);
     } finally {
       await app.stop();
     }

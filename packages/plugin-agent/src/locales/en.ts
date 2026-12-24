@@ -20,6 +20,9 @@ export default defineLocale<Source>()({
     'Share of the context window used as the trim budget, minus the max output, a safety margin and tool definitions. The default 1.0 uses the whole window; lower it to trim earlier. When to compact is set in the session settings “Auto-compaction threshold” and “History limit”.',
   systemNotice: '[System] {why}',
   contextFull: 'The input and tool calls still exceed the context window ({limit} tokens) after trimming.',
+  outputUsedUp:
+    'The model hit its output limit before writing any reply, most likely because thinking used it all up. Try again; if this keeps happening, raise this model’s “Max tokens” (at most a quarter of the context length is used) or lower its thinking level',
+  cutOff: ' (cut off at the length limit)',
   turnError: '[Error] {error}',
   turnInterrupted: '[Interrupted] {error}',
   agentStopped: 'The plugin handling messages stopped',

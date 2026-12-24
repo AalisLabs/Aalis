@@ -267,12 +267,14 @@ export function formatToolArgsForLog(args: unknown): string {
 const RAW_ARGUMENTS_MAX = 200;
 
 /**
- * 解析一次工具调用的参数。arguments 不是 JSON 对象时回 error（回给模型的错误，带截断的原文），调用里的 arguments 换成
- * `{}`：这次调用随 assistant 消息进本回合的消息与存档，下一轮会被模型服务插件原样发回，坏 JSON 不能跟着重放。
+ * 解析一次工具调用的参数。arguments 不是 JSON 对象时回 error（回给模型的错误，带截断的原文；isCut 为这次回复停在输出上限，多半是
+ * 参数没写完，照原样再写还会断），调用里的 arguments 换成 `{}`：这次调用随 assistant 消息进本回合的消息与存档，下一轮会被模型服务
+ * 插件原样发回，坏 JSON 不能跟着重放。
  * 无参工具的 arguments 常是空串（流式路径没有 argument delta 时拼出来就是 ''），按空对象算，原样保留
  */
 export function parseToolArguments(
   toolCall: ToolCall,
+  isCut: boolean,
 ): { toolCall: ToolCall; args: Record<string, unknown> } | { toolCall: ToolCall; error: string } {
   const raw = toolCall.function.arguments;
   try {
@@ -285,11 +287,12 @@ export function parseToolArguments(
   } catch (err) {
     // 解析器的错误消息可能引用出错位置附近的原文，只有顶层类型错误带自写的说明。
     const reason = err instanceof TypeError ? err.message : 'SyntaxError';
+    const [what, next] = isCut
+      ? ['写到一半就停在了输出上限', '内容长的分几次写，每次短一些（如先写文件，再往后追加）']
+      : [`不是合法 JSON 对象：${reason}`, '请重新生成 arguments'];
     return {
       toolCall: { ...toolCall, function: { ...toolCall.function, arguments: '{}' } },
-      error:
-        `工具参数不是合法 JSON 对象：${reason}；原文（前 ${RAW_ARGUMENTS_MAX} 字）：` +
-        `${truncateChars(raw, RAW_ARGUMENTS_MAX)}；请重新生成 arguments`,
+      error: `工具参数${what}；原文（前 ${RAW_ARGUMENTS_MAX} 字）：${truncateChars(raw, RAW_ARGUMENTS_MAX)}；${next}`,
     };
   }
 }

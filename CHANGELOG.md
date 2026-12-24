@@ -90,6 +90,33 @@
 - @aalis/util-cron：cron 表达式一栏里有一项写错或超出范围（如 `1,FRI` 里的 `FRI`、小时里的 `24`、`9am`）就整条不收，原因写明是第几栏的哪一项，多打了逗号的（如 `9,18,`）写明多了逗号；全角逗号也当逗号认。原先认不出的那一项悄悄丢掉、照样收下，任务少触发，没有任何提示。已存的定时任务与工作流里有这样写的，载入时不再排上，按写错的提示，改对之后照常。
 - @aalis/plugin-okx-trading：`okx_get_max_size` 与 `okx_get_max_avail_size` 加 `ccy`（保证金币种），查逐仓杠杆、合约模式下查全仓杠杆时要给。原先参数表里没有，要给也给不了。
 - @aalis/plugin-okx-trading：有条件必填的参数缺了就不发请求，回缺哪个：查期权的产品列表与持仓总量要 `instFamily`；查订单、撤单、改单与批量撤单的每一笔，`ordId` 与 `clOrdId` 要给一个，改单的 `newSz` 与 `newPx` 至少给一个；`limit`、`post_only`、`fok`、`ioc` 单要 `px`；计划委托要 `triggerPx` 与 `orderPx`；止盈、止损的触发价与委托价一起给、至少给一边。批量的有一笔缺，整批都不发，写明是第几笔。原先照样发出一次注定失败的请求，回的是交易所的报错。
+- @aalis/plugin-agent：模型写到输出上限（「最大 Token」，会思考的模型把思考也算在内）还没有正文时，这一轮按出错收尾，在聊天里写明原因与怎么调；子代理与工作流的节点同样报没做成。原先当成她不想说话，对方什么也收不到，派出去的活报做完了却没有内容。正文写到一半的，末尾标「（已在长度上限处截断）」。
+- @aalis/plugin-webui-client：Mermaid 的饼图用主题的图表色，相邻的扇区分得清，扇区上的字与描边用底色；甘特图已完成的几条用侧栏的底色。原先饼图各扇区都与背景差不多，深色主题下甘特图已完成的几条是浅底浅字，看不清。
+- @aalis/plugin-webui-client：Mermaid 图里小于号后面紧跟字母的字照写的显示，如 `i<n?`、`List<String>`、`a<b`。原先从小于号起当成 HTML 标签丢掉，条件只剩半句、类型少了参数，哪里都不提。`<br>`、`<b>`、`<span>` 这些排版用的标签照排，别的标签照字面显示。标题、坐标名、提交名里有小于号的，也不再把 `<`、`>`、`&` 显示成 `&lt;`、`&gt;`、`&amp;`。
+- @aalis/plugin-webui-client：Mermaid 图的字里写了图片（`<img>`）的，照写的字显示，不当图片。原先浏览器一直不去取的图片（懒加载又不显示的）让画图停在那里等：这个页面里之后的每张图都停在源码、不写原因，要整页刷新。群里一段图就能这样。
+- @aalis/plugin-webui-client：表身的一格里写了带竖线的 `$` 公式（如 `| $P(A|B)$ | 2 |`、`| $|x|$ | 2 |`）、这一行因此比表头多出几格时，照公式显示，后面的格子也在。原先公式拆成两三格，后面的格子不见。`$` 也用来写金额，所以只在竖线不算就正好与表头一样多格时才这样；表头里的照旧是列线，写成 `\mid` 或 `\vert`。
+- @aalis/plugin-webui-client：正在输出时，价格区间（「$10-$20」「$5/$8」「$1,000~$2,000」）写到第二个 `$`、一行里第二个同一档的价位写到 `$$` 时，不再闪成公式、下一个字到了又变回。`$x$` 与 `$$x$$` 因此在后面写到下一个字时才画，最后一个公式在输出完时画；`\(x\)` 照旧当场画。
+- @aalis/plugin-tool-system、@aalis/plugin-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-onebot：`file_list`、`list_skills`、`scheduler_list_jobs`，以及 OneBot 列群成员、群、好友与自己被禁言的群的四个工具，一页放不进单条工具结果的上限（缺省是模型窗口的 15%）时少给几条，结果里的 `next_offset` 写明下一页从哪起。原先照要的条数给，尾部被截掉，她照「上次 offset + limit」往下翻，截掉的几条就漏了：32K 的窗口里列 50 个中文长文件名、一次要 200 个群成员，128K 的窗口里一次要 200 个中文长文件名都会超。
+- @aalis/api-llm：加 `largestFitting`、`fitEntries` 与 `fitPage`，工具的结果据 `resultMaxTokens` 定给多少时用。
+- @aalis/plugin-usage-stats：启动时读回用量账本期间结束的模型调用照样记账。原先读完才开始听，账本越长漏记的窗口越长，当天的用量与花费少算这几次。
+- @aalis/plugin-webui-client：同一句失败提示还挂着时不再往上加一条（来源不同的、带「撤销」这类操作的照加）。原先自动重复的失败一条条堆起来，如数据盘写满时每来一条回复就多一条「没标成已读」，不会自己消失，手机上盖住页面，得一条一条关。
+- @aalis/plugin-webui-client：连文件回滚（或撤销回滚）有几处没回去时，提示里把各处连原因都列出来，「查看日志」打开检查点插件的日志。原先只写第一处，另外几个文件是哪几个看不到；「查看日志」打开的是会话服务的日志，写着全部原因的那一行不在那里。
+- @aalis/plugin-persona：人设卡的 `nick_name` 里不加引号的数字（如 `- 2233`）照写的收下，叫她 2233 她应；只写一个数字、不写成列表的也一样。原先 YAML 把它读成数字，这一项悄悄丢掉。别的类型（如 `true`）写在列表里时记一条警告，写明是第几项。
+- @aalis/plugin-user-relation：`/relation compress` 的回执里，人物一行与事件、实体两行同一写法（「删 N，阈 M」）；原先写成「删 N 个孤儿」，按人物上限淘汰掉的人也说成没有连边的，主人会以为只清了没用的节点。
+- @aalis/plugin-asr-whisper-cpp：转写超时被停下的，报错写明是音频转码还是语音识别、超过了多少秒、要更久改哪一项（`timeoutMs`）。原先写的是「失败」加子进程 stderr 的末尾，多半是加载模型的日志，看着像模型或安装坏了。
+- @aalis/plugin-webui-client：从表格、文档软件里复制一段粘进输入框，进来的是文字；原先剪贴板里带着这一段的图时，只变成一张图片附件，文字没进来。复制的图片与文件照旧成为附件。
+- @aalis/plugin-flow-control：把回复后冷却（`cooldownSeconds`）调小或关掉，已经在冷却的群从下一条消息起就按新的算；原先要等旧的时长走完，设过 600 秒、回过一句之后改回 0，这个群还要十分钟才理人。调大、打开也按上次回复的时刻算。
+- @aalis/plugin-user-relation：查关系图的工具，`session_scope` 写成 `*`、`auto`、`current` 或一类会话（如 `onebot:group`）时当场说清它只认一个会话 id 或 `global`、别的写在 `sessions` 里。原先写 `*` 或一类会话时先请人批一次，四种写法都回「共 0 条」，她会照着说查过了、没有。
+- @aalis/plugin-memory-history：`recent_messages` 的 `sessions` 点到当前会话的 id 时，它的消息照样取，与写 `current` 一样不受 `excludeCurrentSession` 影响。原先回「搜的这些会话最近没有消息」，她会当成这里真的没人说过话；与别的会话一起点时，当前会话的几条不给，也不说。
+- @aalis/plugin-subagent、@aalis/plugin-gateway：从市场更新这两个插件、不重启而原地换上新代码时，正在跑的子代理与给别的会话传的话做完了照样收到结果，攒着的结果、订的空闲通知、等 agent 回来的提醒也照样来，各一次；用 `subagent_wait` 取走的不再说一遍。原先新代码拿到的是另一份空的记录，这些全丢掉，派它的会话一直等不到。这次更新改了记录的写法的，丢掉更新那一刻在途的几件。
+- @aalis/plugin-okx-trading：`okx_place_algo_order` 的计划委托（`trigger`）带了止盈止损时不下单，说明先不带它们下单、成交之后再用 `conditional` 或 `oco` 挂。原先放在请求的外层照发，而 OKX 计划委托的止盈止损要放在 `attachAlgoOrds` 里：回执里看不出没附上，触发后开出的仓位可能没有止损。
+- @aalis/plugin-okx-trading：`baseUrl` 末尾带斜杠时，请求的地址里不再多一个斜杠。原先拼成 `//api/v5/…`，与签名用的路径对不上，查询与下单全都发到错的地址。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic、@aalis/api-llm：对话请求碰上限速（429，Anthropic 流里报的 `rate_limit_error` 也算）时，等 2、4、8 秒各重发一次，与 5xx 一样。原先当场报错，隔一两秒就好的一次限速让她这一轮的回复没了。OpenAI 兼容与 DeepSeek 都经 util-openai-compat。额度用完也回 429 的服务商，多等 14 秒再报同一句。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
+- @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
+- @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能与新建定时任务撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
+- @aalis/plugin-agent：模型写到输出上限（「最大 Token」，会思考的模型把思考也算在内）还没有正文时，这一轮按出错收尾，在聊天里写明原因与怎么调；子代理与工作流的节点同样报没做成。原先当成她不想说话，对方什么也收不到，派出去的活报做完了却没有内容。正文写到一半的，末尾标「（已在长度上限处截断）」。工具参数写到一半的，告诉她是写太长断了、要分几次写；原先只说参数不合法，她照样再写一遍、再断一次。
+- @aalis/plugin-memory-summary：压缩因摘要模型停在输出上限而没成的，原因里写明该调哪一项。
 - @aalis/plugin-llm-openai-account、@aalis/plugin-llm-ollama：对方回了 401、错误状态或吊销成功之后就断开连接的，照应答的状态码办：换一枚令牌重发、写明状态码、回已退出登录。原先丢弃应答正文时抛的错盖过了它：对话那次请求直接失败，退出登录说成远端没确认吊销。
 - @aalis/plugin-adapter-onebot：一轮里先有戳一戳、群文件上传或表情回应、后有别人说的话时，给她的说明写明是谁、哪个时刻的那一条是平台通知。原先写的是「这条消息」，又贴在最后一条输入前面，别人真说的话被她当成通知。
 - @aalis/plugin-tool-onebot：她在同一步里叫两次 `onebot_recall_self`，撤的是最近的两条，与一步一次叫一样。原先两次撤的是同一条，都回「已撤回」，要撤的另一条还在群里。同一步里前面还有改文件、改办公文档这类按先后做的调用时，撤回等它们返回。
