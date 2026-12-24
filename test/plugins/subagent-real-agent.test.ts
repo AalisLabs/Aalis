@@ -1462,8 +1462,8 @@ describe.each([
 });
 
 describe('会话管理重载、停用', () => {
-  /** 会话管理重载，会话表一时读不出（空表），后来读出来了 */
-  const reloadUnreadable = async (h: Awaited<ReturnType<typeof setup>>) => {
+  /** 会话管理重载，会话表一时读不出（空表），后来读出来了：它自己接着读到的，或又重载了一次（again） */
+  const reloadUnreadable = async (h: Awaited<ReturnType<typeof setup>>, again = false) => {
     const table = h.hub.host.services.use.get(memory)!;
     const listing = vi.spyOn(table, 'listMetadata').mockRejectedValue(new Error('<连不上>'));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
@@ -1474,19 +1474,23 @@ describe('会话管理重载、停用', () => {
       await h.quiet();
       expect(h.hub.sm.getSession(ROOM), '读不出时是空表').toBeUndefined();
       listing.mockRestore();
-      await vi.advanceTimersByTimeAsync(10_000);
+      if (again) await h.reload(sessionManagerPlugin.name);
+      else await vi.advanceTimersByTimeAsync(10_000);
       await vi.waitFor(() => expect(h.hub.sm.getSession(ROOM)).toBeDefined());
     } finally {
       vi.useRealTimers();
     }
   };
 
-  it('会话表一时读不出、后来读出来了，停下的子代理没人叫过：仍不为后台任务的结束通知开轮', async () => {
+  it.each([
+    ['', false],
+    ['（那时又重载了一次）', true],
+  ])('会话表一时读不出、后来读出来了%s，停下的子代理没人叫过：仍不为后台任务的结束通知开轮', async (_name, again) => {
     const h = await setup({ holds: [] });
     h.say(h.child, '<短活>');
     await vi.waitFor(() => expect(h.turnsOf(ROOM)).toEqual([RESULT]));
     await h.stopAll(ROOM, [h.child]);
-    await reloadUnreadable(h);
+    await reloadUnreadable(h, again);
     finished(h);
     await h.quiet();
     expect(h.turnsOf(h.child)).toEqual(['人 replied']);

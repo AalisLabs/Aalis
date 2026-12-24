@@ -1690,7 +1690,11 @@ export function registerSubagents(
       if (session.parentId !== undefined) schedule(session);
     }
     return () => {
-      for (const id of stilled.keys()) stilled.set(id, sm.getSession(id)?.lastTurn?.endedAt);
+      // 会话表一时读不出时会话不在表里：留着上一次记的
+      for (const id of stilled.keys()) {
+        const session = sm.getSession(id);
+        if (session) stilled.set(id, session.lastTurn?.endedAt);
+      }
       shared.live = undefined;
       tracked = undefined;
       for (const timer of timers.values()) clearTimeout(timer);
