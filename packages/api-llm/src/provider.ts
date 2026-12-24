@@ -30,10 +30,11 @@ interface ModelClient {
 }
 
 /** 重新取模型列表排着队做：每次都在前一次落定后才取，失败只交给对应的调用方 */
-export function serialRefresh<T>(reload: () => Promise<T>): () => Promise<T> {
+export function serialRefresh<A extends unknown[], T>(reload: (...args: A) => Promise<T>): (...args: A) => Promise<T> {
   let tail: Promise<unknown> = Promise.resolve();
-  return () => {
-    const next = tail.then(reload, reload);
+  return (...args) => {
+    const run = () => reload(...args);
+    const next = tail.then(run, run);
     tail = next;
     return next;
   };

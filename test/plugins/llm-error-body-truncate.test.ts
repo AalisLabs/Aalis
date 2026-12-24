@@ -108,7 +108,7 @@ describe('模型发现遇到非 2xx：原因里的响应体截断成一行，提
     expect(warns[0].length, `warn 带着整页 HTML，长 ${warns[0].length}`).toBeLessThanOrEqual(MAX_LEN);
     expect(warns[0], 'warn 带着响应体里的换行').not.toMatch(LINE_BREAK);
     expect(warns[0], '响应体里的缩进没有折叠成一个空格').not.toMatch(/\s{2}/);
-    expect(warns[0].indexOf('取不到模型列表，先用已登记的模型：'), '提示没有写在响应体之前').toBe(0);
+    expect(warns[0].indexOf('模型信息没取全，先用已登记的模型：'), '提示没有写在响应体之前').toBe(0);
   });
 
   it.each(cases)('$name / 没有 customModels 时实例的错误信息与激活失败日志', async ({ plugin, config }) => {

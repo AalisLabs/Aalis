@@ -79,8 +79,8 @@ type Caps = BoundOf<{
 };
 
 /**
- * 取不到模型列表时的再取与提示，一个插件实例一份。load 重取一次列表、按它登记模型；hasModels 答现在有没有登记着的模型。交回的
- * 函数由使用方每次自己取完之后调，没取到的带上报错：
+ * 取不到模型列表时的再取与提示，一个插件实例一份。load 重取一次列表、按它登记模型，还缺别的模型信息（如能力）时同样抛出；
+ * hasModels 答现在有没有登记着的模型。交回的函数由使用方每次自己取完之后调，没取到的带上报错：
  *
  * - 没取到时记一条 warn；是临时失败（{@link isTransient}）的在后台再取，每次先等 2、4、8 秒这样翻倍、至多 60 秒，照旧是临时失败的
  *   不再记。取到了或成了别的失败就停下，后一种再记一条 warn。同一时刻只有一处在等。停用或停机时随激活中止；
@@ -115,7 +115,7 @@ export function modelListKeeper(
   function warn(failure: unknown) {
     const kept = hasModels() ? '，先用已登记的模型' : '';
     const next = isTransient(failure) ? '，在后台再取' : '';
-    logger.use.warn(`取不到模型列表${kept}${next}：${toSource(textOf(failure))}`);
+    logger.use.warn(`模型信息没取全${kept}${next}：${toSource(textOf(failure))}`);
   }
 
   async function reload(): Promise<void> {

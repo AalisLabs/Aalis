@@ -47,7 +47,7 @@ import type { ToolDefinition } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
-import { TextError, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
 import { prepareLLMMessages } from '@aalis/schema-message';
 import { modelListKeeper, withCustomModels } from '@aalis/util-openai-compat';
@@ -345,12 +345,15 @@ class OllamaClient {
 
   /**
    * 查某模型的真实能力(Ollama /api/show 的 `capabilities`,如 completion/vision/audio/tools/thinking）。
-   * 探测失败时返回 null，登记时由 resolveCapabilities 按单模型覆盖或默认能力处理。
+   * 答了却没报能力的（没有这个模型、版本旧）返回 null，登记时由 resolveCapabilities 按单模型覆盖或默认能力处理。连不上、超时、
+   * 读到一半断开、429 与 5xx 报 TransientError，过一会儿再问可能就有。
    */
   async fetchModelCapabilities(modelId: string): Promise<string[] | null> {
+    const url = `${this.baseUrl}/api/show`;
+    const failed = (error: string | TextRef) => new TransientError(t('probeFailed', { url, error }));
     try {
       const timeout = AbortSignal.timeout(10000);
-      const res = await this.network.fetchFixed(`${this.baseUrl}/api/show`, {
+      const res = await this.network.fetchFixed(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: modelId }),
@@ -358,11 +361,14 @@ class OllamaClient {
       });
       if (!res.ok) {
         await res.body?.cancel();
+        if (res.status === 429 || res.status >= 500) throw failed(`HTTP ${res.status}`);
         return null;
       }
       const data = (await res.json()) as { capabilities?: string[] };
       return Array.isArray(data.capabilities) && data.capabilities.every(isNonBlank) ? data.capabilities : null;
-    } catch {
+    } catch (err) {
+      if (networkFailure(err)) throw failed(describeError(err));
+      if (isTransient(err)) throw err;
       return null;
     }
   }
@@ -895,12 +901,57 @@ async function start({
   const client = new OllamaClient(cfg, logger.use, proc.use, network.use, lifecycle.use.signal);
   const baseLabel = `Ollama (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
 
-  /** 登记着的条目；probed 是 /api/show 答过它的能力，没答过的按默认能力登记，重新发现时再探测 */
+  /** 登记着的条目；probed 是 /api/show 报过它的能力，没报过的按默认能力登记，重新发现时再探测 */
   const registered = new Map<string, { handle: ModelHandle; withdraw: () => void; probed: boolean }>();
 
-  const load = serialRefresh(refreshModels);
+  /** 最近一次没取到模型列表的原因，取到之后为空 */
+  let failure: unknown;
+
+  const reload = serialRefresh(refreshModels);
+  // 列表临时没取到、或有条目的能力没问到时在后台再取，到列表有了结果、能力都问到为止；列表已有结果的只补探测
+  const settled = modelListKeeper(
+    { logger, lifecycle, doctor, webui },
+    async () => {
+      const result = await reload(isTransient(failure));
+      const missing = result.unprobed ?? result.failure;
+      if (missing) throw missing;
+    },
+    () => registered.size > 0,
+  );
   // 关闭模型发现时没有可重新发现的列表，故不提供 refresh。
-  const refresh = cfg.discoverModels ? load : undefined;
+  const refresh = cfg.discoverModels
+    ? async () => {
+        const { failure, unprobed, ...result } = await reload(true);
+        if (failure) throw failure;
+        if (unprobed) settled(unprobed);
+        return result;
+      }
+    : undefined;
+
+  /** 取一次模型列表，没取到交回 undefined、原因记在 failure */
+  async function listModels() {
+    failure = undefined;
+    const ids = await client.fetchRemoteModelIds().catch((err: unknown) => {
+      failure = err;
+    });
+    lifecycle.use.signal.throwIfAborted();
+    return ids;
+  }
+
+  /** 并行探测这些模型的能力，按顺序交回，没有结果的为 null；有临时失败的，unprobed 是其中一个的原因 */
+  async function probe(ids: string[]) {
+    let unprobed: unknown;
+    const detected = await Promise.all(
+      ids.map(id =>
+        client.fetchModelCapabilities(id).catch((err: unknown) => {
+          unprobed = err;
+          return null;
+        }),
+      ),
+    );
+    lifecycle.use.signal.throwIfAborted();
+    return { detected, unprobed };
+  }
 
   /** 登记一个 model entry，已登记的就地换成这次的能力；没有对话能力的跳过，返回 false */
   function registerOne(modelId: string, detected: string[] | null): boolean {
@@ -940,17 +991,10 @@ async function start({
     return true;
   }
 
-  // 初次注册。停用或停机时中止探测：模型发现中止即抛出，能力探测把中止吞成空结果，所以每次 await 之后自己查。
-  // 模型发现失败按未发现远端模型继续，customModels 照常注册，临时失败的在后台再取；关闭模型发现时只注册 customModels
-  let failure: unknown;
-  const remoteIds = cfg.discoverModels
-    ? await client.fetchRemoteModelIds().catch((err: unknown) => {
-        failure = err;
-        return [];
-      })
-    : [];
-  lifecycle.use.signal.throwIfAborted();
-  const initialIds = [...withCustomModels(remoteIds, customModels, logger.use)];
+  // 初次注册。停用或停机时中止：模型发现与能力探测中止即抛出。模型发现失败按未发现远端模型继续，customModels 照常注册；关闭模型
+  // 发现时只注册 customModels。临时没取到列表的、没问到能力的在后台再取
+  const remoteIds = cfg.discoverModels ? await listModels() : undefined;
+  const initialIds = [...withCustomModels(remoteIds ?? [], customModels, logger.use)];
   // 一个模型都没有、又不会在后台再取时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
   // 提示写在原因之前：原因里可能带着一段响应体
   if (initialIds.length === 0 && !isTransient(failure)) {
@@ -959,14 +1003,13 @@ async function start({
     );
   }
   // 并行探测能力，按模型列表的顺序登记，保持服务优先级稳定。
-  const detectedCaps = await Promise.all(initialIds.map(id => client.fetchModelCapabilities(id)));
-  lifecycle.use.signal.throwIfAborted();
-  for (let i = 0; i < initialIds.length; i++) registerOne(initialIds[i], detectedCaps[i]);
+  const { detected, unprobed } = await probe(initialIds);
+  for (let i = 0; i < initialIds.length; i++) registerOne(initialIds[i], detected[i]);
   // 模型都被当作非对话模型跳过（如只装了嵌入模型）时同样抛配置错误。只有 /api/show 答复过才会跳过，所以是已连接
   if (registered.size === 0 && !isTransient(failure)) {
     throw configError(t('noChatModels', { baseUrl: cfg.baseUrl, models: initialIds.join(', ') }));
   }
-  if (failure) modelListKeeper({ logger, lifecycle, doctor, webui }, load, () => registered.size > 0)(failure);
+  if (unprobed ?? failure) settled(unprobed ?? failure);
   logger.use.info(
     !cfg.discoverModels
       ? `Ollama 未开启模型发现: ${cfg.baseUrl}，注册 customModels 里的 ${registered.size} 个 model entry`
@@ -976,33 +1019,35 @@ async function start({
   );
 
   /**
-   * 重新发现并按差异增删条目（WebUI 触发，或启动时临时没取到、后台再取），能力还没探测到的条目一并再探测。与初次注册一样随
-   * 停用或停机中止：每次 await 之后自己查，中止即抛出，不再增删条目。模型发现失败同样抛出（WebUI 据此报错）、不增删条目：按空
-   * 列表处理会把自动发现的条目全部注销。新列表里一个对话模型都没有（含列表为空）时也抛出、不增删条目：与初次注册的规则一致，条目
-   * 撤光了 refresh 也随之没了，装了模型也刷不回来
+   * WebUI 触发或后台再取。relist 为真时重新发现，按差异增删条目；能力还没探测到的条目一并再探测。交回增删了哪些，与没取到列表的原因
+   * failure、没问到能力的原因 unprobed（几个没问到时是其中一个的）。与初次注册一样随停用或停机中止，中止即抛出，不再增删条目。不重新
+   * 发现、或没取到列表时，只给登记着的补探测：按空列表处理会把自动发现的条目全部注销。没有一个条目能留下（新列表为空，或都不是对话
+   * 模型）时抛出、不增删条目：与初次注册的规则一致，条目撤光了 refresh 也随之没了，装了模型也刷不回来
    */
-  async function refreshModels(): Promise<{ added: string[]; removed: string[]; total: number }> {
-    const next = withCustomModels(await client.fetchRemoteModelIds(), customModels, logger.use);
-    lifecycle.use.signal.throwIfAborted();
+  async function refreshModels(relist: boolean) {
+    const remoteIds = relist ? await listModels() : undefined;
+    const next = remoteIds ? withCustomModels(remoteIds, customModels, logger.use) : new Set(registered.keys());
     const fresh = [...next].filter(id => !registered.get(id)?.probed);
     const added: string[] = [];
     const removed: string[] = [];
     // 能力并行探测（与初次注册一致），再按发现顺序登记；探测出没有对话能力的从 next 里去掉
-    const detectedCaps = await Promise.all(fresh.map(id => client.fetchModelCapabilities(id)));
-    lifecycle.use.signal.throwIfAborted();
+    const { detected, unprobed } = await probe(fresh);
     for (let i = 0; i < fresh.length; i++) {
       const known = registered.has(fresh[i]);
-      if (!registerOne(fresh[i], detectedCaps[i])) next.delete(fresh[i]);
+      if (!registerOne(fresh[i], detected[i])) next.delete(fresh[i]);
       else if (!known) added.push(fresh[i]);
     }
     // 条目没有一个在新列表里，就是新列表里没有对话模型。新登记的条目都在新列表里，所以在这里抛出时没有登记过新条目，条目不增不删
     if (![...registered.keys()].some(id => next.has(id))) {
-      throw new TextError(
-        registered.size
-          ? t('refreshNoModels', { baseUrl: cfg.baseUrl })
-          : fresh.length
-            ? t('noChatModels', { baseUrl: cfg.baseUrl, models: fresh.join(', ') })
-            : t('noModels', { baseUrl: cfg.baseUrl }),
+      throw (
+        failure ??
+        new TextError(
+          relist && registered.size
+            ? t('refreshNoModels', { baseUrl: cfg.baseUrl })
+            : fresh.length
+              ? t('noChatModels', { baseUrl: cfg.baseUrl, models: fresh.join(', ') })
+              : t('noModels', { baseUrl: cfg.baseUrl }),
+        )
       );
     }
     for (const [id, { withdraw }] of registered) {
@@ -1019,6 +1064,6 @@ async function start({
     } else {
       logger.use.debug(`Ollama 模型列表已刷新: 无变化 (共 ${registered.size})`);
     }
-    return { added, removed, total: registered.size };
+    return { added, removed, total: registered.size, failure, unprobed };
   }
 }

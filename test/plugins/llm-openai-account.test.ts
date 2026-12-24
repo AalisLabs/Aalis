@@ -593,7 +593,7 @@ describe('登记模型', () => {
       expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
       expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
       expect(noticesOf(pages)).toEqual([]);
-      expect(warnsOf(logs).filter(message => message.includes('取不到模型列表'))).toEqual([]);
+      expect(warnsOf(logs).filter(message => message.includes('模型信息没取全'))).toEqual([]);
     });
 
     it('续期之后仍是 401：不再续，提示去重新登录，不在后台再取', async () => {

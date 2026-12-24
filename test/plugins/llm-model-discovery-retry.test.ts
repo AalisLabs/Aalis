@@ -341,7 +341,7 @@ describe('llm-ollama 启动时连不上，customModels 按默认能力登记：�
     expect(world.probed).toEqual(['embed']);
   });
 
-  it('列表取到了、能力还是探测不到的：照旧按默认能力留着；手动刷新时再探测，不算新增', async () => {
+  it('列表取到了、能力还连不上的：照旧按默认能力留着，只为它们接着在后台再探测；其间手动刷新也探测，不算新增', async () => {
     const world = await start(OLLAMA, refused, refused);
     world.list = listed('plain', 'embed');
     await world.pass(2_000);
@@ -349,8 +349,127 @@ describe('llm-ollama 启动时连不上，customModels 按默认能力登记：�
     const [plain] = world.models();
     expect(plain.capabilities).toContain(LLMCapabilities.ToolCalling);
 
-    world.show = capabilities;
-    expect(await plain.refresh?.()).toEqual({ added: [], removed: ['embed'], total: 1 });
+    world.show = model => (model === 'embed' ? refused() : capabilities(model));
+    expect(await plain.refresh?.()).toEqual({ added: [], removed: [], total: 2 });
     expect(plain.capabilities).not.toContain(LLMCapabilities.ToolCalling);
+
+    const { asked, warns } = world;
+    const warned = warns.length;
+    await world.pass(4_000 + 8_000);
+    world.show = capabilities;
+    world.probed = [];
+    await world.pass(16_000);
+    expect(world.ids()).toEqual(['plain']);
+    await world.pass(600_000);
+    expect(world.probed, '都探测到之后停下').toEqual(['embed']);
+    expect(world.asked, '列表取到了就不再取').toBe(asked);
+    expect(warns, '再探测时照旧没问到的不再告警').toHaveLength(warned);
+  });
+
+  it('再取时列表回 404（反代不转发它）：照样补探测，之后停下', async () => {
+    const world = await start(OLLAMA, refused, refused);
+    world.list = status(404);
+    world.show = capabilities;
+    await world.pass(2_000);
+    expect(world.ids()).toEqual(['plain']);
+    expect(world.models()[0].capabilities).not.toContain(LLMCapabilities.ToolCalling);
+    const { asked } = world;
+    await world.pass(600_000);
+    expect(world.asked).toBe(asked);
+  });
+
+  it('列表一直回 404、能力还连不上的：不因为列表停下，接着在后台探测，连上就改正', async () => {
+    const world = await start(OLLAMA, status(404), status(502));
+    expect(world.ids()).toEqual(['plain', 'embed']);
+    await world.pass(2_000);
+    world.show = capabilities;
+    await world.pass(4_000);
+    expect(world.ids()).toEqual(['plain']);
+    expect(world.models()[0].capabilities).not.toContain(LLMCapabilities.ToolCalling);
+    expect(world.asked, '404 的列表不再取').toBe(1);
+    expect(world.warns[1], '停下时写明列表没取到的原因').toContain('HTTP 404');
+  });
+
+  it('能力都探测到了、列表还是临时取不到的：接着取列表，取到时补上发现的模型', async () => {
+    const world = await start(OLLAMA, refused, refused);
+    world.show = capabilities;
+    await world.pass(2_000);
+    expect(world.ids()).toEqual(['plain']);
+    world.list = listed('plain', 'found');
+    await world.pass(4_000);
+    expect(world.ids()).toEqual(['plain', 'found']);
+  });
+
+  it('手动刷新时新来的模型能力没问到：先按默认能力登记，在后台接着探测、改正', async () => {
+    const world = await start(OLLAMA, listed('plain'), capabilities);
+    world.list = listed('plain', 'found');
+    world.show = model => (model === 'found' ? refused() : capabilities(model));
+    expect(await world.models()[0].refresh?.()).toEqual({ added: ['found'], removed: [], total: 2 });
+    expect(world.models()[1].capabilities).toContain(LLMCapabilities.ToolCalling);
+    world.show = capabilities;
+    await world.pass(2_000);
+    expect(world.models()[1].capabilities).toContain(LLMCapabilities.Thinking);
+    expect(world.models()[1].capabilities).not.toContain(LLMCapabilities.ToolCalling);
+  });
+});
+
+describe('llm-ollama 关着模型发现、比 Aalis 晚启动：customModels 先按默认能力登记，连上之后按探测到的改正', () => {
+  const config = { baseUrl: 'http://127.0.0.1:11434', discoverModels: false, customModels: 'plain, viewer' };
+  const OLLAMA = { plugin: llmOllama, config };
+  const capabilities = (model: string) =>
+    Response.json({ capabilities: model === 'viewer' ? ['completion', 'vision'] : ['completion', 'tools'] });
+
+  it.each(TRANSIENT)('$failure：记一条告警说在后台再取，只再探测还没探测到的，都探测到就停；不取列表', async ({
+    answer,
+    reason,
+  }) => {
+    const world = await start(OLLAMA, refused, model => (model === 'viewer' ? answer() : capabilities(model)));
+    const [plain, viewer] = world.models();
+    expect(viewer.capabilities).not.toContain(LLMCapabilities.Vision);
+    expect(world.warns).toEqual([expect.stringContaining(reason)]);
+    expect(world.warns[0]).toContain('在后台再取');
+
+    world.show = capabilities;
+    world.probed = [];
+    await world.pass(2_000);
+    expect(viewer.capabilities).toEqual([LLMCapabilities.Chat, LLMCapabilities.Vision, LLMCapabilities.Streaming]);
+    expect(world.models()).toEqual([plain, viewer]);
+    await world.pass(600_000);
+    expect(world.probed).toEqual(['viewer']);
+    expect(world.asked).toBe(0);
+    expect(world.notices()).toEqual([]);
+  });
+
+  it.each([
+    { outcome: '没有这个模型', answer: status(404) },
+    { outcome: '没报能力', answer: () => Response.json({}) },
+    { outcome: '不是 JSON', answer: () => new Response('<html>') },
+  ])('答了、但$outcome：按默认能力登记，不告警、不在后台再取', async ({ answer }) => {
+    const world = await start(OLLAMA, refused, answer);
+    expect(world.models()[0].capabilities).toContain(LLMCapabilities.ToolCalling);
+    await world.pass(600_000);
+    expect(world.probed).toEqual(['plain', 'viewer']);
+    expect(world.warns).toEqual([]);
+  });
+
+  it('连上之后发现都不是对话模型：条目留着，停下，告警点名它们', async () => {
+    const world = await start(OLLAMA, refused, refused);
+    world.show = () => Response.json({ capabilities: ['embedding'] });
+    await world.pass(2_000);
+    expect(world.ids()).toEqual(['plain', 'viewer']);
+    expect(world.warns[1]).toContain('没有可用的对话模型：plain, viewer');
+    world.probed = [];
+    await world.pass(600_000);
+    expect(world.probed).toEqual([]);
+  });
+
+  it('等着再探测时停用：不留定时器，不再探测', async () => {
+    const world = await start(OLLAMA, refused, refused);
+    expect(vi.getTimerCount()).toBe(1);
+    await world.app.plugins.disable(llmOllama.name);
+    expect(vi.getTimerCount()).toBe(0);
+    world.probed = [];
+    await world.pass(600_000);
+    expect(world.probed).toEqual([]);
   });
 });

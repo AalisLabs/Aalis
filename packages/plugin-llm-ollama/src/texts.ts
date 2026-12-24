@@ -60,6 +60,7 @@ const SOURCE = {
   discoveryNotJson: '响应不是 JSON：{excerpt}',
   discoveryNotList: '响应不是模型列表（需要 models 数组，每项带字符串 name）：{excerpt}',
   discoveryFailed: '模型发现失败 {url}：{error}',
+  probeFailed: '没问到模型的能力 {url}，先按默认能力用：{error}',
   emptyBody: 'Ollama API 返回了空的响应体，无法进行流式读取',
   streamError: 'Ollama 在应答流里报错',
   responseError: 'Ollama 在应答里报错',

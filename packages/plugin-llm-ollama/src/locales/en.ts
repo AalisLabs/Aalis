@@ -60,6 +60,7 @@ export default defineLocale<Source>()({
   discoveryNotList:
     'the response is not a model list (it needs a models array whose items each have a string name): {excerpt}',
   discoveryFailed: 'Model discovery failed for {url}: {error}',
+  probeFailed: 'Could not ask for the model capabilities at {url}, using the default capabilities for now: {error}',
   emptyBody: 'The Ollama API returned an empty response body, so the stream cannot be read',
   streamError: 'Ollama reported an error in the response stream',
   responseError: 'Ollama reported an error in the response',
