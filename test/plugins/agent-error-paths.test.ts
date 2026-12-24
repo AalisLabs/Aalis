@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
@@ -8,6 +8,8 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
+import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -17,6 +19,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message, OutgoingMessage, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs, use } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { callTool } from '../fixtures/step-llm.js';
 import { recordingLogger, silentLogger } from '../helpers/silent-logger.js';
 
@@ -76,6 +79,62 @@ async function bootAgentStack(app: App, llmPlugin: PluginDefinition, withTools: 
   await use(app, messageArchivePlugin, { debugLogs: false });
   await use(app, agentPlugin, AGENT_CONFIG);
 }
+
+describe('模型写到输出上限、没有正文时的提示照着做有用', () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it.each([
+    ['DeepSeek', deepseek],
+    ['Ollama', ollama],
+  ] as const)('%s 用缺省配置：提示写明「最大 Token」至多用到「上下文长度」的四分之一；两项一起翻倍，这次请求的上限也翻倍', async (name, plugin) => {
+    const { maxTokens, contextLength } = plugin.configSchema as unknown as Record<string, { default: number }>;
+    const asked: number[] = [];
+    const sent: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        if (String(url).endsWith('/api/show')) return Response.json({ capabilities: ['completion'] });
+        const body = JSON.parse(String(init?.body));
+        asked.push(body.max_tokens ?? body.options.num_predict);
+        return new Response(
+          name === 'Ollama'
+            ? `${JSON.stringify({ message: { content: '' }, done: true, done_reason: 'length' })}\n`
+            : `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`,
+        );
+      }),
+    );
+    for (const times of [1, 2]) {
+      const app = new App({ logger: silentLogger() });
+      await registerHubs(app);
+      await registerNetwork(app);
+      await use(app, plugin, {
+        apiKey: 'k',
+        baseUrl: 'https://gw.invalid',
+        discoverModels: false,
+        customModels: 'm',
+        maxTokens: maxTokens.default * times,
+        contextLength: contextLength.default * times,
+      });
+      await use(app, memoryInMemoryPlugin);
+      await use(app, sessionManagerPlugin);
+      await use(app, messageArchivePlugin, { debugLogs: false });
+      await use(app, agentPlugin, AGENT_CONFIG);
+      const host = app.bind({ agent, events });
+      host.events.use.on('outbound:message', (msg: OutgoingMessage) => void sent.push(msg.content));
+      await host.agent.use.handleMessage({
+        content: '你好',
+        sessionId: 'test:used-up',
+        platform: 'test',
+        userId: 'u1',
+        sessionType: 'private',
+      });
+      await app.stop();
+    }
+
+    expect(asked).toEqual([maxTokens.default, maxTokens.default * 2]);
+    expect(sent[0]).toMatch(/「最大 Token」（至多用到「上下文长度」的四分之一，不够时连它一起调大/);
+  });
+});
 
 describe('agent 错误路径：流结束标记与坏工具参数', () => {
   it('普通异常分支先发 outbound:stream done 再发 [错误] 消息', async () => {

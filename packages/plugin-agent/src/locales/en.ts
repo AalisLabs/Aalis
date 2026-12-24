@@ -21,7 +21,7 @@ export default defineLocale<Source>()({
   systemNotice: '[System] {why}',
   contextFull: 'The input and tool calls still exceed the context window ({limit} tokens) after trimming.',
   outputUsedUp:
-    'The model hit its output limit before finishing the reply, most likely because thinking used up most of it. Try again; if this keeps happening, lower the thinking level, or raise this model’s “Max tokens” (no effect when the provider reports the limit)',
+    'The model hit its output limit before finishing the reply, most likely because thinking used up most of it. Try again; if this keeps happening, lower the thinking level, or raise this model’s “Max tokens” (capped at a quarter of “Context length”, so raise that too if needed; no effect when the provider reports the limit)',
   outputFiltered:
     'This reply was blocked by the model provider’s content filter. Rephrase and try again, or switch to another model',
   cutOff: ' (cut off at the length limit)',

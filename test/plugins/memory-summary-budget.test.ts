@@ -348,7 +348,9 @@ describe('plugin-memory-summary: 在输出上限处停下', () => {
     await memory.saveMetadata('summary', 's', { summary: 'OLD-SUMMARY' });
     await seed(memory, 's', 4);
 
-    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('在输出上限处停下');
+    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow(
+      /在输出上限处停下.*「最大 Token」（至多用到「上下文长度」的四分之一，不够时连它一起调大/,
+    );
 
     expect((await memory.getMetadata('summary', 's'))?.summary).toBe('OLD-SUMMARY');
     expect(await memory.getHistory('s', Infinity)).toHaveLength(4);
