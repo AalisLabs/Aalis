@@ -59,10 +59,10 @@ const HIDDEN = '这一份当时在别处，这里读不得那个路径，看不�
 const label = (at: number) => formatTimeLabel(at, Date.now());
 
 /** 回给模型的一份旧版本：from 到 to 是这份内容在用的时间 */
-const aboutOf = ({ id, at, saved }: Backup) => ({
+const aboutOf = ({ id, at, saved, moved }: Backup) => ({
   version: id,
   from: label(Date.parse(saved.mtime)),
-  to: label(at),
+  to: moved ? '改名或移动之后还在用，用到什么时候说不准' : label(at),
   size: saved.size,
 });
 
@@ -241,7 +241,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
 
   function noteOf(total: number, path: string, usable: boolean): string {
     if (usable)
-      return 'from 到 to 是这份内容在用的时间，asked 是换掉它的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。';
+      return 'from 到 to 是这份内容在用的时间，asked 是换掉它、给它改名的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。';
     if (total > 0) return `这几份都没有备份。${HONEST}`;
     const why = service.unsavable(path)?.none;
     if (why !== undefined) return `这个文件没有留下旧版本：${why}。${HONEST}`;

@@ -40,13 +40,15 @@ export interface Backup {
   id: string;
   /** 它当时所在的路径 */
   path: string;
-  /** 换掉它的时刻，与那份记录 */
+  /** 存下它的那次改动的时刻，与那份记录：换掉了它，或给它改了名（moved） */
   at: number;
   record: ChangeRecord;
   saved: Saved;
+  /** 改名、移动时存下的：内容没换，之后还在用 */
+  moved: boolean;
 }
 /** 改动之前的那一份没有备份，none 写明为什么 */
-interface Missing extends Omit<Backup, 'id' | 'saved'> {
+interface Missing extends Omit<Backup, 'id' | 'saved' | 'moved'> {
   none: string;
 }
 
@@ -66,8 +68,8 @@ interface Tracked {
 }
 
 /** 一次改动新存下的那一份 */
-const backupOf = ({ path, at, record, saved }: Change): Backup | undefined =>
-  saved && { id: `${record.id}/${saved.blob}`, path, at, record, saved };
+const backupOf = ({ path, at, action, record, saved }: Change): Backup | undefined =>
+  saved && { id: `${record.id}/${saved.blob}`, path, at, record, saved, moved: action === 'rename' };
 
 /** 找不到的旧版本：写错的、别的文件的与清理掉的分不出来，回同一句 */
 export const NO_VERSION = '这个文件没有这一份旧版本：写错了，或已经清理掉。用 file_versions 重新列';

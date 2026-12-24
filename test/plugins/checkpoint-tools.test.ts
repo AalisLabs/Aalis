@@ -223,7 +223,7 @@ describe('列出旧版本', () => {
       offset: 0,
       returned: 2,
       has_more: false,
-      note: 'from 到 to 是这份内容在用的时间，asked 是换掉它的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。',
+      note: 'from 到 to 是这份内容在用的时间，asked 是换掉它、给它改名的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。',
     };
     expect(await versions('旅行 计划.md')).toEqual(listed);
     expect(cards).toEqual([[{ ok: true, inRange: true }]]);
@@ -274,6 +274,24 @@ describe('列出旧版本', () => {
     const locked = await versions('草稿.md');
     chmodSync(at('锁上'), 0o700);
     expect(locked).toMatchObject({ now: '没有这个文件了', matched: 1 });
+  });
+
+  it('改名时存下的那一份，内容改名之后还在用：不把改名的时刻写成用到什么时候', async () => {
+    const { session, files, turn, at, put, call, versions } = await ready();
+    put('草稿.md', '一');
+    await turn(session, '改成定稿', () => files.move(at('草稿.md'), at('定稿.md')));
+    put('定稿.md', '命令改的');
+    const { versions: rows } = await versions('定稿.md');
+    const to = '改名或移动之后还在用，用到什么时候说不准';
+    expect(rows).toMatchObject([{ from: expect.stringMatching(LABEL), to, asked: '改成定稿', path: at('草稿.md') }]);
+    const { version } = rows[0];
+    expect(await call('file_versions', { path: '定稿.md', version })).toMatchObject({ to, content: '1\t一' });
+    expect(await call('file_restore', { path: '定稿.md', version })).toMatchObject({ restored: { to } });
+    // 之后又经文件工具换掉的，写得出用到什么时候
+    put('甲', '一');
+    await turn(session, '改名', () => files.move(at('甲'), at('乙')));
+    await turn(session, '改', () => files.writeFile(at('乙'), '二'));
+    expect((await versions('乙')).versions).toMatchObject([{ to: expect.stringMatching(LABEL), asked: '改' }]);
   });
 
   it('改名之后又改过、现在哪都不在了的：写旧名也说改名之后的旧版本去哪里列；没有另外的、读不得的不说', async () => {
