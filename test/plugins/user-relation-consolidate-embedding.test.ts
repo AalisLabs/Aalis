@@ -160,6 +160,39 @@ describe('两两比的循环按时让出事件循环', () => {
     expect((await run()).turns).toBeLessThanOrEqual(Math.ceil(turns / 2));
   });
 
+  // 圈数从别的让出处也凑得够，看的是每次比较各落在第几圈。实体每比一对让出一次，看头一个：它在同一行里与每一个都比；事件每比
+  // 完一行让出一次，看末一件：每行都与它比一次
+  it.each([
+    ['实体', 'entity', 0],
+    ['事件', 'event', 5],
+  ] as const)('%s两两比向量，每次比较都落在不同的圈里', async (_, kind, watched) => {
+    const names = [...'甲乙丙丁戊己'];
+    let turn = 0;
+    const compared: number[] = [];
+    const { store, service } = await setup(name => {
+      const at = names.indexOf(name);
+      const vector = names.map((_name, i) => Number(i === at));
+      const [first] = vector;
+      const read = () => {
+        compared.push(turn);
+        return first;
+      };
+      return at === watched ? Object.defineProperty(vector, 0, { get: read, enumerable: true }) : vector;
+    });
+    for (const [i, name] of names.entries())
+      if (kind === 'event') await store.upsertEvent({ ...at, id: `n${i}`, title: name, sessionScope: 's' });
+      else await store.upsertEntity({ ...at, id: `n${i}`, name, entityKind: 'topic' });
+    busyClock(50);
+    await turnsDuring<unknown>(
+      () =>
+        kind === 'event'
+          ? service.findEventDuplicates()
+          : service.consolidate({ autoLink: true, llm: DISAGREEING_LLM }),
+      now => (turn = now),
+    );
+    expect(new Set(compared).size).toBeGreaterThanOrEqual(5);
+  });
+
   it('事件：读向量期间也让出（从存储同步读几千条向量同样占住进程）', async () => {
     const { store, service } = await setup(() => [1, 0]);
     // 各在各的会话作用域里，没有要比的对
@@ -201,31 +234,43 @@ describe('两两比的循环按时让出事件循环', () => {
     Promise.all(
       scopes.map((sessionScope, i) => store.upsertEvent({ ...at, id: `v${i}`, title: '周末爬山', sessionScope })),
     );
+  const nested = named(['茶馆东', '茶馆东街', '茶馆东街口', '茶馆东街口上', '茶馆东街口上面']);
   it.each([
-    ['名字相同的实体', named(Array(5).fill('茶馆')), 10],
-    ['名字包含的实体', named(['茶馆', '茶馆东', '茶馆东街', '茶馆东街口', '茶馆东街口上']), 10],
-    ['同一会话里标题相同的事件', held(Array(5).fill('s')), 10],
-    ['与全局事件同名的各会话事件', held(['global', 's0', 's1', 's2', 's3']), 4],
-  ])('都判过否的%s：逐对查否决缓存时让出', async (_, seed, pairs) => {
+    ['名字相同的实体', named(Array(5).fill('茶馆')), 10, undefined],
+    ['名字包含的实体', nested, 10, undefined],
+    ['名字包含的实体（层级推断）', nested, 10, true],
+    ['同一会话里标题相同的事件', held(Array(5).fill('s')), 10, undefined],
+    ['与全局事件同名的各会话事件', held(['global', 's0', 's1', 's2', 's3']), 4, undefined],
+  ])('都判过否的%s：逐对查否决缓存时让出，查完到下一次读图之间也让出', async (_, seed, pairs, hierarchy) => {
     const { store, service } = await setup();
     await seed(store);
-    const chat = vi.fn(async () => ({ content: '{"verdict":"different","reason":"两回事"}' }));
-    const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
+    const content = JSON.stringify({
+      verdict: 'different',
+      reason: '两回事',
+      pairs: Array.from({ length: pairs }, (_pair, index) => ({ index, isPartOf: false })),
+    });
+    const instance = { id: 'stub', capabilities: ['chat'], chat: async () => ({ content }) } as unknown as LLMModel;
     const llm = { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} };
     const run = () => service.consolidate({ autoLink: true, llm, lowScoreThreshold: 0 });
     await run();
-    chat.mockClear();
     let turn = 0;
     const looked: number[] = [];
     const get = store.getMergeReject.bind(store);
     vi.spyOn(store, 'getMergeReject').mockImplementation((a, b, partOf) => {
-      if (!partOf) looked.push(turn);
+      if (partOf === hierarchy) looked.push(turn);
       return get(a, b, partOf);
+    });
+    const read: number[] = [];
+    const loadAll = store.loadAll.bind(store);
+    vi.spyOn(store, 'loadAll').mockImplementation(() => {
+      read.push(turn);
+      return loadAll();
     });
     busyClock(50);
     await turnsDuring(run, now => (turn = now));
     expect(looked).toHaveLength(pairs);
     expect(new Set(looked).size).toBe(pairs);
+    expect(looked.filter(at => read.includes(at))).toEqual([]);
   });
 
   it.each([
