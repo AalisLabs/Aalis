@@ -40,7 +40,8 @@ const { VisibleContent } = WellKnownMetadataKeys;
 const GROUP = 'onebot:10000:group:20001';
 const NO_VERSION = '这个文件没有这一份旧版本：写错了，或已经清理掉。用 file_versions 重新列';
 const CHANGED =
-  '与最近一次记下的改动之后不一样：有人手改过、被命令改过，或那次改动没有记录（改它的会话已经删了、不留备份）';
+  '与最近一次记下的改动之后不一样：有人手改过、被命令改过、在网页上撤销过回滚，或那次改动没有记录（改它的会话已经删了、不留备份）';
+const UNSURE = '说不准有没有被手改过：最近一次改动之后的样子没有记下';
 const ELSEWHERE = '在别处时（这里读不得那个路径）';
 const HIDDEN = '这一份当时在别处，这里读不得那个路径，看不了也恢复不了。对方知道它原来在哪的，path 写那个路径再来';
 const HONEST = '照实告诉对方恢复不了，有 git 的可以看提交过的；要重写一份，先说明是重写的，不是恢复。';
@@ -369,6 +370,26 @@ describe('列出旧版本', () => {
     expect(await versions('a')).toMatchObject({ now: { changed: CHANGED }, matched: 2 });
   });
 
+  it('没有可比的，写明说不准有没有被手改过：随目录改名之后的，与这一轮还没结束的', async () => {
+    const { session, files, turn, at, put, inTurn, versions } = await ready();
+    put('旧/a', '一');
+    await turn(session, '改', async () => {
+      await files.writeFile(at('旧/a'), '二');
+      expect((await inTurn('file_versions', { path: '旧/a' })).now).toHaveProperty('changed', UNSURE);
+    });
+    expect((await versions('旧/a')).now).not.toHaveProperty('changed');
+    await turn(session, '改目录名', () => files.move(at('旧'), at('新')));
+    put('新/a', '手改的');
+    expect((await versions('新/a')).now).toEqual({
+      size: 9,
+      modified: expect.stringMatching(LABEL),
+      changed: UNSURE,
+    });
+    // 没有记录的不说
+    put('新/b', '一');
+    expect((await versions('新/b')).now).not.toHaveProperty('changed');
+  });
+
   it('没有备份的写明为什么；一份备份都没有的，写明恢复不了', async () => {
     const { session, files, turn, at, put, versions } = await ready();
     put('大', 'x'.repeat(1025));
@@ -450,7 +471,7 @@ describe('列出旧版本', () => {
     });
     expect(await call('file_versions', { path: join(dirs.base, 'proj/data.csv') }, GROUP)).toMatchObject({
       ...empty,
-      note: `这个文件没有留下旧版本：这个会话不留备份（群聊默认不留）。${HONEST}`,
+      note: `这个文件没有留下旧版本：这个会话不记检查点。${HONEST}`,
     });
     expect(await call('file_versions', { path: join(dirs.data, 'tmp/a.txt') })).toMatchObject({
       ...empty,
@@ -998,7 +1019,7 @@ describe('恢复', () => {
     cards.splice(0);
     expect(await call('file_restore', { path: at('a'), version }, GROUP)).toEqual({
       error:
-        '没有恢复，文件没动：这个会话不留备份，恢复前的内容存不下。请对方到网页或私聊里说，或让 owner 在设置里打开「记检查点的会话」',
+        '没有恢复，文件没动：这个会话不记检查点，恢复前的内容存不下。让 owner 在设置里把这个会话的「记检查点的会话」设成「记」，或到记检查点的会话里说',
     });
     expect(await call('file_restore', { path: join(dirs.data, 'tmp/a'), version })).toEqual({
       error: '没有恢复，文件没动：临时目录下的文件不留备份',

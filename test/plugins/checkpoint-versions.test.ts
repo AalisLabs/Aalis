@@ -957,7 +957,7 @@ describe('恢复', () => {
       await disk.files.rmdir('d');
     });
     const gone = await version('d/a', '一');
-    await expect(restore('d/a', gone)).rejects.toThrow('没有恢复，文件没动：这个会话不留备份，恢复前的内容存不下');
+    await expect(restore('d/a', gone)).rejects.toThrow('没有恢复，文件没动：这个会话不记检查点，恢复前的内容存不下');
     let late: Promise<unknown> = Promise.resolve();
     await turn(async () => {
       late = new Promise(resolve => setTimeout(resolve, 50)).then(() => restore('d/a', gone));

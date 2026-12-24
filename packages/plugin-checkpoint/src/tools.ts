@@ -51,7 +51,9 @@ const RESULT_TOKENS = 20_000;
 
 const HONEST = '照实告诉对方恢复不了，有 git 的可以看提交过的；要重写一份，先说明是重写的，不是恢复。';
 const CHANGED =
-  '与最近一次记下的改动之后不一样：有人手改过、被命令改过，或那次改动没有记录（改它的会话已经删了、不留备份）';
+  '与最近一次记下的改动之后不一样：有人手改过、被命令改过、在网页上撤销过回滚，或那次改动没有记录（改它的会话已经删了、不留备份）';
+/** 最近一次改动的那一轮还没结束的，随目录移走之后还没单独动过的 */
+const UNSURE = '说不准有没有被手改过：最近一次改动之后的样子没有记下';
 const LINK = '现在在那里的是链接';
 /** 读不得的路径换成的话 */
 const ELSEWHERE = '在别处时（这里读不得那个路径）';
@@ -245,8 +247,9 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
     if (!now) return known ? '没有这个文件了' : '没有这个文件';
     if (now.link !== undefined) return LINK;
     if (now.isDirectory) return '现在在那里的是目录';
-    const changed = (await isChanged(view, now.path, now, after)) ? CHANGED : undefined;
-    return { size: now.size, modified: label(Date.parse(now.mtime)), changed };
+    const about = { size: now.size, modified: label(Date.parse(now.mtime)) };
+    if (known && after === undefined) return { ...about, changed: UNSURE };
+    return { ...about, changed: (await isChanged(view, now.path, now, after)) ? CHANGED : undefined };
   }
 
   /** 能用的一份都没有：写明为什么；elsewhere 是还能到哪里找 */
@@ -277,7 +280,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
       function: {
         name: 'file_versions',
         description:
-          '看一个文件的旧版本。用文件工具改、删、移动文件之前都自动留了一份，这里列出这些备份：每一份是哪段时间里的内容（from 到 to）、' +
+          '看一个文件的旧版本。用文件工具改、删、移动文件之前都自动留了一份（一轮里改几遍的，只留第一遍之前的），这里列出这些备份：每一份是哪段时间里的内容（from 到 to）、' +
           '多大、换掉它的那一轮对方说了什么。要把文件改回去、还原、找回删掉的内容时先用它。不写 version 时列出，新的在前，' +
           '一页放不下时少给几份。翻页：下次调用传 offset = 上次结果的 next_offset，直到 has_more=false。' +
           '写了 version 给出那一份的内容，只想捡回其中一段时看它，再用 file_edit 补进去；整份恢复用 file_restore。' +

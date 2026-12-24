@@ -548,9 +548,9 @@ export class CheckpointServiceImpl implements CheckpointService {
   unsavable(path: string): { restore: string; none?: string } | undefined {
     const turn = scope.getStore();
     if (!turn) {
-      const none = '这个会话不留备份';
-      const where = '请对方到网页或私聊里说，或让 owner 在设置里打开「记检查点的会话」';
-      return { restore: notRestored(`${none}，恢复前的内容存不下。${where}`), none: `${none}（群聊默认不留）` };
+      const none = '这个会话不记检查点';
+      const where = '让 owner 在设置里把这个会话的「记检查点的会话」设成「记」，或到记检查点的会话里说';
+      return { restore: notRestored(`${none}，恢复前的内容存不下。${where}`), none };
     }
     if (turn.phase !== 'open') {
       return {

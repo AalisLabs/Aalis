@@ -36,7 +36,7 @@ export interface Change extends FileChange {
 
 /** 一份旧版本 */
 export interface Backup {
-  /** 版本号：备份在检查点里的位置，写下之后不变 */
+  /** 版本号：备份在检查点里的位置 */
   id: string;
   /** 它当时所在的路径 */
   path: string;
