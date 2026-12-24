@@ -124,6 +124,10 @@ function checkDef(raw: unknown): ToolDef {
   if (typeof name !== 'string' || !NAME.test(name)) throw new Error('name 要由字母、数字、_ 与 - 组成，1 到 64 个字符');
   if (typeof description !== 'string' || !description.trim()) throw new Error('description 要是非空字符串');
   if (typeof command !== 'string' || !command.trim()) throw new Error('command 要是非空字符串');
+  if (process.platform === 'win32' && /%ARG_/i.test(command))
+    throw new Error(
+      'command 里不能写 %ARG_…%：cmd 先展开、再认语法，参数里的引号与 & 会被当成命令执行。由命令起的脚本自己读环境变量 ARG_<参数名>',
+    );
   // JSON 会把非有限数写成 null
   try {
     JSON.stringify(parameters, (_, value) => {
@@ -600,8 +604,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     command: {
       type: 'string',
       description:
-        `在 ${isWin ? 'cmd /c' : '/bin/sh -c'} 里跑的命令，工作目录是会话的当前目录；参数从 ARG_<参数名> 取，` +
-        '同一文件夹里的脚本经 TOOL_DIR 取，如 sh "$TOOL_DIR/run.sh"',
+        `在 ${isWin ? 'cmd /c（只执行一行）' : '/bin/sh -c'} 里跑的命令，工作目录是会话的当前目录；参数从 ARG_<参数名> 取` +
+        `${isWin ? '（由命令起的脚本自己读，不能在这里写 %ARG_…%）' : ''}，` +
+        `同一文件夹里的脚本经 TOOL_DIR 取，如 ${isWin ? 'node "%TOOL_DIR%\\run.mjs"' : 'sh "$TOOL_DIR/run.sh"'}`,
     },
   };
   // 写工具是碰本机、写下以后自己生效的内容：只限 owner、没有范围内门槛，写之前交判定（声明碰本机的写，看的工具声明读），问不问看档位与判定，

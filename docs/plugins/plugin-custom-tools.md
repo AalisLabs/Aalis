@@ -73,7 +73,7 @@ export default definePlugin({
 与 `exec` 同一条执行规则（见 [plugin-tool-system](plugin-tool-system.md) 与 [sandbox 服务](../services/sandbox.md)）：
 
 - 每个用户工具的普通门槛 owner、范围内门槛 0、不声明确认，声明 `touches`（`local:exec`、`local:read`、`local:write`、`local:network`）、`sandboxed` 与可转后台。工具自带 `waitSeconds` 或 `runInBackground` 参数时，登记器将它标为不可转后台。经触及签发这次调用的凭据（会话没有本地效果时回错），经 `prepareCommand` 交判定：沙箱能用时在沙箱里起，沙箱不在或不能用时按「在沙箱外执行」交判定（全机档之外每次出卡给 owner，全机档直接在本机跑）；模型可以在调用里申请出沙箱与联网，同 `exec`。
-- 起 `/bin/sh -c <command>`（Windows 为 `cmd /c`），工作目录是会话的当前目录。参数不拼进命令行：环境另加 `TOOL_DIR`（工具文件夹的真实路径）与参数表里每个给了的参数 `ARG_<参数名>`（字符串原样，其余为 JSON），命令从环境变量取。参数表里有、这次没给的参数在命令的环境里不设：基础环境（终端交来的环境快照、owner 的登录环境）里有同名的变量也去掉，命令里 `${ARG_text-缺省}` 取到的是缺省。
+- 起 `/bin/sh -c <command>`；Windows 上交给 `cmd`，写法与 `exec` 相同：引号原样，只收一行，代码页是 UTF-8，文件夹里的脚本写成 `node "%TOOL_DIR%\run.mjs"`。工作目录是会话的当前目录。参数不拼进命令行：环境另加 `TOOL_DIR`（工具文件夹的真实路径）与参数表里每个给了的参数 `ARG_<参数名>`（字符串原样，其余为 JSON），命令从环境变量取。Windows 上由命令起的脚本自己读：`command` 里写了 `%ARG_…%` 的不合法、不登记，`cmd` 先展开、再认语法，参数里的引号与 `&` 会被当成命令执行。参数表里有、这次没给的参数在命令的环境里不设：基础环境（终端交来的环境快照、owner 的登录环境）里有同名的变量也去掉，命令里 `${ARG_text-缺省}` 取到的是缺省。
 - 结果经 `commandResult` 整理，形状同 `exec`（`exitCode`、`stdout`、`stderr`）。
 - 展示声明成命令写在定义里的一种（api-tools 的 `ToolDisplay`）：工具卡与审批卡写 `tool.yaml` 里 `command` 的原文，参数列在其他参数里，退出码取自结果的 `exitCode`、不为 0 时工具卡标失败。卡上不写把参数代进去拼出的命令：参数不拼进命令行，拼出来的不是真正执行的那条。
 

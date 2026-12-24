@@ -1041,6 +1041,19 @@ describe('写工具的工具', () => {
     }
   });
 
+  it('Windows 上命令里直接展开参数的（%ARG_x%，参数里的引号与 & 会被 cmd 当成命令）：不登记，写明由脚本自己读', async () => {
+    const { call, sessions, roots } = await start();
+    const parameters = { type: 'object', properties: { text: { type: 'string' } } };
+    const create = (name: string, command: string) =>
+      onPlatform('win32', () => call('custom_tool_create', echo(name, { command, parameters }), sessions.plain));
+    for (const command of ['python say.py "%ARG_text%"', 'echo %arg_text:~0,3%'])
+      expect((await create('zz_expand', command)).error).toContain('环境变量 ARG_');
+    expect(existsSync(join(roots.global, 'zz_expand'))).toBe(false);
+    expect((await create('zz_script', 'python "%TOOL_DIR%\\say.py"')).error).toBeUndefined();
+    const elsewhere = await call('custom_tool_create', echo('zz_text', { command: 'echo %ARG_text%' }), sessions.plain);
+    expect(elsewhere.error).toBeUndefined();
+  });
+
   it('新建不覆盖已有的 tool.yaml：没登记上的（不合法的）同名文件夹也报错', async () => {
     const { call, sessions, roots } = await start({
       seed: at => void writeTool(at.global, 'zz_broken', echo('zz_broken', { command: '' })),
