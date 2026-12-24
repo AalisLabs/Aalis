@@ -15,7 +15,7 @@ const SOURCE = {
   secretAt: '{path}（键 {key}）',
   danglingRejected: '{instance} 引用的密钥在 {store} 里没有值：{items, list}；重新填写，或先在 {store} 里填上',
   dangling:
-    '{instance} 引用的密钥在 {store} 里没有值：{items, list}；用 parseConfig 读配置的插件会激活失败，重新填写或在 {store} 里填上',
+    '{instance} 引用的密钥在 {store} 里没有值：{items, list}；这个插件会激活失败，或用到它的那一项不能用，重新填写或在 {store} 里填上',
   // 宿主没给密钥存储起称呼时，各句里的 {store} 填它
   secretStore: '密钥存储',
   secretNotRemovable: '密钥 {key} 不在 {store} 里，或还被配置引用着，不能删',

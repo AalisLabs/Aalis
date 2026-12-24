@@ -19,7 +19,7 @@ export default defineLocale<Source>()({
   danglingRejected:
     '{instance} references secrets that have no value in {store}: {items, list}; enter the values again, or add them to {store} first',
   dangling:
-    '{instance} references secrets that have no value in {store}: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again, or add them to {store}',
+    '{instance} references secrets that have no value in {store}: {items, list}; the plugin fails to activate, or whatever uses the secret does not work. Enter the values again, or add them to {store}',
   secretStore: 'the secret store',
   secretNotRemovable: 'Secret {key} is not in {store}, or is still referenced by the config, so it cannot be removed',
   secretStoreRejected: 'Cannot accept the contents of {store}: {reason}',

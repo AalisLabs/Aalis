@@ -48,11 +48,11 @@ describe('诊断：配置引用的密钥在密钥存储里没有值', () => {
         category: 'config',
         level: 'error',
         message:
-          'p 引用的密钥在密钥存储里没有值：apiKey（键 missing-key）；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在密钥存储里填上',
+          'p 引用的密钥在密钥存储里没有值：apiKey（键 missing-key）；这个插件会激活失败，或用到它的那一项不能用，在 WebUI 重新填写或在密钥存储里填上',
       },
     ]);
     expect(resolveText(checks[0]!.message as TextRef, ['en'])).toBe(
-      'p references secrets that have no value in the secret store: apiKey (key missing-key); plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add them to the secret store',
+      'p references secrets that have no value in the secret store: apiKey (key missing-key); the plugin fails to activate, or whatever uses the secret does not work. Enter the values again in the WebUI, or add them to the secret store',
     );
   });
 
