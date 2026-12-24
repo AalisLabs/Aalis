@@ -41,6 +41,7 @@ export default defineLocale<Source>()({
   foreignLarge:
     'A command replaced or changed it, and it is too large to back up, so it was neither overwritten nor deleted',
   parked: 'It couldn’t go back where it was, and the place it was moved from is taken too, so it stays here',
+  parentAway: 'Not written back: the parent directory was not moved back and is still at {at}',
   behindLink: 'A parent directory was replaced by a link, so nothing was changed through it',
   noCheckpoint: 'The checkpoint does not exist',
   noCredential: 'Not written back: no reach credential from whoever is rewinding',

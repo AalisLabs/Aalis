@@ -143,7 +143,7 @@ it.each(shapes)('%s：个数到 8 倍，耗时远不到 64 倍', async (_, prepa
       removedMessages: [],
     };
     const backups = { read: async (blob: string) => each.blobs.get(blob)!, max: 1024 };
-    await revert({ items: each.ledger.items as Item[], after }, each.view, backups, result);
+    await revert({ items: each.ledger.items as Item[], after }, each.view, backups, result, false);
     const took = performance.now() - start;
     expect(result.errors.length + result.conflicts.length).toBe(0);
     expect([...each.disk.keys()].sort()).toEqual(was);

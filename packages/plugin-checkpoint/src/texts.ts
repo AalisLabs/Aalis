@@ -38,6 +38,7 @@ const SOURCE = {
   notWritten: '没有写回：原处里面有之后又被改过的，或比不了的',
   foreignLarge: '命令换过或改过它，太大备份不了，没有盖掉也没有删掉',
   parked: '回不到原处，原来停的地方也占着了，留在这里',
+  parentAway: '没有写回：上级目录没有移回，还在 {at}',
   behindLink: '上级目录被换成了链接，不经它改到别处',
   noCheckpoint: 'checkpoint 不存在',
   noCredential: '没有写回：没有回滚方的触及凭据',

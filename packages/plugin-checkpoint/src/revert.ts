@@ -35,13 +35,15 @@ const isOriginal = (item: Item): item is Original => item.home !== undefined;
  * 进 errors，它们与放着它们的目录都不动，因此没回去的，原因进 errors。撤要一阵：动到每一处之前再看一眼，比过之后又被改过的同样不动。
  * backups 读一份备份，max 是备份的大小上限：超过它的盖掉就没有了。
  *
- * 交回没做成的（写不了、看不了，不算之后又被改过的）那几样，照此刻在哪、什么样子记，之后可以再撤一次；都做成了的没有
+ * 交回没做成的（写不了、看不了，不算之后又被改过的）那几样，照此刻在哪、什么样子记，之后可以再撤一次；都做成了的没有。again 是还会照
+ * 它再撤一次：上级目录因此没移回去的，要回到它里面的也留到那时，替它另建一个，它就再也回不去了。不会再撤的，另建一个写回去
  */
 export async function revert(
   { items: recorded, after }: Recorded,
   view: LocalFiles,
   backups: { read: (blob: string) => Promise<Buffer>; max: number },
   { restored, deleted, errors, conflicts }: RollbackResult,
+  again: boolean,
 ): Promise<Recorded | undefined> {
   const looks = new Map<string, Promise<LocalItem | undefined>>();
   /** 动手之前看的，一处只看一次 */
@@ -211,6 +213,9 @@ export async function revert(
     const there = await look(view, dir);
     if (there?.isDirectory) return;
     if (there) throw new TextError(there.link === undefined ? t('originTaken') : t('behindLink'));
+    const away = homes.at(dir).find(each => !each.gone);
+    if (again && away && places.under(away.at).some(each => failed.has(each)))
+      throw new TextError(t('parentAway', { at: away.at }));
     if (dirname(dir) !== dir) await build(dirname(dir));
     touch(dir);
     await view.mkdir(dir, { mode: homes.at(dir).find(({ kind }) => kind === 'directory')?.mode });
@@ -389,11 +394,16 @@ export async function revert(
   if (failed.size === 0) return undefined;
   // 因为里面有它们而没移回的、空不了的新建目录也留着，下一次一起
   for (const item of stayed) failed.add(item);
-  const rest = items.filter(item => failed.has(item) || (item.created && item.kind === 'directory' && !item.gone));
+  /** 已经在原处，放着它的却还没移走：下一次也留着，那时先让开，不然被带走 */
+  const within = (item: Item) =>
+    isOriginal(item) && back.has(item) && places.over(item.at).some(each => failed.has(each));
+  const rest = items.filter(
+    item => failed.has(item) || within(item) || (item.created && item.kind === 'directory' && !item.gone),
+  );
   const states: PathStates = {};
   for (const path of placesOf(rest)) {
     // 这次没动过的照原来记的比：之后又被改过的，下一次同样不动
-    const ours = touched.at(path).length > 0 || touched.over(path).length > 0;
+    const ours = [path, spots.get(path) ?? path].some(at => touched.at(at).length > 0 || touched.over(at).length > 0);
     const now = () => look(view, path).then(there => stateOf(view, path, there));
     const state = ours ? await now().catch(() => undefined) : after[path];
     if (state) states[path] = state;

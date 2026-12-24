@@ -848,8 +848,8 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /**
    * 撤掉一份记录里的改动（{@link revert}），交回没做成的；备份在 dir 下。写回按回滚方此刻能改的范围：经 credential 开的本机文件视图比与写，
-   * 写不了的照实报错，不另开后门；它做的改动交给 mutated 记。没给凭据、开不出视图（存储不支持时开视图的调用就抛）的，每一条报进
-   * errors，什么都不动
+   * 写不了的照实报错，不另开后门；它做的改动交给 mutated 记，没给的是撤销，没做成的之后还可以再撤一次。没给凭据、开不出视图（存储不支持时
+   * 开视图的调用就抛）的，每一条报进 errors，什么都不动
    */
   private async revertFiles(
     record: Recorded,
@@ -871,7 +871,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
     const read = async (blob: string) =>
       Buffer.from((await this.storage.readFile(joinUri(dir, `blobs/${blob}`))) as Uint8Array);
-    return revert(record, view, { read, max: this.cfg.maxFileSize }, result);
+    return revert(record, view, { read, max: this.cfg.maxFileSize }, result, !mutated);
   }
 
   /** 收尾一份记录（{@link Ledger.settle}），记不下的告警 */

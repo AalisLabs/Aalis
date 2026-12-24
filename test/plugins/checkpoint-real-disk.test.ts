@@ -4712,6 +4712,7 @@ it('只改大小写的改名，收尾看到它之后、读内容之前命令删�
     disk.storage.local(disk.credential),
     { read: async () => Buffer.from('原文'), max: 1024 },
     result,
+    false,
   );
   expect({ tree: disk.tree(), restored: result.restored }).toEqual({ tree: { b: '原文' }, restored: [home] });
 });

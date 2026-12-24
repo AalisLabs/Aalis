@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, renameSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { realDiskCheckpoint } from '../fixtures/real-disk-checkpoint.js';
 
@@ -129,11 +129,27 @@ describe('撤销时有几处写不了', () => {
       },
     ],
     [
-      '目录没移走，先替它里面的建了一个空的',
+      '目录没移走，要移进它里面的也没移走',
       { 'k/e/f': 'f0', 'k/x': BIG },
       async () => {
         await disk.files.move('k/e', 'd');
         await disk.files.move('k/x', 'd/x');
+      },
+    ],
+    [
+      '目录没移走，要在它里面写回的写得了',
+      { 'k/e/f/g': 'g0' },
+      async () => {
+        await disk.files.move('k/e', 'd');
+        await disk.files.write('d/f/new', 'new1');
+      },
+    ],
+    [
+      '只差大小写的两个名字前后占过同一处，先占着的移走了',
+      { 'docs/x': 'x0', 'k/docs/y': 'y0' },
+      async () => {
+        await disk.files.move('docs', 'old');
+        await disk.files.move('k/docs', 'Docs');
       },
     ],
   ])('%s：再撤销一次全回去', async (_what, before, body) => {
@@ -145,6 +161,76 @@ describe('撤销时有几处写不了', () => {
     expect(first.errors.length).toBeGreaterThan(0);
     expect(second).toEqual({ tree: done, ...none });
   });
+
+  it('目录没移走，要移进它里面的写得了：不替它另建一个，原因各报各的，再撤销一次都回去', async () => {
+    disk.put('k/e/f', 'f0');
+    disk.put('x', 'x0');
+    await disk.turn(async () => {
+      await disk.files.move('k/e', 'd');
+      await disk.files.move('x', 'd/x');
+    });
+    const done = disk.tree();
+    await disk.rollback();
+    const before = disk.tree();
+    chmodSync(disk.at('k'), 0o555);
+    expect(await disk.undo()).toEqual({ tree: before, errors: ['d', 'd/x'], conflicts: [] });
+    expect(disk.reasons()).toEqual([
+      expect.stringContaining('EACCES'),
+      `没有写回：上级目录没有移回，还在 ${disk.at('k/e')}`,
+    ]);
+    chmodSync(disk.at('k'), 0o755);
+    expect(await disk.undo()).toEqual({ tree: done, ...none });
+  });
+
+  it.each([
+    's',
+    'f',
+  ])('移走一个目录，再把它里面的 %s 移回原处；撤销时它移不走：再撤销一次，移回的不被它带走', async name => {
+    disk.put('d/s/z', 'z');
+    disk.put('d/f', 'f');
+    await disk.turn(() => disk.files.move('d', 'p/e').then(() => disk.files.move(`p/e/${name}`, `d/${name}`)));
+    const done = disk.tree();
+    await disk.rollback();
+    chmodSync(disk.at('d'), 0o555);
+    expect((await disk.undo()).errors).toEqual(['p/e', 'd']);
+    chmodSync(disk.at('d'), 0o755);
+    expect(await disk.undo()).toEqual({ tree: done, ...none });
+  });
+
+  it('没移走的目录里，太大没有备份、写不回的只报一次', async () => {
+    disk.put('d/f', 'f');
+    await disk.turn(() => disk.files.move('d', 'p/e').then(() => disk.files.write('d/big', BIG)));
+    await disk.rollback();
+    chmodSync(disk.at('d'), 0o555);
+    expect((await disk.undo()).errors).toEqual(['d/big', 'p/e', 'd']);
+    chmodSync(disk.at('d'), 0o755);
+    expect(await disk.undo()).toEqual({ tree: { 'd/': null, 'p/': null, 'p/e/': null, 'p/e/f': 'f' }, ...none });
+  });
+
+  it('目录没建回来的，要在它里面写回的报的也是写不了', async () => {
+    disk.put('k/x', 'x0');
+    await disk.turn(() => disk.files.write('k/d/f', 'f1'));
+    await disk.rollback();
+    chmodSync(disk.at('k'), 0o555);
+    expect((await disk.undo()).errors).toEqual(['k/d', 'k/d/f']);
+    chmodSync(disk.at('k'), 0o755);
+    expect(disk.reasons()).toEqual([expect.stringContaining('EACCES'), expect.stringContaining('EACCES')]);
+  });
+
+  it('移到过的目录主人改过大小写，照备份写在了那里、旧的一份删不掉：再撤销时不当成改过的', async ctx => {
+    disk.put('k/y', 'y0');
+    disk.put('Docs/z', 'z0');
+    if (!existsSync(disk.at('DOCS'))) return ctx.skip();
+    await disk.turn(async () => {
+      await disk.files.write('k/y', 'y1');
+      await disk.files.move('k/y', 'Docs/x');
+    });
+    await disk.rollback();
+    renameSync(disk.at('Docs'), disk.at('docs'));
+    const { first, second } = await twice('k');
+    expect(first).toMatchObject({ errors: ['k/y'], conflicts: [] });
+    expect(second).toEqual({ tree: { 'docs/': null, 'docs/x': 'y1', 'docs/z': 'z0', 'k/': null }, ...none });
+  });
 });
 
 describe.skipIf(process.getuid?.() === 0)('撤销时有几处看不了，看得了之后再撤销一次：全回去', () => {
@@ -155,6 +241,15 @@ describe.skipIf(process.getuid?.() === 0)('撤销时有几处看不了，看得�
       '移回来的目录里，放回来的文件读不出',
       async () => {
         await disk.files.delete('d/x');
+        await disk.files.move('d', 'e');
+      },
+      'd/x',
+      0o644,
+    ],
+    [
+      '移回来的目录里，改过的文件读不出',
+      async () => {
+        await disk.files.write('d/x', '改过');
         await disk.files.move('d', 'e');
       },
       'd/x',
