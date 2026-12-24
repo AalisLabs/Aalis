@@ -212,7 +212,7 @@ describe('按会话的条数线读历史', () => {
     expect(await sentOn('webui')).toBe(3);
   });
 
-  it('起点落在工具调用组中间：组首连同结果一起丢，不告警不完整的组', async () => {
+  it('起点落在工具调用组中间：组首连同结果一起丢，不告警', async () => {
     const { host, recorder, logs, ask, oldIn, historyIn, limit } = await boot();
     const SESSION = 'zz-ctx-tool-edge';
     const call = { id: 'call-old', type: 'function' as const, function: { name: PROBE, arguments: '{}' } };
@@ -233,7 +233,7 @@ describe('按会话的条数线读历史', () => {
     // 加上这一轮的入站共 10 条，条数线 6、半条线 3：起点 6 正是第 5 条调用的结果
     expect(oldIn(recorder[0])).toEqual(['zz-old 7', 'zz-old 8']);
     expect(historyIn(recorder[0]).some(m => m.role === 'tool' || m.toolCalls)).toBe(false);
-    expect(logs.filter(message => message.includes('不完整工具调用组'))).toEqual([]);
+    expect(logs.filter(message => message.includes('对不上调用的工具结果'))).toEqual([]);
   });
 
   it('起点对齐只丢切开的那一组留下的结果：之后不在任何组里的结果与起点无关，照旧由清洗跳过，只在真实回合告警', async () => {
@@ -263,9 +263,38 @@ describe('按会话的条数线读历史', () => {
     expect(
       historyIn(recorder[0]).map(m => (m.toolCalls ? 'call' : String(m.content).match(/zz-\w+ \d+/)?.[0])),
     ).toEqual(['zz-old 7', 'call', 'zz-result 9', 'zz-old 11']);
-    expect(logs.filter(message => message.includes('不完整工具调用组'))).toEqual([
+    expect(logs.filter(message => message.includes('对不上调用的工具结果'))).toEqual([
       expect.stringContaining('已跳过 1 条'),
     ]);
+  });
+
+  it('执行当中进程退出、没写下结果的调用照样在上文里：有结果的带结果，没有的写明可能执行过，她不当没做过再做一遍', async () => {
+    const { host, recorder, logs, ask, historyIn } = await boot();
+    const SESSION = 'zz-ctx-tool-partial';
+    const call = (id: string) => ({ id, type: 'function' as const, function: { name: PROBE, arguments: '{"n":1}' } });
+    const stored: Message[] = [
+      { role: 'user', content: 'zz-old 0', timestamp: 1000 },
+      { role: 'assistant', content: '这就发', toolCalls: [call('call-1')], timestamp: 1001 },
+      { role: 'user', content: 'zz-old 2', timestamp: 1002 },
+      { role: 'assistant', content: null, toolCalls: [call('call-3'), call('call-4')], timestamp: 1003 },
+      { role: 'tool', content: 'zz-result 4', toolCallId: 'call-4', timestamp: 1004 },
+      { role: 'user', content: 'zz-old 5', timestamp: 1005 },
+    ];
+    for (const message of stored) await host.memory.use.saveMessage(SESSION, message);
+    await ask(SESSION);
+
+    const unknown = expect.stringContaining('可能已经执行');
+    expect(historyIn(recorder[0])).toEqual([
+      expect.objectContaining({ content: expect.stringContaining('zz-old 0') }),
+      expect.objectContaining({ content: '这就发', toolCalls: [call('call-1')] }),
+      { role: 'tool', toolCallId: 'call-1', content: unknown },
+      expect.objectContaining({ content: expect.stringContaining('zz-old 2') }),
+      expect.objectContaining({ toolCalls: [call('call-3'), call('call-4')] }),
+      expect.objectContaining({ role: 'tool', toolCallId: 'call-4', content: 'zz-result 4' }),
+      { role: 'tool', toolCallId: 'call-3', content: unknown },
+      expect.objectContaining({ content: expect.stringContaining('zz-old 5') }),
+    ]);
+    expect(logs.filter(message => message.includes('历史'))).toEqual([]);
   });
 
   it('没设或设为 0 时读全部活跃历史：600 条全进上下文，快照同样', async () => {

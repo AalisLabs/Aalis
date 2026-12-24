@@ -197,7 +197,7 @@ it('压缩一直失败：两次成段丢弃之间开头逐字不变，发出的�
   expect(statuses).toEqual(compressing.flatMap(() => ['start', 'error']));
 });
 
-it('丢弃的边界落在工具调用组中间：组首连同结果一起丢，工具组整组发或整组不发，不告警不完整的组', async () => {
+it('丢弃的边界落在工具调用组中间：组首连同结果一起丢，工具组整组发或整组不发，不告警', async () => {
   const { ask, conversation, summaryTurns, logs } = await boot();
   // 第 5、13 轮调一次工具：第 k 轮开头活跃条数为 1、3、5、7、9、13、…、27、31、…，第 10、14、19 轮超出一段；
   // 第 10 轮的起点 10 正是第 5 轮的工具结果（8 用户、9 带调用的助手、10 工具结果、11 回复）。
@@ -214,7 +214,7 @@ it('丢弃的边界落在工具调用组中间：组首连同结果一起丢，�
     conversation.filter(r => r.turn >= 14 && r.turn <= 18).every(r => historyOf(r.body).some(m => m.tool_calls)),
   ).toBe(true);
   // 对齐：起点落在组中间时开头的工具结果随组首一起丢，清洗不会再跳过落单的结果
-  expect(logs.filter(message => message.includes('不完整工具调用组'))).toEqual([]);
+  expect(logs.filter(message => message.includes('对不上调用的工具结果'))).toEqual([]);
   expect(summaryTurns).toEqual(compressing);
 });
 

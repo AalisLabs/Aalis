@@ -464,7 +464,7 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     ).toEqual(['早', ENVELOPE_REPLY.content]);
   });
 
-  it('快照与真实回合同一个读法：用户历史带时间标注，断掉的工具调用不交', async () => {
+  it('快照与真实回合同一个读法：用户历史带时间标注，断掉的工具调用补一条结果', async () => {
     const { host, recorder, say, snapshot } = await boot('zz-plain', [{ content: '好' }]);
     // 同年的标注是「月/日 时:分」
     const at = new Date(new Date().getFullYear(), 0, 2, 3, 4).getTime();
@@ -479,7 +479,11 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     const snapped = await snapshot();
     await say();
 
-    const past = [{ role: 'user', content: '(1/2 03:04) 早' }];
+    const past = [
+      { role: 'user', content: '(1/2 03:04) 早' },
+      { role: 'assistant', content: '' },
+      { role: 'tool', content: expect.stringContaining('可能已经执行') },
+    ];
     expect(dialogue(snapped)).toEqual(past);
     expect(dialogue(recorder[0].messages).slice(0, -1)).toEqual(past);
   });

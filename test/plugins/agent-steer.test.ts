@@ -483,7 +483,7 @@ describe('插入与排队', () => {
     ]);
   });
 
-  it('读历史：结果没找齐的工具调用组连同找到的结果、不在任何组里的结果都不发给模型，别的照发', async () => {
+  it('读历史：结果没找齐的工具调用组照发，没找到的那次补一条结果；不在任何组里的结果不发给模型', async () => {
     const s = await boot();
     const call = (id: string) => ({ id, type: 'function' as const, function: { name: PROBE, arguments: '{}' } });
     const stored: Message[] = [
@@ -496,7 +496,9 @@ describe('插入与排队', () => {
     for (const message of stored) await s.host.memory.use.saveMessage(WEBUI.sessionId, message);
     await s.say(WEBUI, '<乙>');
 
-    expect(s.model.requests[0].messages.filter(m => m.role !== 'system').map(shape)).toEqual(['<甲>', '<答>', '<乙>']);
+    const sent = s.model.requests[0].messages.filter(m => m.role !== 'system');
+    expect(sent.map(shape)).toEqual(['<甲>', 'call', 'result', 'result', '<答>', '<乙>']);
+    expect(sent.filter(m => m.role === 'tool').map(m => m.toolCallId)).toEqual(['call-1', 'call-2']);
   });
 
   it('时间标注取归档时刻：归档之后过了一分钟才组装，标注与「对谁说的」里都写归档那一分钟，下一轮历史里同一条的标注不变', async () => {

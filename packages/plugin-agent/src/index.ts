@@ -171,6 +171,11 @@ type AgentCaps = Omit<Caps, 'provide' | 'commands' | 'lifecycle'>;
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 /** 读夹在插进来的输入之间的话时一页几条 */
 const HEARD_PAGE = 200;
+/** 存档里有调用、没有结果时，代替结果交给模型的 */
+const LOST_RESULT = JSON.stringify({
+  error:
+    '这次调用的结果没有留下来（执行当中程序退出了，或结果没存进去）：它可能已经执行，也可能没有。会重复发送、下单、改动的，先查清楚做没做成，再决定要不要重做',
+});
 
 // 链接只收成对的半角括号。遇到外层右括号后继续找下一条链接。
 function noticeUrls(text: string): string[] {
@@ -1782,7 +1787,7 @@ class DefaultAgent implements AgentService {
       // 被停下的一轮里已完成的工具调用组留在历史里，不回滚：调用在发出时写下，结果在并行工具全部落定后写下（单个工具的
       // 异常已在闭包内转成它自己的错误结果），停下时这一批照样等到都返回、写下结果才抛出，留下的只可能是「已落定、副作用已
       // 发生」的工具调用对；删掉它们等于让 agent 忘记自己刚做过的有副作用的事（戳一戳、发送消息、调度任务等），下一轮会重复
-      // 调用。执行当中进程退出留下的不完整的组（assistant tool_calls 缺 tool result）由 modelHistory 在装载历史时跳过。
+      // 调用。执行当中进程退出留下的不完整的组（assistant tool_calls 缺 tool result）由 modelHistory 在装载历史时补上说明。
       if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
         await endStream();
 
@@ -1850,7 +1855,7 @@ class DefaultAgent implements AgentService {
       readThrough = past.readThrough;
       unsettled = past.unsettled;
       if (past.dropped > 0) {
-        this.logger.warn(`历史消息中发现不完整工具调用组，已跳过 ${past.dropped} 条 (session=${sessionId})`);
+        this.logger.warn(`历史里有对不上调用的工具结果，已跳过 ${past.dropped} 条 (session=${sessionId})`);
       }
       for (const m of past.messages) {
         messages.push(m);
@@ -2470,10 +2475,11 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 交给模型的会话历史，真实回合与 token:request 的快照共用：按条数线读出的那一段（见 readHistory）清洗工具调用组，跳过控制类；
+   * 交给模型的会话历史，真实回合与 token:request 的快照共用：按条数线读出的那一段（见 readHistory）按工具调用归组，没有结果的调用补上
+   * 一条说明，跳过对不上调用的结果与控制类；
    * 在一轮里（给了 turn）另跳过这一轮的输入（时间戳在 skip 里的）与截断点 cut 之后一到就记下、还没补成最终样子的各条（schema-message
    * 的 afterCut：还在判定、排着或插进这一轮的话），用户消息加时间标注，其余照存的原文交出。改动都在副本上：
-   * 记忆服务可能直接交出存着的消息对象。count 同 readHistory，dropped 是清洗跳过的条数，readThrough 是已计数历史的末尾时间戳（含跳过的），
+   * 记忆服务可能直接交出存着的消息对象。count 同 readHistory，dropped 是跳过的结果的条数，readThrough 是已计数历史的末尾时间戳（含跳过的），
    * unsettled 是因没补成最终样子而跳过的各条的时间戳；
    * 没有记忆服务时为空。不记日志：快照同样走这里，跳过的条数由真实回合的调用点记
    */
@@ -2495,7 +2501,7 @@ class DefaultAgent implements AgentService {
     const messages: Message[] = [];
     let dropped = 0;
     for (const { at, shape } of groupToolCalls(stored.messages)) {
-      if (shape === 'partial' || shape === 'loose') {
+      if (shape === 'loose') {
         dropped += at.length;
         continue;
       }
@@ -2512,6 +2518,13 @@ class DefaultAgent implements AgentService {
         if (CONTROL_KINDS.includes(m.kind ?? '')) continue;
         const content = modelContent(m, now);
         messages.push(content === m.content ? m : { ...m, content });
+      }
+      if (shape !== 'partial') continue;
+      // 不能连调用一起跳过：副作用可能已经发生，模型不知道自己叫过就会再做一遍
+      const [head, ...results] = at.map(i => stored.messages[i]);
+      const returned = new Set(results.map(m => m.toolCallId));
+      for (const { id } of head.toolCalls ?? []) {
+        if (!returned.has(id)) messages.push({ role: 'tool', toolCallId: id, content: LOST_RESULT });
       }
     }
     // 存档按会话递增分配时间戳。按条数读尾部时，起点之前的插话也在总条数里。
