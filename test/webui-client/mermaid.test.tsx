@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
 import { serveMermaid } from './mermaid-frame.js';
 
@@ -166,6 +166,27 @@ describe('画好的图片', () => {
   it('字比量好的框宽一点时不裁掉', async () => {
     const svg = picture(await draw('flowchart TD\n  A[甲]'));
     expect(svg.querySelector('style')?.textContent).toContain(`#${svg.id} foreignObject{overflow:visible;}`);
+  });
+
+  it('甘特图已完成的几条、饼图的扇区用主题里分得清的颜色，扇区上的字与描边是底色', async () => {
+    const root = document.documentElement;
+    const charts = ['#000001', '#000002', '#000003', '#000004', '#000005', '#000006'];
+    for (const [n, color] of charts.entries()) root.style.setProperty(`--color-chart-${n + 1}`, color);
+    root.style.setProperty('--color-bg', '#00000a');
+    root.style.setProperty('--color-bg-side', '#00000b');
+    onTestFinished(() => root.removeAttribute('style'));
+
+    const slices = Array.from({ length: 8 }, (_, n) => `  "第 ${n} 块" : 10`).join('\n');
+    const pie = picture(await draw(`pie\n${slices}`));
+    const fills = [...pie.querySelectorAll('path.pieCircle')].map(slice => slice.getAttribute('fill'));
+    expect(fills).toEqual([...charts, ...charts.slice(0, 2)]);
+    const look = pie.querySelector('style')?.textContent;
+    expect(look).toContain('.pieCircle{stroke:#00000a;stroke-width:2px;opacity:1;}');
+    expect(look).toContain('.pieOuterCircle{stroke:#00000a;');
+    expect(look).toMatch(/\.slice\{[^}]*fill:#00000a;/);
+
+    const gantt = picture(await draw('gantt\n  section 一\n  画图 :done, a1, 2026-01-01, 3d'));
+    expect(gantt.querySelector('style')?.textContent).toMatch(/\.done3\{[^}]*fill:#00000b;/);
   });
 
   it.each([

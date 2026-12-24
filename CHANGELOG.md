@@ -171,6 +171,7 @@
 - @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
 - @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
 - @aalis/plugin-webui-client：Mermaid 图的字里写了图片（`<img>`）的，图片不画，别的照画。原先浏览器一直不去取的图片（懒加载又不显示的）让画图停在那里等：这个页面里之后的每张图都停在源码、不写原因，要整页刷新。群里一段图就能这样。
+- @aalis/plugin-webui-client：Mermaid 的饼图用主题的图表色，相邻的扇区分得清，扇区上的字与描边用底色；甘特图已完成的几条用侧栏的底色。原先饼图各扇区都与背景差不多，深色主题下甘特图已完成的几条是浅底浅字，看不清。
 - @aalis/plugin-webui-client：Mermaid 图里小于号后面紧跟字母的字照写的显示，如 `i<n?`、`List<String>`、`a<b`。原先从小于号起当成 HTML 标签丢掉，条件只剩半句、类型少了参数，哪里都不提。`<br>`、`<b>`、`<span>` 这些排版用的标签照排，别的标签照字面显示。标题（饼图、甘特图、折线图、时间线等）里的 `<`、`>`、`&` 不再显示成 `&lt;`、`&gt;`、`&amp;`。
 - @aalis/plugin-webui-client：Mermaid 图里小于号后面紧跟字母的字照写的显示，如 `i<n?`、`List<String>`、`a<b`。原先从小于号起当成 HTML 标签丢掉，条件只剩半句、类型少了参数，哪里都不提。`<br>`、`<b>`、`<span>` 这些排版用的标签照排，别的标签照字面显示。标题、坐标名、提交名里有小于号的，也不再把 `<`、`>`、`&` 显示成 `&lt;`、`&gt;`、`&amp;`。
 - @aalis/plugin-webui-client：Mermaid 图的字里写了图片（`<img>`）的，照写的字显示，不当图片。原先浏览器一直不去取的图片（懒加载又不显示的）让画图停在那里等：这个页面里之后的每张图都停在源码、不写原因，要整页刷新。群里一段图就能这样。

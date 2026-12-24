@@ -55,11 +55,19 @@ const THEME_TOKENS = {
   textColor: '--color-text',
   noteBkgColor: '--color-bg-side',
   noteTextColor: '--color-text',
+  // 甘特图已完成的几条、饼图上的字与描边：缺省的浅灰与黑色只合浅色主题
+  doneTaskBkgColor: '--color-bg-side',
+  pieSectionTextColor: '--color-bg',
+  pieStrokeColor: '--color-bg',
+  pieOuterStrokeColor: '--color-bg',
+  // 饼图各块照缺省从上面几样底色推，相邻的分不清。Mermaid 十二块一轮
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`pie${n + 1}`, `--color-chart-${(n % 6) + 1}`])),
 };
 
 function themeVariables() {
   const style = getComputedStyle(document.documentElement);
-  const variables: Record<string, string | boolean> = { darkMode: style.colorScheme === 'dark' };
+  // 扇区缺省是半透明的，混进底色之后上面的字看不清
+  const variables: Record<string, string | boolean> = { darkMode: style.colorScheme === 'dark', pieOpacity: '1' };
   for (const [name, token] of Object.entries(THEME_TOKENS)) {
     const value = style.getPropertyValue(token).trim();
     if (value) variables[name] = value;
