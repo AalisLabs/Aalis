@@ -250,8 +250,9 @@ export function createProgress(deps: ProgressDeps) {
             await store.save();
             return;
           }
-          if (controller.signal.aborted) return;
-          // 删除确认了这个位置需要替换。即使切换后端，恢复时也必须写入，不再依赖下一次的删除条数。
+          // 记录随回滚、删会话去掉了
+          if (!job.rewrite) return;
+          // 删除确认了这个位置需要替换。即使切换后端、清空没清成，恢复时也必须写入，不再依赖下一次的删除条数。
           await Object.assign(rewrite, saveRewrite(s, timestamp, true, rewrite.key)).saved;
         }
         if (active.aborted) return;
@@ -366,9 +367,9 @@ export function createProgress(deps: ProgressDeps) {
     return rewrite.saved;
   }
 
-  // 已经开始写向量的要等到保存结束。其余的立即让出并发位，即使向量化提供者尚未返回。
-  async function discard(matches: (job: Job) => boolean) {
-    const writes: Promise<void>[] = [];
+  // 已经开始写向量的要等到保存结束。其余的立即让出并发位，即使向量化提供者尚未返回。带着重做记录的交给 onRecord，缺省当场删掉记录。
+  async function discard(matches: (job: Job) => boolean, onRecord: (job: Job) => unknown = removeRewrite) {
+    const writes: unknown[] = [];
     for (const job of jobs) {
       if (!matches(job)) continue;
       job.controller?.abort();
@@ -377,12 +378,12 @@ export function createProgress(deps: ProgressDeps) {
       const key = position(job.session, job.timestamp);
       detach(job, key);
       const work = job.work;
-      if (job.writing) writes.push(work!);
+      if (job.writing) writes.push(work);
       else {
         jobs.delete(job);
         if (indexing.get(key) === work) indexing.delete(key);
       }
-      if (job.rewrite) writes.push(removeRewrite(job));
+      if (job.rewrite) writes.push(onRecord(job));
     }
     drain();
     await Promise.all(writes);
@@ -595,11 +596,14 @@ export function createProgress(deps: ProgressDeps) {
         }
       };
     },
-    async clear(id: string | undefined, withHistory: boolean) {
+    /** 中止在途的收录、进度推到历史末尾之后叫 wipe 删向量。重做记录等它删完、存下才去掉；没清成的都留着再试 */
+    async clear<T>(id: string | undefined, withHistory: boolean, wipe: () => Promise<T>) {
       if (!loaded) await ready;
       if (!loaded) throw new Error('无法读取向量收录进度');
+      const undone: Job[] = [];
+      const inScope = (job: Job) => id === undefined || job.session.id === id;
       // 恢复中的重做任务也要撤销，取历史末尾不等恢复结束。
-      const writes = ready.then(() => discard(job => id === undefined || job.session.id === id));
+      const writes = ready.then(() => discard(inScope, job => undone.push(job)));
       const ends = new Map<Session, number | undefined>();
       async function takeEnd(key: string) {
         const s = session(key);
@@ -617,15 +621,20 @@ export function createProgress(deps: ProgressDeps) {
           // 删会话先撤销进度，随后的历史与向量清理不能为它重新建档。
           await takeEnd(id);
         }
+        await writes;
+        for (const [s, last] of ends) {
+          if (isTimestamp(last)) s.cursor = Math.max(last, s.cursor);
+          reset(s);
+          await advance(s);
+          // 停用后进度停在清空之前，重启会把清掉的收回来，照没清成报
+          if (s.progress < s.target()) signal.throwIfAborted();
+        }
+        const wiped = await wipe();
+        await Promise.all(undone.splice(0).map(removeRewrite));
+        return wiped;
       } finally {
         await writes;
-      }
-      for (const [s, last] of ends) {
-        if (isTimestamp(last)) s.cursor = Math.max(last, s.cursor);
-        reset(s);
-        await advance(s);
-        // 停用后进度停在清空之前，重启会把清掉的收回来，照没清成报
-        if (s.progress < s.target()) signal.throwIfAborted();
+        await Promise.all(undone.map(keep));
       }
     },
     async stop() {

@@ -793,17 +793,20 @@ async function run(caps: Caps): Promise<void> {
     try {
       const store = pinned(vectorstore);
       if (data.scope === 'all') {
-        await tracker?.clear(undefined, false);
-        await store.clear();
-        await store.save();
+        const wipe = () => store.clear().then(() => store.save());
+        await (tracker?.clear(undefined, false, wipe) ?? wipe());
         await dropLegacyModel(mem);
         data.results.push({ source: 'vector', type: 'vector', success: true, message: t('clearedAll') });
         logger.use.info('向量记忆已全部清空');
       } else if (data.sessionId) {
+        const { sessionId } = data;
         if (store.deleteByFilter) {
-          await tracker?.clear(data.sessionId, withHistory);
-          const deleted = await store.deleteByFilter({ sessionId: data.sessionId });
-          await store.save();
+          const wipe = async () => {
+            const count = await store.deleteByFilter!({ sessionId });
+            await store.save();
+            return count;
+          };
+          const deleted = await (tracker?.clear(sessionId, withHistory, wipe) ?? wipe());
           data.results.push({
             source: 'vector',
             type: 'vector',

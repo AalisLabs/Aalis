@@ -2583,6 +2583,65 @@ it('回滚时向量删不掉、之后清空向量：重做记录一起去掉', a
   expect(await s.mem.listMetadata(REWRITES)).toEqual([]);
 });
 
+it.each([
+  '在途',
+  '刚删掉旧向量',
+])('%s的改写被清空作废、向量又没清成：记录留着，下次启动补进改写后的正文', async state => {
+  const { start, mem, hold, contents } = await setup();
+  const deleted = hold();
+  const w = await start(state === '在途' ? { block: '改写后' } : { afterDelete: deleted });
+  await w.live(2, '原文');
+  await mem.replaceMessageAt(sessionId, 2, '改写后', {});
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '改写后')] });
+  await (state === '在途' ? w.gate : deleted).entered;
+  // 取不到历史末尾，向量没有动
+  vi.spyOn(mem, 'getFullHistory').mockRejectedValueOnce(new Error('读取失败'));
+  const results: HookContextMap['memory:clear']['results'] = [];
+  const clearing = w.host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types: ['vector'], results });
+  await flush();
+  deleted.release();
+  await clearing;
+  expect(results).toMatchObject([{ source: 'vector', success: false }]);
+  // 旧向量已经删掉的记成插入：那个位置空着也要写进新正文
+  expect((await mem.listMetadata(REWRITES)).map(({ data }) => data)).toEqual([
+    { sessionId, timestamp: 2, ...(state !== '在途' && { insert: true }) },
+  ]);
+  expect(contents()).toEqual(state === '在途' ? ['原文'] : []);
+  await w.stop();
+  await start();
+  await flush();
+  expect(contents()).toEqual(['改写后']);
+  expect(await mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it('清空一个会话没清成：它在途的平常收录照样作废、不留重做记录，别的会话的收录照常', async () => {
+  const { start, mem, contents } = await setup();
+  const w = await start({ block: '在途', concurrency: 2 });
+  void w.write(reply(2, '在途的'));
+  void w.write(reply(2, '别的会话在途的'), mem, 'webui:other');
+  await w.gate.entered;
+  await flush();
+  vi.spyOn(mem, 'getFullHistory').mockRejectedValueOnce(new Error('读取失败'));
+  const results: HookContextMap['memory:clear']['results'] = [];
+  await w.host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types: ['vector'], results });
+  expect(results).toMatchObject([{ source: 'vector', success: false }]);
+  w.gate.release();
+  await flush();
+  expect(contents()).toEqual(['别的会话在途的']);
+  expect(await mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it.each(['all', 'session'] as const)('没有记忆后端时清空向量（%s）：照样清掉，清完存盘', async scope => {
+  const { start, entries, contents } = await setup();
+  entries.push({ sessionId, content: '已有的' }, { sessionId: 'webui:other', content: '别的会话的' });
+  const w = await start({ withoutMemory: true });
+  const saved: unknown[][] = [];
+  const store = w.host.services.use.get(vectorstore)!;
+  vi.spyOn(store, 'save').mockImplementation(async () => void saved.push(contents()));
+  await w.clear(scope);
+  expect(saved).toEqual([scope === 'all' ? [] : ['别的会话的']]);
+});
+
 it('回滚的向量还在一条条删时撤销回滚：放回的收录排在删除后面，不被删掉', async () => {
   const { start, mem, contents } = await setup();
   const w = await start({ concurrency: 10 });

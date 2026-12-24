@@ -2,7 +2,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
@@ -30,11 +30,11 @@ const FILE = 'vectors.json';
 const REWRITES = 'memory-vector-rewrites';
 
 let dir: string;
-const disk = { full: false, ms: 0 };
+const disk = { full: false, ms: 0, writes: 0 };
 const apps: App[] = [];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'zz-vector-disk-'));
-  Object.assign(disk, { full: false, ms: 0 });
+  Object.assign(disk, { full: false, ms: 0, writes: 0 });
 });
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
@@ -45,6 +45,7 @@ const local = (uri: string) => join(dir, uri.split('/').pop()!);
 const diskStorage = {
   readFile: (uri: string) => readFile(local(uri), 'utf-8'),
   async writeFile(uri: string, data: string) {
+    disk.writes++;
     if (disk.ms) await new Promise(resolve => setTimeout(resolve, disk.ms));
     if (disk.full) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
     await writeFile(local(uri), data);
@@ -122,6 +123,16 @@ async function start() {
   };
 }
 
+/** 停下，数据目录换成此刻的拷贝：它就是这时崩溃留下的样子 */
+async function crash(w: Awaited<ReturnType<typeof start>>) {
+  const crashed = mkdtempSync(join(tmpdir(), 'zz-vector-crash-'));
+  cpSync(dir, crashed, { recursive: true });
+  await w.stop();
+  rmSync(dir, { recursive: true, force: true });
+  dir = crashed;
+  disk.ms = 0;
+}
+
 it('盘写满时说的话：停下、腾出空间再启动，补进向量库，补完不留重做记录', async () => {
   const w = await start();
   await w.say(2, '写满前');
@@ -179,6 +190,61 @@ it.each(['all', 'session'] as const)('盘写满时清空向量（%s）：报没�
     { success: false, message: '向量清空失败：ENOSPC: no space left on device, write' },
   ]);
   expect(saved()).toEqual(['原文']);
+});
+
+describe.each(['all', 'session'] as const)('盘写满时回滚与改写，随后清空向量（%s）', scope => {
+  async function setup() {
+    const w = await start();
+    await w.say(2, '回滚的');
+    await w.say(3, '原文');
+    disk.full = true;
+    await w.rollback(2);
+    await w.rewrite(3, '改写后');
+    return w;
+  }
+
+  it('没清成：停下、腾出空间再启动，回滚的照样删掉，改写的换成新正文', async () => {
+    const w = await setup();
+    expect(await w.clear(scope)).toMatchObject([{ success: false }]);
+    await w.stop();
+    expect(saved()).toEqual(['回滚的', '原文']);
+
+    disk.full = false;
+    const again = await start();
+    await vi.waitFor(async () => expect(await again.redos()).toEqual([]));
+    expect(saved()).toEqual(['改写后']);
+  });
+
+  it('没清成，这次运行里腾出了空间：又有收录成功时照记录做完', async () => {
+    const w = await setup();
+    await w.clear(scope);
+    disk.full = false;
+    await w.say(4, '之后');
+    await vi.waitFor(async () => expect(await w.redos()).toEqual([]));
+    expect(saved()).toEqual(['改写后', '之后']);
+  });
+
+  it('清成了：记录一并去掉，再启动也不收回来', async () => {
+    const w = await setup();
+    disk.full = false;
+    expect(await w.clear(scope)).toMatchObject([{ success: true }]);
+    expect(await w.redos()).toEqual([]);
+    await w.stop();
+    await start();
+    expect(saved()).toEqual([]);
+  });
+
+  it('清空还在写盘时崩溃：再启动，回滚的照样删掉，改写的换成新正文', async () => {
+    const w = await setup();
+    Object.assign(disk, { full: false, ms: 300, writes: 0 });
+    const clearing = w.clear(scope);
+    await vi.waitFor(() => expect(disk.writes).toBe(1));
+    await crash(w);
+    await clearing;
+    const again = await start();
+    await vi.waitFor(async () => expect(await again.redos()).toEqual([]));
+    expect(saved()).toEqual(['改写后']);
+  });
 });
 
 // 数据文件读不懂的这次运行：文件原样留着等人修，这段时间说的、改的都要在修好重载之后补上
@@ -261,13 +327,7 @@ it('回滚之后还在写盘时崩溃：再启动，盘上也没有它了', asyn
   await w.say(3, '回滚的');
   disk.ms = 100;
   await w.rollback(3);
-  // 此刻的数据目录就是崩溃留下的样子
-  const crashed = mkdtempSync(join(tmpdir(), 'zz-vector-crash-'));
-  cpSync(dir, crashed, { recursive: true });
-  await w.stop();
-  rmSync(dir, { recursive: true, force: true });
-  dir = crashed;
-  disk.ms = 0;
+  await crash(w);
   expect(saved()).toEqual(['留着的', '回滚的']);
 
   await start();
