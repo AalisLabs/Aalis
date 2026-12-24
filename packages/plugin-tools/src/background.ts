@@ -616,7 +616,7 @@ export class BackgroundTasks implements BackgroundTaskService {
    * （让出位置）之后写的不收：命令自己放到后台的子进程还占着管道时写得进来，结束的任务的输出不再变，位置才靠得住
    */
   private write(call: Call, ctx: ToolCallRequest, text: string): void {
-    if (!text) return;
+    if (!text || !this.calls.has(call)) return;
     const sent = call.output.end;
     call.output.append(text, Date.now());
     const record = call.record;

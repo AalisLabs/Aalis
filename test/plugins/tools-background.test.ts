@@ -786,6 +786,53 @@ describe('输出口', () => {
     expect(w.outputs()).toEqual([]);
   });
 
+  // 命令自己放到后台的子进程占着输出的管道，命令返回之后还写得进来
+  it('处理函数返回之后再写的不收：任务的输出、最后一行与最后输出时间停在那一刻，在前台结束的也不再发 tool:output', async () => {
+    const w = world();
+    w.slow();
+    const { taskId } = parse(await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx));
+    w.runs[0].ctx.output?.('zz-early\n');
+    w.runs[0].finish();
+    await flush();
+    const look = async () => [
+      w.tasks.output(String(taskId)),
+      w.tasks.list(),
+      await w.registry.execute('background_list', {}, turn().ctx),
+      await w.registry.execute('background_output', { taskId }, turn().ctx),
+    ];
+    const ended = await look();
+    expect(ended[0]).toEqual({ text: 'zz-early\n', end: 9, truncated: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    w.runs[0].ctx.output?.('zz-late\n');
+    expect(await look()).toEqual(ended);
+
+    const foreground = w.registry.execute('zz_slow', {}, turn().ctx);
+    await flush();
+    w.runs[1].ctx.output?.('zz-early\n');
+    w.runs[1].finish();
+    await foreground;
+    w.runs[1].ctx.output?.('zz-late\n');
+    expect(w.outputs().map(chunk => chunk.text)).toEqual(['zz-early\n']);
+  });
+
+  it('被打断的任务在它的处理函数返回之前，收尾时写的照样收，最后一行与最后输出时间跟着变', async () => {
+    const w = world();
+    const off = w.slow('zz_slow', { hang: true });
+    const { taskId } = parse(await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx));
+    off();
+    expect(w.tasks.list()[0].status).toBe('interrupted');
+    w.runs[0].ctx.output?.('zz-closing\n');
+    const closed = { lastLine: 'zz-closing', lastOutputAt: Date.now() };
+    expect(w.tasks.output(String(taskId))?.text).toBe('zz-closing\n');
+    expect(w.tasks.list()[0]).toMatchObject(closed);
+    w.runs[0].finish();
+    await flush();
+    await vi.advanceTimersByTimeAsync(1000);
+    w.runs[0].ctx.output?.('zz-late\n');
+    expect(w.tasks.output(String(taskId))?.text).toBe('zz-closing\n');
+    expect(w.tasks.list()[0]).toMatchObject(closed);
+  });
+
   it('最后一行与最后输出时间变了发 background:changed，但不写盘', async () => {
     const w = world();
     const store = memoryStore();
