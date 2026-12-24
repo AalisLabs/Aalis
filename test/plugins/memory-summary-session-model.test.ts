@@ -23,7 +23,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { BASE_TIMESTAMP, fakeSummaryLLM, userLine } from '../fixtures/memory-summary.js';
+import { BASE_TIMESTAMP, fakeSummaryLLM, shortening, sizedSummary, userLine } from '../fixtures/memory-summary.js';
 import { holdStep } from '../helpers/hold-step.js';
 import { settledFlag } from '../helpers/settling.js';
 
@@ -72,7 +72,11 @@ async function setup({
   apps.push(app);
   await registerHubs(app);
   const summaryLLM = fakeSummaryLLM();
-  const sessionLLM = fakeSummaryLLM({ contextLength: 64_000, maxOutputTokens: 2000 });
+  const sessionLLM = fakeSummaryLLM({
+    contextLength: 64_000,
+    maxOutputTokens: 2000,
+    reply: request => stub.direct(shortening(request)),
+  });
   const host = app.bind({
     provide,
     events,
@@ -98,6 +102,8 @@ async function setup({
     room: 1_000_000,
     density: 1,
     reply: async (): Promise<FollowUpReply> => ({ content: '【保留原文】无\n【目标】ZZ 摘要', finishReason: 'stop' }),
+    /** 会话的模型答本插件自己发的请求；shorten 为真时是缩短摘要的 */
+    direct: async (_shorten: boolean) => 'SUMMARY-TEXT',
   };
   if (withAgent) {
     host.provide.use(agent, {
@@ -590,10 +596,49 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(s.statuses).toEqual(['start', 'done']);
   });
 
-  it.each([
-    ['一时的失败（限速、断开）', TransientError],
-    ['服务商明说不给用（密钥不对、欠费）', DeniedError],
-  ])('接着问时%s：没压成，什么都不动，报 error，不另发请求', async (_name, Failure) => {
+  it('接着问写完的摘要太长：用会话的模型另发一次请求缩短，存短的那一份', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.conversation(4);
+    s.stub.reply = async () => ({ content: `${sizedSummary(3000, '写好的')}\n【保留原文】#4`, finishReason: 'stop' });
+    s.stub.direct = async () => sizedSummary(500, '短的');
+
+    await s.compress();
+
+    expect(s.sessionLLM.requests.map(shortening)).toEqual([true]);
+    expect(s.sessionLLM.text()).toContain('写好的');
+    expect(s.summaryLLM.requests).toEqual([]);
+    expect(await s.summaryOf()).toBe(sizedSummary(500, '短的'));
+    expect((await s.active()).map(m => m.content)).toEqual([long(3), MARKER.content]);
+  });
+
+  it('已有的摘要太长：不接着问，用会话的模型先缩短它、再照原来的做法合并', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.conversation(4);
+    await s.host.memory.use.saveMetadata('summary', s.session.id, { summary: sizedSummary(3000, '旧的') });
+    s.stub.direct = async shorten => (shorten ? sizedSummary(500, '短的') : '【目标】ZZ-MERGED\n【保留原文】无');
+
+    await s.compress();
+
+    expect(s.composed).toEqual([]);
+    expect(s.sessionLLM.requests.map(shortening)).toEqual([true, false]);
+    expect(s.sessionLLM.text()).toContain(`以下是之前的对话摘要：\n${sizedSummary(500, '短的')}`);
+    expect(s.summaryLLM.requests).toEqual([]);
+    expect(await s.summaryOf()).toBe('【目标】ZZ-MERGED');
+  });
+
+  it('缩短接着问写完的摘要途中会话被清空：没压成，不写摘要', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.conversation(4);
+    s.stub.reply = async () => ({ content: sizedSummary(3000, '写好的'), finishReason: 'stop' });
+    s.stub.direct = async () => {
+      await s.clear();
+      return sizedSummary(500, '短的');
+    };
+    await expect(s.compress()).rejects.toThrow('压缩期间会话被清空或回滚');
+    expect(await s.summaryOf()).toBeUndefined();
+  });
+
+  it('接着问时一时的失败（限速、断开）：没压成，什么都不动，报 error', async () => {
     const s = await setup({ config: { compressWithSessionModel: true } });
     const history = await s.conversation(4);
     s.stub.reply = async () => {

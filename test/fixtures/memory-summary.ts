@@ -82,6 +82,23 @@ export const systemOf = (request: ChatModelRequest) => String(request.messages[0
 /** 提示词里写的摘要预算 */
 export const budgetOf = (request: ChatModelRequest) => Number(/合计约 (\d+) tokens/.exec(systemOf(request))?.[1]);
 
+/** 工作模板的各小节 */
+export const WORK_TITLES = ['目标', '做过的决定', '改过的文件', '未完成的事'];
+
+/** 估出来恰好 tokens 的摘要，各小节照 titles，第一节里写上 mark */
+export function sizedSummary(tokens: number, mark: string, titles = WORK_TITLES): string {
+  const [first, ...rest] = titles.map(title => `【${title}】\n`);
+  const text = (fill: string) => `${first}${mark}${fill}\n${rest.join('无\n')}无`;
+  // 一个「长」1.5 token，夹在汉字之间的一个 a 是 1 token
+  let fill = '长'.repeat(Math.floor((tokens - estimateTextTokens(text(''))) / 1.5));
+  if (estimateTextTokens(text(fill)) < tokens) fill = `a${fill}`;
+  if (estimateTextTokens(text(fill)) !== tokens) throw new Error('凑不出这个长度');
+  return text(fill);
+}
+
+/** 这次请求是请模型把一份摘要缩短 */
+export const shortening = (request: ChatModelRequest) => systemOf(request).includes('把它缩短');
+
 /** 请求里交给摘要模型的这一块对话（不含提示语与已有摘要） */
 export const conversationOf = (request: ChatModelRequest) => {
   const content = String(request.messages.at(-1)?.content ?? '');

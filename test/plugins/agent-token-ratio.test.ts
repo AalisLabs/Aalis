@@ -28,6 +28,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { shortening, sizedSummary } from '../fixtures/memory-summary.js';
 import { callTool, stepModelPlugin } from '../fixtures/step-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -1717,4 +1718,18 @@ it('压不掉的部分占去大半预算：放不下、丢了早先的话的那�
   }
   expect(s.steps).toEqual(['start', 'done']);
   expect(lost).toBeLessThanOrEqual(1);
+});
+
+it.each([
+  ['与估算一致', AS_ESTIMATED],
+  ['比估算密三成', { cjk: 1.95, other: 1.3 / 3.5 }],
+])('存着的摘要比换上的模型的窗口还大、%s：每一轮都看得到上一句，压得成', async (_name, price) => {
+  const s = await boot({ window: 8192, output: 2048, price });
+  await s.host.memory.use.saveMetadata('summary', SESSION, { summary: `【目标】${'some words here '.repeat(3000)}` });
+  for (let k = 1; k <= 10; k++) {
+    await s.say(`<话${k}>${chinese(60)}`);
+    if (k > 1 && !s.steps.length) expect(has(s.requests.at(-1)!, `<话${k - 1}>`), `第 ${k} 句`).toBe(true);
+  }
+  expect(s.steps.slice(0, 2)).toEqual(['start', 'done']);
+  expect(s.steps).not.toContain('error');
 });

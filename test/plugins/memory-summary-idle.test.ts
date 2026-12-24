@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CheckpointState } from '../../packages/api-checkpoint/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { DeniedError } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
@@ -56,6 +57,30 @@ it('到点时下一轮还没答完：不压', async () => {
   await wait(10 * MINUTE);
   expect(compressions()).toBe(0);
   await turn.end();
+});
+
+it('到点时正在手动压：跳过，不算没压成一次，手动的没压成之后下一轮到线照常压', async () => {
+  const gate = deferred();
+  let first = true;
+  const llm = fakeSummaryLLM({
+    reply: async () => {
+      if (!first) return '新的';
+      first = false;
+      await gate.promise;
+      throw new DeniedError({ i18n: 'test', key: 'k', source: '欠费' });
+    },
+  });
+  const { host, memory, compression, app } = await setupSummary({ compressWhenIdle: true }, llm.model);
+  apps.push(app);
+  await seed(memory, 6);
+  await endTurn(host, 's', QUIET);
+  const manual = compression.compress('s', { reason: 'manual' }).catch(() => 'failed');
+  await vi.waitFor(() => expect(llm.requests).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(4 * MINUTE);
+  gate.resolve();
+  expect(await manual).toBe('failed');
+  await endTurn(host, 's', { used: 900, compressible: 500 });
+  await vi.waitFor(async () => expect(await memory.getMetadata('summary', 's')).toMatchObject({ summary: '新的' }));
 });
 
 it('静置多久与到压缩线的多少照设的来', async () => {

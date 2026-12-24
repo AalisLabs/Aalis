@@ -62,8 +62,19 @@ const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 const physicalOf = (model: LLMModel) =>
   Math.min(model.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(model.contextLength / 4));
 
+/** 文字开头估出来不超过 maxTokens 的那一段，截掉了后面的时末尾接上 note */
+const cutTo = (text: string, maxTokens: number, note = '') =>
+  largestFitting(0, text.length, chars => truncateChars(text, chars, note), maxTokens);
+
 /** 摘要预算的下限：比例乘出来很少（小窗口、小比例）、要压的内容很少时也留够写全各小节的篇幅；压缩线的四分之一与物理上限仍压过它 */
 const MIN_BUDGET = 1000;
+
+/** 摘要估出来超过预算这么多倍的算太长，单独请模型缩短一次（见 shorten） */
+const TOO_LONG = 1.5;
+const tooLong = (summary: string, budget: number) => estimateTextTokens(summary) > TOO_LONG * budget;
+
+/** 表示关着思考的档位值 */
+const THINKING_OFF = ['off', 'none'];
 
 /** 后台压缩连续没压成时，两次尝试之间至多隔这么多轮 */
 const MAX_RETRY_INTERVAL_TURNS = 32;
@@ -235,6 +246,9 @@ const KEEP_TITLE = '【保留原文】';
 /** 只列编号：去掉编号与「无」之后只剩空白、标点与符号 */
 const listsIds = (text: string) => !text.replace(/[#＃]\d+|无/g, '').replace(/[\s\p{P}\p{S}]/gu, '');
 
+/** 去掉一行开头的空白与标记，认标题用 */
+const unmarked = (line: string) => line.replace(/^[\s#＃*>-]+/, '');
+
 /**
  * 拆开摘要模型的回复：以【保留原文】开头的标题行（取这一行余下的部分）连同紧随其后、只列编号的各行是一个保留段，遇到别的行
  * 就结束；其余各行是摘要。保留段在前在后都认得，摘要正文里的 #数字不在保留段里。有几个保留段时都不进摘要，编号认最后一个；
@@ -245,8 +259,7 @@ function parseSummary(text: string): { summary: string; keep?: string } {
   let keep: string[] | undefined;
   let segment: string[] | undefined;
   for (const line of text.split('\n')) {
-    // 只去掉标题候选行开头的空白与标记，正文保留原样。
-    const title = line.replace(/^[\s#＃*>-]+/, '');
+    const title = unmarked(line);
     if (title.startsWith(KEEP_TITLE)) {
       segment = [title.slice(KEEP_TITLE.length)];
       keep = segment;
@@ -435,13 +448,18 @@ function instructions({ scene, sections }: SummaryTemplate, budget: number, keep
   ].join('\n');
 }
 
-/** 两种请求共用的要求：挑原文的规则、输出的格式与小节，加上预算（摘要与保留的原文合计）与保留上限 */
+/** 各种请求共用的要求：摘要分哪几节、怎么写 */
+const sectionRules = (sections: SummaryTemplate['sections']) => [
+  '按下面的小节依次输出，每节以小节标题（连同【】）单独一行开头，标题照写、顺序不变；某一小节没有内容时写「无」。',
+  ...sections.map(([title, content]) => `【${title}】${content}`),
+];
+
+/** 两种压缩请求共用的要求：挑原文的规则、输出的格式与小节，加上预算（摘要与保留的原文合计）与保留上限 */
 function summaryRules(sections: SummaryTemplate['sections'], budget: number, keepCap: number): string[] {
   return [
     '值得原样保留的典型：正在进行的话题、未完成的事项、用户的明确指令、代码或数据原文。不必因为是最近几条就保留，按内容取舍。',
     '保留的原文会按原来的顺序原样接在摘要之后，但摘要仍要覆盖全部对话：挑出保留的部分照常概括，不必逐字复述。',
-    '按下面的小节依次输出，每节以小节标题（连同【】）单独一行开头，标题照写、顺序不变；某一小节没有内容时写「无」。',
-    ...sections.map(([title, content]) => `【${title}】${content}`),
+    ...sectionRules(sections),
     `最后一行写${KEEP_TITLE}，后面列出要保留的编号，如 #3 #12；一条都不留时写「无」。`,
     `摘要与保留的原文合计约 ${budget} tokens（约 ${budget * 4} 个英文字符，或约 ${Math.floor(budget / 1.5)} 个中文字符），其中保留的原文合计不超过 ${keepCap} tokens，按编号后标的 token 数计；摘要写多少、原文留多少由你权衡，每个小节都要完整输出。`,
   ];
@@ -480,6 +498,31 @@ function followUpRequest(
     ...(earlier.length > 0 ? ['以下是更早的对话（上文里没有）：', ...earlier] : []),
     ...(todo ? [todo] : []),
   ].join('\n');
+}
+
+/**
+ * 缩短一份太长的摘要的请求：只给这份摘要、场合与各小节的要求，不带对话。长度按它自己的字符数折算，不写 token：一个 token 合几个字
+ * 各家分词不同，按估算换算出的字数与 token 数对不上，写多长就看模型照哪个
+ */
+function shortenRequest({ scene, sections }: SummaryTemplate, summary: string, budget: number) {
+  const size = estimateTextTokens(summary);
+  const system = [
+    `你是对话摘要助手。给你的是一份写得太长的对话摘要，把它缩短，不添新内容。${scene}`,
+    ...sectionRules(sections),
+  ].join('\n');
+  const user = [
+    `要缩短的摘要：\n${summary}\n`,
+    `上面这份摘要有 ${summary.length} 个字符，缩短后整份至多 ${Math.floor((summary.length * budget) / size)} 个字符，约是它的 ${Math.round((100 * budget) / size)}%：照抄一遍一定会超，要重写。按这个次序去掉：一、已经过去、没有下文的话题与闲聊、做事的经过；二、已经得到回答的问题；三、同一件事的重复说法，谁怎么说的细节。`,
+    '约定、决定、数字、路径、链接、承诺、对助手的请求、还在等谁回答的问题、没做完的事，只要还作数就一条不少，每条写成一行短句。',
+  ].join('\n');
+  return { system, user };
+}
+
+/** 各小节的标题都在，各写一遍，次序不变 */
+function hasSections(summary: string, sections: SummaryTemplate['sections']): boolean {
+  const titles = sections.map(([title]) => `【${title}】`);
+  const written = summary.split('\n').flatMap(line => titles.filter(title => unmarked(line).startsWith(title)));
+  return written.join() === titles.join();
 }
 
 // ===== 摘要存储 =====
@@ -702,21 +745,19 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 调一次摘要模型，拆出摘要与保留段（parseSummary）：模型失败、流式中途断开、在输出上限处停下或摘要为空都以原因抛出。
-   * 有已有摘要时要求在它的同名小节上合并
+   * 调一次摘要模型，拆出摘要与保留段（parseSummary）：模型失败、流式中途断开、在输出上限处停下或摘要为空都以原因抛出
    */
   async function askSummaryModel(
     model: LLMModel,
     sessionId: string,
     system: string,
+    user: string,
     maxTokens: number,
-    previous: string | undefined,
-    conversation: string,
     signal: AbortSignal,
   ): Promise<{ summary: string; keep?: string }> {
     const messages: Message[] = [
       { role: 'system', content: system },
-      { role: 'user', content: summaryRequest(previous, conversation) },
+      { role: 'user', content: user },
     ];
     // 后台调用档位：摘要是机械压缩任务，思考只增加耗时。
     const request = {
@@ -756,6 +797,65 @@ async function run(caps: Caps): Promise<void> {
     }
     signal.throwIfAborted();
     return summaryOf(response);
+  }
+
+  /**
+   * 摘要太长（tooLong）时单独请模型缩短一次，交回短的那一份；不长的原样交回。没缩成的（模型失败、在输出上限处停下、为空、小节不齐或
+   * 次序变了、没有变短）交回原来那份，记告警：它是完整的，压缩照样算成。这期间会话被清空、回滚或本插件开始关的，以中止原因抛出。
+   *
+   * merging 为真时这一份接着要与新的对话合并。它可能是在窗口大得多的模型上写的，装不进这个窗口又不截，就一直缩不成、合并不了，这个
+   * 会话之后再也压不了：照估算装得下的整份送去，装不下的从末尾截到窗口余下的四分之三（与压缩的请求一样），不收的与压缩的请求照同一套
+   * 重发（见 sendFitting）。截过又缩成了的，告警里写明截掉多少
+   *
+   * 后台档位明写着关思考的，输出里只有正文，输出上限取预算的 TOO_LONG 倍，写得没完的早些停。上限按实报的 token、预算按估算：估算
+   * 多半偏多，数字密的少估两三成，写到预算的那一份至多实报预算的 1.43 倍，不会被截断；预算不超过物理上限的三分之二，这个上限也就
+   * 不超过它。别的模型思考可能算在输出上限里，与压缩的请求一样取物理上限
+   */
+  async function shorten(
+    model: LLMModel,
+    sessionId: string,
+    template: SummaryTemplate,
+    summary: string,
+    budget: number,
+    signal: AbortSignal,
+    merging = false,
+  ): Promise<string> {
+    if (!tooLong(summary, budget)) return summary;
+    const maxTokens = THINKING_OFF.includes(model.thinking?.background ?? '')
+      ? Math.floor(TOO_LONG * budget)
+      : physicalOf(model);
+    const size = estimateTextTokens(summary);
+    const whole = shortenRequest(template, summary, budget);
+    const prompt = estimateTextTokens(whole.system) + estimateTextTokens(whole.user) - size;
+    const space = model.contextLength - maxTokens;
+    const safe = Math.floor(space * 0.75) - prompt;
+    const note = '\n…（后面的放不下，截掉了）';
+    let given = summary;
+    const send = (room: number, share: number) => {
+      given = cutTo(summary, room, note);
+      const { system, user } = shortenRequest(template, given, Math.floor(budget * share));
+      return askSummaryModel(model, sessionId, system, user, Math.ceil(maxTokens * share), signal);
+    };
+    try {
+      const { summary: shorter } = await (merging
+        ? sendFitting(sessionId, size + prompt > space ? safe : size, Math.min(size, safe), send)
+        : send(size, 1));
+      const left = estimateTextTokens(shorter);
+      if (!hasSections(shorter, template.sections) || left >= size) throw new Error('小节不齐，或没有变短');
+      const done = `摘要约 ${size} token，预算 ${budget}，已缩短到约 ${left}`;
+      if (given === summary) logger.use.info(`${done}: session=${sessionId}`);
+      else {
+        const cut = summary.length - (given.length - note.length);
+        logger.use.warn(`${done}；整份放不进摘要模型的窗口，末尾 ${cut} 个字截掉了: session=${sessionId}`);
+      }
+      return shorter;
+    } catch (err) {
+      signal.throwIfAborted();
+      // 服务商明说不给用的，接着合并也一样：当场报它的原因
+      if (merging && isDenied((err as Error).cause)) throw err;
+      logger.use.warn(`摘要约 ${size} token，预算 ${budget}，没缩成，用原来那份: session=${sessionId}`, err);
+      return summary;
+    }
   }
 
   /** 中止由调用方按信号处理，其余错误标为模型调用失败。 */
@@ -822,50 +922,60 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 把归档段里从最早起、一次请求装得下的单位连同已有摘要交给摘要模型，得到新摘要与挑中、原样保留的单位。一次压缩只发一次请求：
+   * 把归档段里从最早起、一次请求装得下的单位连同已有摘要交给摘要模型，得到新摘要与挑中、原样保留的单位。对话只发一次请求：
    * 分几次发、每次接着上一次的摘要改写时，摘要一次比一次长，写到输出上限就整次作废，作废又让下一次要压的更多；装不下的单位因此
    * 留在活跃历史里，等下一次压缩。返回归档段截到哪里（count：压进去的最后一条之后；全部压进去时是整段）与其中没压进去、照留的
    * 各条（stay：排在工具组之后、夹在组里的别的消息）。
+   * 已有的摘要太长时先缩短再合并：拿长的去合并，写出来的更长、常写到输出上限。写完的太长时也缩短一次（见 shorten），保留的原文
+   * 按缩短后的那份算还放得下多少。
    * 预算按这个会话的压缩线算、不超过这次要压的内容（见 summaryBudget），摘要与保留的原文合计约为它；保留上限是
    * min(预算, ⌊比例 × 这次新压的对话⌋)，不算已有摘要：新压的少时留得很少。它按 token 算，落定时另限条数（见 commitCompression）。
    * 请求的输出上限是物理上限，不随预算变：会思考的模型把思考也算在输出上限里，思考多长由模型定，按预算算的上限会被思考用光、
    * 正文为空。预算不超过物理上限的三分之二：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密。请求的输入加
    * 输出上限要装进摘要模型的窗口，输入按估算算，实际分词可能比估算密，只用窗口余下的四分之三；去掉系统提示、已有摘要与请求里的固定
    * 文字，余下的是放对话的 token（容量）。
-   * 容量按全部单位的提示词算：压进去的只是其中一部分时预算与保留上限只会更小，提示词不会更长。待办那一段排在最后，先给它留出地方
-   * （至多容量的一半）；单位按带编号标注算（编不上号的只会更短），从最早的起装到装不下为止；第一个就装不下（一条很长的消息）时
-   * 截到装得下、不编号。模型服务没接受、说不清是不是太长的，原样再发一次，还不收的照这次实际要压的少压一些再发（见 sendFitting）。
-   * 会话在请求期间被清空过的，作废
+   * 容量按全部单位的提示词算：压进去的只是其中一部分时预算与保留上限只会更小，提示词不会更长。待办那一段排在最后，先给它留出地方（至多容量的一半）；单位按带编号标注算（编不上号的只会更短），从最早的起装到
+   * 装不下为止；第一个就装不下（一条很长的消息）时截到装得下、不编号。模型服务没接受、说不清是不是太长的，容量减半再发，至多两次；
+   * 要压的占不到容量一半的，当成别的错。会话在请求期间被清空过的，作废
    */
   async function summarize(
     model: LLMModel,
     sessionId: string,
     span: Message[],
     units: Unit[],
-    previous: string | undefined,
+    existing: string | undefined,
     pending: PendingCompression,
   ): Promise<Compressed> {
     const template = templateOf(sessionId);
     const todo = await todoOf(template, sessionId);
     pending.signal.throwIfAborted();
     const physical = physicalOf(model);
-    /** 这些单位连同待办压成一次时的预算、保留上限与系统提示 */
-    const planOf = (tokens: number) => {
-      const { budget, keepCap } = allowance(sessionId, physical, previous, tokens);
+    const total = transcriptTokens(units, todo);
+    const previous =
+      existing === undefined
+        ? undefined
+        : await shorten(
+            model,
+            sessionId,
+            template,
+            existing,
+            allowance(sessionId, physical, existing, total).budget,
+            pending.signal,
+            true,
+          );
+    /** 这些单位连同待办压成一次、至多输出 maxTokens 时的预算、保留上限与系统提示 */
+    const planOf = (tokens: number, maxTokens: number) => {
+      const { budget, keepCap } = allowance(sessionId, maxTokens, previous, tokens);
       return { budget, keepCap, system: instructions(template, budget, keepCap) };
     };
-    const total = transcriptTokens(units, todo);
-    const fullPlan = planOf(total);
     const room =
       Math.floor((model.contextLength - physical) * 0.75) -
-      estimateTextTokens(fullPlan.system) -
+      estimateTextTokens(planOf(total, physical).system) -
       estimateTextTokens(summaryRequest(previous, ''));
     if (room < MIN_ROOM) {
       throw new TextError(t('windowTooSmall', { contextLength: model.contextLength, maxTokens: physical }));
     }
-    const cutTo = (text: string, maxTokens: number) =>
-      largestFitting(0, text.length, chars => truncateChars(text, chars), maxTokens);
-    const press = async (capacity: number): Promise<Compressed> => {
+    const press = async (capacity: number, share: number): Promise<Compressed> => {
       const tail = todo && cutTo(todo, Math.floor(capacity / 2) - 1);
       let left = capacity - (tail ? estimateTextTokens(tail) + 1 : 0);
       const taken: Unit[] = [];
@@ -877,23 +987,32 @@ async function run(caps: Caps): Promise<void> {
       }
       let clipped: Clipped | undefined;
       if (taken.length === 0) {
+        // 工具组有好几行：都截到同样长，每条结果都留着开头
         const { at, text } = units[0];
-        const opening = cutTo(text, left - 1);
-        taken.push({ ...units[0], text: opening, whole: false });
-        clipped = clippedOf(span[at[0]], text, opening.length);
+        const [head, ...results] = text.split('\n');
+        const cut = largestFitting(
+          0,
+          text.length,
+          chars => [truncateChars(head, chars), ...results.map(line => truncateChars(line, chars, '…'))].join('\n'),
+          left - 1,
+        );
+        taken.push({ ...units[0], text: cut, whole: false });
+        clipped = clippedOf(span[at[0]], head, cut.split('\n', 1)[0].length);
       }
       const rest = units.slice(taken.length);
       const count = rest.length === 0 ? span.length : taken.reduce((last, unit) => Math.max(last, ...unit.at), 0) + 1;
-      const { budget, keepCap, system } =
-        rest.length === 0 && taken[0] === units[0] ? fullPlan : planOf(transcriptTokens(taken, todo));
+      const maxTokens = Math.ceil(physical * share);
+      const { budget, keepCap, system } = planOf(transcriptTokens(taken, todo), maxTokens);
       const offered = numberUnits(taken, keepCap);
       const lines = offered.map(unit => unit.text);
       if (tail) lines.push(tail);
       const conversation = lines.join('\n');
-      const reply = await askSummaryModel(model, sessionId, system, physical, previous, conversation, pending.signal);
-      const kept = keptOf(reply, offered, budget, keepCap, sessionId);
+      const user = summaryRequest(previous, conversation);
+      const reply = await askSummaryModel(model, sessionId, system, user, maxTokens, pending.signal);
+      const summary = await shorten(model, sessionId, template, reply.summary, budget, pending.signal);
+      const kept = keptOf({ ...reply, summary }, offered, budget, keepCap, sessionId);
       return {
-        summary: reply.summary,
+        summary,
         kept,
         count,
         stay: rest.flatMap(unit => unit.at).filter(i => i < count),
@@ -904,21 +1023,24 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * send 照给它的地方（放内容的，估算的 token）装好一次请求送去。没接受、说不清是不是太长的（Refused）原样再送一次，还不收的只放
-   * amount 的四分之三、三分之一，至多送四次；别的错与最后一次的照抛
+   * send 照给它的地方（放内容的，估算的 token）与申请几成输出装好一次请求送去。没接受、说不清是不是太长的（Refused）原样再送一次，还
+   * 不收的只放 amount 的四分之三、三分之一，申请的输出也裁到这几成（同 agent 被拒之后的重发：窗口填得比实际大时，输出上限自己就可能
+   * 占满实际的窗口），至多送四次；别的错与最后一次的照抛
    */
   async function sendFitting<T>(
     sessionId: string,
     room: number,
     amount: number,
-    send: (room: number) => Promise<T>,
+    send: (room: number, share: number) => Promise<T>,
   ): Promise<T> {
-    const fewer = [(amount * 3) / 4, amount / 3].map(Math.floor).filter(each => each >= MIN_ROOM);
-    const rooms = [room, room, ...fewer];
-    const last = rooms.pop()!;
-    for (const each of rooms) {
+    const fewer = [3 / 4, 1 / 3]
+      .map(share => ({ room: Math.floor(amount * share), share }))
+      .filter(each => each.room >= MIN_ROOM);
+    const tries = [{ room, share: 1 }, { room, share: 1 }, ...fewer];
+    const last = tries.pop()!;
+    for (const each of tries) {
       try {
-        return await send(each);
+        return await send(each.room, each.share);
       } catch (err) {
         if (!(err instanceof Refused)) throw err;
         logger.use.warn(`摘要模型没有接受请求，再发一次: session=${sessionId}`, err);
@@ -933,8 +1055,8 @@ async function run(caps: Caps): Promise<void> {
    * 更早的都排在在上文里的之前、在上文里的至少有一个，才接着问，否则这一次照原来的做法压（summarize），模型用 compose 收到的、
    * 会话的模型。物理上限、预算与保留上限同 summarize，按会话的模型与全部单位算，编号同 numberUnits。room 余下的不到物理上限时
    * 输出上限降到余下的，不到预算的一倍半（写不完）时同样照原来的做法压，问了没成、又不是等一会儿再试就能好的也是；目录列不完时只列最近的，
-   * 没列出的不能挑。接着问的只有一次请求，压进整个归档段；回复的拆法、挑中的单位同 summarize。续问现组上文也会等待，在 compose
-   * 交出请求前再检查一次中止信号
+   * 没列出的不能挑。已有的摘要太长时也照原来的做法压，那里先缩短它。接着问的只有一次请求，压进整个归档段；回复的拆法、写完的太长时
+   * 缩短一次、挑中的单位同 summarize。续问现组上文也会等待，在 compose 交出请求前再检查一次中止信号
    */
   async function followUpSummary(
     service: AgentService,
@@ -1003,6 +1125,8 @@ async function run(caps: Caps): Promise<void> {
       if (first === units.length) throw new CannotFollowUp(model, '请求里没有要压的对话');
       const physical = physicalOf(model);
       const limits = allowance(sessionId, physical, previous, transcriptTokens(units, todo));
+      if (previous !== undefined && tooLong(previous, limits.budget))
+        throw new CannotFollowUp(model, '已有的摘要太长，要先缩短');
       const numbered = numberUnits(units, limits.keepCap);
       const earlier = numbered.slice(0, first);
       const texts = earlier.map(unit => unit.text);
@@ -1042,9 +1166,10 @@ async function run(caps: Caps): Promise<void> {
     }
     pending.signal.throwIfAborted();
     const parsed = summaryOf(reply);
-    const { offered, budget, keepCap } = offer!;
-    const kept = keptOf(parsed, offered, budget, keepCap, sessionId);
-    return { summary: parsed.summary, kept, count: span.length, stay: [] };
+    const { offered, budget, keepCap, model } = offer!;
+    const summary = await shorten(model, sessionId, template, parsed.summary, budget, pending.signal);
+    const kept = keptOf({ ...parsed, summary }, offered, budget, keepCap, sessionId);
+    return { summary, kept, count: span.length, stay: [] };
   }
 
   /**
@@ -1211,7 +1336,7 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // === 贡献：在 LLM 调用前注入摘要（agent:prompt / context 槽）===
-  // 不按预算截断：生成时的 maxTokens 已是上限；换了窗口更小的模型时，下一次压缩会重写摘要，期间由硬裁剪兜底
+  // 不按预算截断：太长的在存下之前缩短过一次；换了窗口更小的模型时，下一次压缩会重写它（太长的先缩短），期间由硬裁剪兜底
   contributions.use.contribute('agent:prompt', {
     id: 'memory-summary',
     anchor: 'context',
@@ -1312,7 +1437,7 @@ async function run(caps: Caps): Promise<void> {
     if (sessionManager.present && sessionManager.use.getSession(sessionId)?.parentId) return;
     const timer = setTimeout(() => {
       waiting.delete(timer);
-      if (openTurns.get(sessionId) !== data.turnId) return;
+      if (openTurns.get(sessionId) !== data.turnId || busy(sessionId)) return;
       logger.use.info(`${idleSeconds} 秒没有新的一轮，后台压缩: session=${sessionId}`);
       compressInBackground(sessionId);
     }, idleSeconds * 1000);
@@ -1329,24 +1454,19 @@ async function run(caps: Caps): Promise<void> {
       return;
     }
     const matches = (id: string) => data.scope === 'all' || id === data.sessionId;
-    const resetTurns = () => {
-      if (data.scope === 'all') {
-        turnUsages.clear();
-        lastUsages.clear();
-        failures.clear();
-        openTurns.clear();
-      } else if (data.sessionId) {
-        turnUsages.delete(data.sessionId);
-        lastUsages.delete(data.sessionId);
-        failures.delete(data.sessionId);
-        openTurns.delete(data.sessionId);
+    const forget = (...tables: Map<string, unknown>[]) => {
+      for (const table of tables) {
+        if (data.scope === 'all') table.clear();
+        else if (data.sessionId) table.delete(data.sessionId);
       }
     };
     const provider = selectedMemory();
-    resetTurns();
+    forget(turnUsages, failures, openTurns);
     await withoutCompression(matches, async () => {
       await next();
-      resetTurns();
+      forget(turnUsages, failures, openTurns);
+      // 没清成的，历史还在，压缩线照旧按最近一次用量算
+      if (historyCleared(data)) forget(lastUsages);
       if (!explicit && !historyCleared(data)) return;
 
       try {

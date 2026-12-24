@@ -14,6 +14,7 @@ import {
   conversationOf,
   endTurn,
   fakeSummaryLLM,
+  requestTokens,
   setupSummary,
   systemOf,
   usageEvent,
@@ -238,6 +239,41 @@ describe('plugin-memory-summary: 单位与编号', () => {
     expect((await memory.getMetadata('summary', 's'))?.clipped).toBeUndefined();
   });
 
+  it('第一个单位是装不下的一组工具调用：各行一起截到同样长，每条结果都看得到开头', async () => {
+    const { memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
+      contextLength: 6000,
+      maxOutputTokens: 1024,
+    });
+    const toolCalls = Array.from({ length: 20 }, (_, i) => ({
+      id: `c${i}`,
+      type: 'function' as const,
+      function: { name: 'look', arguments: '{}' },
+    }));
+    await seed(memory, [
+      { role: 'assistant', content: null, toolCalls },
+      ...toolCalls.map(
+        (call, i): Message => ({
+          role: 'tool',
+          toolCallId: call.id,
+          content: i === 7 ? '好' : `<${i}>${'甲'.repeat(300)}`,
+        }),
+      ),
+      user('后一问'),
+    ]);
+    await compression.compress('s', { reason: 'manual' });
+    const lines = conversationOf(llm.requests[0]).split('\n');
+    const results = lines.slice(1);
+    expect(results).toHaveLength(20);
+    expect(results[7]).toBe('工具结果(look): 好');
+    const cut = results.filter((_, i) => i !== 7);
+    expect(
+      cut.every((line, i) => line.startsWith(`工具结果(look): <${i < 7 ? i : i + 1}>甲`) && line.endsWith('甲…')),
+    ).toBe(true);
+    expect(new Set(cut.map(line => line.length)).size).toBe(1);
+    expect(requestTokens(llm.requests[0])).toBeLessThanOrEqual(6000);
+    expect(await shapes(memory)).toEqual(['user:后一问', MARKER]);
+  });
+
   it('存着的摘要里读了开头的那几条不是列表：按摘要坏了报错，不拿它压', async () => {
     const { memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {});
     await memory.saveMetadata('summary', 's', { summary: SUMMARY, clipped: 'zz' });
@@ -300,8 +336,8 @@ describe('plugin-memory-summary: 单位与编号', () => {
     const content = '😀'.repeat(20);
     const boot = async (contextLength: number) => {
       const env = await setup(() => `【保留原文】无\n${SUMMARY}`, { contextLength, maxOutputTokens: 512 });
-      // 已有摘要写长些，容量只剩几个 token 时窗口还不小于 2048
-      await env.memory.saveMetadata('summary', 's', { summary: '旧'.repeat(400) });
+      // 已有摘要写长些，容量只剩几个 token 时窗口还不小于 2048；不到预算的一倍半，不会先缩短
+      await env.memory.saveMetadata('summary', 's', { summary: '旧'.repeat(340) });
       await seed(env.memory, [user(content)]);
       return env;
     };

@@ -7,7 +7,7 @@ import history from '../../packages/plugin-memory-history/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { openFilesMemory } from '../fixtures/files-memory.js';
 import { MEMORY_BACKENDS } from '../fixtures/memory-backends.js';
-import { fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
+import { fakeSummaryLLM, setupSummary, shortening } from '../fixtures/memory-summary.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -85,7 +85,7 @@ it('切换小窗口摘要模型后也不能发出装不下的续写请求', asyn
   await m.saveMetadata('summary', 's', { summary: '旧'.repeat(10000) });
   await m.saveMessage('s', msg(1));
   await expect(compress()).rejects.toThrow('装不下');
-  expect(fake.requests).toHaveLength(0);
+  expect(fake.requests.map(shortening), '只请模型缩短过一次，没缩成').toEqual([true]);
 });
 it('空命名空间中的键能读到，也应能列出命名空间', async () => {
   const { mem: m } = await open(openFilesMemory);

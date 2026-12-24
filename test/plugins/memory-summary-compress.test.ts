@@ -11,6 +11,7 @@ import { todoList } from '../../packages/api-todo-list/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import {
+  budgetOf,
   conversationOf,
   endTurn,
   fakeSummaryLLM,
@@ -646,6 +647,20 @@ describe('plugin-memory-summary: 后台触发', () => {
     await expect.poll(() => statuses).toEqual(['s:start', 's:done']);
   });
 
+  it('消息历史没清成：压缩线还在，手动压缩的预算照旧不超过它的四分之一', async () => {
+    const llm = fakeSummaryLLM({ contextLength: 65_536, maxOutputTokens: 8192 });
+    const { host, memory, compression } = await setup({}, llm.model);
+    await memory.saveMessage('s', { role: 'user', content: '长'.repeat(3000) });
+    await host.events.use.emit(
+      'token:usage',
+      usageEvent('s', { used: 4600, compressible: 4500, contextWindow: 8192, tokenBudget: 5632 }),
+    );
+    const results = [{ source: 'memory', type: 'context', success: false, message: '清理失败' }];
+    await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: 's', types: ['context'], results });
+    await compression.compress('s', { reason: 'manual' });
+    expect(budgetOf(llm.requests[0])).toBe(1000);
+  });
+
   it.each([
     ['手动压缩压成', 'manual'],
     ['会话级清理（/clear、删除会话）', 'session'],
@@ -800,6 +815,25 @@ describe('plugin-memory-summary: 一次装不下', () => {
       const taken = conversationOf(llm.requests[3]).match(/第 \d+ 条/g)!.length;
       expect((await active(memory, 's')).filter(m => m.role === 'user')).toHaveLength(count - taken);
       expect(statuses).toEqual(['s:start', 's:done']);
+      // 申请的输出跟着裁到同样几成，写进提示的预算随它降，写得完
+      expect(llm.requests.map(r => r.maxTokens)).toEqual([1024, 1024, 768, 342]);
+      expect(budgetOf(llm.requests[3])).toBeLessThanOrEqual(342 / 1.5);
+    });
+
+    it('窗口填成实际的四倍、输出上限自己就占满实际的窗口：申请的输出也往下裁，压得成', async () => {
+      const llm = fakeSummaryLLM({
+        contextLength: 32_768,
+        maxOutputTokens: 8192,
+        reply: request => {
+          if (requestTokens(request) > 8192) throw tooLong();
+          return '摘要';
+        },
+      });
+      const { memory, compression, statuses } = await setup({}, llm.model);
+      await seed(memory, 12);
+      await compression.compress('s', { reason: 'manual' });
+      expect(statuses).toEqual(['s:start', 's:done']);
+      expect(await summaryOf(memory, 's')).toBe('摘要');
     });
 
     it.each([

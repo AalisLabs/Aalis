@@ -331,7 +331,8 @@ describe('plugin-memory-summary: 摘要预算', () => {
       'token:usage',
       usageEvent('s', { used: 1, compressible: 0, contextWindow: 2000, tokenBudget: 2000 }),
     );
-    await host.hooks.use.run('memory:clear', { ...target, results: [] });
+    const results = [{ source: 'memory', type: 'context', success: true, message: '' }];
+    await host.hooks.use.run('memory:clear', { ...target, results });
     await seed(memory, 's', 2);
 
     await compression.compress('s', { reason: 'manual' });
