@@ -10,6 +10,8 @@
 
 流式请求收到 `Content-Type: application/json` 时，客户端读完整份应答后按非流式规则解析。错误体保留上游说明，完整回复用一个带 `done` 的块交出。
 
+应答头已是 200、错误写在应答流的一帧或正文里的（中转站常这样报），限速与服务端出错和按状态码报的一样报成 [`TransientError`](../api/api-llm.md#瞬时失败的重试)，还没交出内容就等着重发。认的是 `error.code` 写成的 429 与 5xx，以及 `error.code` 或 `error.type` 里的 `rate_limit_exceeded`、`rate_limit_error`、`slow_down`、`server_error`、`service_unavailable_error`、`server_is_overloaded`；别的当场报错。
+
 发给服务商的函数名只含字母、数字、`_` 与 `-`，至多 64 个字符（OpenAI 写明的要求，不合的整份请求按 400 拒）：工具声明与历史里助手的工具调用，名字超过 64 个字符、为空或含别的字符的按 [schema-message 的 `wireFunctionName`](../api/schema-message.md#工具函数-runtime-exports) 发成别的字符换成 `_` 之后的前 55 个字符接 `_` 与整个原名的指纹（与 api-authority 的 `hashedName` 同一种散列），别的原样发；应答里的工具调用（非流式的、流式拼好的）与流式进度里的名字按这一次请求发出的名字（工具声明与历史里助手的工具调用）换回原名，没有发出的名字原样交回。同一次请求里两个不同的名字发出去是同一个写法时不发请求，报错写明这两个原名。
 
 ## 导出 API

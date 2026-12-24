@@ -29,10 +29,10 @@ import { skipRetryWaits } from '../helpers/retries.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 模型请求的退避重试（api-llm 的 retrying）：服务商把连接没建立或中途断开、按停顿计的时限到了、服务端 5xx 报成 TransientError，
-// retrying 只认它，失败后最多再发 3 次，前后等 2、4、8 秒；等的时候调用方的 signal 中止即以中止原因结束。流式请求只在还没交出
-// 带内容的块时重发（只报思考起止的不算），交出之后断了照抛。请求带会话 id 时每次重发报一步 session:step（kind llm-retry），等的时候开始，这一次有了结果
-// 时结束。等待用假时钟推，不真等（服务商那几组经 skipRetryWaits）
+// 模型请求的退避重试（api-llm 的 retrying）：服务商把连接没建立或中途断开、按停顿计的时限到了、限速、服务端 5xx 报成
+// TransientError（后两种写在 200 应答里的也算），retrying 只认它，失败后最多再发 3 次，前后等 2、4、8 秒；等的时候调用方的 signal
+// 中止即以中止原因结束。流式请求只在还没交出带内容的块时重发（只报思考起止的不算），交出之后断了照抛。请求带会话 id 时每次重发报一步
+// session:step（kind llm-retry），等的时候开始，这一次有了结果时结束。等待用假时钟推，不真等（服务商那几组经 skipRetryWaits）
 // ════════════════════════════════════════════════════════════
 
 const DELAYS = [2_000, 4_000, 8_000];
@@ -662,6 +662,12 @@ const PROVIDERS = [
 /** 加上 Ollama 的音频路径 */
 const ALL_PATHS = [...PROVIDERS, { ...PROVIDERS[0], call: AUDIO, via: AUDIO.via }];
 
+/** OpenAI 兼容的两家，各走 chat 与 chatStream */
+const COMPAT = PROVIDERS.filter(c => c.name !== 'llm-ollama');
+/** 应答头已是 200、错误写在应答里：chat 的整段正文，或 chatStream 的一帧 */
+const inBand = (via: string, error: unknown) =>
+  via === 'chat' ? Response.json({ error }) : new Response(`data: ${JSON.stringify({ error, choices: [] })}\n\n`);
+
 /** 读应答体时出错，出错之前一块也没给 */
 const brokenBody = (err: unknown) =>
   new Response(
@@ -746,6 +752,55 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     expect(isTransient(error)).toBe(false);
     expect(state.calls()).toBe(1);
     expect(steps).toEqual([]);
+  });
+
+  it.each(COMPAT)('$name / $via / 应答头已是 200、错误写在应答里的限速：与 429 状态码一样，共发 4 次', async c => {
+    const state = stubFetch();
+    state.reply = () => inBand(c.via, { code: 429, message: 'Rate limit exceeded' });
+    const { handle } = await start(c.plugin, c.config);
+
+    const { error } = await outcome(c.call.run(handle));
+    expect(isTransient(error), String(error)).toBe(true);
+    expect(String(error)).toContain('上游说明：Rate limit exceeded');
+    expect(state.calls()).toBe(4);
+  });
+
+  it.each(
+    [
+      { error: { code: 500 }, calls: 4 },
+      { error: { code: 599 }, calls: 4 },
+      { error: { code: '503' }, calls: 4 },
+      { error: { code: 'rate_limit_exceeded', type: 'requests' }, calls: 4 },
+      { error: { code: 'slow_down' }, calls: 4 },
+      { error: { code: 'server_is_overloaded' }, calls: 4 },
+      { error: { code: null, type: 'rate_limit_error' }, calls: 4 },
+      { error: { code: null, type: 'server_error' }, calls: 4 },
+      { error: { code: null, type: 'service_unavailable_error' }, calls: 4 },
+      { error: { code: 402 }, calls: 1 },
+      { error: { code: 499 }, calls: 1 },
+      { error: { code: '1113' }, calls: 1 },
+      { error: { code: 'model_not_found', type: 'invalid_request_error' }, calls: 1 },
+      { error: 'rate_limit_exceeded', calls: 1 },
+    ].map(c => ({ ...c, wrote: JSON.stringify(c.error) })),
+  )('应答流里的 $wrote：共发 $calls 次', async ({ error, calls }) => {
+    const [, { plugin, config, call }] = COMPAT;
+    const state = stubFetch();
+    state.reply = () => inBand(call.via, error);
+    const { handle } = await start(plugin, config);
+
+    expect(isTransient((await outcome(call.run(handle))).error)).toBe(calls > 1);
+    expect(state.calls()).toBe(calls);
+  });
+
+  it('流式交出一块之后才报限速：不重发，抛出 TransientError', async () => {
+    const [, { plugin, config, call }] = COMPAT;
+    const state = stubFetch();
+    const frames = [{ choices: [{ delta: { content: '半' } }] }, { error: { code: 429 } }];
+    state.reply = () => new Response(frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join(''));
+    const { handle } = await start(plugin, config);
+
+    expect(isTransient((await outcome(call.run(handle))).error)).toBe(true);
+    expect(state.calls()).toBe(1);
   });
 
   it.each(

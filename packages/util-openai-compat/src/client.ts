@@ -110,6 +110,27 @@ export interface Dialect {
 
 const { bodyExcerpt, upstreamMessage, httpErrorMessage, discoverIds } = providerHttp(t, truncateChars);
 
+/** 限速与服务端出错写成字符串的几种，见于 error 的 code 或 type */
+const TRANSIENT_NAMES: ReadonlySet<unknown> = new Set([
+  'rate_limit_exceeded',
+  'rate_limit_error',
+  'slow_down',
+  'server_error',
+  'service_unavailable_error',
+  'server_is_overloaded',
+]);
+
+/**
+ * 上游报的错能不能原样重发：限速（429）与服务端出错（5xx）的能。应答头已是 200、错误写在应答里的不给 status，看 error 里写的：
+ * code 是数字的当状态码（600 起的是服务商自己的编号），code 或 type 是名字的认上面几种
+ */
+function canResend(error: unknown, status?: number): boolean {
+  const { code, type } = Object(error);
+  if (status === undefined && (TRANSIENT_NAMES.has(code) || TRANSIENT_NAMES.has(type))) return true;
+  const effective = status ?? Number(code);
+  return effective === 429 || (effective >= 500 && effective < 600);
+}
+
 // ===== 线上格式 =====
 
 type APIMessagePart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
@@ -196,20 +217,21 @@ export class CompatClient {
   private apiError(status: number, body: string, model: string, level: string | undefined): Error {
     const { provider } = this.dialect;
     this.logger.warn(`${provider} API 错误 (${status}): ${bodyExcerpt(body)}`);
-    const Failure = status === 429 || status >= 500 ? TransientError : TextError;
+    const Failure = canResend(undefined, status) ? TransientError : TextError;
     const rejected = level === undefined ? undefined : this.dialect.thinkingRejected({ model, level });
     return new Failure(httpErrorMessage(provider, status, body, rejected));
   }
 
   /**
-   * 上游在应答里报的错，stream 为真时报在应答流的一帧里：整段应答或整帧的摘录记 warn，抛出带上游说明的一行，没有说明时写
-   * 详情见日志
+   * 应答头已是 200、上游在应答里报的错，stream 为真时报在应答流的一帧里：整段应答或整帧的摘录记 warn，抛出带上游说明的一行，
+   * 没有说明时写详情见日志；限速与服务端出错报成可以重发的 TransientError
    */
-  private upstreamError(body: string, data: unknown, stream: boolean): Error {
+  private upstreamError(body: string, data: { error?: unknown }, stream: boolean): Error {
     const { provider } = this.dialect;
     this.logger.warn(`${provider} 应答里报错: ${bodyExcerpt(body)}`);
     const message = upstreamMessage(data);
-    return new TextError(
+    const Failure = canResend(data.error) ? TransientError : TextError;
+    return new Failure(
       textClauses([
         t(stream ? 'streamError' : 'responseError', { provider }),
         message ? t('upstreamMessage', { message }) : t('seeLogs'),
