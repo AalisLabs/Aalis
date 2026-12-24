@@ -225,7 +225,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         if (route === 'images') {
           const { images, failures } = await svc.transformModelImages([imageUrl], callCtx.signal);
           if (images.length === 0) {
-            return JSON.stringify({ error: `图片交不出：${failures.map(failure => failure.reason).join('；')}` });
+            return JSON.stringify({ error: `图片交不出：${failures.join('；')}` });
           }
           // 文字会写进历史，内联图片只随本轮的 images 交出。
           const result =

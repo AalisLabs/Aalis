@@ -580,7 +580,7 @@ class OllamaClient {
       } catch (err) {
         // 中止不是图片取不到：这次调用随之停下
         this.throwIfAborted(request);
-        this.logger.warn(`取不到图片，这张不交给模型: ${trimmed}`, err);
+        this.logger.warn(`取不到图片，这张不交给模型: ${URL.parse(trimmed)?.hostname ?? ''}`, err);
         return null;
       }
     }

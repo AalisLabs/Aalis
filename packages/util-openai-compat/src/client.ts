@@ -690,7 +690,7 @@ export class CompatClient {
           return await fetchImageAsDataUrl(this.network.fetchUntrusted, image, requestSignal(request, this.activation));
         } catch (err) {
           this.throwIfAborted(request);
-          this.logger.warn(`取不到图片，这张不交给模型: ${image}`, err);
+          this.logger.warn(`取不到图片，这张不交给模型: ${URL.parse(image)?.hostname ?? ''}`, err);
           return undefined;
         }
       }),

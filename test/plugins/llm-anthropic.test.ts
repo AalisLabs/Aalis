@@ -359,13 +359,16 @@ describe('请求体', () => {
     expect(sent[2].body).not.toHaveProperty('tool_choice');
   });
 
-  it('图片写成 base64 块：data URL 照拆，网址的经网络服务取回，服务不收的类型丢掉并告警', async () => {
+  it('图片写成 base64 块：data URL 照拆，网址的经网络服务取回，取不到的、服务不收的类型丢掉并告警', async () => {
     const { sent, state } = stubFetch();
+    const gone = 'http://192.0.2.2/gone.jpg?sig=zz-secret';
     const fallback = state.reply;
     state.reply = record =>
       record.url === 'http://192.0.2.2/cat.jpg'
         ? new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/jpg' } })
-        : fallback(record);
+        : record.url === gone
+          ? new Response('gone', { status: 404 })
+          : fallback(record);
     const { handle, logs } = await start();
 
     await collect(handle, {
@@ -373,7 +376,7 @@ describe('请求体', () => {
         {
           role: 'user',
           content: '看图',
-          images: ['data:image/png;base64, iVBO\n', 'http://192.0.2.2/cat.jpg', 'data:image/bmp;base64,Qk0='],
+          images: ['data:image/png;base64, iVBO\n', 'http://192.0.2.2/cat.jpg', gone, 'data:image/bmp;base64,Qk0='],
         },
       ],
     });
@@ -389,6 +392,9 @@ describe('请求体', () => {
       },
     ]);
     expect(logs.some(log => log.level === 'warn' && log.message.includes('image/bmp'))).toBe(true);
+    const missed = logs.filter(log => log.level === 'warn' && log.message.startsWith('取不到图片'));
+    expect(missed).toHaveLength(1);
+    expect(missed[0].message).toMatch(/^取不到图片，这张不交给模型: 192\.0\.2\.2(?!\S)/);
   });
 
   it('图片是全部内容（requireImages）而一张都用不了时报错，不发请求', async () => {

@@ -1,13 +1,15 @@
 import { Buffer } from 'node:buffer';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
+import { ResponsesClient } from '../../packages/plugin-llm-openai-account/src/responses.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { providerFixture } from '../fixtures/llm-provider.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 带图的请求：交给模型插件的图都编进请求，插件不按能力自己丢。给不给图由上游按能力标记判定；插件丢了图，标错能力时端点不报错，
@@ -24,9 +26,9 @@ const IMAGE = 'data:image/png;base64,iVBORw0KGgo=';
 const JPEG = 'data:image/jpeg;base64,/9j/4AAQ';
 /** 桩答出图片的网址、答 404 的、只收不回的，与被出口策略拒绝的内网地址 */
 const CAT = 'http://192.0.2.1/cat.png';
-const GONE = 'http://192.0.2.1/gone.png';
+const GONE = 'http://192.0.2.1/gone.png?sig=zz-secret';
 const HANG = 'http://192.0.2.1/hang.png';
-const INNER = 'http://10.0.0.1/inner.png';
+const INNER = 'http://10.0.0.1/inner.png?sig=zz-secret';
 const CAT_BYTES = 'cat-png-bytes';
 const CAT_INLINE = `data:image/png;base64,${Buffer.from(CAT_BYTES).toString('base64')}`;
 
@@ -158,7 +160,36 @@ describe('网址形式的图', () => {
     }
     expect(JSON.stringify(sent)).not.toMatch(/https?:\/\//);
     expect(fetched, '内网地址被出口策略拒绝，没有取').not.toContain(INNER);
-    for (const url of [GONE, INNER]) expect(warns.filter(message => message.includes(url))).toHaveLength(2);
+    for (const host of ['192.0.2.1', '10.0.0.1']) {
+      expect(warns.filter(message => message.startsWith(`取不到图片，这张不交给模型: ${host}`))).toHaveLength(2);
+    }
+    expect(warns.join('\n'), '日志里只写主机名').not.toContain('zz-secret');
+  });
+
+  it('OpenAI 账号：取不到的丢掉并告警，日志里只写主机名，不是网址的不写', async () => {
+    const logger = silentLogger();
+    const warn = vi.spyOn(logger, 'warn');
+    const signal = new AbortController().signal;
+    const inputs: unknown[] = [];
+    const client = new ResponsesClient(
+      { signal, token: async () => ({ token: 'zz-token', clientId: 'zz-client' }) } as never,
+      {
+        fetchUntrusted: async () => new Response('gone', { status: 404 }),
+        fetchFixed: async (_url: unknown, init: { body: string }) => {
+          inputs.push(JSON.parse(init.body).input);
+          return new Response(`data: ${JSON.stringify({ type: 'response.completed', response: { output: [] } })}\n\n`);
+        },
+      } as never,
+      logger,
+      signal,
+      60_000,
+    );
+    await client.chat('m', { messages: [{ role: 'user', content: '看图', images: [GONE, 'https://'] }] }, undefined);
+    expect(inputs).toEqual([[{ role: 'user', content: '看图' }]]);
+    expect(warn.mock.calls.map(([line]) => line)).toEqual([
+      '取不到图片，这张不交给模型: 192.0.2.1',
+      '取不到图片，这张不交给模型: ',
+    ]);
   });
 
   it.each(PROVIDERS)('%s：requireImages 时一张都取不到就抛，不发请求', async (_, plugin, modelId, config) => {

@@ -348,9 +348,7 @@ it('describeVideo 取不到视频时告警写明原因、回空串', async () =>
   const warn = vi.spyOn(logger, 'warn');
   const svc = new MediaServiceImpl(recognitionCaps(logger, { see: () => '画面' }), cfg);
   expect(await svc.describeVideo('attachments:/s/gone.mp4')).toBe('');
-  expect(warn.mock.calls).toEqual([
-    ['describeVideo 失败 url=attachments:/s/gone.mp4: 视频没取到：ENOENT: no such file or directory'],
-  ]);
+  expect(warn.mock.calls).toEqual([['describeVideo 失败: 视频没取到：ENOENT: no such file or directory']]);
 });
 
 it.each<[what: string, data: string, failure: () => unknown, reason: string]>([

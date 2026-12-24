@@ -12,7 +12,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { recordingLogger, silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 出口形态变换：主模型 images 字段里绝不能出现附件引用原串
@@ -58,7 +58,7 @@ describe('transformModelImages：附件引用不得流向 provider', () => {
     // 而不是把附件引用传给 provider 让整轮请求 400。
     expect(await svcWith().transformModelImages([REF])).toEqual({
       images: [],
-      failures: [{ reason: expect.any(String), source: REF }],
+      failures: [expect.any(String)],
     });
   });
 
@@ -93,7 +93,7 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
     const cut = dataUrl('image/jpeg', jpeg(640, 360).subarray(0, -2));
     expect(await svcWith().transformModelImages([cut, whole])).toEqual({
       images: [whole],
-      failures: [{ reason: 'JPEG 文件不完整（可能下载或保存时被截断）或读不出宽高', source: cut }],
+      failures: ['JPEG 文件不完整（可能下载或保存时被截断）或读不出宽高'],
     });
   });
 
@@ -103,10 +103,7 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
     const edge = dataUrl('image/png', sizedPng(8000, 8000));
     expect(await svcWith().transformModelImages([huge, tall, edge])).toEqual({
       images: [edge],
-      failures: [
-        { reason: '宽高 12000×12000，超过每边 8000 像素的上限', source: huge },
-        { reason: '宽高 100×8001，超过每边 8000 像素的上限', source: tall },
-      ],
+      failures: ['宽高 12000×12000，超过每边 8000 像素的上限', '宽高 100×8001，超过每边 8000 像素的上限'],
     });
   });
 
@@ -129,7 +126,7 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
     };
     expect(await deliver(sizedPng(8000, 10), sizedPng(9000, 10))).toEqual({
       images: [],
-      failures: [{ reason: '宽高 9000×10，超过每边 8000 像素的上限', source: animated }],
+      failures: ['宽高 9000×10，超过每边 8000 像素的上限'],
     });
     expect(await deliver(sizedPng(8000, 10), sizedPng(10, 8000))).toEqual({
       images: [dataUrl('image/png', sizedPng(8000, 10)), dataUrl('image/png', sizedPng(10, 8000))],
@@ -138,8 +135,8 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
   });
 });
 
-async function boot(visionMode: 'main' | 'model') {
-  const app = new App({ logger: silentLogger() });
+async function boot(visionMode: 'main' | 'model', logger = silentLogger()) {
+  const app = new App({ logger });
   await registerHubs(app);
   const host = app.bind({ provide, hooks });
   // media 把 process / session-manager / storage 声明为 required：不放桩它就停在 pending，中间件根本没挂上。
@@ -155,10 +152,11 @@ async function boot(visionMode: 'main' | 'model') {
 
 describe('agent:llm:before 中间件：主模型读描述时也必须过形态闸', () => {
   it('网址图片超限或取不到时逐张报告原因，同批完整的图片照常交给主模型', async () => {
-    const { app, host } = await boot('main');
+    const logger = recordingLogger();
+    const { app, host } = await boot('main', logger);
     try {
-      const large = 'https://example.invalid/large.png';
-      const missing = 'https://example.invalid/missing.png';
+      const large = 'https://example.invalid/large.png?sig=zz-secret';
+      const missing = 'https://example.invalid/missing.png?sig=zz-secret';
       getMediaRuntime().network = {
         fetchUntrusted: async (url: string) =>
           url === large
@@ -169,9 +167,10 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
       const data = { messages: [message], tools: [], sessionId: 's', acceptsImages: true, dryRun: false };
       expect(await host.hooks.use.run('agent:llm:before', data as never)).toBe(true);
       expect(message.images).toEqual([DATA_URI]);
-      expect(message.content).toContain(
-        '2 张图交不出：图片没取到（example.invalid）：资源过大，超过网址下载上限 20 MiB；图片没取到（example.invalid）：上游返回 404。',
-      );
+      const reasons =
+        '图片没取到（example.invalid）：资源过大，超过网址下载上限 20 MiB；图片没取到（example.invalid）：上游返回 404';
+      expect(message.content).toContain(`2 张图交不出：${reasons}。`);
+      expect(logger.errors).toEqual([[`这一轮有 2 张图交不出（session=s）：${reasons}`]]);
     } finally {
       await app.stop();
     }

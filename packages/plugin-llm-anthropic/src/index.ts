@@ -769,7 +769,7 @@ class AnthropicClient {
           } catch (err) {
             request.signal?.throwIfAborted();
             if (this.activation.aborted) throw new TextError(t('pluginStopped'));
-            this.logger.warn(`取不到图片，这张不交给模型: ${image}`, err);
+            this.logger.warn(`取不到图片，这张不交给模型: ${URL.parse(image)?.hostname ?? ''}`, err);
             return undefined;
           }
         }

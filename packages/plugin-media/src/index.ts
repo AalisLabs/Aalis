@@ -411,13 +411,9 @@ function run(caps: Caps): void {
               notes.push(toSource(t('deliveredNote', { count: sources - failures.length })));
             }
             if (failures.length > 0) {
-              const reasons = failures.map(failure => failure.reason).join('；');
+              const reasons = failures.join('；');
               notes.push(toSource(t('undeliverableNote', { count: failures.length, reasons })));
-              logger.error(
-                `这一轮有 ${failures.length} 张图交不出（session=${data.sessionId}）：${failures
-                  .map(failure => `${failure.reason}（${failure.source.slice(0, 80)}）`)
-                  .join('；')}`,
-              );
+              logger.error(`这一轮有 ${failures.length} 张图交不出（session=${data.sessionId}）：${reasons}`);
             }
             if (notes.length > 0) {
               const note = notes.join('\n');

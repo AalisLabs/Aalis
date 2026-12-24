@@ -87,7 +87,7 @@ it('media 读不到字节的网址图不交给模型', async () => {
   const direct = svc as unknown as MediaServiceImpl;
   expect(await direct.transformModelImages([URL_IMAGE])).toEqual({
     images: [],
-    failures: [{ reason: REASON, source: URL_IMAGE }],
+    failures: [REASON],
   });
   // 按网址识图：报失败
   await expect(svc.describeImage(URL_IMAGE)).rejects.toThrow(new Error(REASON));

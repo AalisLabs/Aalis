@@ -1072,7 +1072,7 @@ export class MediaServiceImpl implements MediaService {
 
   /**
    * 原图交给主模型之前的形态变换（agent:llm:before 中间件内核 / analyze_image 直通分支）：动图抽帧为多张静图，静图规范化后交出；
-   * 交不出的那一张不交，交回原因与来源（failures），由调用方写给主模型并记日志。要不要抽帧按来源的字节判（见 needsFrames），
+   * 交不出的那一张不交，交回原因（failures），由调用方写给主模型并记日志。要不要抽帧按来源的字节判（见 needsFrames），
    * 网址先下载下来判，静图按读到的字节转成 data URL 交出。
    *
    * 读到静图字节时，按文件头确定类型并编码为 data URI。无法取到图片的网址不交给模型。
@@ -1085,7 +1085,7 @@ export class MediaServiceImpl implements MediaService {
   async transformModelImages(
     images: string[],
     callerSignal?: AbortSignal,
-  ): Promise<{ images: string[]; failures: Array<{ reason: string; source: string }> }> {
+  ): Promise<{ images: string[]; failures: string[] }> {
     const signal = this.callSignal(callerSignal);
     const out: Awaited<ReturnType<MediaServiceImpl['transformModelImages']>> = { images: [], failures: [] };
     for (const source of images) {
@@ -1099,11 +1099,11 @@ export class MediaServiceImpl implements MediaService {
               checkModelImage(Buffer.from(frame.slice(frame.indexOf(',') + 1), 'base64'), 'PNG');
             this.logger.info(`[passthrough] 动图抽帧 ${frames.length} 帧直通主模型`);
             out.images.push(...frames);
-          } else out.failures.push({ reason: '动图抽不出帧（缺 ffmpeg 或解码不了），主模型只收静图', source });
+          } else out.failures.push('动图抽不出帧（缺 ffmpeg 或解码不了），主模型只收静图');
         } else out.images.push(staticImageSource(bytes, checkModelImage));
       } catch (err) {
         signal.throwIfAborted();
-        out.failures.push({ reason: err instanceof Error ? err.message : String(err), source });
+        out.failures.push(err instanceof Error ? err.message : String(err));
       }
     }
     return out;
@@ -1319,7 +1319,7 @@ export class MediaServiceImpl implements MediaService {
     } catch (err) {
       // 调用方中止、停用、停机时中止不是描述失败：不告警
       if (!signal.aborted) {
-        this.logger.warn(`describeVideo 失败 url=${videoUrl}: ${err instanceof Error ? err.message : err}`);
+        this.logger.warn(`describeVideo 失败: ${err instanceof Error ? err.message : err}`);
       }
       return '';
     }

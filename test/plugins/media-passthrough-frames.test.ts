@@ -147,11 +147,11 @@ describe('transformModelImages：原图交给主模型之前', () => {
     expect(indices).toHaveLength(5);
   });
 
-  it('临时文件写不出 / 抽不出帧：动图整张不交，交回原因与来源', async () => {
+  it('临时文件写不出 / 抽不出帧：动图整张不交，交回原因', async () => {
     const svc = makeSvc();
     const unframed = {
       images: [],
-      failures: [{ reason: expect.stringContaining('动图抽不出帧'), source: ANIMATED_GIF }],
+      failures: [expect.stringContaining('动图抽不出帧')],
     };
     mocks.materializeBytes.mockResolvedValueOnce(null);
     expect(await svc.transformModelImages([ANIMATED_GIF])).toEqual(unframed);
@@ -159,7 +159,7 @@ describe('transformModelImages：原图交给主模型之前', () => {
     expect(await svc.transformModelImages([ANIMATED_GIF])).toEqual(unframed);
   });
 
-  it('passthrough：静图只交 PNG、JPEG、WebP 与 GIF，别的图片格式与认不出格式的丢掉，交回格式与来源', async () => {
+  it('passthrough：静图只交 PNG、JPEG、WebP 与 GIF，别的图片格式与认不出格式的丢掉，交回原因', async () => {
     const svc = makeSvc();
     const bmp = dataUrl('image/bmp', bytes('BM', le32(0), le32(0), le32(54), le32(40)));
     const avif = dataUrl('image/avif', bytes(be32(16), 'ftyp', 'avif', be32(0)));
@@ -178,10 +178,10 @@ describe('transformModelImages：原图交给主模型之前', () => {
     ]);
     expect(out.images).toEqual([STATIC_PNG, dataUrl('image/jpeg', JPEG), STATIC_WEBP, SINGLE_GIF]);
     expect(out.failures).toEqual([
-      { reason: expect.stringContaining('BMP'), source: bmp },
-      { reason: expect.stringContaining('AVIF'), source: avif },
-      { reason: expect.stringContaining('目标不是图片'), source: svg },
-      { reason: expect.stringContaining('目标不是图片'), source: svgAsPng },
+      expect.stringContaining('BMP'),
+      expect.stringContaining('AVIF'),
+      expect.stringContaining('目标不是图片'),
+      expect.stringContaining('目标不是图片'),
     ]);
     expect(warn).not.toHaveBeenCalled();
   });
@@ -212,12 +212,10 @@ describe('transformModelImages：原图交给主模型之前', () => {
     // 只比长度与是否同一串：直接比几十 MB 的串，断言失败时报不回结果
     expect(out.images.map(url => url.length)).toEqual([atLimit.length]);
     expect(out.images[0] === atLimit).toBe(true);
-    expect(out.failures.map(f => f.reason)).toEqual([
+    expect(out.failures).toEqual([
       expect.stringContaining(String(limit + 1)),
       expect.stringContaining(String(limit + 1)),
     ]);
-    expect(out.failures[0].source === overLimit).toBe(true);
-    expect(out.failures[1].source).toBe(bigRef);
   });
 
   it('passthrough：合规的 data URL 再过一遍原样交出（看图工具直通交出的图，在交给主模型之前的中间件里还会过一遍）', async () => {
@@ -470,10 +468,12 @@ describe('agent:llm:before 中间件接线', () => {
     expect(data.messages[2].content).toBe(
       '[1 张图交不出：格式是 BMP，主模型只收 PNG、JPEG、WebP 与 GIF。不用自己去找原文件或转码，照实告诉用户就行]',
     );
+    // 日志写明原因，不写来源
+    const refused = '格式是 BMP，主模型只收 PNG、JPEG、WebP 与 GIF';
     expect(errors).toEqual([
-      expect.stringContaining('session=s'),
-      expect.stringContaining(bmp.slice(0, 40)),
-      expect.stringContaining(bmp.slice(0, 40)),
+      `这一轮有 2 张图交不出（session=s）：动图抽不出帧（缺 ffmpeg 或解码不了），主模型只收静图；${refused}`,
+      `这一轮有 1 张图交不出（session=s）：${refused}`,
+      `这一轮有 1 张图交不出（session=s）：${refused}`,
     ]);
     await app.stop();
   });

@@ -33,8 +33,8 @@ const PNG_1PX =
 const UNREACHABLE = 'http://127.0.0.1:1/nope.png';
 const WAV_1B = 'data:audio/wav;base64,UklGRg==';
 
-async function makeModel(): Promise<LLMModel> {
-  const app = new App({ logger: silentLogger() });
+async function makeModel(logger = silentLogger()): Promise<LLMModel> {
+  const app = new App({ logger });
   provideEvents(app);
   await registerNetwork(app);
   // 启动时的模型发现与能力探测答空，不连本机的 Ollama
@@ -103,12 +103,16 @@ describe('Ollama 图片获取失败的两种语义', () => {
     ).rejects.toThrow(/图片全部获取失败/);
   });
 
-  it('不声明 requireImages 时保持宽松，按纯文本继续而不是打断这一轮', async () => {
-    const model = await makeModel();
+  it('不声明 requireImages 时保持宽松，按纯文本继续而不是打断这一轮；日志里只写主机名', async () => {
+    const logger = silentLogger();
+    logger.child = () => logger;
+    const warn = vi.spyOn(logger, 'warn');
+    const model = await makeModel(logger);
     const cap = captureBody();
     await model.chat({ messages: [{ role: 'user', content: '这图啥意思', images: [UNREACHABLE] }] });
     const messages = cap.get()?.messages as Array<{ images?: unknown }>;
     expect(messages[0].images).toBeUndefined();
+    expect(warn.mock.calls.map(([line]) => line)).toContain('取不到图片，这张不交给模型: 127.0.0.1');
   });
 
   it('部分拿不到时按剩余的继续，且只把拿到的那张发出去', async () => {
