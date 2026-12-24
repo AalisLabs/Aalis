@@ -1065,10 +1065,19 @@ function absolute(path: string): string {
   return path;
 }
 
-/** 写的落点：上级目录的真实路径（还不存在的从最近的已存在的上级取）接上最后一段，最后一段不跟随 */
+/**
+ * 写的落点：上级目录的真实路径（还不存在的从最近的已存在的上级取）接上最后一段，最后一段不跟随。上级里有断掉的链接的报错：往下建会建到它
+ * 指到的地方去
+ */
 async function landing(path: string): Promise<string> {
   const abs = absolute(path);
-  return join((await identify(dirname(abs))).real, basename(abs));
+  const { real, stat } = await identify(dirname(abs));
+  for (let at = real; !stat && dirname(at) !== at; at = dirname(at)) {
+    const found = await lstatOf(at);
+    if (found?.isSymbolicLink()) throw Object.assign(new TextError(t('brokenLink', { path: at })), { code: 'ENOENT' });
+    if (found) break;
+  }
+  return join(real, basename(abs));
 }
 
 /**

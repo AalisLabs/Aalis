@@ -483,6 +483,17 @@ describe('本机文件视图', () => {
     },
   );
 
+  it.runIf(process.platform === 'darwin')('整条路径接近系统上限的已有文件写得了：临时文件名不长', async () => {
+    let dir = project;
+    while (dir.length < 800) dir = join(dir, 'p'.repeat(150));
+    dir = join(dir, 'q'.repeat(999 - dir.length));
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, 'f'.repeat(20));
+    writeFileSync(path, 'old');
+    await storage.local!(credentialOf('isolated')).writeFile(path, 'new');
+    expect(readFileSync(path, 'utf-8')).toBe('new');
+  });
+
   it('名字有 250 字节的已有文件写得了：临时文件名不随原名变长', async () => {
     const long = join(project, `${'a'.repeat(246)}.txt`);
     writeFileSync(long, 'old');
@@ -781,6 +792,26 @@ describe('本机文件视图', () => {
     expect(await files.mkdir(join(project, 'link'))).toBe(join(project, 'real'));
     for (const name of ['broken', 'tofile', 'file'])
       await expect(files.mkdir(join(project, name)), name).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(mutations).toEqual([]);
+  });
+
+  it('上级里有断掉的链接：写、建目录、移过去都报不存在，不在它指到的地方建', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    writeFileSync(join(project, 'a'), 'a');
+    symlinkSync('missing', join(project, 'link'));
+    for (const at of ['link/new', 'link/deep/new']) {
+      const path = join(project, at);
+      for (const act of [
+        () => files.writeFile(path, 'x'),
+        () => files.mkdir(path),
+        () => files.move(join(project, 'a'), path),
+      ])
+        await expect(act(), at).rejects.toMatchObject({
+          code: 'ENOENT',
+          message: expect.stringContaining('断掉的链接'),
+        });
+    }
+    expect(readdirSync(project).sort()).toEqual(['a', 'link']);
     expect(mutations).toEqual([]);
   });
 

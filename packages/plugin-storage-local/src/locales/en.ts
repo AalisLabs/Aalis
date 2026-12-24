@@ -24,6 +24,7 @@ export default defineLocale<Source>()({
   otherRoot: 'URI root “{root}” is not storage root {name} (cannot move across roots)',
   readOnly: 'Storage root {name} is read-only',
   symlink: 'Writing to a symbolic link is not allowed',
+  brokenLink: '{path} is a broken link: nothing exists under it, and nothing can be created there',
   notAbsolute: 'Local paths must be absolute: {path}',
   localReadRefused: 'This session can’t read {path} right now',
   localWriteRefused: 'This session can’t change {path} right now',

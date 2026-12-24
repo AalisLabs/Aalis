@@ -471,9 +471,9 @@ const TERMINAL_DEVICES: PathRule = {
  * 整份换掉一个文件时，新内容先写进同目录下这样命名的临时文件，再改名换上。macOS 上沙箱里的命令碰不得它：给它另起了名字的，换上去
  * 之后经那个名字照样改得动受保护的文件。Linux 的沙箱管不到命令跑着时新出现的路径，拦不住
  */
-export const stagedName = (): string => `.aalis-${crypto.randomUUID()}.tmp`;
-// macOS 沙箱的正则不认 {36} 这种次数的写法
-const STAGED: PathRule = { pattern: '/\\.aalis-[0-9a-f-]+\\.tmp$' };
+export const stagedName = (): string => `.aalis-${crypto.randomUUID().slice(0, 8)}.tmp`;
+// macOS 沙箱的正则不认 {8} 这种次数的写法
+const STAGED: PathRule = { pattern: '/\\.aalis-[0-9a-f]+\\.tmp$' };
 
 /**
  * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全机）一律放行，两张清单也不拦；其余按属性：

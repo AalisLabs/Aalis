@@ -266,7 +266,7 @@
 - @aalis/plugin-process-local：Windows 上起命令不再弹控制台窗口。原先以服务方式（没有控制台）运行时，每起一条命令闪出一个黑窗。
 - @aalis/plugin-tool-onebot：五组工具的开关（`groupManagement.enabled` 等）写成不是真假的值时拒绝启动、写明是哪一项，与系统工具的开关一致。原先记一条告警、当成打开：想关掉的一组照样在。
 - @aalis/api-reach、@aalis/plugin-storage-local：macOS 上，文件工具整份写时用的临时文件沙箱里的命令碰不得，名字由 api-reach 的 `stagedName` 给。原先批准写一次 `.envrc`、`.env` 这类受保护的文件，沙箱里在跑的命令能趁临时文件还在时给它另起一个名字，之后不经批准一直改得动它。
-- @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-storage-local：凭据的 `allows` 换成 `permitted`，许的交回判的那个真实路径，不许的交回 `undefined`；本机文件视图按交回的路径读写。原先判的与去碰的各自取一次路径，沙箱里的命令在判的那一瞬间把上级目录换成链接、判完再换回来，文件工具就能不经批准碰到 `.env`、`.git/hooks` 这类受保护的文件。在断掉的链接的位置建目录报 `EEXIST`，原先在链接指到的地方建。
+- @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-storage-local：凭据的 `allows` 换成 `permitted`，许的交回判的那个真实路径，不许的交回 `undefined`；本机文件视图按交回的路径读写。原先判的与去碰的各自取一次路径，沙箱里的命令在判的那一瞬间把上级目录换成链接、判完再换回来，文件工具就能不经批准碰到 `.env`、`.git/hooks` 这类受保护的文件。
 - @aalis/plugin-subagent：子代理的结果通知与空闲通知排在别的话后面时，本插件重载过（如改了它的配置）的，开轮时照样按那时的实情重写：已经用 `subagent_wait` 取走、停下、删掉的不再说，一件不剩就不开这一轮。原先重载之后认不出排着的通知，取走过的结果又说一遍、多开一轮。
 - @aalis/plugin-subagent：`/clear` 清了一个会话的消息历史之后，清空之前派出的子代理、给别的会话传的话、订的空闲通知都不再交来。别的会话里的那一轮照旧跑完，要看去读它的会话。原先结果照样交来又开一轮，清掉的内容随它回到刚清空的历史里；连同会话删掉的子代理也来说一句「这一轮被停下了」。
 - @aalis/api-agent（破坏性）、@aalis/api-gateway、@aalis/plugin-gateway、@aalis/plugin-agent、@aalis/plugin-subagent：agent 重载或停用时，到点的提醒、后台任务的结束通知、别的会话传来的话、闲置开口、好友与入群申请不再丢掉：网关留到 agent 回来，按到达的先后再交；已经排在 agent 那里、还没轮到的一样。人说的话照旧回一句「没有 agent 服务」。原先这段时间到的不进历史、不重发，一次性提醒已经记成执行过、再也不来，群里还冒出一句「没有 agent 服务」；排着的只写进历史，她不再为它开一轮。工作流的 agent 节点与 send-message 节点在 agent 不在时当场失败、写明原因，原先 send-message 节点报成功，话没送到。`AgentService.handleMessage` 改为返回 `Promise<'returned' | undefined>`，自己停下时还没进一轮的宿主注入交回 `'returned'`；自己实现这个服务的要改返回类型。
