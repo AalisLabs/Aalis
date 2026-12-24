@@ -88,6 +88,7 @@
         "llm",
         "logger",
         "message-archive",
+        "plugins",
         "provide",
         "services",
         "session-manager"

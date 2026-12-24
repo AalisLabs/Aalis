@@ -25,6 +25,7 @@ import {
   listLLMModels,
   llm as llmService,
   MODEL_REF_TEXT,
+  modelRefOf,
   resolveLLMModel,
 } from '@aalis/api-llm';
 import { media as mediaService } from '@aalis/api-media';
@@ -61,6 +62,7 @@ import {
   optional,
   ownHostConfig,
   type ProviderEntry,
+  pluginsService,
   provide,
   services,
 } from '@aalis/core';
@@ -163,12 +165,16 @@ const uses = {
   gateway: optional(gatewayService),
   /** 会话没设模型时比对本插件该生效的 llm 偏好与实际用的模型 */
   services,
+  /** 看该用的模型的提供者是不是在重载 */
+  plugins: pluginsService,
 };
 type Caps = BoundOf<typeof uses>;
 
 /** 编排器自己要用的能力：装配面（发布服务、指令、生命周期）留在 apply，不进类里 */
 type AgentCaps = Omit<Caps, 'provide' | 'commands' | 'lifecycle'>;
 
+/** 该用的模型的提供者在重载时，一轮至多等它这么久。重载多半几秒内做完，激活时要向模型服务逐个查模型的更久些 */
+const PROVIDER_WAIT_MS = 30_000;
 /** 模型未声明单次最大输出 token 数时使用的上限。 */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 /** 读夹在插进来的输入之间的话时一页几条 */
@@ -421,16 +427,15 @@ class DefaultAgent implements AgentService {
    * 解析会话该用哪个 LLMModel entry：ref 是这个会话的「模型」（按会话字段 llm 的生效值）。
    *
    * 「模型」的全局层是本插件的 llm 偏好，哪一层都没设时不给值，由 resolveLLMModel 落到本插件此刻选中的那一个（本插件偏好 >
-   * 全局偏好 > 提供者优先级 > 位次）。这时该生效的偏好（设了本插件偏好就是它，否则是全局偏好）指向的模型不在（模型删了、
-   * 提供者在重载或激活失败），服务落到别的模型上：照常用它，每个（偏好，实际）组合告警一次。
+   * 全局偏好 > 提供者优先级 > 位次）。这时该生效的偏好指向的模型不在（模型删了、提供者停用或激活失败），服务落到别的模型上：
+   * 照常用它，每个（偏好，实际）组合告警一次。提供者在重载的先等它，见 {@link providerSettled}。
    *
    * 返回 llm 的提供者条目（id 与这一家的业务句柄 use），条目固定那一个模型。
    */
   resolveLLM(ref: ModelRef | undefined): ProviderEntry<LLMModel> | undefined {
     const entry = resolveLLMModel(this.caps.llm, ref, ['chat']);
     if (ref || !entry) return entry;
-    const own = this.caps.services.use.preferred(llmService, { for: this.instanceId });
-    const preferred = own ?? this.caps.services.use.preferred(llmService);
+    const { own, preferred } = this.llmPreference();
     if (preferred !== undefined && entry.id !== preferred) {
       const combo = `${preferred}\n${entry.id}`;
       if (!this.preferenceFallbacks.has(combo)) {
@@ -441,6 +446,35 @@ class DefaultAgent implements AgentService {
       }
     }
     return entry;
+  }
+
+  /** 该生效的 llm 偏好 preferred：设了本插件偏好 own 就是它，否则是全局偏好 */
+  private llmPreference() {
+    const own = this.caps.services.use.preferred(llmService, { for: this.instanceId });
+    return { own, preferred: own ?? this.caps.services.use.preferred(llmService) };
+  }
+
+  /**
+   * 该用的模型不在、它的提供者正在关或在起（改了它的配置、换了代码）时，等它落定；等满 {@link PROVIDER_WAIT_MS} 或 signal 断了就不等。
+   * 重载的那几秒里不等的话，来的话会得一句「模型不存在」，或由别的模型答
+   */
+  private async providerSettled(ref: ModelRef | undefined, signal: AbortSignal): Promise<void> {
+    const wanted = ref ?? modelRefOf(this.llmPreference().preferred ?? '');
+    const plugins = this.caps.plugins.use;
+    const isReloading = () => {
+      if (!wanted?.provider || resolveLLMModel(this.caps.llm, wanted, ['chat'])) return false;
+      const state = plugins.getPlugin(wanted.provider)?.state;
+      return state === 'activating' || state === 'deactivating';
+    };
+    if (!isReloading()) return;
+    let off = () => {};
+    const settled = new Promise<void>(resolve => {
+      off = plugins.watch(() => {
+        if (!isReloading()) resolve();
+      });
+    });
+    await untilStopped(settled, AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_WAIT_MS)]));
+    off();
   }
 
   /** 解析失败时说清**为什么**（取数在此，措辞在 helpers 的 describeLLMFailure，纯函数便于单测）。 */
@@ -1162,6 +1196,7 @@ class DefaultAgent implements AgentService {
     // 这一轮的设置在开轮时读一次（下一轮再读，改了不必重载）：插进来的输入不重读，同一轮里换模型或工具列表会改掉之后各次调用的
     // 前缀。同一会话的输入会话相同，入口平台只对没有出生平台的会话起作用，取开轮那条的。逐条处理期间被停下的不读设置、不解析模型
     const settings = signal.aborted ? undefined : this.fields.get(sessionId, { platform });
+    if (settings) await this.providerSettled(settings.llm, signal);
     const resolved = settings && this.resolveLLM(settings.llm);
     // 这一轮的主模型能不能亲眼看图：按模型服务登记的能力（端点报告或单模型能力覆盖），工具上下文与 agent:llm:before 同一个值
     const acceptsImages = resolved?.use.capabilities.includes(LLMCapabilities.Vision) === true;
