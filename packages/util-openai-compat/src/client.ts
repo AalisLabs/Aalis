@@ -151,6 +151,22 @@ function errorIn(body: string): unknown {
   }
 }
 
+/** 应答里能写错误的一层 */
+interface Reporting {
+  error?: unknown;
+  finish_reason?: string;
+}
+
+/**
+ * 应答头已是 200 时，应答或流里的一帧报了错的那一层：最外层，或第一个候选（中转站交出一部分内容之后会这样报）。候选的结束原因写
+ * error 的，没有 error 也算：内容没说完。没报错时没有
+ */
+function failedLayer(data: Reporting & { choices?: Reporting[] }): Reporting | undefined {
+  if (hasResponseError(data?.error)) return data;
+  const choice = firstChoice(data?.choices);
+  return hasResponseError(choice?.error) || choice?.finish_reason === 'error' ? choice : undefined;
+}
+
 // ===== 线上格式 =====
 
 type APIMessagePart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
@@ -243,14 +259,14 @@ export class CompatClient {
   }
 
   /**
-   * 应答头已是 200、上游在应答里报的错，stream 为真时报在应答流的一帧里：整段应答或整帧的摘录记 warn，抛出带上游说明的一行，
-   * 没有说明时写详情见日志；限速与服务端出错报成可以重发的 TransientError
+   * 应答头已是 200、上游在应答里报的错（failed 见 failedLayer），stream 为真时报在应答流的一帧里：整段应答或整帧的摘录记 warn，
+   * 抛出带上游说明的一行，没有说明时写详情见日志；限速与服务端出错报成可以重发的 TransientError
    */
-  private upstreamError(body: string, data: { error?: unknown }, stream: boolean): Error {
+  private upstreamError(body: string, failed: Reporting, stream: boolean): Error {
     const { provider } = this.dialect;
     this.logger.warn(`${provider} 应答里报错: ${bodyExcerpt(body)}`);
-    const message = upstreamMessage(data);
-    const Failure = canResend(data.error) ? TransientError : TextError;
+    const message = upstreamMessage(failed);
+    const Failure = canResend(failed.error) ? TransientError : TextError;
     return new Failure(
       textClauses([
         t(stream ? 'streamError' : 'responseError', { provider }),
@@ -402,7 +418,8 @@ export class CompatClient {
     if (!response.ok) throw this.apiError(response.status, text, model, level);
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
     // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
-    if (hasResponseError(data?.error)) throw this.upstreamError(text, data, false);
+    const failed = failedLayer(data);
+    if (failed) throw this.upstreamError(text, failed, false);
     const choice = firstChoice(data?.choices);
 
     if (!choice) {
@@ -540,7 +557,8 @@ export class CompatClient {
           }>;
           usage?: APIUsage;
         };
-        if (hasResponseError(data?.error)) throw this.upstreamError(payload, data, true);
+        const failed = failedLayer(data);
+        if (failed) throw this.upstreamError(payload, failed, true);
         if (data?.choices === undefined ? !data?.usage : !Array.isArray(data.choices)) throw incompleteStream();
         const chunk: ChatStreamChunk = {};
         const choice = firstChoice(data.choices);

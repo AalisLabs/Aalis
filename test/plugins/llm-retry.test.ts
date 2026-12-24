@@ -680,6 +680,14 @@ const COMPAT = PROVIDERS.filter(c => c.name !== 'llm-ollama');
 const inBand = (via: string, error: unknown) =>
   via === 'chat' ? Response.json({ error }) : new Response(`data: ${JSON.stringify({ error, choices: [] })}\n\n`);
 
+/** 应答头已是 200、照常收尾，第一个候选里是 text 与 choice 写的几项：chat 的整段正文，或 chatStream 的一帧 */
+const inChoice = (via: string, text: string, choice: object) =>
+  via === 'chat'
+    ? Response.json({ choices: [{ message: { content: text }, ...choice }] })
+    : new Response(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: text }, ...choice }] })}\n\ndata: [DONE]\n\n`,
+      );
+
 /** 读应答体时出错，出错之前一块也没给 */
 const brokenBody = (err: unknown) =>
   new Response(
@@ -844,6 +852,80 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
       expect(isTransient((await outcome(call.run(handle))).error)).toBe(false);
       expect(state.calls()).toBe(i + 1);
     }
+  });
+
+  it.each(
+    COMPAT.flatMap(c =>
+      [
+        {
+          kind: '限速',
+          choice: { error: { code: 429, message: '太快了' }, finish_reason: 'error' },
+          calls: 4,
+          says: '上游说明：太快了',
+        },
+        {
+          kind: '服务端出错',
+          choice: { error: { code: 502, message: '上游断了' }, finish_reason: 'stop' },
+          calls: 4,
+          says: '上游说明：上游断了',
+        },
+        {
+          kind: '额度用完',
+          choice: { error: { code: 429, type: 'insufficient_quota', message: '没额度了' }, finish_reason: 'error' },
+          calls: 1,
+          says: '上游说明：没额度了',
+        },
+        {
+          kind: '只有结束原因 error、没有 error 对象',
+          choice: { finish_reason: 'error' },
+          calls: 1,
+          says: '详情见日志',
+        },
+      ].map(reply => ({ ...c, ...reply })),
+    ),
+  )('$name / $via / 应答头已是 200、错误写在第一个候选里 / $kind：报错，共发 $calls 次', async c => {
+    const state = stubFetch();
+    state.reply = () => inChoice(c.via, '', c.choice);
+    const { handle } = await start(c.plugin, c.config);
+
+    const { error } = await outcome(c.call.run(handle));
+    expect(String(error)).toContain(c.says);
+    expect(isTransient(error)).toBe(c.calls > 1);
+    expect(state.calls()).toBe(c.calls);
+  });
+
+  it.each(COMPAT)('$name / $via / 第一个候选的 error 是 null 或 false：没有报错，照常交回', async c => {
+    const state = stubFetch();
+    const { handle } = await start(c.plugin, c.config);
+    for (const error of [null, false]) {
+      state.reply = () => inChoice(c.via, '好', { error, finish_reason: 'stop' });
+      expect((await outcome(c.call.run(handle))).error).toBeUndefined();
+    }
+    expect(state.calls()).toBe(2);
+  });
+
+  it.each(
+    COMPAT.filter(c => c.via === 'chatStream'),
+  )('$name / 流式交出半句之后第一个候选才报错：半句照交，不重发，抛出带上游说明的 TransientError，不当说完了', async ({
+    plugin,
+    config,
+  }) => {
+    const state = stubFetch();
+    const half = `data: ${JSON.stringify({ choices: [{ delta: { content: '半句' } }] })}\n\n`;
+    const failed = inChoice('chatStream', '', {
+      error: { code: 502, message: '上游断了' },
+      finish_reason: 'error',
+    });
+    const body = half + (await failed.text());
+    state.reply = () => new Response(body);
+    const { handle } = await start(plugin, config);
+
+    const chunks: ChatStreamChunk[] = [];
+    const { error } = await outcome(collect(streamOf(handle, SESSION_REQUEST), chunks));
+    expect(chunks).toEqual([{ contentDelta: '半句' }]);
+    expect(isTransient(error), String(error)).toBe(true);
+    expect(String(error)).toContain('上游说明：上游断了');
+    expect(state.calls()).toBe(1);
   });
 
   it('流式交出一块之后才报限速：不重发，抛出 TransientError', async () => {
