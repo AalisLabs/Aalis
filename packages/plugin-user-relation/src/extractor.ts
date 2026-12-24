@@ -28,7 +28,7 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { parseLLMJsonObject } from '@aalis/util-json-repair';
-import type { RelationService } from './service.js';
+import { type RelationService, timeSlice } from './service.js';
 import type {
   EntityNode,
   EventNode,
@@ -790,8 +790,11 @@ export class RelationExtractor {
       for (const e of group) summary = e.summary ?? summary;
       return { target: group.find(e => e.id) ?? group[0], summary, evidence: group.flatMap(e => e.evidence) };
     }
+    // 每写一条读一遍全图，每条之间让出。在写入队列里，别的写入照样排着；停用、停机时照样写完这一批，停在半路会留下没有边的节点
+    const breathe = timeSlice(undefined);
     const refToEventId = new Map<string, string>();
     for (const group of events.groups) {
+      await breathe();
       if (!group.some(e => e.existingEventId || referencedEventRefKeys.has(e.refKey))) continue;
       const { target, ...fields } = observation(group);
       let category: EventNode['category'];
@@ -817,6 +820,7 @@ export class RelationExtractor {
 
     const refToEntityId = new Map<string, string>();
     for (const group of entities.groups) {
+      await breathe();
       if (!group.some(e => e.existingEntityId || referencedEntityRefKeys.has(e.refKey))) continue;
       const { target, ...fields } = observation(group);
       const { name, entityKind } = target;
@@ -850,6 +854,7 @@ export class RelationExtractor {
       evidence: evidenceOf(edge.evidence),
     });
     for (const pe of personEventEdges) {
+      await breathe();
       const eventId = refToEventId.get(pe.eventRefKey);
       if (!eventId) continue;
       await this.service.addPersonEventEdge({
@@ -860,6 +865,7 @@ export class RelationExtractor {
       });
     }
     for (const pe of personEntityEdges) {
+      await breathe();
       const entityId = refToEntityId.get(pe.entityRefKey);
       if (!entityId) continue;
       await this.service.addPersonEntityEdge({
@@ -870,6 +876,7 @@ export class RelationExtractor {
       });
     }
     for (const pp of personPersonEdges) {
+      await breathe();
       await this.service.addPersonPersonEdge({
         fromPersonId: await observe(pp.fromPlatform, pp.fromUserId),
         toPersonId: await observe(pp.toPlatform, pp.toUserId),
@@ -886,6 +893,7 @@ export class RelationExtractor {
       for (const [key, id] of refs) if (id === from) refs.set(key, to);
     }
     for (const ee of eventEventEdges) {
+      await breathe();
       const fromId = refToEventId.get(ee.fromEventRefKey);
       const toId = refToEventId.get(ee.toEventRefKey);
       if (!fromId || !toId || fromId === toId) continue;
@@ -901,6 +909,7 @@ export class RelationExtractor {
     }
 
     for (const ee of eventEntityEdges) {
+      await breathe();
       const eventId = refToEventId.get(ee.eventRefKey);
       const entityId = refToEntityId.get(ee.entityRefKey);
       if (!eventId || !entityId) continue;
@@ -914,6 +923,7 @@ export class RelationExtractor {
     }
 
     for (const ee of entityEntityEdges) {
+      await breathe();
       const fromId = refToEntityId.get(ee.fromEntityRefKey);
       const toId = refToEntityId.get(ee.toEntityRefKey);
       if (!fromId || !toId || fromId === toId) continue;

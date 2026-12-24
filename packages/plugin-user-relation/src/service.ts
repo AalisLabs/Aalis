@@ -344,7 +344,7 @@ const SLICE_MS = 50;
  * 服务与存储回来的时间不算。在写入队列里的，让出期间别的写入照样排着，清空图不排队、读图的看得到写到一半的。
  * signal 在让出时已断开的（停用、停机）抛中止原因，循环停在这里；不给 signal 的不停：停在半路会留下半截的那几步
  */
-function timeSlice(signal: AbortSignal | undefined) {
+export function timeSlice(signal: AbortSignal | undefined) {
   let resumed = performance.eventLoopUtilization();
   return () => {
     if (performance.eventLoopUtilization(resumed).active < SLICE_MS) return;

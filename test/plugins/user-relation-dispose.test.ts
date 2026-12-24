@@ -14,6 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
+import { busyClock } from '../helpers/event-loop.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -230,6 +231,27 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(order).toContain('写完');
     expect(order.at(-1)).toBe('停用落定');
+  });
+
+  it('提取写图途中停用：每条之间让出时不看停用，这一批的人、事与边都写下', async () => {
+    const { app, host, calls, store } = await boot({ triggerEveryNMessages: 1, commandsEnabled: false });
+    const said = {
+      role: 'user' as const,
+      content: '我是甲',
+      timestamp: 1,
+      metadata: { messageId: 'm1', userId: 'u1', nickname: '甲', platform: 'onebot' },
+    };
+    await host.memory.use.saveMessage('zz-session', said);
+    await host.events.use.emit('inbound:message:archived', {
+      sessionId: 'zz-session',
+      incoming: { userId: 'u1', platform: 'onebot' } as IncomingMessage,
+      archivedMessage: said,
+    });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    busyClock(50);
+    await disable(app, []);
+    const { persons, events: written, edges } = await store.loadAll();
+    expect([persons.length, written.length, edges.length]).toEqual([1, 1, 1]);
   });
 
   it('/relation consolidate 的别名核验途中停用：核验这时回来、开始合并，停用等写完才落定，之后不再有写入', async () => {

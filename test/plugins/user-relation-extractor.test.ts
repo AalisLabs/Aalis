@@ -26,6 +26,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { extractNow } from '../fixtures/user-relation.js';
 import { deferred } from '../helpers/deferred.js';
+import { busyClock, turnsDuring } from '../helpers/event-loop.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
@@ -2054,4 +2055,98 @@ it('不同引用键落到同一节点时不建立自环，任一端未落库时�
   expect(graph.entities).toEqual([]);
   // 读图会过滤缺少端点编号的边，直接核对后端记录。
   expect(records.filter(row => row.key.startsWith('edge:'))).toEqual([]);
+});
+
+// 建图每写一条都要读一遍全图（查重名、查已有的边）：满图上一批几十条，一口气写完要占住进程几秒
+describe('一批建图每条之间让出事件循环', () => {
+  const at = { evidence: { messageIds: ['m1'] } };
+  const reply = JSON.stringify({
+    persons: [
+      { platform: 'onebot', userId: 'a' },
+      { platform: 'onebot', userId: 'b' },
+    ],
+    events: ['v1', 'v2'].map(refKey => ({ refKey, title: `<事件${refKey}>`, ...at })),
+    entities: ['e1', 'e2'].map(refKey => ({ refKey, name: `<实体${refKey}>`, entityKind: 'thing', ...at })),
+    personEventEdges: ['a', 'b'].map(personUserId => ({
+      personPlatform: 'onebot',
+      personUserId,
+      eventRefKey: 'v1',
+      role: 'participant',
+    })),
+    personEntityEdges: ['a', 'b'].map(personUserId => ({
+      personPlatform: 'onebot',
+      personUserId,
+      entityRefKey: 'e1',
+      role: 'mentioned',
+    })),
+    personPersonEdges: [
+      ['a', 'b'],
+      ['b', 'a'],
+    ].map(([fromUserId, toUserId]) => ({
+      fromPlatform: 'onebot',
+      fromUserId,
+      toPlatform: 'onebot',
+      toUserId,
+      relationType: 'friend',
+    })),
+    eventEventEdges: ['related', 'causes'].map(relationType => ({
+      fromEventRefKey: 'v1',
+      toEventRefKey: 'v2',
+      relationType,
+    })),
+    eventEntityEdges: ['v1', 'v2'].map(eventRefKey => ({ eventRefKey, entityRefKey: 'e2', relationType: 'about' })),
+    entityEntityEdges: ['related', 'part-of'].map(relationType => ({
+      fromEntityRefKey: 'e1',
+      toEntityRefKey: 'e2',
+      relationType,
+    })),
+  });
+
+  async function world() {
+    const ctx = await setup(reply);
+    await ctx.mem.saveMessage('s', line(1));
+    await ctx.mem.saveMessage('s', line(2));
+    return ctx;
+  }
+
+  it('读一遍全图就满 50 毫秒的，每条之间都让出，一批照样写全', async () => {
+    const { extractor, store } = await world();
+    let turn = 0;
+    const reads: number[] = [];
+    const loadAll = store.loadAll.bind(store);
+    vi.spyOn(store, 'loadAll').mockImplementation((...args) => {
+      reads.push(turn);
+      return loadAll(...args);
+    });
+    busyClock(50);
+    await turnsDuring(
+      () => extractNow(extractor, 's'),
+      now => (turn = now),
+    );
+    expect(reads).toHaveLength(17);
+    expect(new Set(reads).size).toBe(17);
+    const { persons, events: written, entities, edges } = await store.loadAll();
+    expect([persons.length, written.length, entities.length, edges.length]).toEqual([2, 2, 2, 12]);
+  });
+
+  it('让出期间清空了图：停在哪里都不再写入，不告警', async () => {
+    let cleared = 0;
+    for (let at = 1; ; at++) {
+      const { extractor, store, warns } = await world();
+      busyClock(50);
+      let clearing: Promise<number> | undefined;
+      const { turns } = await turnsDuring(
+        () => extractNow(extractor, 's').catch(() => undefined),
+        turn => {
+          if (turn === at) clearing = store.clearAll(silentLogger());
+        },
+      );
+      if (!clearing || turns < at) break;
+      await clearing;
+      cleared++;
+      expect(await store.loadAll(), `第 ${at} 圈`).toEqual({ persons: [], events: [], entities: [], edges: [] });
+      expect(warns).toEqual([]);
+    }
+    expect(cleared).toBeGreaterThan(15);
+  });
 });
