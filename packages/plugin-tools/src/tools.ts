@@ -30,6 +30,7 @@ import {
 import type { Notice, NoticeHandle } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, toSource } from '@aalis/schema-i18n';
+import { truncateChars } from '@aalis/util-text-normalize';
 import {
   type BackgroundTasks,
   DEFAULT_YIELD_SECONDS,
@@ -48,6 +49,9 @@ import { t } from './texts.js';
 function policyOf(tool: Pick<RegisteredTool, 'policy'>): OperationPolicy {
   return tool.policy ?? UNDECLARED_POLICY;
 }
+
+/** 「受限工具执行」的日志里参数至多写多少字：画图的标记、写文件的正文可以有几百 KB */
+const LOGGED_ARGS_MAX = 2000;
 
 /** 登记时没写分组的工具归进的分组 */
 const OTHER_GROUP = 'other';
@@ -739,8 +743,10 @@ export class ToolRegistry implements ToolService {
       const name = tool.definition.function.name;
       const effective = this.policies()(`tool:${name}`, policyOf(tool), `tool:${entry.alias}`);
       if (thresholdRank(effective.level) > DEFAULT_AUTHORITY) {
+        const written = JSON.stringify(toolArgs);
+        const logged = truncateChars(written, LOGGED_ARGS_MAX, `…（共 ${written.length} 字）`);
         this.logger.info(
-          `受限工具执行: ${toolName} session=${callCtx.sessionId} platform=${callCtx.platform ?? 'unknown'} args=${JSON.stringify(toolArgs)}`,
+          `受限工具执行: ${toolName} session=${callCtx.sessionId} platform=${callCtx.platform ?? 'unknown'} args=${logged}`,
         );
       }
       if (!call) {

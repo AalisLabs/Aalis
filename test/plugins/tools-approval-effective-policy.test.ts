@@ -123,20 +123,32 @@ describe('注册表：按此刻的生效声明补 `_approval`', () => {
     expect(paramsOf(lowered.registry)).not.toHaveProperty('_approval');
   });
 
-  it('「受限工具执行」的日志按此刻的生效声明记：owner 调高到 1 级的记，把 1 级调低到 0 级的不记', async () => {
+  /** 执行一次，交回这次记的「受限工具执行」 */
+  async function restricted(
+    declared: OperationPolicy,
+    overrides: Record<string, Partial<OperationPolicy>> = {},
+    query = 'q',
+  ) {
     const infos: string[] = [];
     const record: Logger = { ...silent, info: (...args: unknown[]) => void infos.push(args.join(' ')) };
     record.child = () => record;
-    const run = async (declared: OperationPolicy, overrides: Record<string, Partial<OperationPolicy>>) => {
-      infos.length = 0;
-      const { registry: r } = registry(overrides, record);
-      r.setExecutionGuard(async () => ({ ok: true }));
-      r.register(strictTool(declared), '@test/strict', '@test/strict');
-      expect((await r.execute('web_search', { query: 'q' }, toolRequest({ sessionId: 's' }))).content).toBe('ran');
-      return infos.filter(line => line.includes('受限工具执行'));
-    };
-    expect(await run(OPEN, { [ALIAS]: { level: 1 } })).toHaveLength(1);
-    expect(await run({ level: 1, confirm: false }, { 'tool:web_search': { level: 0 } })).toEqual([]);
+    const { registry: r } = registry(overrides, record);
+    r.setExecutionGuard(async () => ({ ok: true }));
+    r.register(strictTool(declared), '@test/strict', '@test/strict');
+    expect((await r.execute('web_search', { query }, toolRequest({ sessionId: 's' }))).content).toBe('ran');
+    return infos.filter(line => line.includes('受限工具执行'));
+  }
+
+  it('「受限工具执行」的日志按此刻的生效声明记：owner 调高到 1 级的记，把 1 级调低到 0 级的不记', async () => {
+    expect(await restricted(OPEN, { [ALIAS]: { level: 1 } })).toHaveLength(1);
+    expect(await restricted({ level: 1, confirm: false }, { 'tool:web_search': { level: 0 } })).toEqual([]);
+  });
+
+  it('「受限工具执行」的日志里参数至多写 2000 字，超出的截掉、写明一共多少字', async () => {
+    const [whole] = await restricted({ level: 1, confirm: false }, {}, '字'.repeat(1988));
+    expect(whole).toMatch(/ args=\{"query":"字{1988}"\}$/);
+    const [cut] = await restricted({ level: 1, confirm: false }, {}, '字'.repeat(3000));
+    expect(cut).toMatch(/ args=\{"query":"字{1990}…（共 3012 字）$/);
   });
 });
 
