@@ -137,6 +137,55 @@ describe('checkpoint 的改动清单', () => {
     expect(await svc.changes('s1'), '提交完、清掉之后').toEqual([]);
   });
 
+  for (const read of ['changes', 'history'] as const)
+    it(`${read} 读清单的途中正好提交完的一轮照列：读到它的目录时还没有清单，读完别的时它已经不在跑`, async () => {
+      const { svc, files, storage } = makeCheckpointService();
+      const [wrote, ends, reading, held] = [gate(), gate(), gate(), gate()];
+      const turn = svc.runTurn('t1', 's1', async () => {
+        await files.writeFile('/w/a.txt', 'a1');
+        wrote.open();
+        await ends.passed;
+      });
+      await wrote.passed;
+      await svc.runTurn('t2', 's1', () => files.writeFile('/w/b.txt', 'b1'));
+      const { readFile } = storage;
+      storage.readFile = async (uri: string) => {
+        if (uri.endsWith('/t2/manifest.json')) {
+          reading.open();
+          await held.passed;
+        }
+        return readFile(uri);
+      };
+      const listed = read === 'changes' ? svc.changes('s1') : svc.history();
+      await reading.passed;
+      ends.open();
+      await turn;
+      held.open();
+      expect((await listed).map(({ path }) => path)).toEqual(['/w/a.txt', '/w/b.txt']);
+    });
+
+  it('列旧版本时还在跑、读到它的清单之前提交完又回滚了的一轮，回滚换掉的照列', async () => {
+    const { svc, disk, files, storage } = makeCheckpointService();
+    disk.set('/w/a.txt', 'a0');
+    const { readFile } = storage;
+    let listed!: ReturnType<typeof svc.history>;
+    const [reading, held] = [gate(), gate()];
+    await svc.runTurn('t1', 's1', async () => {
+      await files.writeFile('/w/a.txt', 'a1');
+      storage.readFile = async (uri: string) => {
+        storage.readFile = readFile;
+        reading.open();
+        await held.passed;
+        return readFile(uri);
+      };
+      listed = svc.history();
+      await reading.passed;
+    });
+    await svc.rollback('s1', 't1', 'code', CREDENTIAL);
+    held.open();
+    expect((await listed).map(({ record }) => record.id)).toEqual(['t1', 't1/undo']);
+  });
+
   it('回滚不删清单：回滚过的路径照列，original 仍是改动前的内容', async () => {
     const { svc, disk, files } = makeCheckpointService();
     disk.set('/w/a.txt', 'a0');

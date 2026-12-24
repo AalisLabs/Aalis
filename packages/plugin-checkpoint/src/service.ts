@@ -485,10 +485,11 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /**
    * 这个会话改过的路径，每个路径取最早的一次（见 CheckpointService.changes）。回合是清单已落盘的、还在跑的与提交途中的（清单还在
-   * 落盘，或已写下而提交还没返回，同一轮只算一次）：后两种的改动在清单落盘之前就已记下、备份已写好
+   * 落盘，或已写下而提交还没返回，同一轮只算一次）：后两种的改动在清单落盘之前就已记下、备份已写好。先取这两种再读清单：读清单途中
+   * 提交完的，读到它时清单可能还没有，读完又已经不在跑
    */
   async changes(sessionId: string): Promise<CheckpointChange[]> {
-    const all = [...(await this.manifests(sessionId)), ...this.live().filter(m => m.sessionId === sessionId)];
+    const all = [...this.live().filter(m => m.sessionId === sessionId), ...(await this.manifests(sessionId))];
     const manifests = [...new Map(all.map(m => [m.turnId, m])).values()].sort((a, b) => a.startedAt - b.startedAt);
     const changes = new Map<string, CheckpointChange>();
     for (const manifest of manifests) {
@@ -511,12 +512,13 @@ export class CheckpointServiceImpl implements CheckpointService {
   // ──────────── 旧版本 ────────────
 
   /**
-   * 全部会话留着的各份记录里的改动，按先后：各轮的（含还在跑的与提交途中的），与回滚过、还没撤销的那次回滚做的。每次从清单现读，各会话
-   * 一起读
+   * 全部会话留着的各份记录里的改动，按先后：各轮的（含还在跑的与提交途中的，同 {@link changes} 先取），与回滚过、还没撤销的那次回滚
+   * 做的。每次从清单现读，各会话一起读
    */
   async history(): Promise<Change[]> {
+    const live = this.live();
     const committed = await Promise.all((await this.sessionDirs()).map(dir => this.manifestsIn(dir)));
-    const turns = new Map([...committed.flat(), ...this.live()].map(m => [m.turnId, m]));
+    const turns = new Map([...live, ...committed.flat()].map(m => [m.turnId, m]));
     const records = [...turns.values()].flatMap(({ turnId: id, sessionId, undo, ...turn }): ChangeRecord[] => {
       const dir = this.turnDir(sessionId, id);
       const messages = turn.messageTimestamps ?? this.running.get(id)?.received() ?? [];
