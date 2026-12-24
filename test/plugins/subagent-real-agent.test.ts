@@ -382,6 +382,38 @@ describe('「全部停止」之后安静：没做完的不再告诉派它们的�
     expect(h.turnsOf(h.child).slice(-2)).toEqual(['人 replied', RESULT]);
   });
 
+  it.each([
+    '还在网关的相位里',
+    '在网关那里等 agent 回来',
+  ])('停的时候说下一级早先做完了的通知%s：不为它开轮，也不叫醒派它的会话；有人再叫它，那一轮结束时交给它', async when => {
+    const h = await setup({ holds: ['<子代理的活>'] });
+    const done = (await h.hub.sm.createChildSession(h.child, { name: '<做完的>' })).id;
+    const gate = deferred();
+    h.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
+      if (message.hostNotice) await gate.promise;
+      await next();
+    });
+    await h.send(h.child, done, '<短活>');
+    await vi.waitFor(() => expect(h.turnsOf(done)).toEqual(['subagent:message replied']));
+    await h.quiet();
+    if (when.startsWith('还在')) await h.stopAll(ROOM, [h.child, done]);
+    else {
+      await h.hub.app.plugins.disable(agentPlugin.name);
+      gate.resolve();
+      await h.quiet();
+      await h.hub.host.events.use.emit('session:stopping', ROOM, [h.child, done]);
+      await h.hub.app.plugins.enable(agentPlugin.name);
+    }
+    gate.resolve();
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual([]);
+    expect(h.turnsOf(ROOM)).toEqual([]);
+    h.say(h.child, '<接着做>');
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual(['人 replied', RESULT]);
+    expect(h.textsOf(h.child).at(-1)).toContain('<做完的>');
+  });
+
   describe('停下的子代理自己的后台任务，结束通知在停下之后才轮到它', () => {
     const DONE = 'bg:bg_1 replied';
     /** 测试台的记忆不存聊天记录，这里存下子代理的：交回通知在里面有几条 */

@@ -247,8 +247,8 @@ interface Shared {
   /** 还没落定、落定时要交回的：叫停时标上 stopped（送达与独立回合都可能晚于停止回执落定），清空收件会话时去掉，去掉的不再交 */
   returning: Set<{ session: string; to: string; stopped: boolean }>;
   /**
-   * 被一起停下（halt）、之后还没有谁再叫过的子代理：不让它自己跑起来。攒给它的先留着，到它下一轮结束时再交；它的后台任务的结束通知只记
-   * 进历史。值是本插件上一次停下时会话记录上最近一轮结束的时刻，接上时据此认停着的期间有没有人叫过它
+   * 被一起停下（halt）、之后还没有谁再叫过的子代理：不让它自己跑起来。攒给它的先留着，已经注入的开轮时放回来，到它下一轮结束时再交；
+   * 它的后台任务的结束通知只记进历史。值是本插件上一次停下时会话记录上最近一轮结束的时刻，接上时据此认停着的期间有没有人叫过它
    */
   stilled: Map<string, number | undefined>;
   /** 走到过开轮钩子、还没结束的回合的结局：agent:turn:after 里记，没有的是还没听见 */
@@ -502,14 +502,14 @@ export function registerSubagents(
 
   /**
    * 通知开轮时按这时还攒着的几件重写它，交出开不开这一轮：排着的时候它说的可能已被取走、停下或删掉，对方也可能又跑了起来。一件不剩的
-   * 不开；前面那一轮被打断、剩下的又都没做完的放回去，也不开（见 paused）
+   * 不开；收件的这一级停着的（见 stilled）、前面那一轮被打断而剩下的又都没做完的（见 paused）放回去，也不开
    */
   function reword(message: IncomingMessage): boolean {
     const sm = tracked;
     if (sm) dropDeleting(sm);
     const results = [...held].filter(item => item.via === message);
     const idle = [...idleWatch].filter(watch => watch.via === message);
-    if (paused(sm?.getSession(message.sessionId), results)) {
+    if (stilled.has(message.sessionId) || paused(sm?.getSession(message.sessionId), results)) {
       for (const item of [...results, ...idle]) item.via = undefined;
       return false;
     }
