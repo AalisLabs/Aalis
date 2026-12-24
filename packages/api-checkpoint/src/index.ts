@@ -99,8 +99,8 @@ export interface CheckpointService {
     credential?: ReachCredential,
   ): Promise<RollbackResult>;
   /**
-   * 撤销这一轮上一次回滚对文件做的改动；写不成、比不了的（进 errors）留着，可以再撤销一次。上一次回滚之后又被改过的路径不动、列进
-   * conflicts，凭据同 {@link rollback}。删掉的消息不恢复
+   * 撤销这一轮上一次回滚对文件做的改动；一时写不成、读不出的（进 errors）留着，可以再撤销一次。上一次回滚之后又被改过的路径不动、列进
+   * conflicts，放回去的地方有了别的东西的进 errors，这两种不留着。凭据同 {@link rollback}。删掉的消息不恢复
    */
   undoRollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
   /**

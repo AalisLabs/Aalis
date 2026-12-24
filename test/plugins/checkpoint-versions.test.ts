@@ -204,6 +204,20 @@ describe('列出旧版本', () => {
     expect((await disk.svc.turns('s')).find(({ turnId }) => turnId === id)).toMatchObject({ files: true, undo: false });
   });
 
+  it('撤销时放回去的地方有了别的东西：写明，不留着等下一次，要放回去的那一份列得出', async () => {
+    const id = await turn(() => disk.files.write('d/x', '她写的'));
+    await rollback(id);
+    disk.put('d', '手放的');
+    expect(await disk.svc.undoRollback('s', id, disk.credential)).toMatchObject({
+      errors: [{ path: disk.at('d/x') }],
+      conflicts: [disk.at('d')],
+    });
+    expect((await disk.svc.turns('s'))[0].undo).toBe(false);
+    expect(read('d')).toBe('手放的');
+    unlinkSync(disk.at('d'));
+    expect((await list('d/x'))[0]).toBe('d/x=她写的');
+  });
+
   it('撤销时有一处之后又被改过、另一处写不了，好了再撤销一次：改过的那一处换掉的那一份还在', async () => {
     const { undo } = await rolledThenEdited('a', 'd/x');
     chmodSync(disk.at('d'), 0o555);

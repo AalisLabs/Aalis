@@ -26,10 +26,14 @@ export interface Recorded {
   after: PathStates;
 }
 
+/** 那里之后有了别的，不盖掉：同之后又被改过的一样，再撤一次也不动 */
+class Taken extends TextError {}
+
 /** 撤掉一份记录（{@link revert}）之后 */
 interface Reverted {
   /**
-   * 没做成的（写不了、看不了，不算之后又被改过的与备份不在了的）那几样，照此刻在哪、什么样子记，之后可以再撤一次；都做成了的没有
+   * 一时做不成的（写不了、看不了）那几样，与因它们没做成的，照此刻在哪、什么样子记，之后可以再撤一次。没有一时做不成的就没有：之后又被改过
+   * 的、那里有了别的、备份不在了的，再撤一次也一样
    */
   rest?: Recorded;
   /** 用完了的备份：写回了的（那里本来就是它的也算）与已经不在了的 */
@@ -97,13 +101,19 @@ export async function revert(
   };
   /** 有一步没做成的 */
   const failed = new Set<Item>();
+  /** 其中有一时做不成的 */
+  let retry = false;
+  const fail = (item: Item, err: unknown) => {
+    failed.add(item);
+    if (!(err instanceof Taken)) retry = true;
+  };
   /** 收拾 item 现在在的那里的一步，做不成的报在那里 */
   const attempt = async (item: Item, step: () => Promise<unknown>) => {
     const { at } = item;
     try {
       await step();
     } catch (err) {
-      failed.add(item);
+      fail(item, err);
       report(at, err);
     }
   };
@@ -155,7 +165,7 @@ export async function revert(
       if (!listed) errors.push({ path, reason: textOf(err) });
       hold(path, spot);
       for (const [i, item] of items.entries())
-        if (recorded[i].at === path || recorded[i].home === path) failed.add(item);
+        if (recorded[i].at === path || recorded[i].home === path) fail(item, err);
     }
   }
   // 之后没了的：记着的那里不再算它占着，没有备份的回不来
@@ -218,7 +228,7 @@ export async function revert(
     if (!there || late(item.at, there)) return;
     if (there.isDirectory) await dropEmpty(there.path);
     else {
-      if (irreplaceable(item, there)) throw new TextError(t('foreignLarge'));
+      if (irreplaceable(item, there)) throw new Taken(t('foreignLarge'));
       await view.delete(there.path);
       vacate(there.path);
       deleted.push(there.path);
@@ -237,10 +247,10 @@ export async function revert(
   const build = async (dir: string): Promise<void> => {
     const there = await look(view, dir);
     if (there?.isDirectory) return;
-    if (there) throw new TextError(there.link === undefined ? t('originTaken') : t('behindLink'));
+    if (there) throw new Taken(there.link === undefined ? t('originTaken') : t('behindLink'));
     const away = homes.at(dir).find(each => !each.gone);
     if (again && away && places.under(away.at).some(each => failed.has(each)))
-      throw new TextError(t('parentAway', { at: away.at }));
+      throw new Taken(t('parentAway', { at: away.at }));
     if (dirname(dir) !== dir) await build(dirname(dir));
     touch(dir);
     await view.mkdir(dir, { mode: homes.at(dir).find(({ kind }) => kind === 'directory')?.mode });
@@ -278,7 +288,7 @@ export async function revert(
       !each.gone && !back.has(each) && (isInside(place, each.at) || isInside(each.at, place));
     for (const each of near()) if (inWay(each)) await leave(each, place);
     await dropDirs(place);
-    if (near().some(inWay)) throw new TextError(t('originTaken'));
+    if (near().some(inWay)) throw new Taken(t('originTaken'));
     const there = await look(view, item.home);
     if (!there) return true;
     if (late(item.home, there)) return false;
@@ -294,7 +304,7 @@ export async function revert(
       vacate(there.path);
       return true;
     }
-    throw new TextError(t('originTaken'));
+    throw new Taken(t('originTaken'));
   };
   /** path 写成 item 的备份，交回写没写；那里就是它的、之后有人改过的不写 */
   const write = async (path: string, item: Item, content: Buffer): Promise<boolean> => {
@@ -340,7 +350,7 @@ export async function revert(
     // 刚列进改过的，照改过的重来
     if (!item.gone && !kept && late(item.at, now)) return giveBack(item);
     if (now && content !== undefined && irreplaceable(item, now)) {
-      const reason = new TextError(t('foreignLarge'));
+      const reason = new Taken(t('foreignLarge'));
       if (atHome) throw reason;
       // 那一份不动，在原处另写一份
       report(item.at, reason);
@@ -381,7 +391,7 @@ export async function revert(
     try {
       await giveBack(item);
     } catch (err) {
-      failed.add(item);
+      fail(item, err);
       // 收尾时就看出回不到原样的已经报过
       if (!item.skipped) report(item.home, err);
     }
@@ -401,7 +411,7 @@ export async function revert(
     await attempt(item, async () => {
       const there = await look(view, item.at);
       if (gone ? there : !there || kindOf(there) !== 'file' || late(item.at, there)) return;
-      if (there && there.size > backups.max) throw new TextError(t('originTaken'));
+      if (there && there.size > backups.max) throw new Taken(t('originTaken'));
       const content = await backup(item.at, blob);
       if (!content) return;
       await build(dirname(item.at));
@@ -426,7 +436,7 @@ export async function revert(
       errors.push({ path: home, reason: textOf(err) });
     }
   }
-  if (failed.size === 0) return { used, moved };
+  if (!retry) return { used, moved };
   // 因为里面有它们而没移回的、空不了的新建目录也留着，下一次一起
   for (const item of stayed) failed.add(item);
   /** 已经在原处，放着它的却还没移走：下一次也留着，那时先让开，不然被带走 */
