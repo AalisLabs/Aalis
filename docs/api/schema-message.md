@@ -78,7 +78,7 @@ interface ForwardFacts {
 type ArchivedForward = Omit<ForwardedChat, 'content'>; // 存档记下的一段（元数据的 Forwards），展开已按原位置拼进归档正文
 ```
 
-随消息转发来的聊天记录（如 OneBot 的合并转发）不是发言人自己写的话。适配器在 `content` 里它所在的位置写 `forwardPlaceholder(id)`（`<forward id="…">[合并转发消息]</forward>`，转发 id 不含双引号；用户手打的同样写法先转义，同 `AT_SELF_PATTERN`），给模型的展开写在 `forwards` 一项的 `content`、给界面的事实写在 `facts`；适配器必须写占位，漏写的展开不进归档文本。归档文本（`buildIncomingContent`）把占位换回展开，模型看到的与展开写在正文里一样；发言人的话（`content`、存档的 `SpokenContent`）、点名、禁言关键词与 @ 的账号只看 `content`；存档另记成 `Forwards`。别的平台有转发照这条接：渲染成占位、展开放 `forwards`、转义手打的写法；存档、会话服务、WebUI、点名与画像都不认平台。
+随消息转发来的聊天记录（如 OneBot 的合并转发）不是发言人自己写的话。适配器在 `content` 里它所在的位置写 `forwardPlaceholder(id)`（`<forward id="…">[合并转发消息]</forward>`，转发 id 不含双引号；用户手打的同样写法先转义，同 `AT_SELF_PATTERN`），给模型的展开写在 `forwards` 一项的 `content`、给界面的事实写在 `facts`；适配器必须写占位，漏写的展开不进归档文本。归档文本（`buildIncomingContent`）把占位换回展开，模型看到的与展开写在正文里一样；发言人的话（`content`、存档的 `SpokenContent`）、点名、禁言关键词与 @ 的账号都不看展开；存档另记成 `Forwards`。别的平台有转发照这条接：渲染成占位、展开放 `forwards`、转义手打的写法；存档、会话服务、WebUI、点名与画像都不认平台。
 
 ### triggerType 语义
 
