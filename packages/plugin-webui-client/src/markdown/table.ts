@@ -153,6 +153,8 @@ export function tables(page: Page): Disguise {
       }
       const separator = lineAt(page.source, row.under);
       if (!SEPARATOR.test(separator)) return undefined;
+      // 正在输出，跨行公式的开头后面没写完的一行归公式（见 nextDisplay）
+      if (hide(page, at, inside, inside).length > line.length) return undefined;
       table = undefined;
       page.barred = line.startsWith('|');
       // 不修的分隔行不是下一行的表头
