@@ -1,19 +1,31 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
 import { serveMermaid } from './mermaid-frame.js';
 
 // ════════════════════════════════════════════════════════════
-// Mermaid 图（真的 Mermaid，跑在画图的框架里）：图的源码不可信，自带的样式、链接与图片地址都不进页面，画的途中也不进；画好的
+// Mermaid 图（画图的脚本打包成一份，跑在画图的框架里，里面是真的 Mermaid）：图的源码不可信，自带的样式、链接与图片地址都不进页面，画的途中也不进；画好的
 // 当一张图片显示，合 XML 的写法，带着图里的字、大小与页面的字体，替代文字是源码。
-// jsdom 不排版，也没有 Mermaid 在框架里用的几样：补上量尺寸的几个方法与规整样式的样式表；要画布的图（思维导图、架构图）画不了
+// jsdom 不排版，也没有 Mermaid 在框架里用的几样：补上量尺寸的几个方法、规整样式的样式表与认不认 MathML 看的那个类；要画布的图
+// （思维导图、架构图）画不了
 // ════════════════════════════════════════════════════════════
 
-const MERMAID = readFileSync(
-  `${import.meta.dirname}/../../packages/plugin-webui-client/node_modules/mermaid/dist/mermaid.min.js`,
-  'utf-8',
+const CLIENT = `${import.meta.dirname}/../../packages/plugin-webui-client/`;
+const client = createRequire(`${CLIENT}package.json`);
+/** 画图的脚本，用 Vite 带的 esbuild 打包：它在 jsdom 里跑不了，另起一个进程 */
+const FRAME_SCRIPT = execFileSync(
+  process.execPath,
+  [
+    createRequire(client.resolve('vite')).resolve('esbuild/bin/esbuild'),
+    `${CLIENT}src/markdown/mermaid-frame.ts`,
+    '--bundle',
+    '--format=iife',
+    '--log-level=error',
+  ],
+  { encoding: 'utf-8', maxBuffer: 2 ** 26 },
 );
 
 /** 真的浏览器把给它的样式规整一遍，这里原样交回 */
@@ -30,13 +42,18 @@ class PlainStyleSheet {
 
 serveMermaid(frame => {
   const view = frame as Window & typeof globalThis;
-  Object.assign(view, { TextEncoder, structuredClone, CSSStyleSheet: PlainStyleSheet });
+  Object.assign(view, {
+    TextEncoder,
+    structuredClone,
+    CSSStyleSheet: PlainStyleSheet,
+    MathMLElement: view.Element,
+  });
   Object.assign(view.SVGElement.prototype, {
     getBBox: () => ({ x: 0, y: 0, width: 40, height: 20 }),
     getComputedTextLength: () => 40,
   });
   const script = view.document.createElement('script');
-  script.textContent = MERMAID;
+  script.textContent = FRAME_SCRIPT;
   view.document.body.append(script);
 });
 
@@ -209,24 +226,44 @@ describe('画好的图片', () => {
     ['单个大写字母的泛型', 'flowchart TD\n  A["List<B>"]', 'List<B>'],
     ['移位', 'flowchart TD\n  A["1<<n"]', '1<<n'],
     ['后面是叹号', 'flowchart TD\n  A["a<!b"]', 'a<!b'],
-    ['收尾的标签', 'flowchart TD\n  A["写到 </html>"]', '写到 </html>'],
-    ['不是排版用的标签，属性带双引号', 'flowchart TD\n  A["<Button type="primary">"]', '<Button type="primary">'],
+    ['成对的大写标签', 'flowchart TD\n  A["<Table>一</Table>"]', '<Table>一</Table>'],
+    // 属性里的双引号，Mermaid 读源码时换成了单引号
+    ['不是排版用的标签，带属性', 'flowchart TD\n  A["<Button type="primary">"]', "<Button type='primary'>"],
+    ['图片', 'flowchart TD\n  A["甲<img src=\'https://a.example/x.png\'>"]', "甲<img src='https://a.example/x.png'>"],
+    ['属性里还有小于号', 'flowchart TD\n  A["<Button title=\'a<b\'>"]', "<Button title='a<b'>"],
+    ['图标', 'flowchart TD\n  A["<svg><path/></svg>甲"]', '<svg><path/></svg>甲'],
+    ['两对尖括号', 'flowchart TD\n  A["<<interface>> 仓库"]', '<<interface>> 仓库'],
+    ['颜色后面的字', 'flowchart TD\n  A["<span style=\'color:red\'>i<n</span>"]', 'i<n'],
     ['状态图', 'stateDiagram-v2\n  s1: 余额<下限 或 x<y', '余额<下限 或 x<y'],
-    ['类图的线', 'classDiagram\n  A --> B : i<n', 'i<n'],
+    ['状态图的线', 'stateDiagram-v2\n  A --> B : <<timeout>>', '<<timeout>>'],
+    ['类图的线', 'classDiagram\n  A ..> B : <<use>>', '<<use>>'],
+    ['类图的成员', 'classDiagram\n  class A {\n    +styles:Map<String,Rule>\n  }', '+styles:Map<String,Rule>'],
+    ['时序图的消息', 'sequenceDiagram\n  A->>B: style:a<b', 'style:a<b'],
     ['实体关系图的线', 'erDiagram\n  A ||--o{ B : "a<b"', 'a<b'],
     ['看板', 'kanban\n  待办["a<b"]', 'a<b'],
-    ['图片', 'flowchart TD\n  A["甲<img src=\'https://a.example/x.png\'>"]', "甲<img src='https://a.example/x.png'>"],
-  ])('小于号后面紧跟字母的照写的显示，不丢字：%s', async (_what, chart, shown) => {
+    ['桑基图，后面是数', 'sankey-beta\n\nAge <18,Total,30', 'Age <18\n30'],
+    ['桑基图，带引号', 'sankey-beta\n\n"<100ms, OK",Total,30', '<100ms, OK\n30'],
+  ])('小于号照写的显示，不丢字：%s', async (_what, chart, shown) => {
     expect(words(picture(await draw(chart)))).toContain(shown);
   });
 
   it.each([
     ['换行', 'A["一<br>二<BR/>三"]', '一<br>二<br>三'],
     ['带属性的', 'A["<span style="color:red">红</span><b>粗</b>"]', '<span style="color:red">红</span><b>粗</b>'],
-  ])('排版用的标签照排：%s', async (_what, line, shown) => {
+    ['套着的', 'A["<b>粗<i>斜</i></b>"]', '<b>粗<i>斜</i></b>'],
+    ['没有收尾的是字', 'A["SELECT * FROM <table>"]', 'SELECT * FROM &lt;table&gt;'],
+    ['只有收尾的是字', 'A["写到 </div>"]', '写到 &lt;/div&gt;'],
+    ['收尾归最近的一个', 'A["<b> 是 <b>粗</b>"]', '&lt;b&gt; 是 <b>粗</b>'],
+  ])('排版用的标签照排，要成对：%s', async (_what, line, shown) => {
     const svg = picture(await draw(`flowchart TD\n  ${line}`));
     const [label] = svg.querySelectorAll('foreignObject p');
     expect(label.innerHTML.replace(/ xmlns="[^"]*"| ?\/(?=>)/g, '')).toBe(shown);
+  });
+
+  it('横线照排', async () => {
+    const svg = picture(await draw('flowchart TD\n  A["甲<hr>乙"]'));
+    expect(svg.querySelector('foreignObject hr')).toBeTruthy();
+    expect(words(svg)).toEqual(['甲乙']);
   });
 
   it.each([
@@ -235,19 +272,92 @@ describe('画好的图片', () => {
     ['状态图的注记', 'stateDiagram-v2\n  state f <<fork>>\n  [*] --> f\n  f --> 甲', ['甲']],
     ['时序图的双向箭头', 'sequenceDiagram\n  A<<->>B: 好', ['B', 'A', 'B', 'A', '好']],
     ['方块图的箭头块', 'block-beta\n  a["甲"] b<["右"]>(right)', ['甲', '右']],
+    [
+      '沃德利地图的流向',
+      "wardley-beta\nanchor A [0.9, 0.6]\ncomponent B [0.5, 0.6]\nA +< B\nA +<> B\nA +'甲'<> B",
+      expect.arrayContaining(['A', 'B']),
+    ],
   ])('不是字的小于号照旧：%s', async (_what, chart, shown) => {
     expect(words(picture(await draw(chart)))).toEqual(shown);
+  });
+
+  it('Mermaid 自己画的图标照旧', async () => {
+    const svg = picture(await draw('flowchart TD\n  A@{ icon: "fa:user", label: "人" }'));
+    // 没登记的图标画成一个问号
+    expect(svg.querySelector('svg rect + text')?.textContent).toBe('?');
   });
 
   it.each([
     ['饼图', 'pie title 耗时 < 1 秒的 R&D > 3\n  "快" : 40', '耗时 < 1 秒的 R&D > 3'],
     ['饼图，移位', 'pie title 1<<2 & 3\n  "快" : 40', '1<<2 & 3'],
+    ['饼图，小于一个负数', 'pie title 温度<-5 度\n  "x" : 1', '温度<-5 度'],
+    ['饼图，不换行的空格', 'pie title 甲\u00a0<b>乙</b>\n  "x" : 1', '甲\u00a0<b>乙</b>'],
     ['甘特图', 'gantt\n  title 耗时 <= 3 天\n  section 一\n  画图 :a1, 2026-01-01, 3d', '耗时 <= 3 天'],
     ['时序图', 'sequenceDiagram\n  title: a < b\n  A->>B: 好', 'a < b'],
     ['折线图的坐标名', 'xychart-beta\n  x-axis "a < 3" [a, b]\n  bar [1, 5]', 'a < 3'],
-    ['提交名', 'gitGraph\n  commit id: "a < b"', 'a < b'],
-  ])('标题这些当纯文字写的，里面有小于号的照写的显示：%s', async (_what, chart, shown) => {
+    ['提交名', 'gitGraph\n  commit id: "Map<K,V> & x<=3"', 'Map<K,V> & x<=3'],
+    ['维恩图', 'venn-beta\n  set A["a<b"]\n  set B', 'a<b'],
+    ['前言里的', '---\ntitle: 耗时 < 1 秒\n---\nflowchart TD\n  A[甲]', '耗时 < 1 秒'],
+    ['前言里的，带引号', '---\ntitle: "Map<K,V> 的结构"\n---\nflowchart TD\n  A[甲]', 'Map<K,V> 的结构'],
+  ])('标题这些当纯文字写的照写的显示：%s', async (_what, chart, shown) => {
     expect(words(picture(await draw(chart)))).toContain(shown);
+  });
+
+  it.each([
+    ['时序图', 'sequenceDiagram\n  A->>B: $$x < y$$', 'x<y'],
+    ['流程图的框', 'flowchart TD\n  A["$$0<x<1$$"]', '0<x<1'],
+    ['状态图的线', 'stateDiagram-v2\n  A --> B : $$x<y$$', 'x<y'],
+    ['公式里的文字', 'flowchart TD\n  A["$$\\text{a<b}$$"]', 'a<b'],
+    ['旁边有排版的标签', 'flowchart TD\n  A["<b>甲</b><br>$$\\begin{matrix}x>1&2\\end{matrix}$$"]', '甲\nx>12'],
+    ['不排公式的地方', 'pie title $$x<y$$\n  "x" : 1', '$$x<y$$'],
+  ])('公式里的小于号、大于号与列：%s', async (_what, chart, shown) => {
+    // jsdom 把框架当成怪异模式，KaTeX 会提醒
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(words(picture(await draw(chart)))).toContain(shown);
+  });
+
+  it('写错的公式照原文显示，颜色与别的字一样，旁边的照画', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const svg = picture(await draw('flowchart TD\n  A["$$\\frac{a<b$$"] --> B["乙"]'));
+    expect(words(svg)).toEqual(['\\frac{a<b', '乙']);
+    expect(svg.querySelector('.katex-error')?.getAttribute('style')).toBe('color:inherit');
+  });
+
+  it('画图的脚本改的净化与 Mermaid 用的是同一份', () => {
+    expect(client.resolve('dompurify')).toBe(createRequire(client.resolve('mermaid')).resolve('dompurify'));
+  });
+
+  const [IMAGE, SCRIPT] = ["<img src='x' onerror='alert(1)'>", '<script>alert(1)</script>'];
+  /** 同一段字写在框与线上、标题里、提交名里 */
+  const places = (text: string) => [
+    `flowchart TD\n  A["${text}"] -->|"<b>甲</b>${text}"| B`,
+    `---\ntitle: ${JSON.stringify(text)}\n---\nflowchart TD\n  A[甲]`,
+    `gitGraph\n  commit id: "${text}"`,
+  ];
+  it.each<[string, string[]]>([
+    ['脚本', places(SCRIPT)],
+    ['出错时跑的', places(IMAGE)],
+    ['排版的标签上挂的', places("<b onclick='alert(1)' onmouseover=alert(1)>甲</b>")],
+    ['链接', places("<a href='javascript:alert(1)'>甲</a>")],
+    ['图标上挂的', places(`<svg onload='alert(1)'>${SCRIPT}</svg>`)],
+    ['不收尾的', places("<b><img src='x' onerror='alert(1)' <iframe src='https://a.example'")],
+    ['写成实体的', places('&lt;img src=x onerror=alert(1)&gt;<b>&lt;script&gt;alert(1)&lt;/script&gt;</b>')],
+    ['写成编号的', places('#lt;img src=x onerror=alert(1)#gt;#lt;script#gt;alert(1)#lt;/script#gt;')],
+    ['公式里的', places(`$$\\text{${IMAGE}}\\href{javascript:alert(1)}{x}$$`)],
+    ['写错的公式里的', places(`$$\\sqrt{${SCRIPT}${IMAGE}$$`)],
+    ['时序图，公式旁边的', [`sequenceDiagram\n  A->>B: ${IMAGE}$$x$$<br>${SCRIPT}`]],
+    ['不用 HTML 写字的', [`%%{init: {"htmlLabels": false}}%%\nflowchart TD\n  A["${IMAGE}${SCRIPT}"]`]],
+    ['像 Mermaid 画的图标', [`stateDiagram-v2\n  A --> B : <svg xmlns="${IMAGE}</svg>`]],
+    ['像 Mermaid 画的公式', [`stateDiagram-v2\n  A --> B : <%%{wrap}%%math xmlns="x"><style>${IMAGE}</style></math>`]],
+  ])('恶意的写法不成为标签：%s', async (_what, charts) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const chart of charts) {
+      const svg = picture(await draw(chart));
+      expect(svg.querySelector('script, img, image, iframe, foreignObject style')).toBeNull();
+      const attributes = [...svg.querySelectorAll('*')].flatMap(({ attributes }) => [...attributes]);
+      expect(attributes.filter(({ name }) => /^on/i.test(name))).toEqual([]);
+      expect(attributes.filter(({ name, value }) => /href$/.test(name) && /javascript:/i.test(value))).toEqual([]);
+    }
   });
 
   it('替代文字是源码；浏览器显示不出时写明原因与源码', async () => {
