@@ -1,4 +1,15 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
@@ -26,6 +37,7 @@ import {
   type ReachDirs,
   reachDirs,
   removeDirs,
+  sessionTmpIn,
   startReach,
 } from '../fixtures/reach-host.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -44,6 +56,7 @@ const CHANGED =
 const UNSURE = '说不准有没有被手改过：最近一次改动之后的样子没有记下';
 const ELSEWHERE = '在别处时（这里读不得那个路径）';
 const HIDDEN = '这一份当时在别处，这里读不得那个路径，看不了也恢复不了。对方知道它原来在哪的，path 写那个路径再来';
+const UNREAD = '有的旧版本记录读不出，原因在日志里：没列出来的说不准有没有，照实告诉对方。';
 const HONEST = '照实告诉对方恢复不了，有 git 的可以看提交过的；要重写一份，先说明是重写的，不是恢复。';
 const NEARBY = `nearby 里的有旧版本（路径从上级目录写起），看要的是不是其中一个；都不是的，${HONEST}`;
 
@@ -641,6 +654,46 @@ describe('列出旧版本', () => {
     expect((await versions('a')).versions[0].asked).toBe('看这个 照这个 @小羽 把标题换成二');
   });
 
+  it.each([
+    ['会话的记录', ''],
+    ['一轮的清单', 't1/manifest.json'],
+  ])('有%s读不出时不说没有旧版本、恢复不了，写明有读不出的；读得出了、清掉了的不再说', async (_, broken) => {
+    const { sm, proj, session, files, turn, at, put, call, versions } = await ready();
+    put('a', '一');
+    await turn(session, '改', () => files.writeFile(at('a'), '二'));
+    const { version } = (await versions('a')).versions[0];
+    const kept = join(dirs.data, 'state/checkpoints', readdirSync(join(dirs.data, 'state/checkpoints'))[0]);
+    /** 读不出的时候做 run；它把那里删掉了的不用改回来 */
+    const unread = async (run: () => Promise<void>) => {
+      const { mode } = statSync(join(kept, broken));
+      chmodSync(join(kept, broken), 0);
+      await run().finally(() => existsSync(join(kept, broken)) && chmodSync(join(kept, broken), mode));
+    };
+    await unread(async () => {
+      expect(await versions('a')).toMatchObject({ matched: 0, note: UNREAD });
+      for (const tool of ['file_versions', 'file_restore'])
+        expect(await call(tool, { path: 'a', version }), tool).toEqual({ error: UNREAD });
+    });
+    const { note } = await versions('a');
+    expect(note).not.toContain(UNREAD);
+    await turn(session, '改', () => files.writeFile(at('b'), '一'));
+    await turn(session, '改', () => files.writeFile(at('b'), '二'));
+    await unread(async () => {
+      const listed = await versions('b');
+      // 会话的目录整个读不出的，连同删也删不掉
+      if (!broken) return;
+      // 列得出的照列，另写明可能不全；与版本号无关的错照原样
+      expect(listed.note).toBe(note + UNREAD);
+      const { version: other } = listed.versions[0];
+      expect(await call('file_versions', { path: 'b', version: other, startLine: 9 })).toEqual({
+        error: '这一份只有 1 行',
+      });
+      await sm.deleteSession(session);
+    });
+    await sm.deleteSession(session);
+    expect((await versions(at('a'), await projectSession(sm, proj))).note).toMatch(/^这个文件没有留下旧版本/);
+  });
+
   it('现在的内容读不出时照样列，不说改没改过', async () => {
     const { session, files, turn, at, put, versions } = await ready();
     put('a', '一');
@@ -790,6 +843,46 @@ describe('别的会话留下的', () => {
       [expect.stringContaining(`读 ${at('.env')}`)],
       [expect.stringContaining(`读 ${at('.env')}`), expect.stringContaining(`写 ${at('.env')}`)],
     ]);
+  });
+
+  it('旧版本当时在会话的临时区里的：别的会话里不叫她写那个路径，写明要到哪个会话里恢复；范围外的、判不出来历的不写是哪个', async () => {
+    const { sm, proj, session, cover, files, turn, cards, at, read, call, versions } = await ready();
+    const outside = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    await sm.ensureSession('zz:orphan');
+    await cover('zz:orphan');
+    /** 会话 id 把会话 from 临时区里的一份挪到 path，再改过 */
+    const takeOut = (id: string, path: string, from = id) =>
+      turn(id, '整理进项目', async () => {
+        const draft = join(dir(sessionTmpIn(dirs.data, from)), '草稿.csv');
+        writeFileSync(draft, '原始');
+        await files.move(draft, at(path));
+        await files.writeFile(at(path), '改过');
+      });
+    const errorOf = (whose: string) => `这一份当时在${whose}的临时区里，这里看不了也恢复不了，要到那个会话里恢复`;
+    for (const [path, id, whose] of [
+      ['表.csv', session, `会话 ${session} `],
+      ['单.csv', outside, '别的会话'],
+      ['册.csv', 'zz:orphan', '别的会话'],
+    ]) {
+      await takeOut(id, path);
+      const other = await projectSession(sm, proj);
+      const [{ version }] = (await versions(at(path), other)).versions;
+      cards.length = 0;
+      for (const tool of ['file_versions', 'file_restore'])
+        expect(await call(tool, { path: at(path), version }, other), tool).toEqual({ error: errorOf(whose) });
+      expect(cards).toEqual([]);
+      expect(read(path)).toBe('改过');
+    }
+    const [{ version }] = (await versions('表.csv')).versions;
+    expect(await call('file_restore', { path: '表.csv', version })).toHaveProperty('restored');
+    expect(read('表.csv')).toBe('原始');
+    // 从另一个会话的临时区里挪出来的，不把挪它的这个会话写成临时区的主人
+    await takeOut(session, '簿.csv', outside);
+    const [taken] = (await versions('簿.csv')).versions;
+    for (const id of [session, await projectSession(sm, proj)])
+      expect(await call('file_restore', { path: at('簿.csv'), version: taken.version }, id)).toEqual({
+        error: errorOf('别的会话'),
+      });
   });
 
   it('等批的时候换了档、给的路径读不得了的，照实说，不列也不给内容', async () => {

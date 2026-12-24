@@ -748,17 +748,35 @@ describe('恢复', () => {
     expect(read('a')).toBe('二');
   });
 
-  it('备份写不进时不写，写明原因', async () => {
+  it('备份写不进时恢复、写、删、移都不做，照实报；存储给的原因里有备份在哪，只写进日志', async () => {
     disk.put('a', '一');
     await turn(() => disk.files.write('a', '二'));
     const first = await version('a', '一');
     const kept = await disk.storage.resolveLocalPath('data:/checkpoints/s');
     chmodSync(kept, 0o500);
-    await turn(() =>
-      expect(restore('a', first)).rejects.toThrow(/^没有恢复，文件没动：现在的内容没存下（.*EACCES.*）$/),
-    );
+    const failed = new Error('文件没动：备份没存下，原因在日志里');
+    await turn(async () => {
+      for (const change of [
+        () => restore('a', first),
+        () => disk.files.write('a', '三'),
+        () => disk.files.delete('a'),
+        () => disk.files.move('a', 'b'),
+      ])
+        await expect(change()).rejects.toThrow(failed);
+    });
     chmodSync(kept, 0o700);
+    expect(disk.warnings).toContainEqual(expect.stringMatching(/EACCES.*checkpoints/));
     expect(read('a')).toBe('二');
+  });
+
+  it('旧版本的记录列不出时照实报；存储给的原因里有它在哪，只写进日志', async () => {
+    disk.put('a', '一');
+    await turn(() => disk.files.write('a', '二'));
+    const kept = await disk.storage.resolveLocalPath('data:/checkpoints');
+    chmodSync(kept, 0o300);
+    await expect(disk.svc.history()).rejects.toThrow(new Error('旧版本的记录读不出，原因在日志里'));
+    chmodSync(kept, 0o700);
+    expect(disk.warnings).toContainEqual(expect.stringMatching(/EACCES.*checkpoints/));
   });
 
   it('写不进时不留下这一份：这一轮之前的照旧列着', async () => {
@@ -784,6 +802,7 @@ describe('恢复', () => {
     const unreadable = new Error('这一份旧版本的备份读不出，原因在日志里');
     await turn(() => expect(restore('a', first)).rejects.toThrow(unreadable));
     chmodSync(blob, 0o600);
+    expect(disk.warnings).toContainEqual(expect.stringMatching(/EACCES.*0\.bin/));
     // 清单还在、备份没了的，同清理掉的
     unlinkSync(blob);
     await turn(() => expect(restore('a', first)).rejects.toThrow('这个文件没有这一份旧版本'));

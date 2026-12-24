@@ -476,7 +476,7 @@ describe('checkpoint：备份写不进', () => {
     disk.set('/w/a.txt', '原文');
     await svc.runTurn('t1', 's1', async () => {
       vi.spyOn(storage, 'writeFile').mockRejectedValueOnce(new Error('ENOSPC: no space left'));
-      await expect(files.writeFile('/w/a.txt', '第一次')).rejects.toThrow('ENOSPC');
+      await expect(files.writeFile('/w/a.txt', '第一次')).rejects.toThrow('备份没存下');
       expect(disk.get('/w/a.txt')).toBe('原文');
       await files.writeFile('/w/a.txt', '第二次');
     });

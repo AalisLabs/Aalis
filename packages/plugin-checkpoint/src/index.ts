@@ -147,6 +147,7 @@ async function run(caps: Caps): Promise<void> {
     local: { reach: caps.reach.use, storage: gateway },
     memory,
     sessionManager,
+    tmpDir: cfg.tmpDir,
   });
   // 工具多时她只看得到一部分，看不到这两个会凭上下文重写。看会话选的工具，不看这一次给模型的：别的搜到了才给
   contributions.use.contribute('agent:prompt', {

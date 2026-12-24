@@ -36,6 +36,8 @@ const SOURCE = {
   originTaken: '原处现在是别的东西，没有盖掉它',
   changedInside: '没有移回，还在 {at}：那里面或原处里面有之后又被改过的，或比不了的',
   notWritten: '没有写回：原处里面有之后又被改过的，或比不了的',
+  backupGone: '备份已经不在了，回不来',
+  backupNotStored: '文件没动：备份没存下，原因在日志里',
   foreignLarge: '命令换过或改过它，太大备份不了，没有盖掉也没有删掉',
   parked: '回不到原处，原来停的地方也占着了，留在这里',
   parentAway: '没有写回：上级目录没有移回，还在 {at}',

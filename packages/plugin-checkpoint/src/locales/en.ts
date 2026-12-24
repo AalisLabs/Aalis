@@ -38,6 +38,8 @@ export default defineLocale<Source>()({
   changedInside:
     'Not moved back, still at {at}: something inside it or inside its original place was changed later or could not be compared',
   notWritten: 'Not written back: something inside its original place was changed later or could not be compared',
+  backupGone: 'Its backup is gone, so it cannot be restored',
+  backupNotStored: 'The file was not touched: its backup was not saved. The log has the reason',
   foreignLarge:
     'A command replaced or changed it, and it is too large to back up, so it was neither overwritten nor deleted',
   parked: 'It couldn’t go back where it was, and the place it was moved from is taken too, so it stays here',

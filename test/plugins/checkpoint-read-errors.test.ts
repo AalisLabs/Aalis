@@ -12,7 +12,7 @@ function errno(code: string, message: string): Error {
 }
 
 /**
- * readFile 按 URI 查表：字符串是文件内容，Error 是读取时抛出的错误（测试可中途改表）；list 返回 turns，
+ * readFile 按 URI 查表：字符串是文件内容，Error 是读取时抛出的错误（测试可中途改表）；list 列 s1 返回 turns，
  * 或抛 listError（可经 setListError 中途切换）
  */
 function makeService(files: Record<string, string | Error>, turns: string[], listError?: Error) {
@@ -24,10 +24,12 @@ function makeService(files: Record<string, string | Error>, turns: string[], lis
       if (hit instanceof Error) throw hit;
       return Buffer.from(hit);
     },
-    list: async () => {
+    list: async (uri: string) => {
       if (listError) throw listError;
-      return { entries: turns.map(name => ({ name, isDirectory: true, uri: `${ROOT}/s1/${name}` })) };
+      const names = uri === `${ROOT}/s1` ? turns : [];
+      return { entries: names.map(name => ({ name, isDirectory: true, uri: `${ROOT}/s1/${name}` })) };
     },
+    delete: async () => {},
   };
   const logger = { debug() {}, info() {}, warn: (msg: string) => void warns.push(msg), error() {} };
   const cfg = { rootUri: ROOT, tmpDir: '/d/tmp', maxFileSize: 1024, keepSessions: 0, keepTurns: 0 };
@@ -106,10 +108,11 @@ describe('checkpoint 读取失败的留痕', () => {
     expect(warns[2]).toContain('EACCES');
   });
 
-  it('坏 manifest 反复列出只告警一次；修好后再坏再记', async () => {
+  it('坏 manifest 反复列出只告警一次，其间清掉别的会话的检查点也是；修好后再坏再记', async () => {
     const files: Record<string, string | Error> = { [manifestUri('t1')]: '{"turnId":' };
     const { svc, warns } = makeService(files, ['t1']);
     await svc.turns('s1');
+    await svc.clearSession('s');
     await svc.turns('s1');
     expect(warns).toHaveLength(1);
 

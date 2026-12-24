@@ -7,6 +7,7 @@
 
 import { isUtf8 } from 'node:buffer';
 import { dirname, relative } from 'node:path';
+import { join } from 'node:path';
 import type { Judgment } from '@aalis/api-authority';
 import { fitPage, largestFitting } from '@aalis/api-llm';
 import type { MemoryService } from '@aalis/api-memory';
@@ -26,7 +27,7 @@ import {
   withForwards,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { look, type PathState } from './path-state.js';
+import { isInside, look, type PathState } from './path-state.js';
 import type { CheckpointServiceImpl } from './service.js';
 import {
   assertListed,
@@ -36,7 +37,7 @@ import {
   distinct,
   isChanged,
   lineage,
-  savedNear,
+  NO_VERSION,
 } from './versions.js';
 
 interface ToolDeps {
@@ -45,6 +46,8 @@ interface ToolDeps {
   local: Parameters<typeof localCall>[0];
   memory: Pick<ServiceSelection<MemoryService>, 'use'>;
   sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>;
+  /** 数据目录的 tmp 的真实路径，各会话的临时区在它下面 */
+  tmpDir: string;
 }
 
 /** 与文件工具同一套门槛：范围内 0 级起可用、不问，范围外只限 owner、一律要确认 */
@@ -59,6 +62,7 @@ const ASKED_CHARS = 60;
 const RESULT_TOKENS = 20_000;
 
 const HONEST = '照实告诉对方恢复不了，有 git 的可以看提交过的；要重写一份，先说明是重写的，不是恢复。';
+const UNREAD = '有的旧版本记录读不出，原因在日志里：没列出来的说不准有没有，照实告诉对方。';
 const CHANGED =
   '与最近一次记下的改动之后不一样：有人手改过、被命令改过、在网页上撤销过回滚，或那次改动没有记录（改它的会话已经删了、不留备份）';
 /** 最近一次改动的那一轮还没结束的，随目录移走之后还没单独动过的 */
@@ -130,7 +134,10 @@ function contentOf(
   return largestFitting(0, first.length, head, maxTokens);
 }
 
-export function registerVersionTools(tools: BoundTools, { service, local, memory, sessionManager }: ToolDeps): void {
+export function registerVersionTools(
+  tools: BoundTools,
+  { service, local, memory, sessionManager, tmpDir }: ToolDeps,
+): void {
   /** 开始一次调用：path 是给的路径 */
   async function begin(given: string, callCtx: ToolCallContext) {
     const origin: Judgment[] = [];
@@ -164,12 +171,26 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
     accessOf(sessionManager, callCtx.sessionId, sessionId, 'read');
 
   /**
+   * 当时在读不得的别处的那一份用不了，回的话。在临时区里的写那个路径也恢复不了（那里的不留备份），要到临时区是它的那个会话里。写得出是哪个
+   * 的只有留下它的会话自己的临时区（tmp/sessions/<会话 id 的十六进制>）：别的可能是它从另一个会话那里挪出来的
+   */
+  function hidden({ path, record }: Backup, callCtx: ToolCallContext): string {
+    if (!isInside(tmpDir, path)) return HIDDEN;
+    const verdict = accessTo(record, callCtx);
+    const { sessionId } = record;
+    const isOwn = isInside(join(tmpDir, 'sessions', Buffer.from(sessionId).toString('hex')), path);
+    const whose = verdict.ok && verdict.inRange && isOwn ? `会话 ${sessionId} ` : '别的会话';
+    return `这一份当时在${whose}的临时区里，这里看不了也恢复不了，要到那个会话里恢复`;
+  }
+
+  /**
    * 读给的路径、more 与用版本号是 id 的那一份交判定，过了交回那一份与真实路径。用不了的抛错：不是这个路径的旧版本，或当时在读不得的
    * 别处（不说在哪）。看得出的当场回，不为它出卡：读给的路径要批的，批过才知道真实路径
    */
   async function take(
     id: string,
     { credential, landed, open }: Awaited<ReturnType<typeof begin>>,
+    callCtx: ToolCallContext,
     more?: readonly ReachRequest[],
   ) {
     const changes = await service.history();
@@ -177,7 +198,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
     const check = async (path: string) => {
       assertListed(lineage(changes, path), version);
       // 当时就在给的路径上的，读它已经判过
-      if (!(await credential.permitted('read', version.path, true))) throw new Error(HIDDEN);
+      if (!(await credential.permitted('read', version.path, true))) throw new Error(hidden(version, callCtx));
     };
     const known = await landed();
     if (known !== undefined) await check(known);
@@ -247,7 +268,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
       nearby: nearby.length > 0 ? nearby : undefined,
       note: [
         rows.some(each => 'saved' in each)
-          ? 'from 到 to 是这份内容在用的时间，asked 是换掉它、给它改名的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。'
+          ? `from 到 to 是这份内容在用的时间，asked 是换掉它、给它改名的那一轮对方说的话。「昨天那版」指昨天最后在用的那一份。${service.unread ? UNREAD : ''}`
           : noneOf(rows.length, path, [
               ...(target ? ['要链接指到的那个文件的，path 写 now 里的那个路径；'] : []),
               ...(nearby.length > 0 ? ['nearby 里的有旧版本（路径从上级目录写起），看要的是不是其中一个；'] : []),
@@ -283,8 +304,9 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
       why === undefined
         ? '。只有用文件工具改、删、移动之前才留；命令改的、人手改的没有，超出保留数的、随会话删掉的已清理。'
         : `：${why}。`;
-    const honest = elsewhere.length > 0 ? `${elsewhere.join('')}都不是的，${HONEST}` : HONEST;
-    return (total > 0 ? '这几份都没有备份。' : `这个文件没有留下旧版本${none}`) + honest;
+    const what = total > 0 ? '这几份都没有备份。' : service.unread ? '' : `这个文件没有留下旧版本${none}`;
+    const others = elsewhere.length > 0 ? `${elsewhere.join('')}都不是的，` : '';
+    return what + others + (service.unread ? UNREAD : HONEST);
   }
 
   const handler =
@@ -294,7 +316,8 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
         const result = await run(args as Args, callCtx);
         return typeof result === 'string' ? result : JSON.stringify(result);
       } catch (err) {
-        return JSON.stringify({ error: (err as Error).message });
+        const { message } = err as Error;
+        return JSON.stringify({ error: message === NO_VERSION && service.unread ? UNREAD : message });
       }
     };
 
@@ -339,7 +362,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
           const { view, real } = await call.open();
           return list(view, real, Math.max(0, args.offset ?? 0), call.credential, callCtx);
         }
-        const { path, version } = await take(args.version, call);
+        const { path, version } = await take(args.version, call, callCtx);
         return contentOf(path, version, await service.read(version), args, callCtx.resultMaxTokens ?? RESULT_TOKENS);
       },
     ),
@@ -372,7 +395,7 @@ export function registerVersionTools(tools: BoundTools, { service, local, memory
       const call = await begin(args.path, callCtx);
       // 存不下的先回，不为做不成的事出卡
       service.savable(call.path);
-      const { version } = await take(args.version, call, [{ effect: 'write', path: call.path }]);
+      const { version } = await take(args.version, call, callCtx, [{ effect: 'write', path: call.path }]);
       const { path, written, before, changed } = await service.restore(call.credential, call.path, version);
       if (!written) return { path, message: '现在就是这一份，没有改动' };
       return {

@@ -396,10 +396,13 @@ export class CheckpointServiceImpl implements CheckpointService {
     return size > max ? size : readLocalFileWithin(files, path, max);
   }
 
-  /** data 存成 rec 的一份备份，交回文件名 */
+  /** data 存成 rec 的一份备份，交回文件名；存不下的抛错，要备份的那次改动不做。存储给的原因里有备份在数据目录里的位置，只写进日志 */
   private async store(rec: Recording, data: Buffer): Promise<string> {
     const blob = `${rec.blobIndex++}.bin`;
-    await this.storage.writeFile(joinUri(rec.dir, `blobs/${blob}`), data);
+    await this.storage.writeFile(joinUri(rec.dir, `blobs/${blob}`), data).catch(err => {
+      this.logger.warn(`checkpoint 备份没存下: ${(err as Error).message}`);
+      throw new TextError(t('backupNotStored'));
+    });
     return blob;
   }
 
@@ -517,7 +520,10 @@ export class CheckpointServiceImpl implements CheckpointService {
    */
   async history(): Promise<Change[]> {
     const live = [...this.running.values(), ...this.committing];
-    const committed = await Promise.all((await this.sessionDirs()).map(dir => this.manifestsIn(dir)));
+    const dirs = await this.sessionDirs().catch(err => {
+      throw new Error(this.logged('旧版本的记录读不出', err));
+    });
+    const committed = await Promise.all(dirs.map(dir => this.manifestsIn(dir)));
     const turns = new Map([...live.map(({ manifest }) => manifest), ...committed.flat()].map(m => [m.turnId, m]));
     const records = [...turns.values()].flatMap(({ turnId: id, sessionId, undo, ...turn }): ChangeRecord[] => {
       const dir = this.turnDir(sessionId, id);
@@ -530,14 +536,24 @@ export class CheckpointServiceImpl implements CheckpointService {
     return records.flatMap(record => record.files.map(change => ({ ...change, record }))).sort((a, b) => a.at - b.at);
   }
 
-  /** 一份旧版本的内容；清理掉了的、读不出的抛错，会回给模型：存储的报错里有备份在数据目录里的位置，只写进日志 */
+  /** 上一次读各会话的记录时有读不出的 */
+  get unread(): boolean {
+    return this.readFailures.size > 0;
+  }
+
+  /** 会回给模型的报错：存储给的原因里有备份在数据目录里的位置，只写进日志 */
+  private logged(what: string, err: unknown): string {
+    this.logger.warn(`checkpoint ${what}: ${(err as Error).message}`);
+    return `${what}，原因在日志里`;
+  }
+
+  /** 一份旧版本的内容；清理掉了的、读不出的抛错 */
   async read({ record, saved }: Backup): Promise<Buffer> {
     try {
       return (await this.storage.readFile(joinUri(record.dir, `blobs/${saved.blob}`))) as Buffer;
     } catch (err) {
       if (isStorageNotFound(err)) throw new Error(NO_VERSION);
-      this.logger.warn(`checkpoint 读不出一份旧版本: ${(err as Error).message}`);
-      throw new Error('这一份旧版本的备份读不出，原因在日志里');
+      throw new Error(this.logged('这一份旧版本的备份读不出', err));
     }
   }
 
@@ -596,7 +612,7 @@ export class CheckpointServiceImpl implements CheckpointService {
           const limits = `${sizeText(data)}，上限 ${sizeText(this.cfg.maxFileSize)}`;
           return refuse(`太大（${limits}），存不下。要恢复，先用 file_move 把现在这份挪开，再恢复`);
         }
-        const blob = await this.store(turn, data).catch(err => refuse(`没存下（${(err as Error).message}）`));
+        const blob = await this.store(turn, data);
         before = { version: `${turn.manifest.turnId}/${blob}`, size: data.length };
         return { blob };
       };
@@ -958,6 +974,8 @@ export class CheckpointServiceImpl implements CheckpointService {
       await run;
     } finally {
       if (this.deleting.get(dir) === run) this.deleting.delete(dir);
+      // 删掉了的不再读，之前读不出的不留着
+      for (const at of this.readFailures.keys()) if (`${at}/`.startsWith(`${dir}/`)) this.readFailures.delete(at);
     }
   }
 
