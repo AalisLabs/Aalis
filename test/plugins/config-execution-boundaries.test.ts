@@ -25,9 +25,9 @@ async function start(plugin: typeof toolSystem | typeof draw, config: Record<str
   const registerTool = vi.spyOn(registry, 'register');
   const registerGroup = vi.spyOn(registry, 'registerGroup');
   host.provide.use(tools, registry);
+  host.provide.use(sessionManager, {} as never);
   if (plugin === toolSystem) {
     host.provide.use(reach, {} as never);
-    host.provide.use(sessionManager, {} as never);
     await registerNetwork(app);
   }
   await app.plugins.register(plugin, config);

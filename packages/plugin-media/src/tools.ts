@@ -2,7 +2,7 @@
 
 import { addAbortSignal } from 'node:stream';
 import type { Events } from '@aalis/api-events';
-import { attachmentRef, attachmentScopeOf, type DescribeImageOptions } from '@aalis/api-media';
+import { attachmentArg, attachmentRef, type DescribeImageOptions, takeAttachments } from '@aalis/api-media';
 import { type MemoryService, replaceLiteral } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
 import type { SessionManagerService } from '@aalis/api-session-manager';
@@ -43,12 +43,6 @@ function toolError(err: unknown): string {
   return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
 }
 
-/** 媒体来源：历史里的附件占位符取出其中的引用，其余取原文，都去掉首尾空白 */
-function mediaRefOf(input: string): string {
-  const refMatch = input.match(/\|\s*ref:([^\]\n]+)\]/);
-  return (refMatch ? refMatch[1] : input).trim();
-}
-
 function normalizeImageRef(input: string): string {
   return input.trim().replace(/^ref:/, '');
 }
@@ -87,7 +81,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     byDefault: true,
   });
 
-  /** 附件判据要的服务：每次判时按一次调用交给 attachmentScopeOf */
+  /** 附件判据要的服务：每次取时按一次调用交给 takeAttachments */
   const scopeServices = {
     sessionManager,
     history: async (sessionId: string) =>
@@ -129,19 +123,12 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     const { field } = request;
     const input = args[field] as string | undefined;
     if (!input) throw new Error(`必须提供 ${field} 或 path`);
-    const ref = mediaRefOf(input);
+    const ref = attachmentArg(input);
     const direct = isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref));
-    const uri = direct ? undefined : attachmentRef(ref);
-    if (!direct && !uri) throw new Error(`${field} 要写会话里的附件引用或网址；本机文件用 path`);
-    const take = uri ? await attachmentScopeOf(callCtx, scopeServices)(uri) : [];
-    if (!take) {
-      const subject = field === 'image' ? '这张图' : '这个附件';
-      throw new Error(
-        `${subject}不在这一轮能看的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path`,
-      );
-    }
-    const verdict = await callCtx.approveFor(take);
-    if (!verdict.ok) throw new Error(toSource(verdict.reason));
+    if (!direct && !attachmentRef(ref)) throw new Error(`${field} 要写会话里的附件引用或网址；本机文件用 path`);
+    const subject = field === 'image' ? '这张图' : '这个附件';
+    const outOfScope = `${subject}不在这一轮能看的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path`;
+    const [uri] = await takeAttachments(direct ? [] : [ref], callCtx, scopeServices, () => outOfScope);
     if (!uri) return { source: ref };
     try {
       return { source: await readFile(caps.storage.use, uri, request), uri };

@@ -6,13 +6,14 @@ import { contributions } from '@aalis/api-contributions';
 import { hooks } from '@aalis/api-hooks';
 import {
   ATTACHMENTS_ROOT,
+  attachmentArg,
   attachmentRef,
-  attachmentScopeOf,
   inlineBase64,
   media,
   type SessionAttachment,
   sessionAttachments,
   sessionAttachmentsUri,
+  takeAttachments,
 } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { network, readCapped } from '@aalis/api-network';
@@ -23,7 +24,7 @@ import { type ToolCallContext, tools, wrapUntrustedContent } from '@aalis/api-to
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, textOf } from '@aalis/schema-i18n';
 import {
   AttachmentRefKind,
   escapeMarkup,
@@ -233,13 +234,9 @@ async function run(caps: Caps): Promise<void> {
   const nameOf = (file: SessionAttachment): string =>
     sanitizeFileName(file.name ?? file.uri.slice(file.uri.lastIndexOf('/') + 1));
 
-  function fileRef(ref: string) {
-    return attachmentRef(ref.trim().replace(/^ref:/, ''));
-  }
-
   /** 这个会话自己收到的一份文件：引用规整后在这个会话的附件目录里、种类是文件的；别的没有 */
   async function ownFile(sessionId: string, ref: string): Promise<SessionAttachment | undefined> {
-    const uri = fileRef(ref);
+    const uri = attachmentRef(attachmentArg(ref));
     if (!uri?.startsWith(`${sessionAttachmentsUri(sessionId)}/`)) return undefined;
     const file = await attachments.get(uri);
     return file?.kind === 'file' ? file : undefined;
@@ -259,7 +256,7 @@ async function run(caps: Caps): Promise<void> {
   async function recentHistory(sessionId: string): Promise<Message[]> {
     return caps.memory.present ? caps.memory.use.getFullHistory(sessionId, HISTORY_LIMIT) : [];
   }
-  /** 附件判据要的服务：每次判时按一次调用交给 attachmentScopeOf */
+  /** 附件判据要的服务：每次取时按一次调用交给 takeAttachments */
   const scopeServices = { sessionManager, history: recentHistory };
 
   // 会话面板「上传的文件」：只在本会话收到过文件时出现；收到文件与删除后让那个会话的面板重取
@@ -596,11 +593,7 @@ async function run(caps: Caps): Promise<void> {
         maxLength?: number;
       };
       if (maxLength < 1) throw new Error('maxLength 要是正整数');
-      const uri = fileRef(ref);
-      const take = uri ? await attachmentScopeOf(callCtx, scopeServices)(uri) : undefined;
-      if (!uri || !take) throw new Error(READ_OUT_OF_SCOPE);
-      const verdict = await callCtx.approveFor(take);
-      if (!verdict.ok) throw new Error(toSource(verdict.reason));
+      const [uri] = await takeAttachments([ref], callCtx, scopeServices, () => READ_OUT_OF_SCOPE);
       const file = await attachments.get(uri);
       // 附件不在了就如实说找不到，不从会话历史里找旧的工具结果冒充文件内容
       if (!file) {

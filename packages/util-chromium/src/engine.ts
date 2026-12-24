@@ -17,6 +17,7 @@
 import type { Browser, BrowserContext, HTTPRequest, Page } from 'puppeteer';
 import {
   type AnimationOptions,
+  CONTENT_WIDTH,
   type FramesResult,
   PAUSE_AND_PROBE,
   type Probe,
@@ -79,6 +80,16 @@ export interface RenderedPng {
   png: Uint8Array;
   /** 截图范围高过限高、被裁掉一截时，裁之前的高（CSS 像素）；没裁的不给 */
   clippedFrom?: number;
+  /** 内容伸出截图范围右边、没截进去时，内容的宽（CSS 像素），自己用 overflow 裁掉的不算；没伸出的不给 */
+  clippedFromWidth?: number;
+}
+
+/**
+ * 页面要过的网址，每个一次，入口也在内，浏览器自己挡掉的本机文件（file:）也算，data: 与 blob: 不算。resources 里没有的，内容
+ * 没取到，画面里缺着；resources 里有而这里没有的，页面没用上
+ */
+export interface RequestedUrls {
+  requested: string[];
 }
 
 /**
@@ -136,12 +147,16 @@ export function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined):
   });
 }
 
-function route(request: HTTPRequest, resources: ReadonlyMap<string, RenderResource>): void {
+/** 页面用了本机文件时浏览器写在控制台的话，后面接网址。它不把这样的请求交给拦截，要没要过只有这里看得到 */
+const LOCAL_BLOCKED = 'Not allowed to load local resource: ';
+
+function route(request: HTTPRequest, resources: ReadonlyMap<string, RenderResource>, requested: Set<string>): void {
   const url = request.url();
   if (url.startsWith('data:') || url.startsWith('blob:')) {
     request.continue().catch(() => {});
     return;
   }
+  requested.add(url);
   const hit = resources.get(url);
   if (hit) {
     request.respond({ status: 200, contentType: hit.contentType, body: hit.body }).catch(() => {});
@@ -156,6 +171,10 @@ function clipHeight(box: Box, max: number): Measured {
   const height = Math.min(full, Math.floor(max));
   return { box: { ...box, height }, clippedFrom: height < full ? full : undefined };
 }
+
+/** 内容的宽 content 伸出截图范围右边的交回它。范围比视口窄时，视口里范围外的不算 */
+const beyondRight = (content: number, box: Box, viewportWidth: number): number | undefined =>
+  content > Math.max(viewportWidth, box.x + box.width) ? content : undefined;
 
 const NETWORK_ARGS = [
   '--host-resolver-rules=MAP * 127.0.0.1:1',
@@ -202,21 +221,24 @@ export class OfflineRenderer {
   }
 
   /** 渲染一张 PNG。 */
-  renderPng(req: RenderRequest): Promise<RenderedPng> {
+  renderPng(req: RenderRequest): Promise<RenderedPng & RequestedUrls> {
     return this.run(req, async (page, { box, clippedFrom }) => ({
       png: await this.shot(page, box, 'screenshot'),
       clippedFrom,
+      clippedFromWidth: beyondRight((await page.evaluate(CONTENT_WIDTH)) as number, box, req.viewport.width),
     }));
   }
 
   /** 动画：暂停 SMIL 与 CSS/WAAPI 两套时钟、探测时长、逐帧定格截图。 */
-  renderFrames(req: RenderRequest, anim: AnimationOptions): Promise<FramesResult> {
+  renderFrames(req: RenderRequest, anim: AnimationOptions): Promise<FramesResult & RequestedUrls> {
     return this.run(req, async (page, { box, clippedFrom }) => {
       const probe = (await page.evaluate(PAUSE_AND_PROBE)) as Probe;
       const { frameCount, durationMs, lastMs, truncatedFrom } = planFrames(probe, anim);
       const frames: Uint8Array[] = [];
+      let contentWidth = Number.POSITIVE_INFINITY;
       for (let i = 0; i < frameCount; i++) {
-        await page.evaluate(seekScript(i < frameCount - 1 ? i / anim.fps : lastMs / 1000));
+        const width = await page.evaluate(seekScript(i < frameCount - 1 ? i / anim.fps : lastMs / 1000));
+        contentWidth = Math.min(contentWidth, width as number);
         frames.push(await this.shot(page, box, `frame ${i}`));
       }
       return {
@@ -226,6 +248,7 @@ export class OfflineRenderer {
         animationCount: probe.count,
         inexactCount: probe.inexactCount,
         clippedFrom,
+        clippedFromWidth: beyondRight(contentWidth, box, req.viewport.width),
       };
     });
   }
@@ -236,7 +259,10 @@ export class OfflineRenderer {
     await this.holder.dispose();
   }
 
-  private async run<T>(req: RenderRequest, fn: (page: Page, measured: Measured) => Promise<T>): Promise<T> {
+  private async run<T>(
+    req: RenderRequest,
+    fn: (page: Page, measured: Measured) => Promise<T>,
+  ): Promise<T & RequestedUrls> {
     checkRequest(req);
     return abortable(this.withPage(req, fn), req.signal);
   }
@@ -319,7 +345,10 @@ export class OfflineRenderer {
   }
 
   /** 新建上下文、开页面、加载入口并量好截图范围，执行 fn 后关掉上下文；步骤超时时关掉这一代浏览器。 */
-  private async withPage<T>(req: RenderRequest, fn: (page: Page, measured: Measured) => Promise<T>): Promise<T> {
+  private async withPage<T>(
+    req: RenderRequest,
+    fn: (page: Page, measured: Measured) => Promise<T>,
+  ): Promise<T & RequestedUrls> {
     await this.acquireSlot(req.signal);
     let browser: Browser | null = null;
     let lost: AbortSignal | undefined;
@@ -338,13 +367,19 @@ export class OfflineRenderer {
       const page = await abortable(context.newPage(), lost);
       await page.setJavaScriptEnabled(false);
       await page.setRequestInterception(true);
-      page.on('request', request => route(request, req.resources));
+      const requested = new Set<string>();
+      page.on('request', request => route(request, req.resources, requested));
+      page.on('console', message => {
+        const text = message.text();
+        if (text.startsWith(LOCAL_BLOCKED)) requested.add(text.slice(LOCAL_BLOCKED.length));
+      });
       await page.setViewport({ ...req.viewport, deviceScaleFactor: req.viewport.deviceScaleFactor ?? 1 });
       await page.goto(req.entry, { waitUntil: 'load', timeout: this.stepTimeoutMs });
       // 等字体就绪（外链字体被拦时很快落定并回退系统字体，不会一直阻塞——实测行为）
       await this.withTimeout(page.evaluate('document.fonts ? document.fonts.ready.then(() => true) : true'), 'fonts');
       const measured = await this.measure(page, req);
-      return await fn(page, measured);
+      const drawn = await fn(page, measured);
+      return { ...drawn, requested: [...requested] };
     } catch (err) {
       if (err instanceof StepTimeoutError && browser) {
         // 关掉这一代，不等关闭落定（dispose 等）：未返回的 CDP 调用随连接断开失败、锁随之释放，同一代里其它在飞的渲染一并

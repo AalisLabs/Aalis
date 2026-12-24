@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type AttachmentScopeDeps,
+  attachmentArg,
   attachmentForOwner,
   attachmentInScope,
   attachmentRef,
@@ -10,6 +11,7 @@ import {
   sessionAttachments,
   sessionAttachmentsUri,
   sessionDirName,
+  takeAttachments,
 } from '../../packages/api-media/src/index.js';
 import { ACCESS_UNKNOWN, type AccessVerdict, type SessionInfo } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -19,7 +21,9 @@ import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import type { RenderRequest } from '../../packages/util-chromium/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
@@ -59,8 +63,13 @@ const renders = vi.hoisted(() => ({ png: new Uint8Array(0), frames: [] as Uint8A
 vi.mock(import('../../packages/util-chromium/src/index.js'), async importOriginal => ({
   ...(await importOriginal()),
   OfflineRenderer: class {
-    renderPng = async () => ({ png: renders.png });
-    renderFrames = async () => ({ frames: renders.frames, durationMs: 1000, animationCount: 1 });
+    renderPng = async ({ entry }: RenderRequest) => ({ png: renders.png, requested: [entry] });
+    renderFrames = async ({ entry }: RenderRequest) => ({
+      frames: renders.frames,
+      durationMs: 1000,
+      animationCount: 1,
+      requested: [entry],
+    });
     dispose = async () => {};
   } as never,
 }));
@@ -222,6 +231,68 @@ describe('目录名有损', () => {
     expect(asked.map(([current]) => current)).toEqual([GROUP, GROUP]);
     expect(await judge(`attachments:/${GROUP_DIR}/${FILE}`)).toEqual([]);
     expect(await judge('workspace:/pics/a.png')).toBeUndefined();
+  });
+});
+
+describe('工具取会话附件（takeAttachments）', () => {
+  const inRange: AccessVerdict = { ok: true, inRange: true, passive: true };
+  const mine = `attachments:/${GROUP_DIR}/${FILE}`;
+  const other = `attachments:/${OTHER_DIR}/${FILE}`;
+
+  /** 在群里取 refs：交回结果（抛错的是错误文字）与交给 approveFor 的判定 */
+  async function take(refs: string[], verdict: { ok: true } | { ok: false; reason: string | TextRef } = { ok: true }) {
+    const judged: Array<readonly unknown[]> = [];
+    const call = {
+      sessionId: GROUP,
+      approveFor: async (judgments: readonly unknown[]) => {
+        judged.push(judgments);
+        return verdict;
+      },
+    };
+    const use = { ...sessionTable, canAccess: () => inRange };
+    const services = { sessionManager: { present: true, use: use as never }, history: async () => [] };
+    const result = await takeAttachments(refs, call, services, i => `第 ${i} 个取不了`).catch(
+      (err: Error) => err.message,
+    );
+    return { result, judged };
+  }
+
+  it('几个一起取：交回规整后的地址，要过的取用判定合起来交一次', async () => {
+    const { result, judged } = await take([mine, `[图片: 一只猫 | ref:${other}]`, `ref:${other}`]);
+    expect(result).toEqual([mine, other, other]);
+    expect(judged).toEqual([[inRange, inRange]]);
+  });
+
+  it('一个都不取的也交一次空的判定：声明了 touches 的工具不交就没过守卫', async () => {
+    expect(await take([])).toEqual({ result: [], judged: [[]] });
+  });
+
+  it.each([
+    ['不在会话附件目录下的存储地址', 'workspace:/pics/a.png'],
+    ['网址', 'https://example.invalid/a.png'],
+    ['本机路径', '/pics/a.png'],
+    ['data URI', 'data:image/png;base64,AAAA'],
+    ['目录名反查不到会话的', `attachments:/onebot_10000_group_29999/${FILE}`],
+  ])('有一个取不了（%s）：报是第几个，不交判定', async (_label, ref) => {
+    expect(await take([mine, ref])).toEqual({ result: '第 1 个取不了', judged: [] });
+  });
+
+  it('判定没过：报它给的原因', async () => {
+    for (const reason of ['zz-没批', { i18n: 'zz-test', key: 'refused', source: 'zz-没批' }]) {
+      expect((await take([other], { ok: false, reason })).result).toBe('zz-没批');
+    }
+  });
+});
+
+describe('参数里写的引用（attachmentArg）', () => {
+  it.each([
+    ['历史里带描述的占位符', `[图片: 一只猫 | ref:attachments:/s/${FILE}]`],
+    ['历史里没有描述的占位符', `[文件 | ref:attachments:/s/${FILE}]`],
+    ['描述里也写着 ref: 的占位符', `[图片: 写着 ref:zz 的截图 | ref:attachments:/s/${FILE}]`],
+    ['带前缀 ref:', ` ref:attachments:/s/${FILE} `],
+    ['只有地址', ` attachments:/s/${FILE}\n`],
+  ])('%s：取出地址', (_label, input) => {
+    expect(attachmentArg(input)).toBe(`attachments:/s/${FILE}`);
   });
 });
 
@@ -430,6 +501,8 @@ describe('写入：会话附件服务交回的地址判据都接受', () => {
         execFile: async () => ({ stdout: '', stderr: '' }),
       } as never),
       attachments: fixedRef(attachments),
+      sessionManager: ref(),
+      memory: ref(),
       logger: fixedRef(silentLogger()),
       lifecycle: fixedRef({
         signal: new AbortController().signal,

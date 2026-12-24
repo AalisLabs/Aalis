@@ -477,6 +477,9 @@ importers:
       '@aalis/api-storage':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-storage
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
       '@aalis/schema-message':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
@@ -1697,9 +1700,15 @@ importers:
       '@aalis/api-media':
         specifier: workspace:>=0.13.0 <1.0.0
         version: link:../api-media
+      '@aalis/api-memory':
+        specifier: workspace:>=0.10.1 <1.0.0
+        version: link:../api-memory
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
+      '@aalis/api-session-manager':
+        specifier: workspace:>=0.14.1 <1.0.0
+        version: link:../api-session-manager
       '@aalis/api-storage':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-storage
@@ -1715,6 +1724,9 @@ importers:
       '@aalis/util-chromium':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-chromium
+      '@aalis/util-file-signature':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-file-signature
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*

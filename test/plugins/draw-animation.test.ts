@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { processService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { ffmpegEncodeArgs, ffmpegPaletteArgs, framesToGif } from '../../packages/plugin-draw/src/gif.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
@@ -16,6 +16,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { OfflineRenderer } from '../../packages/util-chromium/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -31,7 +32,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const caps: DrawCaps = { defaultWidth: 800, maxWidth: 1600, maxPixels: 4_000_000, maxSourceBytes: 262144, scale: 2 };
 const logger = { info: () => {}, warn: () => {}, debug: () => {} };
 
-type ToolHandler = (args: Record<string, unknown>, callCtx: { sessionId: string }) => Promise<string>;
+type ToolHandler = (args: Record<string, unknown>, callCtx: ToolCallContext) => Promise<string>;
 
 /** 宿主侧最小 tools 提供者：把插件登记的 handler 交到测试手上。 */
 function provideCapturingTools(app: App): Record<string, ToolHandler> {
@@ -261,7 +262,11 @@ describe('自动时长没算上的 SMIL 动画（真浏览器）', () => {
         200,
         caps,
       );
-      const { frames: _, ...drawn } = await renderer.renderFrames(renderRequest(plan, 1, caps.maxPixels), {
+      const {
+        frames: _,
+        requested: __,
+        ...drawn
+      } = await renderer.renderFrames(renderRequest(plan, 1, caps.maxPixels), {
         fps: 2,
         maxDurationMs: 8000,
         maxFrames: 160,
@@ -318,7 +323,10 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
         '<rect width="120" height="120" fill="#111"/><circle class="p" cx="60" cy="60" r="20" fill="#0af"/></svg>';
       for (const source of [spinAlongPath, alternate]) {
         const out = JSON.parse(
-          await captured.draw_animation({ source, fps: 8, duration_seconds: 1 }, { sessionId: 'onebot:t:group:9' }),
+          await captured.draw_animation(
+            { source, fps: 8, duration_seconds: 1 },
+            toolContext({ sessionId: 'onebot:t:group:9' }),
+          ),
         );
         expect(out.error).toBeUndefined();
         expect(out.ref).toMatch(/^attachments:\/onebot_t_group_9\/draw\.[0-9a-f]{16}\.gif$/);
@@ -359,7 +367,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
             fps: 6,
             duration_seconds: 1,
           },
-          { sessionId: 'onebot:t:group:1' },
+          toolContext({ sessionId: 'onebot:t:group:1' }),
         ),
       );
       // 引导必须是"直接发送"，核对非默认——防有人改回"发送前必先自检"（延迟根因）；
@@ -391,7 +399,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       const out = JSON.parse(
         await captured.draw_image(
           { source: '<div style="height:37px;background:#123">卡片</div>', width: 150 },
-          { sessionId: 'onebot:t:group:1' },
+          toolContext({ sessionId: 'onebot:t:group:1' }),
         ),
       );
       expect(out.error).toBeUndefined();
@@ -412,11 +420,16 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       provideHostPaths(app3, base3);
       await app3.plugins.register(storageLocal, {});
       await app3.plugins.register(processLocal);
+      await registerHubs(app3);
+      await app3.plugins.register(memoryInMemory);
+      await app3.plugins.register(sessionManagerPlugin);
       const captured = provideCapturingTools(app3);
       await app3.plugins.register(drawPlugin, { maxSourceKB: 1, idleShutdownSec: 0 }); // 1KB 上限
       await pluginsSettled(app3);
       const big = `<svg viewBox="0 0 10 10">${'<rect/>'.repeat(500)}</svg>`; // 远超 1KB
-      const out = JSON.parse(await captured.draw_image({ source: big }, { sessionId: 'onebot:t:group:1' }));
+      const out = JSON.parse(
+        await captured.draw_image({ source: big }, toolContext({ sessionId: 'onebot:t:group:1' })),
+      );
       expect(out.error).toMatch(/超过大小上限/);
       expect(out.ref).toBeUndefined();
     } finally {

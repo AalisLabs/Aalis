@@ -111,7 +111,7 @@ interface AttachmentReceipt {
 
 ### 附件判据
 
-契约包另导出一组纯函数，判一次调用能取哪些会话附件。`send_attachment`、`analyze_image`、`transcribe_audio`、读收到的文件（plugin-file-reader 的 `read_uploaded_file`）、取文件与 plugin-image-sender 的出站转换共用它；它不是 `media` 服务的方法，media 缺席时也能判。
+契约包另导出一组纯函数，判一次调用能取哪些会话附件。`send_attachment`、`analyze_image`、`transcribe_audio`、读收到的文件（plugin-file-reader 的 `read_uploaded_file`）、画图（plugin-draw）、取文件与 plugin-image-sender 的出站转换共用它；它不是 `media` 服务的方法，media 缺席时也能判。
 
 ```ts
 function attachmentScopeOf( // 第一方的判据：交出这次调用判 target 的函数，能取时交还要过的取用判定，不能取时没有
@@ -121,6 +121,18 @@ function attachmentScopeOf( // 第一方的判据：交出这次调用判 target
     history: AttachmentScopeDeps['history'];
   },
 ): (target: string) => Promise<readonly AccessVerdict[] | undefined>;
+// 工具取会话附件：refs 逐个按上面的判据判，要过的取用判定合起来交一次 approveFor，过了按次序交回规整后的地址。取不了的抛
+// refusal(第几个，从 0 起)，没过的抛守卫给的原因；refs 为空时照样交一次空的
+function takeAttachments(
+  refs: readonly string[],
+  call: AttachmentScopeCall & {
+    approveFor(judgments: readonly AccessVerdict[]): Promise<{ ok: true } | { ok: false; reason: string | TextRef }>;
+  }, // 工具调用上下文就是
+  services: Parameters<typeof attachmentScopeOf>[1],
+  refusal: (index: number) => string,
+): Promise<string[]>;
+// 工具参数里写的引用：[图片: … | ref:…] 取出其中的，ref: 前缀去掉，其余取原文；takeAttachments 对 refs 逐个做
+function attachmentArg(input: string): string;
 // 能取时交还还要过取用判定的会话（没有的是空列表），不能取时没有
 function attachmentInScope(
   target: string,
@@ -150,7 +162,7 @@ interface AttachmentScopeDeps {
   1. 反查出的会话都在本会话树里，或等于调用所在会话历史里系统记下的引用：能取，没有要判的。先比目录，不中再读历史。
   2. 反查出本会话树以外的会话（与本会话树的目录撞名的也算）：交还这些会话，都要过取用判定，本会话树的不交。一个会话都反查不到（会话已删）时不能取。
   3. 不在会话附件目录下的存储地址（工作区、数据目录等）：不能取，调用所在会话历史里记过的也一样。本机文件写真实路径，不经本判据（见下面「本机文件」）。
-- **第一方的判据**：发附件、看图、转写、取文件与出站转换按这一次调用调 `attachmentScopeOf`：交还的会话每个换成会话管理读的判定（api-session-manager 的 `accessOf`，动作是读，当前会话是调用所在会话；规则见 [session-manager 服务](./session-manager.md#_2-8-对别的会话做事)），不看身份。发附件、看图和转写工具声明了 `touches`（`session:read` 与 `local:read`），把交还的判定交给工具调用上下文的 `approveFor`（网址、data URI 交空列表），门槛与出卡由权限守卫判（见 [api-tools](../api/api-tools.md#toolcallcontext)）：要取的别的会话的附件都在范围内时按范围内门槛，否则按普通门槛、要确认，门槛不够与要确认的出卡；过了才读，没过回守卫给的原因。没有可挂审批的调用的（回复里的标记）只认判定全部在范围内（判定的 `inRange`）的，或这一轮的人都是 owner 的。取文件（plugin-tool-system 的 `file_take`）把会话里收到的文件取进本机，比发进群严：别的会话的同样只认在范围内的或这一轮的人都是 owner 的，别的直接拒、不出卡；认了的按普通门槛、要确认（交给 `approveFor` 的判定不算在范围内），与写进本机的位置的判定在一张卡上。`read_uploaded_file` 也声明 `touches`（`session:read`）、把交还的判定交给 `approveFor`，判据认不出的不读。自己写取会话附件的工具也用 `attachmentScopeOf`，在 `touches` 里写 `session:read`，把交还的判定交给 `approveFor`。
+- **第一方的判据**：发附件、看图、转写、读文件、画图、取文件与出站转换按这一次调用调 `attachmentScopeOf`：交还的会话每个换成会话管理读的判定（api-session-manager 的 `accessOf`，动作是读，当前会话是调用所在会话；规则见 [session-manager 服务](./session-manager.md#_2-8-对别的会话做事)），不看身份。发附件、看图、转写（`touches` 声明 `session:read` 与 `local:read`）、读文件与画图（只声明 `session:read`）的工具经 `takeAttachments` 把交还的判定交给工具调用上下文的 `approveFor`（网址、data URI 与没引用图的交空列表），门槛与出卡由权限守卫判（见 [api-tools](../api/api-tools.md#toolcallcontext)）：要取的别的会话的附件都在范围内时按范围内门槛，否则按普通门槛、要确认，门槛不够与要确认的出卡；过了才读，没过回守卫给的原因。没有可挂审批的调用的（回复里的标记）只认判定全部在范围内（判定的 `inRange`）的，或这一轮的人都是 owner 的。取文件（plugin-tool-system 的 `file_take`）把会话里收到的文件取进本机，比发进群严：别的会话的同样只认在范围内的或这一轮的人都是 owner 的，别的直接拒、不出卡；认了的按普通门槛、要确认（交给 `approveFor` 的判定不算在范围内），与写进本机的位置的判定在一张卡上。自己写取会话附件的工具也用 `takeAttachments`，在 `touches` 里写 `session:read`。
 - **界面下载句柄**：`attachmentForOwner` 给会话服务签发下载句柄时判，读者是 owner：按目录名反查出的会话要么在本会话树里，要么经会话管理读的判定（`accessOf`）判得出来历，不看在不在范围内；本会话树以外的每个都要判得出，一个都反查不到时不能；签发是同步的，不读历史；不是会话附件目录下的地址回 `false`。
 - **本机文件**：`send_attachment`、`analyze_image` 和 `transcribe_audio` 的 `path` 写真实路径（绝对，或相对会话的当前目录），与文件工具一样按读交触及的判定（api-storage 的 `localCall`，见 [api-storage 的本机文件视图](../api/api-storage.md#本机文件视图)），判定经 `approveFor` 交权限守卫，过了经存储的本机文件视图读。`send_attachment` 先看大小（最多 100 MiB）、读出后按文件头核对（`kind` 为 `file` 的不核，任何格式照原样发），再经会话附件服务拷进调用所在会话的附件目录发出，发出的附件、结果里的 `ref` 与记进历史的是拷贝的存储地址，之后按它重发、看图或转写走本判据；拷贝随会话附件的清理与保留期删。回复里本机路径的标记见下面「出站转换」。
 - **历史引用**：判据读历史时只读结构化字段，即入站附件清单（metadata 的 `Attachments` 各项的 `ref`）与发出的附件（`SentRef`），不读正文里的 `[图片 | ref:…]`：群友能打出伪造的占位符。目录按整棵会话树比，历史只取调用所在会话；历史只对会话附件目录里的算能取、没有要判的，不在会话附件目录下的照第 3 条。

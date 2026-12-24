@@ -3,8 +3,8 @@
 //
 // 只认会话附件目录（`attachments:/<会话目录>/`）里的：按目录名反查会话，本会话树的与调用所在会话历史里系统记下的能取，别的会话
 // （含与本会话树撞名的）交还给调用方判；不在会话附件目录下的存储地址一律不能取（本机文件用真实路径，经触及判）。第一方的判据是
-// attachmentScopeOf：别的会话的换成会话管理的取用判定（api-session-manager 的 accessOf）；发附件、看图的工具把交还的判定交给
-// 工具调用上下文的 approveFor；回复里的媒体标记与取文件不出卡，只认在范围内的或这一轮
+// attachmentScopeOf：别的会话的换成会话管理的取用判定（api-session-manager 的 accessOf）；发附件、看图、读文件、画图的工具经
+// takeAttachments 把交还的判定交给工具调用上下文的 approveFor；回复里的媒体标记与取文件不出卡，只认在范围内的或这一轮
 // 是 owner 的，取文件另按普通门槛。界面下载句柄不读历史，读者是 owner，按 attachmentForOwner 判。
 //
 // 判据按目录约定判归属，不是隔离：同一个根里的符号链接，或能往本会话目录写文件的工具，都能把别处的附件伪装成本会话的。会话
@@ -16,6 +16,7 @@ import { foldPath } from '@aalis/api-reach';
 import { type AccessVerdict, accessOf, rootSessionOf, type SessionManagerService } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageUri, isWebUrl, parseStorageUri } from '@aalis/api-storage';
 import type { ServiceSelection } from '@aalis/core';
+import { type TextRef, toSource } from '@aalis/schema-i18n';
 import { type ArchivedAttachment, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { ATTACHMENTS_ROOT, sessionDirName } from './session-attachments.js';
 
@@ -126,6 +127,41 @@ export function attachmentScopeOf(
   const deps: AttachmentScopeDeps = { sessions: sessionManager.present ? sessionManager.use : undefined, history };
   return async target =>
     (await attachmentInScope(target, call, deps))?.map(id => accessOf(sessionManager, call.sessionId, id, 'read'));
+}
+
+/**
+ * 工具参数里写的附件引用：历史里的占位符（`[图片: … | ref:…]`）取出其中的，前缀 `ref:` 去掉，其余取原文，都去掉首尾空白
+ */
+export function attachmentArg(input: string): string {
+  return (/\|\s*ref:([^\]\n]+)\]/.exec(input)?.[1] ?? input).trim().replace(/^ref:/, '');
+}
+
+/**
+ * 工具取会话附件：refs 是参数里写的引用（{@link attachmentArg}），逐个按 {@link attachmentScopeOf} 判，要过的取用判定合起来交一次
+ * 这次调用的 approveFor，过了交回规整后的地址，照它读。有一个取不了（不是存储地址、不在范围里）就抛错，文字由 refusal 按第几个
+ *（从 0 起）给；判定没过抛它的原因。refs 为空时交空的判定：声明了 touches 的工具，守卫在交判定时才过
+ */
+export async function takeAttachments(
+  refs: readonly string[],
+  call: AttachmentScopeCall & {
+    approveFor(judgments: readonly AccessVerdict[]): Promise<{ ok: true } | { ok: false; reason: string | TextRef }>;
+  },
+  services: Parameters<typeof attachmentScopeOf>[1],
+  refusal: (index: number) => string,
+): Promise<string[]> {
+  const judge = attachmentScopeOf(call, services);
+  const uris: string[] = [];
+  const take: AccessVerdict[] = [];
+  for (const [i, ref] of refs.entries()) {
+    const uri = attachmentRef(attachmentArg(ref));
+    const judged = uri && (await judge(uri));
+    if (!judged) throw new Error(refusal(i));
+    uris.push(uri);
+    take.push(...judged);
+  }
+  const verdict = await call.approveFor(take);
+  if (!verdict.ok) throw new Error(toSource(verdict.reason));
+  return uris;
 }
 
 /**

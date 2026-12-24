@@ -5,6 +5,7 @@ import {
   decodeUtf8Text,
   detectDocumentFormat,
   detectMediaFormat,
+  displayedImageSize,
   isAnimatedImage,
   type MediaKind,
 } from '../../packages/util-file-signature/src/index.js';
@@ -328,6 +329,15 @@ const sizedGif = (width: number, height: number) => {
   data.set([...le16(width), ...le16(height)], 6);
   return data;
 };
+/** 逻辑屏幕写成 width×height 的 GIF，各帧给出左、上、宽、高 */
+const framedGif = (width: number, height: number, frames: number[][]) =>
+  bytes(
+    'GIF89a',
+    [...le16(width), ...le16(height), 0x80, 0, 0],
+    [0, 0, 0, 0xff, 0xff, 0xff],
+    ...frames.map(rect => [0x2c, ...rect.flatMap(le16), 0x00, 0x02, 0x02, 0x44, 0x01, 0x00]),
+    [0x3b],
+  );
 /** 渐进式：两段扫描之间有一个哈夫曼表 */
 const PROGRESSIVE = bytes(
   [0xff, 0xd8],
@@ -350,12 +360,29 @@ describe('completeImageSize：完整的 PNG、JPEG、GIF、WebP 的宽高', () =
     ['帧头之后有 DHT、JPG 与 DAC 段的 JPEG', NOT_SOF, 640, 360],
     ['渐进式 JPEG', PROGRESSIVE, 640, 360],
     [
+      '扫描之后又有一个帧头的 JPEG：浏览器按第一个画',
+      bytes([...jpeg(640, 360).subarray(0, -2)], sof0(1, 1), [0xff, 0xd9]),
+      640,
+      360,
+    ],
+    [
       '结束标记之后接着别的数据的 JPEG（动态照片后面的视频）',
       bytes([...jpeg(640, 360)], [...ftyp('mp42', 'isom')]),
       640,
       360,
     ],
     ['GIF', sizedGif(640, 360), 640, 360],
+    ['第一帧超出逻辑屏幕的 GIF：浏览器把画布放大到装得下它', framedGif(1, 1, [[40, 10, 600, 350]]), 640, 360],
+    ['逻辑屏幕写 0 的 GIF：取第一帧的', framedGif(0, 0, [[0, 0, 640, 360]]), 640, 360],
+    [
+      '后面的帧超出画布的 GIF：超出的不画，画布不变',
+      framedGif(640, 360, [
+        [0, 0, 9, 9],
+        [0, 0, 700, 700],
+      ]),
+      640,
+      360,
+    ],
     ['图像带局部色表的 GIF', LOCAL_TABLE_GIF, 640, 360],
     ['VP8X 的 WebP：取画布的宽高', webp(riffChunk('VP8X', [0, 0, 0, 0, ...le24(69999), ...le24(359)])), 70000, 360],
     [
@@ -401,5 +428,65 @@ describe('completeImageSize：完整的 PNG、JPEG、GIF、WebP 的宽高', () =
     ['空文件', new Uint8Array(0)],
   ])('%s：null', (_label, data) => {
     expect(completeImageSize(data)).toBeNull();
+  });
+});
+
+/** TIFF 头与一个目录，目录里一条宽度（0x0100）、一条方向（0x0112）；little 为真时小端 */
+function tiff(orientation: number, little: boolean): number[] {
+  const u16 = (n: number) => (little ? le16(n) : le16(n).reverse());
+  const u32 = (n: number) => (little ? le32(n) : be32(n));
+  const entry = (tag: number, value: number) => [...u16(tag), ...u16(3), ...u32(1), ...u16(value), 0, 0];
+  // 目录不紧跟在头后面：位置要照头里写的取
+  return [...(little ? [0x49, 0x49] : [0x4d, 0x4d]), ...u16(42), ...u32(12), 0, 0, 0, 0].concat(
+    u16(2),
+    entry(0x0100, 7),
+    entry(0x0112, orientation),
+    [0, 0, 0, 0],
+  );
+}
+/** JPEG 的 APP1：EXIF */
+const exif = (orientation: number, little = false) =>
+  segment(0xe1, [...ascii('Exif'), 0, 0, ...tiff(orientation, little)]);
+
+describe('displayedImageSize：按显示出来的方向的宽高', () => {
+  const upright = { width: 640, height: 360 };
+  const turned = { width: 360, height: 640 };
+  it.each([
+    ['没有 EXIF 的 JPEG', jpeg(640, 360), upright],
+    ['EXIF 写着转 180 度（3）', jpeg(640, 360, exif(3)), upright],
+    ['EXIF 写着上下翻（4）', jpeg(640, 360, exif(4)), upright],
+    ['EXIF 写着沿对角线翻（5）', jpeg(640, 360, exif(5)), turned],
+    ['EXIF 写着转 90 度（6）', jpeg(640, 360, exif(6)), turned],
+    ['EXIF 写着转 270 度（8），小端', jpeg(640, 360, exif(8, true)), turned],
+    ['方向写得不对（9）', jpeg(640, 360, exif(9)), upright],
+    [
+      '别的 APP1（XMP）在 EXIF 前面、段之间有填充的',
+      jpeg(640, 360, segment(0xe1, ascii('http://ns.adobe.com/xap/1.0/')), [0xff, ...exif(6)]),
+      turned,
+    ],
+    ['EXIF 里没有方向', jpeg(640, 360, EXIF), upright],
+    [
+      '方向写在目录写明的条数之外的',
+      // 偏移 24 处是目录条数（小端）：两条改成一条
+      jpeg(640, 360, exif(6, true)).map((byte, i) => (i === 24 ? 1 : byte)),
+      upright,
+    ],
+    ['EXIF 写在别的段里的', jpeg(640, 360, segment(0xe2, exif(6).slice(4))), upright],
+    ['EXIF 在扫描数据之后的', bytes([...jpeg(640, 360).subarray(0, -2)], exif(6), [0xff, 0xd9]), upright],
+    [
+      'EXIF 在结束标记之后的（没有扫描数据）',
+      bytes([0xff, 0xd8], sof0(640, 360), [0xff, 0xd9, 0, 2], exif(6)),
+      upright,
+    ],
+    ['eXIf 块写着转 90 度的 PNG', sizedPng(640, 360, chunk('eXIf', tiff(6, false)), chunk('IDAT', [0])), turned],
+    ['没有 eXIf 块的 PNG', sizedPng(640, 360, chunk('IDAT', [0])), upright],
+    ['eXIf 块在 IDAT 之后的 PNG', sizedPng(640, 360, chunk('IDAT', [0]), chunk('eXIf', tiff(6, false))), upright],
+    ['GIF', sizedGif(640, 360), upright],
+  ])('%s', (_label, data, size) => {
+    expect(displayedImageSize(data)).toEqual(size);
+  });
+
+  it('不完整的：null', () => {
+    expect(displayedImageSize(jpeg(640, 360, exif(6)).subarray(0, -2))).toBeNull();
   });
 });

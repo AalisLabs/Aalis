@@ -12,7 +12,7 @@
 // 放行、门槛够的才转。转之前同样核文件头；只摘掉转成了附件的标记，别的留在正文里交给适配器。
 //
 // send_attachment 来源三选一：url（网址）/ ref（会话里的附件引用）/ path（本机文件）。
-// ref 先过附件判据（@aalis/api-media 的 attachmentScopeOf：别的会话的附件换成会话管理的取用判定），path 按读交触及的判定，都经
+// ref 先过附件判据（@aalis/api-media 的 takeAttachments：别的会话的附件换成会话管理的取用判定），path 按读交触及的判定，都经
 // 工具调用上下文的 approveFor（声明碰读别的会话与读本机，门槛与出卡由权限守卫判，网址交空列表），过了再读文件头：媒体按 kind 核对格式
 //（见 @aalis/util-file-signature），文件不核、任何格式照原样发。本机文件过了这些之后拷成调用所在会话的附件再发，发出的附件与
 // 记进历史的是拷贝的存储地址；拷贝随会话附件清理。
@@ -26,7 +26,14 @@ import { authority, type Judgment, originTurnOf, type TurnPeople, type Verdict }
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { attachmentRef, attachmentScopeOf, media, sessionAttachments } from '@aalis/api-media';
+import {
+  attachmentArg,
+  attachmentRef,
+  attachmentScopeOf,
+  media,
+  sessionAttachments,
+  takeAttachments,
+} from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { type ReachService, reach } from '@aalis/api-reach';
 import { type AccessVerdict, sessionManager } from '@aalis/api-session-manager';
@@ -121,7 +128,7 @@ function registerImageSender(caps: Caps): void {
     return memory.present ? memory.use.getFullHistory(sessionId, HISTORY_LIMIT) : [];
   }
 
-  /** 附件判据要的服务：每次判时按一次调用交给 attachmentScopeOf（工具交这次调用，回复里的标记交出站的目标会话） */
+  /** 附件判据要的服务：工具每次取时交给 takeAttachments，回复里的标记每次判时按出站的目标会话交给 attachmentScopeOf */
   const scopeServices = { sessionManager, history: recentHistory };
 
   /**
@@ -315,7 +322,7 @@ function registerImageSender(caps: Caps): void {
       const { kind, url: sourceUrl, ref: sourceRef, path } = args as SendArgs;
       if ([sourceUrl, sourceRef, path].filter(v => v !== undefined).length !== 1) return SOURCE_ERROR;
       const url = sourceUrl?.trim();
-      const ref = sourceRef?.trim().replace(/^ref:/, '');
+      const ref = sourceRef && attachmentArg(sourceRef);
 
       /** 要发的：网址，或会话附件的存储地址（判过、核过文件头的） */
       let data: string;
@@ -332,26 +339,19 @@ function registerImageSender(caps: Caps): void {
         } else if (ref) {
           // 网址照旧当 url 用；会话附件先判后读：判据、读取与附件引用用同一个规整后的地址，别的会话的经取用判定（门槛与出卡由
           // 权限守卫判）
-          const uri = attachmentRef(ref);
-          if (!uri)
+          if (!attachmentRef(ref))
             return JSON.stringify({ error: 'ref 要写会话里的附件引用（工具结果或历史里的 ref）；本机文件用 path' });
-          let take: readonly AccessVerdict[] = [];
-          const stored = isStorageUri(uri);
-          if (stored) {
-            const judged = await attachmentScopeOf(callCtx, scopeServices)(uri);
-            if (!judged) return JSON.stringify({ error: OUT_OF_SCOPE });
-            take = judged;
-          } else if (!URL.canParse(uri)) return JSON.stringify({ error: URL_ERROR });
-          const verdict = await callCtx.approveFor(take);
-          if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-          if (stored) {
+          const web = isWebUrl(ref);
+          if (web && !URL.canParse(ref)) return JSON.stringify({ error: URL_ERROR });
+          const [uri] = await takeAttachments(web ? [] : [ref], callCtx, scopeServices, () => OUT_OF_SCOPE);
+          if (uri) {
             const rejection = await storageMediaRejection(uri, kind);
             if (rejection) return JSON.stringify({ error: rejection });
             const file = caps.attachments.present ? await caps.attachments.use.get(uri) : undefined;
             if (kind === 'file' && !file) return JSON.stringify({ error: '找不到会话附件' });
             name = file?.name;
           }
-          data = uri;
+          data = uri ?? ref;
           via = 'ref';
         } else if (path) {
           // 本机文件按读交判定（门槛与出卡由权限守卫判），拷成会话附件再发

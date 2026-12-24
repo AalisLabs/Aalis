@@ -235,9 +235,10 @@ const SIZE_READERS: Partial<Record<MediaFormatName, (bytes: Uint8Array) => Image
 
 /**
  * 完整的 PNG、JPEG、GIF、WebP 的宽高，要整份字节：PNG 按块走到 IEND，宽高取 IHDR；JPEG 按段走到结束标记 EOI，宽高取帧头
- * SOF；GIF 按块走到结尾字节，宽高取逻辑屏幕；WebP 不短于 RIFF 头写的长度，宽高取第一块。缺了结尾（下载或保存时截断）、读不出
- * 宽高或不是这四种格式时为 null。宽或高写 0 的也算读不出：JPEG 帧头的高可以写 0、由扫描数据之后的 DNL 段补上，别的格式写 0
- * 的是坏文件，拿它算比例会除以 0。结尾之后多出的字节不看，如接在 JPEG 后面的动态照片的视频。
+ * SOF（有几个时取第一个）；GIF 按块走到结尾字节，宽高取逻辑屏幕，第一帧超出它的取到装得下第一帧；WebP 不短于 RIFF 头写的
+ * 长度，宽高取第一块。都与浏览器画出来的一致。缺了结尾（下载或保存时截断）、读不出宽高或不是这四种格式时为 null。宽或高写 0
+ * 的也算读不出：JPEG 帧头的高可以写 0、由扫描数据之后的 DNL 段补上，别的格式写 0 的是坏文件，拿它算比例会除以 0。结尾之后多
+ * 出的字节不看，如接在 JPEG 后面的动态照片的视频。
  */
 export function completeImageSize(bytes: Uint8Array): ImageSize | null {
   const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.format;
@@ -246,16 +247,51 @@ export function completeImageSize(bytes: Uint8Array): ImageSize | null {
 }
 
 /**
- * GIF（GIF89a 规范）在逻辑屏幕描述符之后是块序列：图像描述符（0x2C）跳过局部色表、LZW 码长与图像数据子块，扩展（0x21）
- * 跳过标签与数据子块，结尾（0x3B）或认不出的块停下。色表长度是 3 × 2^(N+1) 字节，N 是打包字段的低 3 位。依次交出各块开头
- * 的那个字节，停下的那一块也交出
+ * 按显示出来的方向的宽高：同 {@link completeImageSize}，JPEG 的 EXIF 或 PNG 的 eXIf 写着转 90 度的方向（5 到 8）的，宽高对调，
+ * 浏览器照它转过来显示。手机竖着拍的照片多半横着存。WebP 的 EXIF 浏览器不理，不看
  */
-function* gifBlocks(h: Uint8Array): Generator<number> {
+export function displayedImageSize(bytes: Uint8Array): ImageSize | null {
+  const size = completeImageSize(bytes);
+  const orientation = size ? exifOrientation(exifOf(bytes)) : 0;
+  return size && orientation >= 5 && orientation <= 8 ? { width: size.height, height: size.width } : size;
+}
+
+/** 图像数据之前的 EXIF（JPEG 的 APP1 段、PNG 的 eXIf 块），从 TIFF 头起；没有的是空的。在图像数据之后的浏览器不看 */
+function exifOf(h: Uint8Array): Uint8Array {
+  if (h[0] === 0x89) {
+    for (const [at, type] of pngChunks(h)) {
+      if (type === 'IDAT') break;
+      if (type === 'eXIf') return h.subarray(at + 8);
+    }
+  } else {
+    for (const [at, marker] of jpegSegments(h)) {
+      if (marker === 0xda) break;
+      if (marker === 0xe1 && hasAscii(h, at + 4, 'Exif\0\0')) return h.subarray(at + 10);
+    }
+  }
+  return new Uint8Array();
+}
+
+/** TIFF 第一个目录里的方向（标签 0x0112），没有的是 0。头两字节 II 是小端、MM 是大端，偏移 4 处是目录的位置，目录每条 12 字节 */
+function exifOrientation(tiff: Uint8Array): number {
+  const [u16, u32] = tiff[0] === 0x49 ? [readUint16LE, readUint32LE] : [readUint16BE, readUint32BE];
+  const directory = u32(tiff, 4);
+  const end = directory + 2 + u16(tiff, directory) * 12;
+  for (let at = directory + 2; at < end; at += 12) if (u16(tiff, at) === 0x0112) return u16(tiff, at + 8);
+  return 0;
+}
+
+/**
+ * GIF（GIF89a 规范）在逻辑屏幕描述符之后是块序列：图像描述符（0x2C）跳过局部色表、LZW 码长与图像数据子块，扩展（0x21）
+ * 跳过标签与数据子块，结尾（0x3B）或认不出的块停下。色表长度是 3 × 2^(N+1) 字节，N 是打包字段的低 3 位。依次交出各块的位置
+ * 与开头的那个字节，停下的那一块也交出
+ */
+function* gifBlocks(h: Uint8Array): Generator<[offset: number, block: number]> {
   let i = 13;
   if (h[10] & 0x80) i += 3 << ((h[10] & 0x07) + 1);
   while (i < h.length) {
     const block = h[i];
-    yield block;
+    yield [i, block];
     if (block === 0x2c) {
       const packed = h[i + 9];
       i += 10;
@@ -271,14 +307,22 @@ function* gifBlocks(h: Uint8Array): Generator<number> {
 
 function gifHasSecondImage(h: Uint8Array): boolean {
   let images = 0;
-  for (const block of gifBlocks(h)) if (block === 0x2c && ++images > 1) return true;
+  for (const [, block] of gifBlocks(h)) if (block === 0x2c && ++images > 1) return true;
   return false;
 }
 
-/** 走到结尾字节才完整；宽高是逻辑屏幕描述符的头两项，各两字节小端 */
+/**
+ * 走到结尾字节才完整；宽高是逻辑屏幕描述符的头两项，第一帧超出它的取到第一帧的右边与下边（图像描述符里依次是左、上、宽、高），
+ * 都是两字节小端
+ */
 function gifSize(h: Uint8Array): ImageSize | null {
-  for (const block of gifBlocks(h)) {
-    if (block === 0x3b) return { width: readUint16LE(h, 6), height: readUint16LE(h, 8) };
+  let first: number | undefined;
+  for (const [at, block] of gifBlocks(h)) {
+    if (block === 0x2c) first ??= at;
+    if (block !== 0x3b) continue;
+    const reach = (i: number) =>
+      first === undefined ? 0 : readUint16LE(h, first + i) + readUint16LE(h, first + i + 4);
+    return { width: Math.max(readUint16LE(h, 6), reach(1)), height: Math.max(readUint16LE(h, 8), reach(3)) };
   }
   return null;
 }
@@ -322,22 +366,29 @@ const inScanData = (h: Uint8Array, i: number) =>
 /**
  * JPEG（ITU T.81）在 SOI 之后是段：FF 加一字节的标记，标记前可以有填充的 FF；结束标记 EOI 只有标记，别的标记后接两字节大端
  * 长度（含长度本身）与数据，整段跳过（EXIF 里缩略图的帧头与结束标记因此不算）。扫描头 SOS 之后是熵编码数据，RST0 到 RST7 只在
- * 它里面，走到下一个标记为止。走到 EOI 才完整；宽高取帧头，数据是一字节精度、两字节高、两字节宽
+ * 它里面，走到下一个标记为止。依次交出各段的位置与标记，EOI 也交出，对不上标记时停下
  */
-function jpegSize(h: Uint8Array): ImageSize | null {
-  let size: ImageSize | null = null;
+function* jpegSegments(h: Uint8Array): Generator<[offset: number, marker: number]> {
   let i = 2;
-  while (i + 1 < h.length) {
-    if (h[i] !== 0xff) return null;
+  while (i + 1 < h.length && h[i] === 0xff) {
     const marker = h[i + 1];
-    if (marker === 0xd9) return size;
     if (marker === 0xff) {
       i += 1;
       continue;
     }
-    if (isSofMarker(marker)) size = { width: readUint16BE(h, i + 7), height: readUint16BE(h, i + 5) };
+    yield [i, marker];
+    if (marker === 0xd9) return;
     i += 2 + readUint16BE(h, i + 2);
     if (marker === 0xda) while (i + 1 < h.length && inScanData(h, i)) i++;
+  }
+}
+
+/** 走到 EOI 才完整；宽高取第一个帧头（浏览器按它画），数据是一字节精度、两字节高、两字节宽 */
+function jpegSize(h: Uint8Array): ImageSize | null {
+  let size: ImageSize | null = null;
+  for (const [i, marker] of jpegSegments(h)) {
+    if (marker === 0xd9) return size;
+    if (isSofMarker(marker)) size ??= { width: readUint16BE(h, i + 7), height: readUint16BE(h, i + 5) };
   }
   return null;
 }

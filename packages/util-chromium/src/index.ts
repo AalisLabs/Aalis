@@ -25,6 +25,7 @@ export {
   type RenderRequest,
   type RenderResource,
   RenderUnavailableError,
+  type RequestedUrls,
   StepTimeoutError,
 } from './engine.js';
 export { BrowserHolder, type BrowserHolderOptions } from './holder.js';

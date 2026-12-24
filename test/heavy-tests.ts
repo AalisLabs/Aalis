@@ -7,6 +7,7 @@ export const BROWSER_TESTS = [
   '**/test/plugins/draw-render.test.ts',
   '**/test/plugins/draw-animation.test.ts',
   '**/test/plugins/draw-delivery-chain.test.ts',
+  '**/test/plugins/draw-images-render.test.ts',
   '**/test/plugins/tool-browser-ssrf-gate.test.ts',
   '**/test/plugins/tool-browser-background-page.test.ts',
   '**/test/plugins/tool-browser-login-isolation.test.ts',

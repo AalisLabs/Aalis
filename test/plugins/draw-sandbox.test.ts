@@ -69,6 +69,8 @@ async function drawImage(config: Record<string, unknown>): Promise<() => Promise
     storage: ref(),
     processService: ref(),
     attachments: ref(),
+    sessionManager: ref(),
+    memory: ref(),
     logger: fixedRef(silentLogger()),
     lifecycle: fixedRef({ signal: new AbortController().signal, onDispose: () => () => {} } as unknown as LifecycleCap),
     config: fixedRef(config),

@@ -30,7 +30,12 @@ export interface FramesResult {
   inexactCount: number;
   /** 截图范围高过限高、被裁掉一截时，裁之前的高（CSS 像素）；没裁的不给 */
   clippedFrom?: number;
+  /** 每一帧的内容都伸出截图范围右边时，最窄那一帧的内容的宽（CSS 像素）；有一帧没伸出的不给 */
+  clippedFromWidth?: number;
 }
+
+/** 在页面里求值，交回内容的宽：文档的滚动宽，至少是视口的宽，自己用 overflow 裁掉的不算 */
+export const CONTENT_WIDTH = 'document.documentElement.scrollWidth';
 
 /** 探测交回的：动画数、声明的时长、停在最后样子的（写了 fill，或生效之后不变的）各从几时起是那个样子、时长没算准的动画数 */
 export interface Probe {
@@ -97,7 +102,7 @@ export const PAUSE_AND_PROBE = `(() => {
 })()`;
 
 /**
- * 把两套时钟定格到第 t 秒。SMIL 的时刻是单精度的、截成整数微秒，正好在动画结束那一刻的会落到它之前，看到的还是结束之前的样子：多给 1 微秒
+ * 把两套时钟定格到第 t 秒，交回这一刻内容的宽。SMIL 的时刻是单精度的、截成整数微秒，正好在动画结束那一刻的会落到它之前，看到的还是结束之前的样子：多给 1 微秒
  */
 export function seekScript(t: number): string {
   return `((t) => {
@@ -107,6 +112,7 @@ export function seekScript(t: number): string {
   for (const a of document.getAnimations()) {
     try { a.pause(); a.currentTime = t * 1000; } catch {}
   }
+  return ${CONTENT_WIDTH};
 })(${t.toFixed(6)})`;
 }
 

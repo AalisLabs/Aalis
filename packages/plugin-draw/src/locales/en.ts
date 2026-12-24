@@ -3,7 +3,8 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Drawing',
-  groupSummary: 'Render SVG/HTML markup written by the model into images, sent into the chat with send_attachment',
+  groupSummary:
+    'Render SVG/HTML markup written by the model into images; it can also caption, combine, crop or blur pictures from the conversation. Sent into the chat with send_attachment',
   defaultWidthLabel: 'Default canvas width (px)',
   defaultWidthDescription: 'Canvas width used in HTML mode and for SVG without a declared width',
   maxWidthLabel: 'Max canvas width (px)',

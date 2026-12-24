@@ -4,7 +4,8 @@ import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '绘图',
-  groupSummary: '把模型编写的 SVG/HTML 标记渲染为图片，配合 send_attachment 发进聊天',
+  groupSummary:
+    '把模型编写的 SVG/HTML 标记渲染为图片，也能在会话里的图上加字、拼图、裁剪、打码，配合 send_attachment 发进聊天',
   defaultWidthLabel: '默认画布宽 (px)',
   defaultWidthDescription: 'HTML 模式与未声明宽度的 SVG 使用的画布宽度',
   maxWidthLabel: '画布宽上限 (px)',

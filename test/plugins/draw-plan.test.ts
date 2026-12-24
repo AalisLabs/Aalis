@@ -12,7 +12,7 @@ import {
 // ════════════════════════════════════════════════════════════
 // 绘图渲染计划（纯函数层）——源分类 / 画布定界 / 渲染请求。
 // 画布定界是实测坑的解：内联 SVG 不定死宽高会随视口伸缩。
-// 请求放行不在这里：离线渲染库只响应渲染请求里列出的网址（这里只有外壳文档一个），其余一律中止。
+// 请求放行不在这里：离线渲染库只响应渲染请求里列出的网址（外壳文档，与引用的会话里的图，见 draw-images.test.ts），其余一律中止。
 // ════════════════════════════════════════════════════════════
 
 const caps: DrawCaps = { defaultWidth: 800, maxWidth: 1600, maxPixels: 4_000_000, maxSourceBytes: 262144, scale: 2 };
@@ -89,10 +89,16 @@ describe('parseSvgCanvas / resolveCanvas', () => {
     expect(plan.html).toContain('<svg viewBox="0 0 10 10">');
     expect(buildShell('<p>x</p>', 'html', 640, 'auto')).toContain('width:640px');
   });
+
+  it('外壳写明空图标：不写时浏览器自己要 favicon.ico，会当成 source 里用了没给的', () => {
+    for (const mode of ['svg', 'html'] as const) {
+      expect(buildShell('', mode, 640, 480)).toContain('<link rel="icon" href="data:,">');
+    }
+  });
 });
 
 describe('renderRequest（交给离线渲染库的请求）', () => {
-  it('外壳文档是唯一的资源，入口是保留域名下的 https 网址', () => {
+  it('没引用图时外壳文档是唯一的资源，入口是保留域名下的 https 网址', () => {
     const plan = resolveCanvas('<p>x</p>', 300, caps);
     const req = renderRequest(plan, 2, caps.maxPixels);
     expect(req.entry).toBe(DRAW_ENTRY);

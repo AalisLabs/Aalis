@@ -22,7 +22,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 type Kind = 'reach' | 'fs' | 'process' | 'config';
 
 const PATTERNS: Record<Kind, RegExp> = {
-  reach: /\bapproveFor\b|\blocalCall\(/,
+  reach: /\bapproveFor\b|\blocalCall\(|\btakeAttachments\(/,
   fs: /\.local\(|\bresolveLocalPath\(|from 'node:fs(?:\/promises)?'/,
   process: /from 'node:child_process'|\.spawn\(|\.execFile\(|\bprepareCommand\(/,
   config: /\b(?:applyPluginConfig|setPluginConfig|setPluginEnabled)\(/,
@@ -49,6 +49,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   'plugin-custom-tools/src/index.ts': {
     kinds: ['reach', 'fs', 'process'],
     why: '用户工具与 exec 同：经 prepareCommand 按档位交判定，在沙箱里或本机起命令；写工具的工具经 localCall 按要写的每个文件（删除、提升按整个文件夹）交判定，过了经本机文件视图写；resolveLocalPath 取全局工具目录的本机路径',
+  },
+  'plugin-draw/src/images.ts': {
+    kinds: ['reach'],
+    why: 'draw_image、draw_animation 引用别的会话的图按读别的会话交判定，不碰本机',
   },
   'plugin-draw/src/gif.ts': {
     kinds: ['process'],
@@ -226,6 +230,7 @@ describe('碰本机的第一方工具', () => {
   it('四类写法的认法', () => {
     expect(kindsOf('const verdict = await callCtx.approveFor([judgment]);')).toEqual(['reach']);
     expect(kindsOf('const local = await localCall(config, callCtx);')).toEqual(['reach']);
+    expect(kindsOf('const [uri] = await takeAttachments([ref], callCtx, services, refusal);')).toEqual(['reach']);
     expect(kindsOf("import { readFile } from 'node:fs/promises';")).toEqual(['fs']);
     expect(kindsOf('const files = storage.use.local(credential);')).toEqual(['fs']);
     expect(kindsOf("await storage.resolveLocalPath(uri, 'write');")).toEqual(['fs']);

@@ -10,7 +10,7 @@ import { basename, relative, sep } from 'node:path';
 import { createContext, Script } from 'node:vm';
 import type { TurnPeople } from '@aalis/api-authority';
 import { fitPage } from '@aalis/api-llm';
-import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
+import { attachmentArg, attachmentRef, attachmentScopeOf } from '@aalis/api-media';
 import type { BoundStorage, LocalFiles } from '@aalis/api-storage';
 import { isStorageNotFound, localCall, readLocalFileWithin } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
@@ -1391,7 +1391,7 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
       try {
         // 先过附件判据：只认会话附件目录里的。别的会话的在范围内或这一轮是 owner 才取，取时按普通门槛（不算在范围内），
         // 别的直接拒、不出卡
-        const uri = attachmentRef((args.ref as string).trim().replace(/^ref:/, ''));
+        const uri = attachmentRef(attachmentArg(args.ref as string));
         if (!uri) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });
         const sources = await attachmentScopeOf(callCtx, deps.received)(uri);
         if (!sources) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });

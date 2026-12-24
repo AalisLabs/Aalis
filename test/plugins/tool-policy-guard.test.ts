@@ -247,7 +247,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
-  it('读历史的三个 1 级；取消息与附件、取转发、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件 0 级', async () => {
+  it('读历史的三个 1 级；取消息与附件、取转发、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件、画图引用会话里的图 0 级', async () => {
     const found = {
       ...pick(await policiesOf(sessionTools), [
         'session_get_history',
@@ -258,6 +258,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       ...pick(await policiesOf(memoryHistory, {}, memoryAndModel), ['recent_messages']),
       ...pick(await policiesOf(memoryVector, {}, vectorBackends), ['memory_recall']),
       ...pick(await policiesOf(fileReader), ['read_uploaded_file']),
+      ...pick(await policiesOf(draw), ['draw_image', 'draw_animation']),
     };
     expect(Object.fromEntries(Object.entries(found).map(([name, p]) => [name, [p.level, p.inScope]]))).toEqual({
       session_get_history: ['owner', 1],
@@ -274,6 +275,8 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       recent_messages: ['owner', 1],
       memory_recall: ['owner', 1],
       read_uploaded_file: ['owner', 0],
+      draw_image: ['owner', 0],
+      draw_animation: ['owner', 0],
     });
   });
 
@@ -360,6 +363,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       ...(await guardedOf(memoryHistory, { recent_messages: {} }, memoryAndModel)),
       ...(await guardedOf(memoryVector, { memory_recall: { query: 'zz' } }, vectorBackends)),
       ...(await guardedOf(fileReader, { read_uploaded_file: { ref: 'attachments:/s/a.0123456789abcdef.txt' } })),
+      ...(await guardedOf(draw, { draw_image: { source: '<p>x</p>' }, draw_animation: { source: '<p>x</p>' } })),
     ];
     expect(guarded.filter(([, take]) => !take)).toEqual([['onebot_get_login_info', false]]);
     expect(guarded.filter(([, take]) => take).map(([name]) => name)).toEqual(
@@ -370,6 +374,8 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
         'recent_messages',
         'memory_recall',
         'read_uploaded_file',
+        'draw_image',
+        'draw_animation',
       ]),
     );
   });

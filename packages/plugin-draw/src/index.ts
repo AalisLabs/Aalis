@@ -5,7 +5,8 @@
 // 禁脚本、零网络、每次渲染全新上下文，见该包头注释；带不带 Chromium 沙箱看配置 sandbox）渲染成 PNG，或把声明式动画
 // （CSS/SMIL）逐帧截图合成 GIF（draw_animation），存成调用所在会话的附件（@aalis/api-media 的 sessionAttachments，清理归
 // 会话附件）后由 send_attachment 投递进聊天。
-// 标记是不可信输入；渲染请求里只有外壳文档一个资源（见 plan.renderRequest）。
+// 会话里已有的图经参数 images 引用（见 images.ts），标记里写 img1、img2，用来加字、拼图、裁剪、打码。
+// 标记是不可信输入；渲染请求里只有外壳文档与引用的图（见 plan.renderRequest）。
 //
 // 格式分工（工具描述同步教给模型）：
 //   图形/图标/梗图/动画 → SVG（viewBox 定界精确、声明式动画现成）
@@ -14,15 +15,18 @@
 
 import { Buffer } from 'node:buffer';
 import { sessionAttachments } from '@aalis/api-media';
+import { memory } from '@aalis/api-memory';
 import { processService } from '@aalis/api-process';
+import { sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { ChromiumLaunchError, OfflineRenderer, RenderUnavailableError } from '@aalis/util-chromium';
+import { ChromiumLaunchError, OfflineRenderer, type RenderedPng, RenderUnavailableError } from '@aalis/util-chromium';
 import { framesToGif } from './gif.js';
-import { type DrawCaps, renderRequest, resolveCanvas } from './plan.js';
+import { MAX_IMAGES, readImages, type SourceImage } from './images.js';
+import { checkImages, type DrawCaps, imageName, renderRequest, resolveCanvas } from './plan.js';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -155,23 +159,67 @@ function cssSize(png: Uint8Array, scale: number): { width: number; height: numbe
   return { width: Math.round(view.getUint32(16) / scale), height: Math.round(view.getUint32(20) / scale) };
 }
 
-/** 内容高过上限、被裁掉一截时写进结果的 warnings，让模型缩短或分几张；没裁的为空 */
-const clipWarnings = (height: number, clippedFrom: number | undefined): string[] =>
-  clippedFrom
-    ? [`内容高 ${clippedFrom}px，超过上限，只画了上面 ${height}px，下面的没有画进去。请缩短内容，或分成几张画。`]
-    : [];
+/**
+ * 内容比画布宽、比上限高而没画全的，写进结果的 warnings，写明怎么改；画全了的为空。画面跟着宽度缩放的（拿图当底），高与宽成
+ * 正比，限高是像素上限除以宽，所以宽写成 √(画了的宽 × 画了的高 × 内容的宽 ÷ 内容的高) 就画得全
+ */
+const clipWarnings = (
+  { width, height }: { width: number; height: number },
+  { clippedFrom, clippedFromWidth }: Pick<RenderedPng, 'clippedFrom' | 'clippedFromWidth'>,
+  maxWidth: number,
+): string[] => {
+  const warnings: string[] = [];
+  if (clippedFromWidth) {
+    warnings.push(
+      `内容宽 ${clippedFromWidth}px，只画了左边 ${width}px，右边的没有画进去：图要写 width:100%，别的改窄些，或把 width 写大` +
+        `（至多 ${maxWidth}）；特意伸到外面的不用管。`,
+    );
+  }
+  if (clippedFrom) {
+    const fits = Math.floor(Math.sqrt((width * height * (clippedFromWidth ?? width)) / clippedFrom) / 10) * 10;
+    warnings.push(
+      `内容高 ${clippedFrom}px，超过上限，只画了上面 ${height}px，下面的没有画进去。画面跟着宽度缩放的（如拿图当底），` +
+        `把 width 写成 ${fits} 就画得全；文字太多的，缩短内容，或分成几张画。`,
+    );
+  }
+  return warnings;
+};
+
+/** 结果里每张引用的图显示出来的宽高，按坐标裁剪、打码时用；没引用图的不带 */
+const imageSizes = (images: readonly SourceImage[]) =>
+  images.length > 0 ? { images: images.map(({ width, height }, i) => ({ name: imageName(i), width, height })) } : {};
+
+/** 参数 images 的说明，两个工具同一份 */
+const IMAGES_PARAM = {
+  type: 'array',
+  items: { type: 'string' },
+  description: `要用的会话里的图（可选，最多 ${MAX_IMAGES} 张）：附件引用，即工具结果里的 ref 或历史里的 [图片 | ref:…]；source 里按次序写成 img1、img2`,
+};
+
+/**
+ * 画图人人能用，不碰别的会话的图时 0 级、不确认：群里谁都能让 bot 画图。引用别的会话的图按读别的会话判，与看图工具一样。抗滥用不靠
+ * 权限档而靠资源治理：单次成本被 maxPixels、maxFrames、体积与引用的图的上限封顶，跨会话并发由引擎信号量排队（不拒绝、只削峰），机器
+ * 不会被刷图打垮
+ */
+const DRAW_POLICY = { level: 'owner', inScope: 0, confirm: false } as const;
+
+/** 附件判据读历史回看的条数 */
+const HISTORY_LIMIT = 200;
 
 /** 插件名：也是产物在会话附件元信息里记的来历 */
 const NAME = '@aalis/plugin-draw';
 
-// 四项服务都是 optional：缺 tools 时登记排队，缺 storage、process 或会话附件时编码与落盘在调用点报错，插件本身照常激活
-// （离线渲染不依赖它们启动）。
+// 会话管理必需：它不在时附件判据认不出别的会话，目录名与本会话相同的别的会话的图会被当成本会话的放行。其余服务都是 optional：
+// 缺 tools 时登记排队，缺 storage、process 或会话附件时编码与落盘在调用点报错，缺记忆时附件判据不看历史，插件本身照常激活
+//（离线渲染不依赖它们启动）。
 const uses = {
   tools: optional(tools),
   storage: optional(storage),
   processService: optional(processService),
   /** 产物存成调用所在会话的附件 */
   attachments: optional(sessionAttachments),
+  sessionManager,
+  memory: optional(memory),
   logger,
   lifecycle,
   config,
@@ -192,10 +240,17 @@ function registerDraw(caps: Caps): void {
   const logger = caps.logger.use.child('draw');
   const storage = caps.storage.use;
   const proc = caps.processService.use;
-  const { tools } = caps;
+  const { tools, sessionManager, memory } = caps;
   /** 把一份产物存成这个会话的附件，交回存储地址 */
   const land = (sessionId: string, bytes: Uint8Array, name: string) =>
     caps.attachments.use.write(sessionId, { kind: 'image', bytes, name }, { from: NAME });
+
+  /** 读引用的图要的服务：存储，与附件判据要的会话管理和历史 */
+  const imageServices = {
+    storage,
+    sessionManager,
+    history: async (sessionId: string) => (memory.present ? memory.use.getFullHistory(sessionId, HISTORY_LIMIT) : []),
+  };
 
   const renderer = new OfflineRenderer({
     sandbox: cfg.sandbox,
@@ -220,14 +275,13 @@ function registerDraw(caps: Caps): void {
     name: 'draw',
     label: t('displayName'),
     summary: t('groupSummary'),
-    description: '把模型编写的 SVG/HTML 标记渲染为图片，配合 send_attachment 发进聊天',
+    description:
+      '把模型编写的 SVG/HTML 标记渲染为图片，也能在会话里的图上加字、拼图、裁剪、打码，配合 send_attachment 发进聊天',
   });
 
   tools.use.register({
-    // 刻意 0 级：绘图是人人可要求的能力（用户产品决定）——群里谁都能让 bot 画图。
-    // 抗滥用不靠权限档而靠资源治理：单次成本被 maxPixels/maxFrames/体积封顶，
-    // 跨会话并发由引擎信号量排队（不拒绝、只削峰），机器不会被刷图打垮。
-    policy: { level: 0, confirm: false },
+    policy: DRAW_POLICY,
+    touches: ['session:read'],
     parallel: true,
     groups: ['draw'],
     // 排队与渲染可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号
@@ -240,14 +294,21 @@ function registerDraw(caps: Caps): void {
           '把你编写的 SVG 或 HTML 标记渲染成 PNG 图片，落盘后返回 ref（用 send_attachment 的 ref 参数发送到聊天）。\n' +
           '**选型**：图形/图标/梗图/示意图 → 写完整 SVG 文档（**必须带 viewBox**，建议同时带 width/height）；' +
           '图文卡片/表格/排版类 → 写 HTML 片段+内联 CSS（可内嵌 SVG 图形；不要写 <html>/<body> 外壳）。\n' +
+          '**用会话里的图**（往图上加字、拼图、做表情包、裁剪、打码、调色）：引用写进 images，source 里写网址的地方写 img1、img2' +
+          '（第几张就是几），<img src="img1" style="width:100%">、CSS 的 url(img1)、SVG 的 <image href="img1"> 都行。拿图当底叠字：' +
+          '<div style="position:relative"><img src="img1" style="width:100%;display:block">' +
+          '<b style="position:absolute;bottom:5%;width:100%;text-align:center;font-size:48px;color:#fff;text-shadow:0 0 6px #000">字</b></div>。' +
+          '竖着的长图把 width 写小些（如 600），免得超高被裁。' +
+          '位置写百分比就不必先知道图多大；结果的 images 写着每张的宽高。动图只画它开头的样子。\n' +
           '**硬约束**：渲染页禁用脚本且拦截全部网络请求——<script> 不会执行，外链图片/字体/CSS 一律加载失败，' +
-          '资源只能内联（data: URI）；中文与 emoji 直接可用（回落到系统字体栈）。' +
-          '画布定界：SVG 按 viewBox/width 精确定界；HTML 按 width 参数定宽、内容自动量高，高过上限的部分裁掉，结果的 warnings 里写明。',
+          '资源只能内联（data: URI）或经 images 给；中文与 emoji 直接可用（回落到系统字体栈）。' +
+          '画布定界：SVG 按 viewBox/width 精确定界；HTML 按 width 参数定宽、内容自动量高，比画布宽、高过上限的部分裁掉，结果的 warnings 里写明。',
         parameters: {
           type: 'object',
           properties: {
             source: { type: 'string', description: 'SVG 文档或 HTML 片段' },
             width: { type: 'number', description: '画布宽 px（可选；SVG 自带尺寸时按比例覆盖，HTML 默认 800）' },
+            images: IMAGES_PARAM,
           },
           required: ['source'],
           additionalProperties: false,
@@ -265,10 +326,13 @@ function registerDraw(caps: Caps): void {
         // 用折算后的 CSS 像素预算让设备像素峰值不超过 maxPixels 的既定内存含义
         const cssPixelBudget = Math.floor(cfg.maxPixels / (cfg.scale * cfg.scale));
         const plan = resolveCanvas(source, args.width as number | undefined, { ...cfg, maxPixels: cssPixelBudget });
-        const r = await renderer.renderPng(renderRequest(plan, cfg.scale, cssPixelBudget, callCtx.signal));
+        const images = await readImages(args.images as string[] | undefined, callCtx, imageServices);
+        const request = renderRequest(plan, cfg.scale, cssPixelBudget, callCtx.signal, images);
+        const r = await renderer.renderPng(request);
+        const unused = checkImages(request, r.requested);
         const png = Buffer.from(r.png);
         const { width, height } = cssSize(png, cfg.scale);
-        const warnings = clipWarnings(height, r.clippedFrom);
+        const warnings = [...clipWarnings({ width, height }, r, cfg.maxWidth), ...unused];
 
         const uri = await land(callCtx.sessionId, png, 'draw');
         logger.info(`draw_image 渲染完成 mode=${plan.mode} ${width}x${height}@${cfg.scale}x → ${uri}`);
@@ -277,6 +341,7 @@ function registerDraw(caps: Caps): void {
           width,
           height,
           mode: plan.mode,
+          ...imageSizes(images),
           ...(warnings.length > 0 ? { warnings } : {}),
           message: '已渲染并落盘。用 send_attachment({ kind: "image", ref }) 发送到聊天。',
         });
@@ -289,8 +354,8 @@ function registerDraw(caps: Caps): void {
   });
 
   tools.use.register({
-    // 0 级同 draw_image：人人可画，抗滥用靠资源治理不靠权限档。
-    policy: { level: 0, confirm: false },
+    policy: DRAW_POLICY,
+    touches: ['session:read'],
     parallel: true,
     groups: ['draw'],
     background: {},
@@ -305,12 +370,14 @@ function registerDraw(caps: Caps): void {
           '渲染成功即可**直接 send_attachment 发送**，不需要额外核对。结果里的 check_frames（首帧/中帧）' +
           '仅在你对形态没把握、且有看图工具可用时可选地看一眼——但视觉识别较慢，通常无必要，别默认核对；' +
           '即便核对，核对失败或超时也**不影响发送，直接发 GIF**，不要因核对不成而放弃发送。\n' +
-          '选型与硬约束同 draw_image：图形动画写 SVG（必须带 viewBox）；外链资源一律被拦，只能内联。',
+          '选型、硬约束与用会话里的图的写法同 draw_image：图形动画写 SVG（必须带 viewBox）。' +
+          '引用的动图在里面走得快慢不定，要动就自己写动画。',
         parameters: {
           type: 'object',
           properties: {
             source: { type: 'string', description: '带 SMIL/CSS 动画的 SVG 文档或 HTML 片段' },
             width: { type: 'number', description: '画布宽 px（可选，动图建议 ≤600 控制体积）' },
+            images: IMAGES_PARAM,
             duration_seconds: {
               type: 'number',
               description:
@@ -336,14 +403,17 @@ function registerDraw(caps: Caps): void {
         const fps = Number.isFinite(reqFps) && reqFps > 0 ? Math.min(Math.floor(reqFps), 25) : cfg.animDefaultFps;
         const durationMs = Number.isFinite(reqDur) && reqDur > 0 ? Math.round(reqDur * 1000) : undefined;
 
+        const images = await readImages(args.images as string[] | undefined, callCtx, imageServices);
         // 动图按 1x：帧数×像素才是体积主宰，清晰度靠画布宽
-        const r = await renderer.renderFrames(renderRequest(plan, 1, cfg.maxPixels, callCtx.signal), {
+        const request = renderRequest(plan, 1, cfg.maxPixels, callCtx.signal, images);
+        const r = await renderer.renderFrames(request, {
           fps,
           durationMs,
           defaultDurationMs: 3000,
           maxDurationMs: cfg.animMaxDurationSec * 1000,
           maxFrames: cfg.animMaxFrames,
         });
+        const unused = checkImages(request, r.requested);
         const frames = r.frames.map(f => Buffer.from(f));
         const { width, height } = cssSize(frames[0], 1);
 
@@ -367,7 +437,7 @@ function registerDraw(caps: Caps): void {
           `draw_animation 渲染完成 mode=${plan.mode} ${width}x${height} ${frames.length}帧@${fps}fps ` +
             `${(gif.byteLength / 1024).toFixed(0)}KB anims=${r.animationCount} → ${uri}`,
         );
-        const warnings = clipWarnings(height, r.clippedFrom);
+        const warnings = [...clipWarnings({ width, height }, r, cfg.maxWidth), ...unused];
         if (r.animationCount === 0)
           warnings.push('未检测到任何声明式动画——产物是静态画面的重复帧。动画请用 SMIL 或 CSS @keyframes。');
         if (r.truncatedFrom)
@@ -386,6 +456,7 @@ function registerDraw(caps: Caps): void {
           fps,
           duration_seconds: r.durationMs / 1000,
           size_kb: Math.round(gif.byteLength / 1024),
+          ...imageSizes(images),
           check_frames: checkFrames,
           ...(warnings.length > 0 ? { warnings } : {}),
           message:
