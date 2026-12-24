@@ -217,7 +217,7 @@ hooks.use.middleware('agent:llm:before', async (data, next) => {
 });
 ```
 
-往提示词里加内容不走钩子，而是交给 `agent:prompt` 贡献点（见 [api-contributions](../api/api-contributions.md)）。`agent:llm:before` 在一轮内每次调用模型前都会重跑，消息列表跨迭代沿用，在这里追加消息会重复注入；上例每次迭代拿到的 `tools` 都是全量，过滤天然幂等。
+往提示词里加内容不走钩子，而是交给 `agent:prompt` 贡献点（见 [api-contributions](../api/api-contributions.md)）。`agent:llm:before` 在一轮内每次调用模型前都会重跑，消息列表跨迭代沿用，在这里追加消息会重复注入；上例每次迭代拿到的 `tools` 都是全量，过滤天然幂等。一轮中间才有、又不能插进已经发过的消息里的内容（如 [plugin-reach](../plugins/plugin-reach.md#项目指令) 在她碰到别的目录时给的指令文件）是例外：贡献点没有末尾的锚位，在这里追加到 `messages` 末尾，先看里面有没有，有了的不再加。
 
 如果同时 `import type { ChatResponse } from '@aalis/api-llm'`，则 api-llm 的副作用导入也会一并触发，无需额外 side-effect import。
 

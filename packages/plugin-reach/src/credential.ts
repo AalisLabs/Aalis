@@ -46,6 +46,8 @@ interface CredentialDeps {
   currentDir?: string;
   /** 此刻没有可用的沙箱的原因，能用时没有：要在沙箱外执行的命令按它写明为什么 */
   noSandbox(): TextRef | undefined;
+  /** 这次调用碰了这个路径：判定放行、存储接着按它动手的（真实路径） */
+  touched(path: string): void;
 }
 
 /** current 每次调用都算出这次调用当时的触及；noLocal 是没有本地效果时回给模型的缘由 */
@@ -60,6 +62,8 @@ export function issueCredential(
   const cwd = local && (deps.currentDir ?? local.home);
   /** 这次调用批过的一次性目标 */
   const approved: ReachRequest[] = [];
+  /** 判定放行了的路径 */
+  const passed = new Set<string>();
   /**
    * 要判的路径：规整后的真实路径。整个换掉的（whole：删除、移动的两端）动的是最后一段本身，最后一段是链接时不跟随：取上级的
    * 真实路径接上最后一段，判的、卡上写的与存储动的是同一个路径
@@ -112,12 +116,15 @@ export function issueCredential(
       if (!verdict.ok) return { allowed: false, message: toSource(verdict.reason) };
       // 有拒的已经回了，剩下的都是要问的
       approved.push(...unmet.map(({ request }) => request));
+      for (const target of targets) if ('path' in target) passed.add(target.path);
       return { allowed: true };
     },
     async permitted(effect, path, whole) {
       const real = await judgedPath(path, whole);
       const reach = withApproved(now(), approved, effect);
-      return judgeReach(reach, { effect, path: real, ...(whole && { whole }) }).verdict === 'allow' ? real : undefined;
+      if (judgeReach(reach, { effect, path: real, ...(whole && { whole }) }).verdict !== 'allow') return undefined;
+      if (passed.has(real)) deps.touched(real);
+      return real;
     },
     sandboxPolicy: () => sandboxPolicyOf(now(), approved),
     async processEnv(mode) {

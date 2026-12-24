@@ -79,6 +79,7 @@ const limited = (bytes: number, folders: readonly string[], entries = LIMITS.ent
     baseEnv: async () => ({}),
     canonical: async (path: string) => path,
     noSandbox: () => undefined,
+    touched: () => undefined,
   });
 
 /** path 下建 count 个子目录，各放一个 size 字节的文件 */

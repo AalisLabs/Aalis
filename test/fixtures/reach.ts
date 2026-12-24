@@ -149,6 +149,7 @@ export function fullCredential(): ReachCredential {
     baseEnv: async () => ({}),
     canonical: async path => path,
     noSandbox: () => undefined,
+    touched: () => undefined,
   });
 }
 
@@ -167,6 +168,7 @@ export function isolatedCredential(home: string, canonical = async (path: string
     baseEnv: async () => ({}),
     canonical,
     noSandbox: () => undefined,
+    touched: () => undefined,
   });
 }
 

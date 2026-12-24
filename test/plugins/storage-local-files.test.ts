@@ -241,6 +241,7 @@ function credentialOf(
         return real;
       },
       noSandbox: () => undefined,
+      touched: () => undefined,
     },
   );
 }

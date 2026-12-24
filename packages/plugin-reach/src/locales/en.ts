@@ -62,7 +62,7 @@ export default defineLocale<Source>()({
     'How many entries the chat window folder and the session temp area may hold together in the isolated tier, each file, folder or other entry counting as one: counted along with the size before each command starts, which is refused when over. Extra directories are not counted',
   instructionFilesLabel: 'Project instruction file names',
   instructionFilesDescription:
-    "In project sessions, each folder from the project root down to the current folder contributes the first of these files that exists, and they go into her prompt layer by layer; the AALIS.md in this plugin's content folder (self/reach/) is global, comes first and is likewise read only in project sessions. One file name per line, earlier ones are tried first. Adding a file here does not protect it: for her to ask before changing it, add it to the paths needing approval to write as well",
+    "In workspace sessions, each folder contributes the first of these files that exists, and they go into her prompt layer by layer: from the project root down to the current folder, starting at the user's home folder when the project is inside it, plus other project folders she touches with file tools. Files referenced as @path are included too. The AALIS.md in this plugin's content folder (self/reach/) is global and comes first. Chat window sessions get none of them. One file name per line, earlier ones are tried first. Neither adding a file here nor referencing it as @path protects it: for her to ask before changing it, add it to the paths needing approval to write as well",
   instructionFileBadName: 'Project instruction file names: write a file name only, without folders: {entry}',
   guardReadWriteLabel: 'Paths needing approval to read or write',
   guardReadWriteDescription:
@@ -108,7 +108,7 @@ export default defineLocale<Source>()({
   guardProjectConfigNote:
     '.envrc, tasks.json and settings.json in .vscode, *.code-workspace, .husky, .pre-commit-config.yaml, and the executable configs of other agents and editors (inside .claude, .cursor, .codex, and .mcp.json), run when the project is opened or a tool runs',
   guardInstructions: 'Project instructions',
-  guardInstructionsNote: 'AALIS.md, AGENTS.md and the project-level .aalis/, read into her prompt on the next turn',
+  guardInstructionsNote: 'AALIS.md, AGENTS.md and the project-level .aalis/, read into her prompt',
   guardEmpty: '{label} contain an empty entry',
   guardNoPath: '{label}: ~/ must be followed by a path: {entry}',
   guardNoRoot: '{label}: no such storage root: {entry}',

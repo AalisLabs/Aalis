@@ -4,16 +4,18 @@
 
 ## 概述
 
-`@aalis/util-content-dirs` 给读本机内容目录的插件用：插件包里带的、项目里 `.aalis/` 下的目录不在任何存储根里，存储的读与监听够不着它们（存储的监听只认存储地址）。本包直接碰本机文件：列真实子目录、按真实路径限在根内读、跟着目录的变动重读（递归监听，再按快照比对）、限在根内删与挪，以及按工作区列表取各项目里的目录。
+`@aalis/util-content-dirs` 给读本机内容目录的插件用：插件包里带的、项目里 `.aalis/` 下的目录不在任何存储根里，存储的读与监听够不着它们（存储的监听只认存储地址）。本包直接碰本机文件：列真实子目录、按真实路径限在根内读、跟着目录的变动重读（递归监听，再按快照比对）、限在根内删与挪，以及按工作区列表取各项目里的目录。另给读人配置的目录的插件用：碰它之前看它在的盘回不回话。
 
 它不经[触及](../plugins/plugin-reach.md)判定：调用方只拿它读自己交出或收到的目录，删与挪只给 owner 在管理页上亲手点的那一下（点下去本身就是批准）；模型写本机文件经存储的本机文件视图（api-storage 的 `localCall`）交判定。用 `node:fs` 的理由见 [node 用法政策](../architecture/node-usage-policy.md)。
 
-源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录）。消费者：技能的契约（api-skills）与注册表（plugin-skills）、用户技能（plugin-custom-skills）、用户工具（plugin-custom-tools）、子代理的类型（plugin-subagent）。
+源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录，`disk.ts` 看盘回不回话）。消费者：技能的契约（api-skills）与注册表（plugin-skills）、用户技能（plugin-custom-skills）、用户工具（plugin-custom-tools）、子代理的类型（plugin-subagent）；只用看盘的：触及（plugin-reach）。
 
 ## 导出 API
 
 | 导出 | 说明 |
 |---|---|
+| `diskAnswers(path)` | 从根起一级一级看过去，跟着链接走，途经的盘都回话了才兑现；有一级 5 秒没回话的抛错，消息写明是哪一级，盘回来之前后来的随即得到同一个错。断开的网络盘上一次系统调用不回来、一直占着线程池的一个线程，经它看的在整个进程里只占一个。回话之后盘才断开的拦不住 |
+| `onceAtATime(what, work, freshMs?)` | 做 `what`（写进报错的话），同一件同一时刻至多做一次，后来的共用；5 秒没回来的抛错，真的回来之前不再另做 |
 | `isNotFound(err)` | 错误码是 `ENOENT` |
 | `listFolders(dir)` | 目录下的真实子目录（不收符号链接与点开头的），交回真实路径，按名字的码元序；目录不存在时为空，别的读错抛出 |
 | `listFiles(dir)` | 文件夹下的全部文件（递归，不跟随符号链接），相对路径用 `/` 分段，按码元序；读不出的子目录跳过 |

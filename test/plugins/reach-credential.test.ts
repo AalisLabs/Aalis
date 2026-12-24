@@ -29,6 +29,7 @@ const deps = {
   baseEnv: async () => ({ PATH: '/usr/bin' }),
   canonical: async (path: string) => path,
   noSandbox: () => undefined,
+  touched: () => undefined,
 };
 
 /** 一张凭据与换档的把手；baseEnv 不给时取环境当场交回 */
@@ -367,6 +368,24 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     const refused = issue('isolated').credential;
     await refused.require([{ effect: 'read', path: OUT }], guard({ ok: false, reason: '不准' }).approve);
     expect(await allows(refused, 'read', OUT)).toBe(false);
+  });
+
+  it('碰了哪里：判定放行、存储接着按它动手的才报；没动手的、不在这次目标里的、守卫不准的一批里范围内的都不报', async () => {
+    const touched: string[] = [];
+    const watched = () =>
+      issueCredential(() => reachOf({ ...PROJECT, tier: 'isolated' }), {
+        ...deps,
+        touched: path => void touched.push(path),
+      });
+    const passed = watched();
+    await passed.require([READ, { effect: 'read', path: OUT }], guard().approve);
+    expect(touched).toEqual([]);
+    for (const path of [OUT, '/u/code/proj/b.ts']) expect(await allows(passed, 'read', path), path).toBe(true);
+    expect(touched).toEqual([OUT]);
+    const refused = watched();
+    await refused.require([READ, { effect: 'read', path: OUT }], guard({ ok: false, reason: '不准' }).approve);
+    expect(await allows(refused, 'read', '/u/code/proj/a.ts')).toBe(true);
+    expect(touched).toEqual([OUT]);
   });
 
   it('沙箱策略带上这次调用批过的目标（范围外写的根、联网）；守卫不准的不带', async () => {

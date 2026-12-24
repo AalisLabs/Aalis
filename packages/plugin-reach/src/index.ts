@@ -1,13 +1,14 @@
 // biome-ignore lint/style/noRestrictedImports: 受保护的路径按操作系统用户的主目录生成
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型（declaration merging），删掉会丢
+import type { PromptContribution } from '@aalis/api-agent'; // 另带 agent:prompt 贡献点与 agent:llm:before 钩子的键类型（declaration merging）
 import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { gateway, parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
+import { hooks } from '@aalis/api-hooks';
 import { envPrefix, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
@@ -39,7 +40,7 @@ import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/sch
 import { issueCredential, refusalOf } from './credential.js';
 import { type GuardContext, guardField, guardRules, protectedNote, type ReachPaths } from './guards.js';
 import { canonicalPath, codeDirsOf, ensureDir, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
-import { instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
+import { type InstructionFile, instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
 import { type Env, loginEnvs, type ShellCredential, workspaceEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sessionTmpUri, sweepSessionTmp } from './session-tmp.js';
 import { t } from './texts.js';
@@ -200,6 +201,8 @@ const uses = {
   commands: optional(commands),
   /** 给模型的环境说明与项目指令；缺席时同样登记留着 */
   contributions: optional(contributions),
+  /** 一轮中间给到她的项目指令；缺席时同样登记留着 */
+  hooks: optional(hooks),
   /** /init 经它以敲指令的人的身份起一轮；缺席时 /init 报错 */
   gateway: optional(gateway),
   /**
@@ -364,6 +367,8 @@ async function run(caps: Caps): Promise<void> {
   const deleting = new Map<string, Promise<void>>();
   /** 客户端报的环境快照，按根会话 */
   const snapshots = new Map<string, Readonly<Record<string, string>>>();
+  /** 各会话在一轮里碰过、还没看过那里有没有指令文件的路径。只在内存里：重载时丢掉，再碰到时补上 */
+  const touched = new Map<string, Set<string>>();
   /** 插件登记的只读根（按给的写法），记登记了几次，撤回到零才去掉 */
   const sharedRoots = new Map<string, number>();
 
@@ -407,13 +412,12 @@ async function run(caps: Caps): Promise<void> {
    * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、它们所在仓库的 git 目录（按磁盘找，异步）、
    * 命令联网经的公网代理与插件登记的只读根（取真实路径）在这里取好，档位、要人批时与联网每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录与每个附加目录都找，
    * 停在哪见 gitStopOf：数据目录在某个仓库里时（源码形态的部署）、places 或 workspace 根链接到某个仓库里时，再往上会找到那个
-   * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的
+   * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的。在的盘没回话时找不了，.git 照样按名字拦（guards.ts）
    */
   async function reachOf(sessionId: string, platform: string): Promise<() => Reach> {
     const { home, extraRoots } = dirsOf(sessionId);
-    const found = (
-      await Promise.all([home, ...extraRoots].map(dir => gitDirOf(dir, gitStopOf(dir), lists.platform)))
-    ).flat();
+    const gitOf = (dir: string) => gitDirOf(dir, gitStopOf(dir), lists.platform).catch(() => []);
+    const found = (await Promise.all([home, ...extraRoots].map(gitOf))).flat();
     const gitDirs = [...new Set(found.filter(each => each.recognized).map(each => each.path))];
     const guardOnlyGitDirs = [...new Set(found.filter(each => !each.recognized).map(each => each.path))];
     const proxy = await proxyOf();
@@ -482,6 +486,12 @@ async function run(caps: Caps): Promise<void> {
         canonical: (path: string) => realOf(path, lists.platform),
         currentDir: session?.currentDir,
         noSandbox,
+        touched: (path: string) => {
+          if (!call.inbound) return;
+          const paths = touched.get(call.sessionId);
+          if (paths) paths.add(path);
+          else touched.set(call.sessionId, new Set([path]));
+        },
       };
       const credential =
         session !== undefined && !rootSessionOf(session, lookup)
@@ -635,67 +645,104 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
-  /** 会话所在的项目工作区的目录；默认工作区、聊天窗口与找不到根会话的子会话（没有本地效果）没有 */
-  function projectRootOf(sessionId: string): string | undefined {
+  /** 会话所在的工作区的目录；聊天窗口与找不到根会话的子会话（没有本地效果）没有 */
+  function rootOf(sessionId: string): string | undefined {
     const place = rootedPlace(sessionId);
-    return place && workspaceOf(place)?.root;
+    const workspace = place && workspaceOf(place);
+    return workspace && (workspace.root ?? workspaceDir);
   }
 
-  /** 这个会话在 platform 上读得到的项目指令（layers 各层的），每个文件一块；读不到的（关闭档、指向读写都要批的）不带 */
-  async function projectBlocks(sessionId: string, platform: string | undefined, layers: readonly string[]) {
-    // 当前目录是项目根或在项目外时没有要读的层，不去算触及（要往上找 .git、取真实路径，每轮都会白做）
+  /** 全局的项目指令：宿主的设置，不经判定。没有、读不了时不带，读不了的记一条 warn */
+  async function globalInstructions(): Promise<InstructionFile | undefined> {
+    const { content } = caps.storage.use;
+    try {
+      const text = (await content.readFile(GLOBAL_INSTRUCTIONS, 'utf8')) as string;
+      return { path: await content.resolveLocalPath(GLOBAL_INSTRUCTIONS), text };
+    } catch (err) {
+      if (!isStorageNotFound(err)) logger.use.warn(`读不了全局的 ${GLOBAL_INSTRUCTIONS}，这一份不带:`, err);
+      return undefined;
+    }
+  }
+
+  /** 一块的开头：这一轮给没给过也按它认 */
+  const headOf = (path: string) => `项目指令（${path}）：\n`;
+
+  /**
+   * 这个会话在 platform 上读得到的指令文件（layers 各层的与它们引用的，全局的给了时在最前），每个文件一块；读不到的（关闭档、指向
+   * 读写都要批的）与 given 认出已经给过的不带。signal 中止时以它的原因抛出
+   */
+  async function instructionBlocks(
+    sessionId: string,
+    platform: string | undefined,
+    layers: readonly string[],
+    { given, ...rest }: { global?: InstructionFile; signal?: AbortSignal; given?: (path: string) => boolean },
+  ) {
+    // 没有要读的层时不去算触及
     if (layers.length === 0) return [];
     const reachNow = await reachOf(sessionId, platform ?? 'unknown');
-    const found = await projectInstructions(
-      layers,
-      cfg.instructionFiles,
-      async path => {
-        const real = await realOf(path, lists.platform);
-        return judgeReach(reachNow(), { effect: 'read', path: real }).verdict === 'allow' ? real : undefined;
-      },
-      logger.use,
-    );
-    return found.map(({ path, text }) => `项目指令（${path}）：\n${text}`);
+    const readable = async (path: string) => {
+      if (given?.(path)) return undefined;
+      const real = await realOf(path, lists.platform);
+      return judgeReach(reachNow(), { effect: 'read', path: real }).verdict === 'allow' ? real : undefined;
+    };
+    const found = await projectInstructions(layers, cfg.instructionFiles, readable, userHome, logger.use, rest);
+    return found.map(file => (file === rest.global ? `全局指令（${file.path}）：\n` : headOf(file.path)) + file.text);
   }
 
-  // 项目指令，只在项目会话里交料，分两块。全局的 AALIS.md（本插件的内容目录里，宿主的设置，不经判定）与项目根那一层放在历史
-  // 之前，改了文件或档位下一轮才变；项目根往下到当前目录的那几层随 cd 变，另一块放在历史之后：放在历史之前的话，cd 进出放着
-  // 指令文件的目录时历史之前的部分就对不上服务商的前缀缓存
-  caps.contributions.use.contribute('agent:prompt', {
-    id: 'instructions',
-    anchor: 'knowledge',
-    async build(view) {
-      const { sessionId } = view;
-      if (sessionId === undefined) return null;
-      const root = projectRootOf(sessionId);
-      if (root === undefined) return null;
-      const { content } = caps.storage.use;
-      const global = await content.readFile(GLOBAL_INSTRUCTIONS, 'utf8').then(
-        async text => [`全局指令（${await content.resolveLocalPath(GLOBAL_INSTRUCTIONS)}）：\n${text as string}`],
-        err => {
-          if (isStorageNotFound(err)) return [];
-          throw err;
-        },
-      );
-      const blocks = [...global, ...(await projectBlocks(sessionId, view.platform, [root]))];
-      return blocks.length > 0 ? blocks : null;
-    },
-  });
-  caps.contributions.use.contribute('agent:prompt', {
-    id: 'dir-instructions',
-    anchor: 'turn-context',
-    async build(view) {
-      const { sessionId } = view;
-      if (sessionId === undefined) return null;
-      const root = projectRootOf(sessionId);
-      if (root === undefined) return null;
-      const blocks = await projectBlocks(
-        sessionId,
-        view.platform,
-        layersBelow(root, sm.getSession(sessionId)?.currentDir ?? root),
-      );
-      return blocks.length > 0 ? blocks : null;
-    },
+  // 工作区的会话与它们的子会话在一轮开头带的项目指令，分两块。全局的 AALIS.md（本插件的内容目录里）与项目根往上到用户主目录的
+  // 各层放在历史之前，改了文件或档位下一轮才变；项目根往下到当前目录的那几层随 cd 变，另一块放在历史之后：放在历史之前的话，cd
+  // 进出放着指令文件的目录时历史之前的部分就对不上服务商的前缀缓存。只在一轮的第一次调用之前交：一轮中间才有的插进已经发过的
+  // 里面，之后的都对不上，由下面的钩子接在最后
+  const atTurnStart = (
+    id: string,
+    anchor: PromptContribution['anchor'],
+    layersFor: (root: string, sessionId: string) => readonly string[],
+    global?: typeof globalInstructions,
+  ) => {
+    /** 交过的各轮，按这一轮的输入认：一轮里各次组装收到的是同一个数组，插话只往里加；不在回合里的估算每次另给一个 */
+    const started = new WeakSet<object>();
+    caps.contributions.use.contribute('agent:prompt', {
+      id,
+      anchor,
+      async build({ sessionId, platform, inputs, signal }) {
+        if (sessionId === undefined || started.has(inputs)) return null;
+        started.add(inputs);
+        const root = rootOf(sessionId);
+        if (root === undefined) return null;
+        const blocks = await instructionBlocks(sessionId, platform, layersFor(root, sessionId), {
+          global: await global?.(),
+          signal,
+        });
+        return blocks.length > 0 ? blocks : null;
+      },
+    });
+  };
+  // 往上找到用户主目录为止；默认工作区（数据目录可能在一个仓库里）与主目录外面的项目（上级别人写得了）不往上找
+  const upTo = (root: string) => {
+    const top = root !== workspaceDir && matchesRule({ path: userHome }, root, lists.platform) ? userHome : root;
+    return [top, ...layersBelow(top, root)];
+  };
+  atTurnStart('instructions', 'knowledge', upTo, globalInstructions);
+  atTurnStart('dir-instructions', 'turn-context', (root, sessionId) =>
+    layersBelow(root, sm.getSession(sessionId)?.currentDir ?? root),
+  );
+
+  // 一轮里她用工具碰到的路径，从项目根往下到那里、这一次的消息里还没有的各层，接在最后：已经发过的不动，之后的调用沿用。不落库，
+  // 下一轮再碰到时按那时的内容给
+  caps.hooks.use.middleware('agent:llm:before', async ({ sessionId, platform, messages, dryRun, signal }, next) => {
+    const waiting = sessionId !== undefined && !dryRun && touched.get(sessionId);
+    if (waiting) {
+      const paths = [...waiting];
+      const root = rootOf(sessionId);
+      const dirs = new Set(paths.flatMap(path => (root === undefined ? [] : layersBelow(root, path))));
+      const given = (path: string) => messages.some(m => m.role === 'system' && m.content?.startsWith(headOf(path)));
+      const blocks = await instructionBlocks(sessionId, platform, [...dirs], { given, signal });
+      // 看完才去掉这几个：途中这一轮被停下的留着，下一轮补上；途中又碰到的（转到后台的那次调用）下一次给
+      for (const path of paths) waiting.delete(path);
+      const metadata = { injector: `${lifecycle.use.id}/touched-instructions` };
+      messages.push(...blocks.map(content => ({ role: 'system' as const, content, metadata })));
+    }
+    return next();
   });
 
   // 看与增删附加目录：在哪个会话里敲，看与改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛由
@@ -754,8 +801,8 @@ async function run(caps: Caps): Promise<void> {
   // 写不写、怎么写照判定。注入的指令起不了：那一轮没有敲它的人。判定写它直接拒的（关闭档、要人批时直接拒绝等）不起，回判定的原因
   cmds.command('init', t('initDescription'), { policy: { level: 'owner', confirm: false } }).action(async argv => {
     const { sessionId, platform, userId, sessionType } = argv.session;
-    const root = projectRootOf(sessionId);
-    if (root === undefined) return t('initNotProject');
+    const root = rootOf(sessionId);
+    if (root === undefined || root === workspaceDir) return t('initNotProject');
     if (userId === undefined) return t('initNeedsPerson');
     const file = join(root, 'AALIS.md');
     const write = { effect: 'write', path: await realOf(file, lists.platform) } as const;
@@ -810,6 +857,7 @@ async function run(caps: Caps): Promise<void> {
   // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn。取到的环境与客户端报的快照（它是根会话时）一起清掉
   events.use.on('session:deleted', sessionId => {
     snapshots.delete(sessionId);
+    touched.delete(sessionId);
     workspaceEnv.drop(sessionId);
     removeTmp(sessionId).catch(err =>
       logger.use.warn(`删不掉会话 ${sessionId} 的临时区 ${sessionTmpOf(tmpDir, sessionId)}:`, err),

@@ -58,7 +58,7 @@ export interface AgentService {
 
 钩子用 `hooks.use.middleware` 注册，`hooks` 描述符来自 `@aalis/api-hooks`（见 [api-hooks](../api/api-hooks.md)）。要让 TS 看到这些键，需把 `@aalis/api-agent` 加进依赖。
 
-> **提示词注入不在这条链上**：摘要、语义记忆、用户档案、关系图、技能正文、平台提示等走 `agent:prompt` 贡献点（`contributions.use.contribute`，契约见 [api-contributions](../api/api-contributions.md)），由 plugin-agent 的组装器在 `agent:llm:before` **之前**统一物化。往提示词加内容请用贡献点，本钩子留给改写/截停语义。
+> **提示词注入不在这条链上**：摘要、语义记忆、用户档案、关系图、技能正文、平台提示等走 `agent:prompt` 贡献点（`contributions.use.contribute`，契约见 [api-contributions](../api/api-contributions.md)），由 plugin-agent 的组装器在 `agent:llm:before` **之前**统一物化。往提示词加内容请用贡献点，本钩子留给改写/截停语义；只有一轮中间才有、又不能插进已经发过的消息里的内容在这里追加到末尾（写法见 [api-packages](../design/api-packages.md#使用钩子需要-side-effect-增强)）。
 
 ## 3. 谁提供 / 谁消费
 

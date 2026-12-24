@@ -3364,6 +3364,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
+      '@aalis/util-content-dirs':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-content-dirs
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*

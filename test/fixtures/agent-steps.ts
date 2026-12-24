@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { agent } from '../../packages/api-agent/src/index.js';
 import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import type { PluginDefinition } from '../../packages/core/src/index.js';
@@ -37,6 +38,8 @@ interface PlayOptions {
   guard?: ExecutionGuard;
   /** 会话不在项目工作区里 */
   project?: false;
+  /** 派出的子代理在它那一轮里依次叫的几次；不给时直接收尾 */
+  childSteps?: readonly (readonly Call[])[];
 }
 
 /** 结果按 JSON 读；不是 JSON 的（如改设置的回执）放在 text 里 */
@@ -55,11 +58,15 @@ interface Played {
   work: string;
   /** 数据目录的 self/ */
   self: string;
+  /** 每次调用模型时它收到的消息，按先后；生成标题的那次不算 */
+  calls: ChatModelRequest['messages'][];
+  /** 同上，派出的子代理的 */
+  childCalls: ChatModelRequest['messages'][];
 }
 
 /**
- * owner 的一轮，会话在一个项目工作区里：模型依次在各步里叫 steps 里的几次，拿到结果就收尾。真的 agent、工具服务、触及、权限与本地
- * 存储，真的磁盘，模型是替身；plugins 是登记工具的插件。交回时应用已停
+ * owner 的一轮，会话在一个项目工作区里：模型依次在各步里叫 steps 里的几次，拿到结果就收尾；空的一步也收尾，之后的几步是下一轮的。真的
+ * agent、工具服务、触及、权限与本地存储，真的磁盘，模型是替身；plugins 是登记工具的插件。交回时应用已停
  */
 export async function playSteps(
   dirs: ReachDirs,
@@ -76,12 +83,17 @@ export async function playSteps(
   const order: string[] = [];
   const byCall = new Map<string, Args>();
   const played = () => order.map(callId => byCall.get(callId) as Args);
+  const own = { left: [...steps], calls: [] as Played['calls'] };
+  const child = { left: [...(options.childSteps ?? [])], calls: [] as Played['calls'] };
   let step = 0;
   const model = new StepModel(({ tools: offered, messages }) => {
-    // 会话标题也由它生成，那次不带工具；派出的子代理也问它，那一轮直接收尾
-    const child = JSON.stringify(messages).includes('你是派来做一件事的子代理');
-    if (!offered || child || step >= steps.length) return { content: '好了' };
-    const calls = steps[step++];
+    // 会话标题也由它生成，那次不带工具
+    if (!offered) return { content: '好了' };
+    const asked = JSON.stringify(messages).includes('你是派来做一件事的子代理') ? child : own;
+    asked.calls.push(messages);
+    const calls = asked.left.shift();
+    if (!calls?.length) return { content: '好了' };
+    step++;
     return {
       content: null,
       toolCalls: calls.map(([name, args], i) => ({
@@ -123,9 +135,10 @@ export async function playSteps(
     byCall.set(toolCallContext.callId as string, parsed(result));
     await next();
   });
-  await host.agent.use.handleMessage({ content: '做', sessionId, ...OWNER_TURN });
+  for (let turns = 1 + steps.filter(calls => calls.length === 0).length; turns > 0; turns--)
+    await host.agent.use.handleMessage({ content: '做', sessionId, ...OWNER_TURN });
   await app.stop();
-  return { results: played(), work, self };
+  return { results: played(), work, self, calls: own.calls, childCalls: child.calls };
 }
 
 /**

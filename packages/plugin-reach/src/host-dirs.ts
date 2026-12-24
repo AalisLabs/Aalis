@@ -11,6 +11,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { matchesRule, type ProtectedLists } from '@aalis/api-reach';
 import { readLocalFileWithin } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
+import { diskAnswers } from '@aalis/util-content-dirs';
 
 /** 文件或目录不存在 */
 export function isMissing(err: unknown): boolean {
@@ -108,6 +109,19 @@ export async function realOf(path: string, platform: NodeJS.Platform): Promise<s
   }
 }
 
+/**
+ * 逐级解析走到的一级：符号链接的 target 是它指向的写法（读不出时没有），别的的 real 是它的真实路径（取短的，见 {@link shortForm}）；
+ * 不存在、读不了的为 undefined
+ */
+async function levelAt(
+  path: string,
+  platform: NodeJS.Platform,
+): Promise<{ target?: string; real?: string } | undefined> {
+  const entry = await lstat(noFollow(path)).catch(() => undefined);
+  if (!entry?.isSymbolicLink()) return entry && { real: await shortForm(path, platform) };
+  return { target: await readlink(noFollow(path)).catch(() => undefined) };
+}
+
 /** 逐级解析至多跟这么多个链接：macOS 的 MAXSYMLINKS（Linux 跟 40 个，取小的；超过时只是按读不到，多问） */
 const MAX_LINKS = 32;
 
@@ -116,25 +130,25 @@ const MAX_LINKS = 32;
  * （相对的接在链接所在的目录后面）；.. 按磁盘走，退到走到这里的真实目录的上一级。交回最终的真实路径（落在数据卷的写法里的同
  * canonicalPath 取短的）与途经的各个链接，按先后。走到不存在或读不了的一段时剩下的按字面接上；跟过的链接超过 MAX_LINKS 时按
  * 读不到，真实路径交回 path 按字面消掉 .. 的写法。读盘经 {@link noFollow}：走过的几级在解析中途被换成链接时，那一段读不了，
- * 同样按字面接上
+ * 同样按字面接上。途经的盘没回话的抛错
  */
 export async function linksOn(path: string, platform: NodeJS.Platform): Promise<{ real: string; links: string[] }> {
+  await diskAnswers(path);
   const links: string[] = [];
   const rest = path.split('/').filter(Boolean).reverse();
+  const onward = (from: string) => join([from, ...rest.reverse()].join('/'));
   let at = '/';
   while (rest.length > 0) {
     const next = join(at, rest.pop() as string);
-    const entry = await lstat(noFollow(next)).catch(() => undefined);
-    if (!entry?.isSymbolicLink()) {
-      if (!entry) return { real: join(next, ...rest.reverse()), links };
-      at = await shortForm(next, platform);
+    const level = await levelAt(next, platform);
+    if (level?.real !== undefined) {
+      at = level.real;
       continue;
     }
-    if (links.push(next) > MAX_LINKS) return { real: resolve(path), links };
-    const target = await readlink(noFollow(next)).catch(() => undefined);
-    if (target === undefined) return { real: join(next, ...rest.reverse()), links };
-    if (isAbsolute(target)) at = '/';
-    rest.push(...target.split('/').filter(Boolean).reverse());
+    if (level && links.push(next) > MAX_LINKS) return { real: resolve(path), links };
+    if (level?.target === undefined) return { real: onward(next), links };
+    if (isAbsolute(level.target)) at = '/';
+    rest.push(...level.target.split('/').filter(Boolean).reverse());
   }
   return { real: at, links };
 }
@@ -246,13 +260,14 @@ export async function ensureDir(path: string, mode?: number): Promise<void> {
  * 不在仓库里时为空。
  * dir 是激活时定下（或登记时记下）的真实路径，沙箱里可写，运行中可能被挪走、换成指到别处的链接或改成进不去：往上找读盘一律经
  * {@link noFollow}，dir 不再是原处的目录、或读不了（没有权限、路径上有链接）时不算在仓库里，不跟过去，也不改从上级找（上级里
- * 的仓库不是原来那一个）。交回的 `.git` 没有经过链接，与围栏的根是同一种写法，就是真实路径
+ * 的仓库不是原来那一个）。交回的 `.git` 没有经过链接，与围栏的根是同一种写法，就是真实路径。途经的盘没回话的抛错
  */
 export async function gitDirOf(
   dir: string,
   stop: string,
   platform: NodeJS.Platform,
 ): Promise<{ path: string; recognized: boolean }[]> {
+  await diskAnswers(dir);
   if (!(await entryAt(dir))?.isDirectory()) return [];
   for (let at = dir; at !== stop; at = dirname(at)) {
     const dotGit = join(at, '.git');

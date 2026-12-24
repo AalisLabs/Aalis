@@ -57,7 +57,7 @@ const SOURCE = {
     '隔离档里聊天窗口的文件夹与本会话临时区下合计最多多少项，文件、目录与别的项各算一个：每条命令起之前与大小一起量，超了不执行。附加目录不量',
   instructionFilesLabel: '项目指令文件名',
   instructionFilesDescription:
-    '项目会话里，从项目根往下到当前目录，每层目录取这里第一个存在的文件，按层次放进她的提示词；本插件内容目录（self/reach/）里的 AALIS.md 是全局的，放在最前，也只在项目会话里读。一行一个文件名，写在前面的先取。加进这里的文件不会因此受保护：要她改它之前先申请，就把它也加进只有写要批的路径',
+    '工作区的会话里，每层目录取这里第一个存在的文件，按层次放进她的提示词：从项目根往下到当前目录，项目在用户主目录里面的从主目录算起，她用文件工具碰到项目里别的目录时那里的也给。文件里写 @路径 的，那个文件一并带上。本插件内容目录（self/reach/）里的 AALIS.md 是全局的，放在最前。聊天窗口的会话都不带。一行一个文件名，写在前面的先取。加进这里的与用 @路径 引用的文件不会因此受保护：要她改它之前先申请，就把它也加进只有写要批的路径',
   instructionFileBadName: '项目指令文件名：只写文件名，不带目录：{entry}',
   guardReadWriteLabel: '读写都要批的路径',
   guardReadWriteDescription:
@@ -102,7 +102,7 @@ const SOURCE = {
   guardProjectConfigNote:
     '.envrc、.vscode 里的 tasks.json 与 settings.json、*.code-workspace、.husky、.pre-commit-config.yaml，以及别的代理与编辑器的可执行配置（.claude、.cursor、.codex 里的与 .mcp.json），打开项目、跑工具时执行',
   guardInstructions: '项目指令',
-  guardInstructionsNote: 'AALIS.md、AGENTS.md 与项目级的 .aalis/，下一轮就读进她的提示词',
+  guardInstructionsNote: 'AALIS.md、AGENTS.md 与项目级的 .aalis/，会读进她的提示词',
   guardEmpty: '{label}里有空的条目',
   guardNoPath: '{label}：~/ 后面要写路径：{entry}',
   guardNoRoot: '{label}：没有这个存储根：{entry}',
