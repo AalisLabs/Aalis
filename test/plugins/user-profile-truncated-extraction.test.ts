@@ -12,7 +12,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 事实提取被输出上限截断（模型插件报 finishReason 'length'）时不收下：JSON 看着完整也当解析失败，走已有的重试；正文为空
 // 的同样按解析失败重试（提示词要求总回 JSON，没有事实也回三个空数组），有内容却没有 add、update、remove 任何一项的也是（修补库
-// 从顶层数组里取出的是其中一项）；重试的提示写明是截断（不是合法 JSON 时写明不合法，不猜原因）；重试仍被截断就跳过这一批。提取与重试都不另设输出上限，用模型自己的：思考算在上限里的模型，写死的小上限会被
+// 从顶层数组里取出的是其中一项），各项拆成几个 JSON 对象的也是（修补库只取最后一个）；重试的提示写明是截断（不是合法 JSON 时写明不合法，不猜原因）；重试仍被截断就跳过这一批。提取与重试都不另设输出上限，用模型自己的：思考算在上限里的模型，写死的小上限会被
 // 思考用光。提取模型用替身，按次序回给定的回复，或按请求现算
 // ════════════════════════════════════════════════════════════
 
@@ -128,6 +128,20 @@ describe('plugin-user-profile: 截断的提取不收', () => {
     await vi.waitFor(async () => expect(await run.facts()).toEqual(['喜欢猫']));
     expect(run.chat).toHaveBeenCalledTimes(2);
     expect(String(run.requests[1].messages.at(-1)?.content)).toContain('里没有 add、update、remove 中的任何一项');
+  });
+
+  it.each([
+    ['各项各成一个对象', '{"add":[]}\n{"update":[]}\n{"remove":[]}'],
+    ['按话题写成两份', `${LIKES_CATS}\n${EMPTY}`],
+    ['两份写进一个数组', `[${LIKES_CATS},${EMPTY}]`],
+  ])('%s：不只收最后一个，重试一次、提示写明不止一个', async (_, content) => {
+    const run = await extract([
+      { content, finishReason: 'stop' },
+      { content: LIKES_CATS, finishReason: 'stop' },
+    ]);
+    await vi.waitFor(async () => expect(await run.facts()).toEqual(['喜欢猫']));
+    expect(run.chat).toHaveBeenCalledTimes(2);
+    expect(String(run.requests[1].messages.at(-1)?.content)).toContain('里不止一个 JSON 对象');
   });
 
   it('回空对象：没有事实，不重试', async () => {

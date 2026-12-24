@@ -27,7 +27,7 @@ import {
   oneLine,
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
-import { parseLLMJsonObject } from '@aalis/util-json-repair';
+import { hasSeveralJsonObjects, parseLLMJsonObject } from '@aalis/util-json-repair';
 import { type RelationService, timeSlice } from './service.js';
 import type {
   EntityNode,
@@ -1528,7 +1528,8 @@ function readExtraction(reply: {
   if (reply.finishReason === 'length') return { kind: 'parse-error', why: '在长度上限处被截断，不完整' };
   const { parsed } = parseLLMJsonObject(reply.text);
   if (!parsed) return { kind: 'parse-error', why: '不是合法的 JSON 对象' };
-  // 有内容、要提取的各项却一项都没有的不是没有可提取的：顶层写成数组时，修补库取出的是其中一条
+  if (hasSeveralJsonObjects(reply.text)) return { kind: 'parse-error', why: '里不止一个 JSON 对象' };
+  // 有内容、要提取的各项却一项都没有的不是没有可提取的：顶层写成一条边的数组时，修补库取出的是那条边
   if (Object.keys(parsed).length > 0 && !sections.some(key => Object.hasOwn(parsed, key)))
     return { kind: 'parse-error', why: '里没有要提取的任何一项' };
   if (!validExtraction(parsed)) return { kind: 'parse-error', why: '提取字段类型不正确' };

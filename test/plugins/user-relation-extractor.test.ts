@@ -454,6 +454,35 @@ describe('plugin-user-relation: extractor', () => {
     expect(String(calls[1].messages.at(-1)?.content)).toContain('里没有要提取的任何一项');
   });
 
+  const split = [
+    {
+      persons: [{ platform: 'onebot', userId: 'a' }],
+      entities: [{ refKey: 'g', name: '游戏', entityKind: 'work' }],
+    },
+    { personEntityEdges: [{ personPlatform: 'onebot', personUserId: 'a', entityRefKey: 'g', role: 'mentioned' }] },
+  ];
+  it.each([
+    ['一行一个', split.map(part => JSON.stringify(part)).join('\n')],
+    ['写进一个数组', JSON.stringify(split)],
+  ])('LLM 把各项拆成几个 JSON 对象、%s：不只收最后一个，重试一次、提示写明，拼成一个的照收', async (_, content) => {
+    const whole = JSON.stringify(Object.assign({}, ...split));
+    const { mem, service, extractor, calls } = await setup([{ content }, { content: whole }]);
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', 'hi'));
+    expect(await extractNow(extractor, 'sess1')).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(String(calls[1].messages.at(-1)?.content)).toContain('里不止一个 JSON 对象');
+    expect((await service.loadAll()).edges).toHaveLength(1);
+  });
+
+  it('重试仍拆成几个 JSON 对象：什么都不写，算这一批失败', async () => {
+    const { mem, service, extractor, calls, warns } = await setup(split.map(part => JSON.stringify(part)).join('\n'));
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', 'hi'));
+    expect(await extractNow(extractor, 'sess1')).toBe(false);
+    expect(calls).toHaveLength(2);
+    expect(warns.at(-1)).toContain('里不止一个 JSON 对象');
+    expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+  });
+
   it('计数器：emit inbound:message:archived 累积到阈值才触发', async () => {
     // person 必须被边引用才能通过反孤儿守卫，所以给条 entity 边
     const llmJson = JSON.stringify({

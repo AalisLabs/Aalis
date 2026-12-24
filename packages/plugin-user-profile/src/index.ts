@@ -24,7 +24,7 @@ import {
   WellKnownMetadataKeys,
   wasAddressed,
 } from '@aalis/schema-message';
-import { parseLLMJsonObject } from '@aalis/util-json-repair';
+import { hasSeveralJsonObjects, parseLLMJsonObject } from '@aalis/util-json-repair';
 import { t } from './texts.js';
 
 // ════════════════════════════════════════════════════════════
@@ -330,9 +330,11 @@ function renderHistoryForExtract(passages: Passage[], userId: string, platform: 
 /** 解析一次提取的回复：在输出上限处停下的不完整，看着是合法 JSON 也不收。不能用时交回原因，写进日志与重试提示 */
 function readExtractReply(resp: ChatResponse): { parsed: Record<string, unknown> } | { why: string } {
   if (resp.finishReason === 'length') return { why: '在长度上限处被截断，不完整' };
-  const { parsed } = parseLLMJsonObject(resp.content ?? '');
+  const text = resp.content ?? '';
+  const { parsed } = parseLLMJsonObject(text);
   if (!parsed) return { why: '不是合法的 JSON 对象' };
-  // 有内容、三项却一项都没有的不是没有事实：顶层写成数组时，修补库取出的是其中一条事实
+  if (hasSeveralJsonObjects(text)) return { why: '里不止一个 JSON 对象' };
+  // 有内容、三项却一项都没有的不是没有事实：顶层写成一条事实的数组时，修补库取出的是那条事实
   if (Object.keys(parsed).length > 0 && !['add', 'update', 'remove'].some(key => Object.hasOwn(parsed, key)))
     return { why: '里没有 add、update、remove 中的任何一项' };
   return { parsed };
@@ -845,8 +847,8 @@ function registerUserProfile({
       let reply = readExtractReply(resp);
       if ('why' in reply) {
         const text = (resp.content ?? '').trim();
-        // 截断，util-json-repair 剥过围栏、修过裸引号仍不是合法 JSON（空回复也算：提示词要求没有事实也回三个空数组），或有内容却
-        // 没有三项里的任何一项：给一次显式反馈再来一次，避免一次失败丢失整批事实
+        // 截断，util-json-repair 剥过围栏、修过裸引号仍不是合法 JSON（空回复也算：提示词要求没有事实也回三个空数组），拆成几个
+        // JSON 对象，或有内容却没有三项里的任何一项：给一次显式反馈再来一次，避免一次失败丢失整批事实
         logger.use.warn(`[user-profile] LLM 输出${reply.why}，尝试重试一次。原文前 200 字：${text.slice(0, 200)}`);
         const retryResp = await chat([
           ...baseMessages,

@@ -21,7 +21,7 @@ LLM 被要求输出 JSON 时，实际输出常有格式问题：包了 ` ```json
 
 ## 2. 导出 API
 
-三个函数 + 一个结果类型。三者递进：`extractJsonCandidate`（提取子串）→ `tryParseJsonObject`（容错解析）→ `parseLLMJsonObject`（两步合一）。
+四个函数 + 一个结果类型。前三个递进：`extractJsonCandidate`（提取子串）→ `tryParseJsonObject`（容错解析）→ `parseLLMJsonObject`（两步合一）；`hasSeveralJsonObjects` 判断模型是不是写了不止一个顶层对象。
 
 ### 2.1 `RepairResult`
 
@@ -65,6 +65,12 @@ export interface RepairResult {
 
 `index.ts`。一站式入口，等价于 `tryParseJsonObject(extractJsonCandidate(raw))`。**多数插件直接使用此函数**：传入模型原始 `content`，拿回 `RepairResult`。
 
+### 2.5 `hasSeveralJsonObjects(raw: string): boolean`
+
+`index.ts`。模型写了不止一个顶层 JSON 对象时为 `true`：一行一个，或写进一个数组。`extractJsonCandidate` 与 `parseLLMJsonObject` 只取最后一个，前面的内容不会报出来。只数写了键的（`{` 之后是带引号的键），括号配不平的也数；正文里的 `{1,2,3}`、`{名字: 事实}` 与空对象不数，数组里只有一个对象的也不算。
+
+各项要合在一起才完整的（如信息提取）用它：为 `true` 时按没做成处理、带反馈重试。只要最后一份就够的（如先写草稿再给正式回复）不用。
+
 ---
 
 ## 3. 用法示例
@@ -97,8 +103,8 @@ const reply = typeof parsed.response === 'string' ? parsed.response : '';
 
 - **`@aalis/plugin-persona`** —— `src/index.ts` 直接 import 本包：
   - `src/index.ts` 有 `outputFormat` 时，`extractJsonCandidate` + `tryParseJsonObject` 结构化解析，并把 `repairsApplied` 写进 debug 日志。
-- **`@aalis/plugin-user-profile`** —— `src/index.ts` import `parseLLMJsonObject` 解析事实提取结果，是范本：首解析失败或回复报了 `finishReason: 'length'`（看着完整也不收）后**带显式反馈重试一次**（写明是截断还是不合法，提示模型「第一个字符必须是 `{`」），仍失败的这一批留到下一次一起提取。
-- **`@aalis/plugin-user-relation`** —— `src/extractor.ts` 的 `readExtraction` 用 `parseLLMJsonObject` 解析图谱抽取结果，截断的回复同 user-profile 按解析失败重试；`src/consolidate-llm.ts` 整理时的别名核验、事件核验、层级与共同父实体推断同样用它，认不出的这次不判。注意它们把 `persons`/`events`/`edges`/`pairs` 等**数组都包在一个顶层对象里**，所以能用本库——这正是「对象内可以有数组、但顶层不能是数组」的正面示范。
+- **`@aalis/plugin-user-profile`** —— `src/index.ts` import `parseLLMJsonObject` 解析事实提取结果，是范本：首解析失败、回复报了 `finishReason: 'length'`（看着完整也不收）或拆成几个 JSON 对象（`hasSeveralJsonObjects`）后**带显式反馈重试一次**（写明是哪一种，提示模型「第一个字符必须是 `{`」），仍失败的这一批留到下一次一起提取。
+- **`@aalis/plugin-user-relation`** —— `src/extractor.ts` 的 `readExtraction` 用 `parseLLMJsonObject` 解析图谱抽取结果，截断的、拆成几个 JSON 对象的回复同 user-profile 按解析失败重试；`src/consolidate-llm.ts` 整理时的别名核验、事件核验、层级与共同父实体推断同样用它，认不出的这次不判。注意它们把 `persons`/`events`/`edges`/`pairs` 等**数组都包在一个顶层对象里**，所以能用本库——这正是「对象内可以有数组、但顶层不能是数组」的正面示范。
 
 ---
 
@@ -110,7 +116,7 @@ const reply = typeof parsed.response === 'string' ? parsed.response : '';
 
 这不是疏漏，是设计取舍：本库面向「让模型回一个结构化对象」的主流场景，且 §2.2 的提取逻辑全程围绕 `{` 配平展开（`index.ts`），对 `[...]` 无能为力。
 
-要一串结果时，让模型把数组包在一个对象里回：`@aalis/plugin-user-relation` 的实体层级推断一次问几十对，要的是 `{"pairs":[...]}`，不是 `[...]`（`consolidate-llm.ts`）。顶层数组传给 `parseLLMJsonObject` 拿到的是 `null` 或数组里最后一个对象，所以取出来还要看要的字段在不在、是不是数组。
+要一串结果时，让模型把数组包在一个对象里回：`@aalis/plugin-user-relation` 的实体层级推断一次问几十对，要的是 `{"pairs":[...]}`，不是 `[...]`（`consolidate-llm.ts`）。顶层数组传给 `parseLLMJsonObject` 拿到的是 `null` 或数组里最后一个对象，所以取出来还要看要的字段在不在、是不是数组；前面的对象也不能丢的，再用 `hasSeveralJsonObjects` 看是不是不止一个。
 
 > 经验法则：**要数组就包一层对象**（`{ "items": [...] }`），一律走 `parseLLMJsonObject`。
 

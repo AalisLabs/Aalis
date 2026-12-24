@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractJsonCandidate,
+  hasSeveralJsonObjects,
   parseLLMJsonObject,
   tryParseJsonObject,
 } from '../../packages/util-json-repair/src/index.js';
@@ -32,6 +33,10 @@ describe('extractJsonCandidate', () => {
   it('多个 JSON 对象 — 取最后一个含 : 的对象', () => {
     const raw = '{"a":1} 然后 {"b":2,"c":3}';
     expect(extractJsonCandidate(raw)).toBe('{"b":2,"c":3}');
+  });
+
+  it('JSON 之后的说明里带集合写法 — 仍取 JSON', () => {
+    expect(extractJsonCandidate('{"a":1}\n补集是 {2,4}')).toBe('{"a":1}');
   });
 
   it('仅含无 : 的花括号（如 set 字面量），回退行为：返回该片段', () => {
@@ -88,6 +93,32 @@ describe('extractJsonCandidate', () => {
 
   it('字符串里只有一个裸引号、配平失败 — 从第一个 { 起整段交给裸引号转义', () => {
     expect(parseLLMJsonObject('说明：{"m":"他说"好"}').parsed).toEqual({ m: '他说"好' });
+  });
+});
+
+describe('hasSeveralJsonObjects', () => {
+  it.each([
+    ['一行一个', '{"a":[1]}\n{"b":[2]}'],
+    ['写进一个数组', '[{"a":[1]},\n {"b":[2]}]'],
+    ['各写一段说明', '第一份：{"a":[1]}\n第二份：\n{ "a":[2]}'],
+    ['围栏里两个', '```json\n{"a":[1]}\n{"b":[2]}\n```'],
+    ['后一个的括号配不平（字符串里只有一个裸引号）', '{"a":[1]}\n{"b":"他说"好"}'],
+  ])('不止一个：%s', (_, raw) => {
+    expect(hasSeveralJsonObjects(raw)).toBe(true);
+  });
+
+  it.each([
+    ['一个对象，里面套着对象', '{"a":[{"x":1},{"x":2}],"b":{"y":1}}'],
+    ['数组里只有一个对象', '[{"a":[1]}]'],
+    ['先写一段说明再给对象', '好的，这是结果：{"a":[1]}'],
+    ['说明里带集合写法', '补集是{2,4}，{"甲","乙"} 都在：{"a":[1]}'],
+    ['说明里带不加引号的键', '按 {名字: 事实} 整理好了：{"a":[1]}'],
+    ['后面的说明里有孤立的括号', '{"a":[1]} 以上，{ 之后不写了'],
+    ['另一个是空对象', '{}\n{"a":[1]}'],
+    ['一个配不平的', '{"a":{"b":1},"c":"trunc'],
+    ['没有对象', '我不会输出 JSON'],
+  ])('不算不止一个：%s', (_, raw) => {
+    expect(hasSeveralJsonObjects(raw)).toBe(false);
   });
 });
 

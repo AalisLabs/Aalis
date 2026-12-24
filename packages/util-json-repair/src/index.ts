@@ -166,61 +166,52 @@ function findBalancedJsonObjectEnd(s: string, start: number): number {
 }
 
 /**
+ * 各个顶层 '{' 起的一段，依次给出；套在里面的不算。
+ *
+ * 配不平的一段（字符串里只有一个裸引号，或对象被截断）取到末尾、不再往下找：其后所有内容都算在这个未闭合的对象内部。它若只是
+ * 正文里的孤立 '{'（如推理中写了半截代码），其后真正的 JSON 会随之被放弃（这是取舍）：往里找会把配平的内层误当成一份，丢掉外层
+ * 已输出的全部字段
+ */
+function topLevelObjects(s: string): Array<{ text: string; balanced: boolean }> {
+  const found: Array<{ text: string; balanced: boolean }> = [];
+  for (let start = s.indexOf('{'); start >= 0; ) {
+    const end = findBalancedJsonObjectEnd(s, start);
+    if (end < 0) {
+      found.push({ text: s.slice(start), balanced: false });
+      break;
+    }
+    found.push({ text: s.slice(start, end + 1), balanced: true });
+    start = s.indexOf('{', end + 1);
+  }
+  return found;
+}
+
+/**
  * 从模型原始输出里提取 JSON 子串。
  * - 去掉 ```json / ``` 围栏
- * - 扫描所有顶层 '{' 候选，取**最后一个**包含 ':' 的配平对象
+ * - 在顶层对象里取**最后一个**配平且包含 ':' 的
  *   （有 ':' 才是真正的 key:value JSON 对象，数学集合符号如 {1,2,3} 不含 ':' 会被跳过）
  * - 模型通常先输出推理/自由文本，最后才输出 JSON payload，因此优先取最后一个候选
- * - 若无合格候选则从第一个 '{' 取配平片段，配不平时取到末尾
+ * - 若无合格候选则取第一个顶层对象那一段：字符串里只有一个裸引号时配平会失败，这一段要交给裸引号转义；被截断的照样解析失败
  */
 export function extractJsonCandidate(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return trimmed;
-
-  const unfenced = trimmed
+  const text = raw
+    .trim()
     .replace(/^```(?:json)?\s*\n?/i, '')
     .replace(/\n?```\s*$/i, '')
     .trim();
+  const objects = topLevelObjects(text);
+  return (objects.findLast(o => o.balanced && o.text.includes(':')) ?? objects[0])?.text ?? text;
+}
 
-  // 遍历所有顶层 '{' 位置，收集平衡且含 ':' 的对象候选，记录最后一个。
-  // 关键：找到平衡对象后跳到 end+1，跳过该对象的全部内容，只扫顶层对象，
-  // 避免把嵌套的内层 {} 误当成候选。
-  let lastObjectStart = -1;
-  let lastObjectEnd = -1;
-  let searchFrom = 0;
-
-  while (searchFrom < unfenced.length) {
-    const brace = unfenced.indexOf('{', searchFrom);
-    if (brace < 0) break;
-    const end = findBalancedJsonObjectEnd(unfenced, brace);
-    if (end > brace) {
-      const candidate = unfenced.slice(brace, end + 1);
-      // 真正的 JSON 对象必须含 ':'；纯集合/枚举写法 {A,B,C} 没有 ':' 故排除
-      if (candidate.includes(':')) {
-        lastObjectStart = brace;
-        lastObjectEnd = end;
-      }
-      // 跳过整个对象（含其内部的所有嵌套 '{'），只扫顶层
-      searchFrom = end + 1;
-    } else {
-      // 顶层 '{' 配不平时其后所有内容都算在这个未闭合对象内部（字符串里只有一个裸引号、或对象被截断）；若它只是正文里
-      // 的孤立 '{'（如推理中写了半截代码），其后真正的 JSON 会随之被放弃（这是取舍）。此时必须停止扫描：若继续 brace+1
-      // 前进会 descend 进内层嵌套对象、把配平的内层误当候选，从而丢弃外层已输出的全部字段。停止后交由下方降级分支
-      // 从第一个 '{' 返回整段
-      break;
-    }
-  }
-
-  if (lastObjectStart >= 0) {
-    return unfenced.slice(lastObjectStart, lastObjectEnd + 1);
-  }
-
-  // 没有合格候选：从第一个 '{' 开始，配平的取那一段，配不平的取到末尾——字符串里只有一个裸引号时配平会失败，
-  // 这一段要交给裸引号转义；被截断的照样解析失败
-  const firstBrace = unfenced.indexOf('{');
-  if (firstBrace < 0) return unfenced;
-  const endFb = findBalancedJsonObjectEnd(unfenced, firstBrace);
-  return endFb >= firstBrace ? unfenced.slice(firstBrace, endFb + 1) : unfenced.slice(firstBrace);
+/**
+ * 模型写了不止一个顶层 JSON 对象：一行一个，或写进一个数组。{@link extractJsonCandidate} 只取最后一个，前面的内容不会报出来；
+ * 各项要合在一起才完整的（如信息提取），先问这一句，拆开的按没做成处理。
+ *
+ * 只数写了键的（`{` 之后是带引号的键），配不平的也数；正文里的 {1,2,3}、{名字: 事实} 与空对象不数
+ */
+export function hasSeveralJsonObjects(raw: string): boolean {
+  return topLevelObjects(raw).filter(o => /^\{\s*"/.test(o.text) && o.text.includes(':')).length > 1;
 }
 
 export interface RepairResult {
