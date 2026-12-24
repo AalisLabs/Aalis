@@ -2,7 +2,12 @@ import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { App, provide } from '@aalis/core';
-import { type IncomingMessage, type OutgoingMessage, parseAttachmentRefs } from '@aalis/schema-message';
+import {
+  ATTACHMENT_REF_KINDS,
+  type IncomingMessage,
+  type OutgoingMessage,
+  parseAttachmentRefs,
+} from '@aalis/schema-message';
 import { afterEach, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { flowControl } from '../../packages/api-flow-control/src/index.js';
@@ -286,7 +291,7 @@ it.each(['', '（格式不支持）'])('截掉内层引用时保留本条图片�
   expect(inbox[0].replyTo?.content).toBe(`${content}\n${failure}`);
 });
 
-// 视频与文件的失败说明不带附件引用，视频的不以 ] 收尾
+// 视频与文件的失败说明自己不带附件引用，视频的不以 ] 收尾；有地址的由存档在前面写上引用
 const failureNotes: Array<[note: string, kind: 'video' | 'file']> = [
   ...Object.values(VIDEO_FAILURE_TEXTS).map((note): [string, 'video'] => [note, 'video']),
   ['[文件: 报告.pdf — 读不出内容：来源没有给出文件地址]', 'file'],
@@ -294,9 +299,18 @@ const failureNotes: Array<[note: string, kind: 'video' | 'file']> = [
   ['[文件: 报告.pdf - 处理失败：打不开 [报告] 目录]', 'file'],
 ];
 
-it.each(failureNotes)('截掉内层引用时保留本条的「%s」与它前后的图', async (note, kind) => {
+it.each([
+  ...failureNotes.map(([note, kind]) => [note, kind, '']),
+  ...failureNotes.map(([note, kind]) => [note, kind, 'attachments:/s/x.bin']),
+  ['[音频：获取或识别失败（音频没取到（example.invalid）：上游返回 404），内容未知]', 'audio', 'attachments:/s/x.bin'],
+  ['[音频] 识别失败（没有能转写音频的模型或语音识别服务）', 'audio', 'attachments:/s/x.bin'],
+  ['[音频] 第一句\n第二句', 'audio', 'attachments:/s/x.bin'],
+] as Array<
+  [note: string, kind: 'video' | 'file' | 'audio', data: string]
+>)('截掉内层引用时保留本条的「%s」与它前后的图（%s，地址「%s」）', async (note, kind, data) => {
   const { host, inbox } = await start();
-  const lines = ['[图片: 海面 | ref:attachments:/s/1.png]', note, '[图片: 沙滩 | ref:attachments:/s/2.png]'];
+  const slots = ['[图片: 海面 | ref:attachments:/s/1.png]', note, '[图片: 沙滩 | ref:attachments:/s/2.png]'];
+  const pointer = data && `[${ATTACHMENT_REF_KINDS[kind]} | ref:${data}] `;
   await host.messageArchive.use.archiveIncoming({
     sessionId: room,
     platform: 'onebot',
@@ -305,14 +319,14 @@ it.each(failureNotes)('截掉内层引用时保留本条的「%s」与它前后�
     replyTo: { messageId: '0', content: '一\n[图片 | ref:attachments:/s/inner.png]' },
     attachments: [
       { kind: 'image', data: 'attachments:/s/1.png' },
-      { kind, data: '' },
+      { kind, data },
       { kind: 'image', data: 'attachments:/s/2.png' },
     ],
-    _attachmentDescriptions: lines,
+    _attachmentDescriptions: slots,
   });
   push(frame(2, '[CQ:reply,id=1]三'));
   await drain();
-  expect(inbox[0].replyTo?.content).toBe(['二', ...lines].join('\n'));
+  expect(inbox[0].replyTo?.content).toBe(['二', slots[0], `${pointer}${note}`, slots[2]].join('\n'));
 });
 
 it.each(failureNotes)('截掉内层引用时本条的附件没有描述：不把引用末尾的「%s」当成它的', async (note, kind) => {
@@ -339,12 +353,57 @@ it.each(failureNotes)('截掉内层引用时，本条语音的转写以像「%s�
     content: '二',
     messageId: '1',
     replyTo: { messageId: '0', content: '一' },
-    attachments: [{ kind: 'audio', data: 'attachments:/s/voice.wav' }],
+    attachments: [{ kind: 'audio', data: '' }],
     _attachmentDescriptions: [voice],
   });
   push(frame(2, '[CQ:reply,id=1]三'));
   await drain();
   expect(inbox[0].replyTo?.content).toBe(`二\n${voice}`);
+});
+
+const sameFile = '[文件 | ref:attachments:/s/a.txt]';
+it.each([
+  ['话里已有引用、没有描述', sameFile, undefined, sameFile],
+  ['话里已有引用、有说明', sameFile, '[文件: a.txt - 处理失败]', `${sameFile}\n[文件: a.txt - 处理失败]`],
+  [
+    '描述里带着引用',
+    '二',
+    `[文件: a.txt | ref:attachments:/s/a.txt]\n说明`,
+    '二\n[文件: a.txt | ref:attachments:/s/a.txt]\n说明',
+  ],
+])('截掉内层引用时，内层里同一个附件的引用与跟着它的话不当成本条的（%s）', async (_, content, slot, kept) => {
+  const { host, inbox } = await start();
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content,
+    messageId: '1',
+    replyTo: { messageId: '0', content: `[图片]\n${sameFile} 看这个` },
+    attachments: [{ kind: 'file', data: 'attachments:/s/a.txt' }],
+    ...(slot ? { _attachmentDescriptions: [slot] } : {}),
+  });
+  push(frame(2, '[CQ:reply,id=1]三'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(kept);
+});
+
+it('截掉内层引用时，同一个附件发了两次、都没识别成的，两处说明都留', async () => {
+  const { host, inbox } = await start();
+  const attachment = { kind: 'image' as const, data: 'attachments:/s/x.png' };
+  const note = '[图片：获取或识别失败，内容未知]';
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '二',
+    messageId: '1',
+    replyTo: { messageId: '0', content: '一' },
+    attachments: [attachment, attachment],
+    _attachmentDescriptions: [note, note],
+  });
+  push(frame(2, '[CQ:reply,id=1]三'));
+  await drain();
+  const line = `[图片 | ref:attachments:/s/x.png] ${note}`;
+  expect(inbox[0].replyTo?.content).toBe(['二', line, line].join('\n'));
 });
 
 it.each([
@@ -856,7 +915,15 @@ it('存档中的两种引用合计限深，补齐括号并保留本条的附件�
   push(frame(5, '[CQ:reply,id=4]五'));
   await drain();
   expect(inbox[0].replyTo?.content).toBe(
-    ['四', '[引用 30002 的消息: 三]', line, doc, '[图片描述] 日出', description, voice].join('\n'),
+    [
+      '四',
+      '[引用 30002 的消息: 三]',
+      line,
+      doc,
+      '[图片描述] 日出',
+      description,
+      `[音频 | ref:attachments:/s/voice.wav] ${voice}`,
+    ].join('\n'),
   );
 });
 
@@ -1230,10 +1297,9 @@ it.each([
   });
   push(frame(3, '[CQ:reply,id=2]三'));
   await drain();
-  // 没转写的语音在历史里是它的引用
-  expect(inbox[0].replyTo?.content).toBe(
-    ['二', ...descriptions.map(line => line ?? '[音频 | ref:attachments:/s/voice.wav]')].join('\n'),
-  );
+  // 语音在历史里是它的引用，转写跟在后面
+  const kept = `[音频 | ref:attachments:/s/voice.wav]${voice ? ` ${voice}` : ''}`;
+  expect(inbox[0].replyTo?.content).toBe(['二', ...(mixed ? [image, kept, file] : [kept])].join('\n'));
 });
 
 it('引用末尾未登记在本条附件里的引用行不能从超深的引文带出', async () => {

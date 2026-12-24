@@ -294,7 +294,7 @@ describe('补记漏掉的入站消息', () => {
     const after = await history();
     expect(String(after[0].content)).toContain('看图');
     expect(String(after[0].content)).toContain('[描述: attachments:/room/a.0123456789abcdef.png]');
-    expect(String(after[0].content)).not.toMatch(/改过的|\[图片 \| ref:/);
+    expect(String(after[0].content)).not.toMatch(/改过的|other\.png/);
     expect(after[0]).toMatchObject({ timestamp: 1000, metadata: { [WellKnownMetadataKeys.Backfilled]: true } });
     expect(rewritten).toEqual([{ sessionId: ROOM, messages: [after[0]] }]);
     expect(recognize.calls).toHaveLength(1);

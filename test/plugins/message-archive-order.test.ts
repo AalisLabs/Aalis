@@ -188,7 +188,7 @@ it('补记识别在途时换了记忆提供者，不能按相同时间戳改另�
   gate.resolve();
   await new Promise(resolve => setImmediate(resolve));
   expect(await b.history()).toEqual(['乙的旧消息']);
-  expect(await a.history()).toEqual(['甲的图片\n图片描述']);
+  expect(await a.history()).toEqual(['甲的图片\n[图片 | ref:data:/a.png] 图片描述']);
 });
 
 it('存档停用后不等无视信号的识别，也不采纳过期描述', async () => {
@@ -286,7 +286,9 @@ it.each(['原位定稿', '清空后原位补记'])('%s和补描述都用到达�
   }
   await new Promise(resolve => setImmediate(resolve));
   expect(await b.history()).toEqual(['乙']);
-  expect(await a.inner.getFullHistory(room)).toMatchObject([{ content: '定稿\n花', timestamp }]);
+  expect(await a.inner.getFullHistory(room)).toMatchObject([
+    { content: '定稿\n[图片 | ref:data:/flower.png] 花', timestamp },
+  ]);
 });
 
 it('到达时的记忆提供者撤回后，定稿报错，不在同名的新登记里补写', async () => {

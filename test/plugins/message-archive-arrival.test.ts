@@ -314,7 +314,7 @@ describe('记成最终的样子（archiveIncoming）', () => {
     await s.settled();
     expect(result?.content).toContain('定稿正文');
     expect((await s.history()).map(row => row.content)).toEqual([
-      result!.content!.replace('[图片 | ref:attachments:/s/again.png]', '图片文字'),
+      result!.content!.replace('[图片 | ref:attachments:/s/again.png]', '$& 图片文字'),
     ]);
   });
 
@@ -382,6 +382,77 @@ describe('附件识别没落定时归档不等它', () => {
     expect((await s.history())[0].content).toContain(pointer);
   });
 
+  it.each([
+    ['音频', { kind: 'audio', data: 'attachments:/s/v.ogg' }, '[音频：获取或识别失败，内容未知]'],
+    ['视频', { kind: 'video', data: 'https://example.invalid/v.mp4' }, '[视频] 识别失败（识别模型没有返回内容）'],
+    ['文件', { kind: 'file', data: 'attachments:/s/a.txt', name: 'a.txt' }, '[文件: a.txt - 处理失败：读不出]'],
+    ['图片', { kind: 'image', data: 'attachments:/s/p.png' }, '[图片：获取或识别失败，内容未知]'],
+  ] as const)('%s没识别成、说明里没有它的地址：引用留着，说明写在后面', async (kind, attachment, note) => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const message = { ...picture('听', ''), attachments: [attachment] };
+    await s.archive.recordArrival(message);
+    await s.archive.archiveIncoming(message);
+    const pointer = `[${kind} | ref:${attachment.data}]`;
+    const [before] = await s.history();
+    expect(before.content?.split('\n').at(-1)).toBe(pointer);
+    gate.resolve([note]);
+    await s.settled();
+    expect((await s.history())[0].content).toBe(`${before.content} ${note}`);
+  });
+
+  it.each<[string, Partial<IncomingMessage>, string, string]>([
+    [
+      '描述写进了附件的',
+      { attachments: [{ kind: 'video', data: 'attachments:/s/v.mp4', description: '海边' }] },
+      '海边',
+      '海边',
+    ],
+    [
+      '说明里已有它的地址的',
+      { attachments: [{ kind: 'file', data: 'attachments:/s/a.txt' }] },
+      '[文件: a.txt — 读不出内容：加密了 | ref:attachments:/s/a.txt]',
+      '[文件: a.txt — 读不出内容：加密了 | ref:attachments:/s/a.txt]',
+    ],
+    [
+      '正文里已有它的引用的',
+      {
+        content: '[音频 | ref:attachments:/s/v.ogg]',
+        attachments: [
+          { kind: 'audio', data: 'attachments:/s/v.ogg' },
+          { kind: 'image', data: 'attachments:/s/p.png' },
+        ],
+      },
+      '[音频] 没有转写出文字，可能没有人声',
+      '[音频] 没有转写出文字，可能没有人声\n[图片 | ref:attachments:/s/p.png]',
+    ],
+    [
+      '地址不明的',
+      { attachments: [{ kind: 'audio', data: 'data:audio/wav;base64,AAAA' }] },
+      '[音频] 没有转写出文字，可能没有人声',
+      '[音频] 没有转写出文字，可能没有人声',
+    ],
+  ])('%s：描述位照写，不另带引用', async (_which, over, slot, lines) => {
+    const s = await setup();
+    await s.archive.archiveIncoming({ ...say('原话'), ...over, _attachmentDescriptions: [slot] });
+    expect((await s.history())[0].content?.split('\n').slice(1).join('\n')).toBe(lines);
+  });
+
+  it.each([
+    ['说明里只有别的附件的引用', undefined, '[文件: a.txt] 里面写着 [图片 | ref:attachments:/s/other.png]'],
+    ['识别的字只在附件上、描述位空着', '海边', undefined],
+  ])('%s：它的引用照写', async (_which, description, slot) => {
+    const s = await setup();
+    await s.archive.archiveIncoming({
+      ...say('原话'),
+      attachments: [{ kind: 'file', data: 'attachments:/s/a.txt', description }],
+      ...(slot ? { _attachmentDescriptions: [slot] } : {}),
+    });
+    expect((await s.history())[0].content?.split('\n')[1]).toBe(
+      ['[文件 | ref:attachments:/s/a.txt]', slot].filter(Boolean).join(' '),
+    );
+  });
+
   it('判完先补：不等识别就兑现，交回这时的样子（不带描述、不再带 Arrived）；识别落定后按同一个时间戳补上描述，这时才发一次入站已归档，不发改写通知', async () => {
     const description = deferred<string>();
     const s = await setup({ recognize: async () => [await description.promise] });
@@ -432,7 +503,9 @@ describe('附件识别没落定时归档不等它', () => {
     await s.settled();
     const [after] = await s.history();
     expect(after.content).toBe(
-      row.content!.replace('[音频 | ref:data:/sound.wav]', '语音').replace('[图片 | ref:attachments:/s/e.png]', '图片'),
+      row
+        .content!.replace('[音频 | ref:data:/sound.wav]', '[音频 | ref:data:/sound.wav] 语音')
+        .replace('[图片 | ref:attachments:/s/e.png]', '[图片 | ref:attachments:/s/e.png] 图片'),
     );
     expect(after.metadata?.attachments).toEqual(attachments);
     expect(s.archived).toEqual([after]);
@@ -521,7 +594,7 @@ describe('附件识别没落定时归档不等它', () => {
     });
     await s.settled();
     const [after] = await s.history();
-    expect(after.content).toBe('原话\n语音文字');
+    expect(after.content).toBe('原话\n[音频 | ref:data:/sound.wav] 语音文字');
     expect(after.metadata?.[WellKnownMetadataKeys.SpokenContent]).toBe('原话');
   });
 

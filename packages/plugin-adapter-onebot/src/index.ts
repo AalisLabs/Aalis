@@ -1303,9 +1303,8 @@ function runAdapter(caps: Caps): void {
           const remaining = maxReplyDepth - seen.size;
           const replies = /\n\[(?:引用|该引用消息又引用) [^\n]*? 的消息: /g;
           // 原话中的转发占位在存档里已展开，用每段的结束标签和紧跟的原话对齐。
-          const [head, ...tails] = (typeof spoken === 'string' ? spoken : body).split(
-            /<forward id="[^"]+">\[合并转发消息\]/,
-          );
+          const said = typeof spoken === 'string' ? spoken : body;
+          const [head, ...tails] = said.split(/<forward id="[^"]+">\[合并转发消息\]/);
           replies.lastIndex = head.length;
           for (const tail of tails) {
             const at = body.indexOf(tail, replies.lastIndex);
@@ -1323,7 +1322,12 @@ function runAdapter(caps: Caps): void {
               const [ref] = parseAttachmentRefs(line);
               const desc = att?.description;
               const text = desc && att.kind === 'image' ? `[图片描述] ${desc}` : desc;
+              // 存档在失败说明与语音转写前面写上的引用；话里已有它的引用时存档不写，往前找到的是内层的
+              const kind = ATTACHMENT_REF_KINDS[att?.kind as MessageAttachment['kind']];
+              const pointer = att?.ref && !said.includes(att.ref) && formatAttachmentRef({ kind, ref: att.ref });
+              const noted = pointer ? body.lastIndexOf(`\n${pointer}`, start) : -1;
               if (ref && ref.ref === att?.ref && formatAttachmentRef(ref) === line) end = start;
+              else if (noted > cut.index && !body.slice(noted, end).includes(']\n')) end = noted;
               else if (/^\[(?:图片|音频|视频|文件)：获取或识别失败(?:（.*）)?，内容未知\]$/.test(line)) end = start;
               else if (typeof text === 'string' && text && body.endsWith(`\n${text}`, end)) end -= text.length + 1;
               // 视频与文件的失败说明不带附件引用。引用末行比它里面的原文多一个 ]，本条没有描述时据此不认成它的

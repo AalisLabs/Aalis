@@ -20,13 +20,13 @@ import { silentLogger } from '../helpers/silent-logger.js';
 let app: App;
 afterEach(() => app.stop());
 
-async function setup(see: () => string | Promise<string>) {
+async function setup(see: () => string | Promise<string>, video: 'frames-only' | 'disabled' = 'disabled') {
   pngMediaRuntime();
   const service = new MediaServiceImpl(recognitionCaps(silentLogger(), { see, hear: () => '今天晴天' }), {
     recognitionTimeoutMs: 2000,
     vision: { recognizeOnArrival: true, background: true },
     audio: { mode: 'enabled' },
-    video: { mode: 'disabled', maxFrames: 1, framePrefix: '', audioTrackPrefix: '' },
+    video: { mode: video, maxFrames: 1, framePrefix: '', audioTrackPrefix: '' },
     animatedImage: { maxFrames: 1 },
     contextHistory: { enabled: false, maxMessages: 4 },
   });
@@ -215,6 +215,29 @@ it('人工说明旁边的图片识别失败时保留该图引用', async () => {
   expect(row.content).toContain('失败');
 });
 
+it('语音、视频没识别成时，历史里已经写下的引用留着，原因写在它后面', async () => {
+  const { host, history } = await setup(() => '', 'frames-only');
+  getMediaRuntime().network = {
+    fetchUntrusted: async () => new Response('', { status: 404 }),
+  } as never;
+  const refs = ['音频', '视频'].map(kind => `[${kind} | ref:https://example.invalid/${kind}]`);
+  await host.messageArchive.use.archiveIncoming({
+    ...base,
+    attachments: [
+      { kind: 'audio', data: 'https://example.invalid/音频' },
+      { kind: 'video', data: 'https://example.invalid/视频' },
+    ],
+  });
+  expect((await history())[0].content).toBe(refs.join('\n'));
+  await vi.waitFor(async () => expect((await history())[0].content).toContain('失败'));
+  expect((await history())[0].content).toBe(
+    [
+      `${refs[0]} [音频：获取或识别失败（音频没取到（example.invalid）：上游返回 404），内容未知]`,
+      `${refs[1]} [视频：获取或识别失败（视频没取到（example.invalid）：上游返回 404），内容未知]`,
+    ].join('\n'),
+  );
+});
+
 it('定稿前已识别且清单被改写，存档保留人工描述并补上其余附件', async () => {
   const { host, history, service } = await setup(() => '自动描述');
   const data = 'attachments:/s/manual.png';
@@ -250,7 +273,7 @@ it('定稿前已识别且清单被改写，存档保留人工描述并补上其�
   expect(after.content).toBe(
     row
       .content!.replace(pointer, `[图片: 自动描述 | ref:${other}]`)
-      .replace('[音频 | ref:attachments:/s/a.wav]', '[音频] 今天晴天'),
+      .replace('[音频 | ref:attachments:/s/a.wav]', '$& [音频] 今天晴天'),
   );
 });
 

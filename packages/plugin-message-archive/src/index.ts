@@ -70,9 +70,14 @@ function attachmentList(incoming: IncomingMessage): ArchivedAttachment[] {
 const pointerTo = ({ kind, ref }: ArchivedAttachment, desc?: string) =>
   ref ? formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[kind], ref, desc }) : undefined;
 
+/** 说明前面带上附件的引用，里面已有它的地址的不带 */
+const referenced = (attachment: ArchivedAttachment, text: string) =>
+  parseAttachmentRefs(text).some(r => r.ref === attachment.ref) ? text : `${pointerTo(attachment)} ${text}`;
+
 /**
  * 附件描述位，没有描述的（识别还没落定、不识别这一种、提供描述的插件不在）写成它的引用：读上文的一方看得到这里有个附件、按需看找得到
- * 它，识别落定之后存档补成带描述的样子。地址见 {@link attachmentList}；地址不明的，与正文里已有它的引用的（适配器按消息段写下的）不写
+ * 它，识别落定之后存档补成带描述的样子。有话而没有写进附件的 description 的（没识别成的说明、语音的转写），引用留着，写在它后面。
+ * 地址见 {@link attachmentList}；地址不明的，与正文里已有它的引用的（适配器按消息段写下的）不写引用
  */
 function describedOrReferenced(
   incoming: IncomingMessage,
@@ -81,9 +86,11 @@ function describedOrReferenced(
   const descriptions = incoming._attachmentDescriptions;
   let inContent: Set<string> | undefined;
   const slots = attachments.map((attachment, i) => {
-    if (descriptions?.[i]) return descriptions[i];
+    const text = descriptions?.[i];
+    if (!attachment.ref || (text && attachment.description)) return text;
     inContent ??= new Set(parseAttachmentRefs(incoming.content).map(r => r.ref));
-    return attachment.ref && inContent.has(attachment.ref) ? undefined : pointerTo(attachment);
+    if (inContent.has(attachment.ref)) return text;
+    return text ? referenced(attachment, text) : pointerTo(attachment);
   });
   return slots.some(Boolean) ? slots : descriptions;
 }
@@ -618,11 +625,7 @@ function createArchiveService(
           if (pointer && (!intact || !prior)) {
             if (!content.includes(pointer)) return old;
             // 正文里已有引用时，媒体服务只交描述。就地填图须带回引用，不能把描述里的替换符当指令。
-            const replacement = next.description
-              ? pointerTo(old, next.description)
-              : parseAttachmentRefs(text).some(r => r.ref === old.ref)
-                ? text
-                : `${pointer} ${text}`;
+            const replacement = next.description ? pointerTo(old, next.description) : referenced(old, text);
             content = content.replace(pointer, () => replacement as string);
           } else edits[i] = text;
           return { ...old, ...next };
