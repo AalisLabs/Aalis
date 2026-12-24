@@ -175,7 +175,7 @@
 - @aalis/plugin-user-relation、@aalis/plugin-user-profile：提取模型把结果拆成几个 JSON 对象（一行一个，或写进一个数组）时，照不合法的回复处理：写明原因重试一次，仍是就留到下一批。原先只收最后一个，前面的人物、关系与事实静静丢掉，这批话算提取过了、不再提取。
 - @aalis/util-json-repair：加 `hasSeveralJsonObjects(raw)`，判断模型的回复里是不是不止一个顶层 JSON 对象；`extractJsonCandidate` 与 `parseLLMJsonObject` 照旧取最后一个。
 - @aalis/plugin-user-relation：关系图很大时，提取把一批人、事、物与关系写进图里，每连着算约 50 毫秒同样让出 50 毫秒。原先一口气写完，图到缺省上限、一批八个新节点十几条边时，整个进程停住约 2 秒，每提取一次停一次。
-- @aalis/plugin-user-relation：关系图很大时，自动淘汰、`/relation rewrite-weights`、清理孤儿与没有配向量模型时的整理，每连着算约 50 毫秒就让出 50 毫秒，别的会话的收发照常。原先一口气算完，图到缺省上限时整个进程停住 1 到 2 秒。淘汰写回的 PageRank 与社群标签改为一次提交，读图的不会看到两批混在一起的。
+- @aalis/plugin-user-relation：关系图很大时，自动淘汰、`/relation rewrite-weights`、清理孤儿与没有配向量模型时的整理，每连着算约 50 毫秒就让出 50 毫秒，别的会话的收发照常。原先一口气算完，图到缺省上限时整个进程停住 1 到 2 秒。淘汰写回的 PageRank 与社群标签改为一次提交：记忆后端是 sqlite、inmemory 的，读图的不会看到两批混在一起的；mongodb、files 的一次提交是一条条写进去的，写的那一段里仍看得到。
 - @aalis/plugin-tool-search：`stableDispatch` 关着时，`search_tools` 一页同样不超过 `maxDiscoveredKeep` 个（缺省 20），其余的写明从哪里接着取，与开着时同一条规则。原先 `maxSearchResults` 设成 0（不限）时一页给得比记得住的多，写着「已激活」的最前面几个下一次请求里没有。
 - @aalis/plugin-tool-search：已发现的工具满了 `maxDiscoveredKeep` 个（缺省 20）时，再搜到的一个自己就超过单条工具结果的上限的，照样用得上，挤掉的是最久没用的那个。原先每次请求前照历史里的搜索结果重排先后，被截断的那条认不出，刚给出的成了最旧的、当即被挤掉：结果里写着可以调用，调用时回「工具尚未在此会话发现」，再搜也一样。经 `dispatch_tool` 调用过的也算最近用过，原先只看搜索的先后，一直在用的会被后来搜到的挤掉。
 - @aalis/plugin-subagent：改这个插件的任何一项配置（它随之重载）时，正在跑的子代理、给别的会话传的话做完了，派它的会话照样收到结果，攒着没交的结果与订的空闲通知也照样来，各一次；「全部停止」之后保持安静、用 `subagent_wait` 取走的不再说、清空或删掉的会话不再收，都与没重载过一样。停用了再启用的也一样，停用期间结束的写明没看到怎样结束、去看它的会话。`subagent_wait` 与带 `wait` 的 `session_send` 等着时重载，照旧当场回错误，结果改为之后以通知送来。原先重载时这些全丢掉，派它的会话一直等不到结果。

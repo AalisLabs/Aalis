@@ -1616,6 +1616,8 @@ export class RelationService {
 
     // 4) 把 PageRank 写回三类节点；同时运行社群发现（Louvain / Leiden / SLPA 可切换），把主社群 communityId 一并写回
     //    （同一批 snapshot 保证可比）。逐条核对完一次提交：标签只在同一批内可比，写到一半就让出，读图的会把两批的混在一起。
+    //    sqlite、inmemory 上一次提交对读图的是一下子换上的；mongodb、files 按序一条条写，写的那一段里仍读得到混着的
+    //    （见 MemoryService.commitMetadata）。
     {
       const alg: 'louvain' | 'leiden' | 'slpa' = quota.communityAlgorithm ?? 'louvain';
       const { memberships, primary } = discoverCommunities(snap, alg);
