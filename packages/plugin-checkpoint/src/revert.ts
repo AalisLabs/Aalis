@@ -33,15 +33,15 @@ const isOriginal = (item: Item): item is Original => item.home !== undefined;
 /**
  * 经 view 撤掉 recorded 记下的改动，结果记进 result。先逐个比要动的路径与 after 记下的样子：之后又被改过的进 conflicts，比不了的原因
  * 进 errors，它们与放着它们的目录都不动，因此没回去的，原因进 errors。撤要一阵：动到每一处之前再看一眼，比过之后又被改过的同样不动。
- * backups 读一份备份，max 是备份的大小上限：超过它的盖掉就没有了。
+ * backups 读一份备份，不在了的交回 undefined；max 是备份的大小上限：超过它的盖掉就没有了。
  *
- * 交回没做成的（写不了、看不了，不算之后又被改过的）那几样，照此刻在哪、什么样子记，之后可以再撤一次；都做成了的没有。again 是还会照
+ * 交回没做成的（写不了、看不了，不算之后又被改过的与备份不在了的）那几样，照此刻在哪、什么样子记，之后可以再撤一次；都做成了的没有。again 是还会照
  * 它再撤一次：上级目录因此没移回去的，要回到它里面的也留到那时，替它另建一个，它就再也回不去了。不会再撤的，另建一个写回去
  */
 export async function revert(
   { items: recorded, after }: Recorded,
   view: LocalFiles,
-  backups: { read: (blob: string) => Promise<Buffer>; max: number },
+  backups: { read: (blob: string) => Promise<Buffer | undefined>; max: number },
   { restored, deleted, errors, conflicts }: RollbackResult,
   again: boolean,
 ): Promise<Recorded | undefined> {
@@ -71,6 +71,12 @@ export async function revert(
   const report = (path: string, err: unknown) => {
     const reason = textOf(err);
     if (!errors.some(error => error.path === path && sameText(error.reason, reason))) errors.push({ path, reason });
+  };
+  /** 读一份备份，写在 path 用。不在了的报出来：再撤一次也回不来，不算没做成 */
+  const backup = async (path: string, blob: string) => {
+    const content = await backups.read(blob);
+    if (!content) report(path, new TextError(t('backupGone')));
+    return content;
   };
   /** 有一步没做成的 */
   const failed = new Set<Item>();
@@ -305,7 +311,8 @@ export async function revert(
       if (atHome) back.add(item);
       return;
     }
-    const content = blob === undefined ? undefined : await backups.read(blob);
+    const content = blob === undefined ? undefined : await backup(home, blob);
+    if (blob !== undefined && !content) return;
     // 之后有人改过、换掉的，比不了的，那一份不动，删掉了的回不来：有备份的在原处另写一份
     const kept = !item.gone && held(item.at);
     let now = item.gone || kept ? undefined : await look(view, item.at);
@@ -374,8 +381,10 @@ export async function revert(
       const there = await look(view, item.at);
       if (gone ? there : !there || kindOf(there) !== 'file' || late(item.at, there)) return;
       if (there && there.size > backups.max) throw new TextError(t('originTaken'));
+      const content = await backup(item.at, blob);
+      if (!content) return;
       await build(dirname(item.at));
-      if (await write(item.at, item, await backups.read(blob))) restored.push(item.at);
+      if (await write(item.at, item, content)) restored.push(item.at);
     });
   }
   await dropDirs();

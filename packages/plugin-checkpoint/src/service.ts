@@ -1046,8 +1046,14 @@ export class CheckpointServiceImpl implements CheckpointService {
       for (const { home, at } of record.items) result.errors.push({ path: home ?? at, reason });
       return record;
     }
-    const read = async (blob: string) =>
-      Buffer.from((await this.storage.readFile(joinUri(dir, `blobs/${blob}`))) as Uint8Array);
+    const read = async (blob: string) => {
+      try {
+        return Buffer.from((await this.storage.readFile(joinUri(dir, `blobs/${blob}`))) as Uint8Array);
+      } catch (err) {
+        if (isStorageNotFound(err)) return undefined;
+        throw err;
+      }
+    };
     return revert(record, view, { read, max: this.cfg.maxFileSize }, result, !mutated);
   }
 

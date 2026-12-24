@@ -197,6 +197,25 @@ describe('撤销时有几处写不了', () => {
     expect(await disk.undo()).toEqual({ tree: done, ...none });
   });
 
+  it('有一处的备份已经不在了：写明回不来，不留着等下一次；写不了的照样留着，再撤销一次', async () => {
+    for (const path of ['a', 'b', 'd/x']) disk.put(path, '原样');
+    await disk.turn(async () => {
+      for (const path of ['a', 'b', 'd/x']) await disk.files.write(path, '改过');
+    });
+    await disk.rollback();
+    const manifest = () => disk.svc.getManifest('s1', 't1');
+    const { blob } = (await manifest())!.undo!.items.find(({ home }) => home === disk.at('a'))!;
+    await disk.storage.delete(`data:/checkpoints/s1/t1/undo/blobs/${blob}`);
+
+    chmodSync(disk.at('d'), 0o555);
+    const { tree, errors } = await disk.undo();
+    chmodSync(disk.at('d'), 0o755);
+    expect([tree, errors]).toEqual([{ a: '原样', b: '改过', 'd/': null, 'd/x': '原样' }, ['a', 'd/x']]);
+    expect(disk.reasons()[0]).toBe('备份已经不在了，回不来');
+    expect(await disk.undo()).toEqual({ tree: { a: '原样', b: '改过', 'd/': null, 'd/x': '改过' }, ...none });
+    expect((await manifest())!.undo).toBeUndefined();
+  });
+
   it('没移走的目录里，太大没有备份、写不回的只报一次', async () => {
     disk.put('d/f', 'f');
     await disk.turn(() => disk.files.move('d', 'p/e').then(() => disk.files.write('d/big', BIG)));
