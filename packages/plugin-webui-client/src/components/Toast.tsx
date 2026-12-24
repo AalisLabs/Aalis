@@ -46,6 +46,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback((toast: ToastInput) => {
     const id = ++nextId.current;
     setToasts(list => {
+      // 出错的不自动消失：自动重复的同一句（每来一条回复标一次已读，次次失败）不往上堆。带后续操作的照加，各条的操作各管各的
+      const showing = list.some(item => item.text === toast.text && item.source === toast.source);
+      if (toast.kind === 'danger' && !toast.action && showing) return list;
       const next = [...list, { ...toast, id }];
       // 上限只管会到时消失的，旧的先走；出错的不自动消失，留到用户关掉
       const over = new Set(next.filter(item => item.kind !== 'danger').slice(0, -LIMIT));

@@ -480,6 +480,9 @@ describe('Toast', () => {
     render(
       <ToastProvider>
         <Trigger toast={{ kind: 'danger', text: '删除失败：会话不存在' }} />
+        {[1, 2, 3].map(n => (
+          <Trigger key={n} label={`出错 ${n}`} toast={{ kind: 'danger', text: `读不出 ${n}` }} />
+        ))}
       </ToastProvider>,
     );
     trigger();
@@ -488,10 +491,46 @@ describe('Toast', () => {
     expect(alert.textContent).toContain('删除失败：会话不存在');
     // 语气名与颜色令牌同名，样式按它取危险色
     expect(alert.dataset.kind).toBe('danger');
-    for (let i = 0; i < 3; i++) trigger();
+    for (const n of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: `出错 ${n}` }));
     expect(screen.getAllByRole('alert')).toHaveLength(4);
     fireEvent.click(within(screen.getAllByRole('alert')[0]).getByRole('button', { name: '关闭' }));
     expect(screen.getAllByRole('alert')).toHaveLength(3);
+  });
+
+  it('同一句出错的还挂着时不再加一条，关掉之后再来照样出；来源不同的、带着后续操作的、会到时消失的照加', () => {
+    const text = '没标成已读：磁盘写满了';
+    const count = () => screen.queryAllByText(text).length;
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Trigger label="甲" toast={{ kind: 'danger', text, source: 'zz-a' }} />
+          <Trigger label="乙" toast={{ kind: 'danger', text, source: 'zz-b' }} />
+          <Trigger
+            label="带操作"
+            toast={{ kind: 'danger', text, source: 'zz-a', action: { label: '撤销', run() {} } }}
+          />
+          <Trigger label="成功" toast={{ kind: 'success', text }} />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    press('成功');
+    press('成功');
+    expect(count()).toBe(2);
+    press('甲');
+    expect(count()).toBe(3);
+    press('甲');
+    expect(count()).toBe(3);
+    press('乙');
+    expect(count()).toBe(4);
+    press('带操作');
+    press('带操作');
+    expect(count()).toBe(6);
+    for (const alert of screen.getAllByRole('alert')) {
+      fireEvent.click(within(alert).getByRole('button', { name: '关闭' }));
+    }
+    press('甲');
+    expect(count()).toBe(3);
   });
 
   it('会到时消失的同时最多 3 条，旧的先走；不自动消失的不被它们挤掉', () => {
