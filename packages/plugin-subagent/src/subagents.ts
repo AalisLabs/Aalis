@@ -504,7 +504,8 @@ export function registerSubagents(
 
   /**
    * 通知开轮时按这时还攒着的几件重写它，交出开不开这一轮：排着的时候它说的可能已被取走、停下或删掉，对方也可能又跑了起来。一件不剩的
-   * 不开；收件的这一级停着的（见 stilled）、前面那一轮被打断而剩下的又都没做完的（见 paused）放回去，也不开
+   * 不开；收件的这一级停着的（见 stilled）、前面那一轮被打断而剩下的又都没做完的（见 paused）放回去，也不开。停着的这一级订的空闲
+   * 通知停下时已撤掉（见 halt），放回去的只有结果
    */
   function reword(message: IncomingMessage): boolean {
     const sm = tracked;
