@@ -1138,6 +1138,7 @@ describe('写工具的工具', () => {
     expect((await call('custom_tool_promote', { name: alias }, sessions.p)).error).toContain('zz_g');
     expect((await call('custom_tool_promote', { name: 'zz_both' }, sessions.p)).error).toContain('zz_both');
     expect((await call('custom_tool_promote', { name: 'zz_g' }, sessions.plain)).error).toContain('已经在全局');
+    expect((await call('custom_tool_promote', { name: 'zz_up' }, sessions.p)).error).toContain('已经在全局');
     expect(cards).toHaveLength(0);
   });
 

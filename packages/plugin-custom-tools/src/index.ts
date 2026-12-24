@@ -352,10 +352,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     });
   }
 
+  /** 轮到时来源不在、全局里有它的：先做的一次已经提升了它，或它本来就在全局 */
   function promoteTool(level: Level, folder: string, name: string, move: () => Promise<unknown>) {
     return changeFolder([level, global], async () => {
+      await currentTool(folder, name).catch((err: unknown) => {
+        throw inGlobal(name) ? new Error(alreadyGlobal(name)) : err;
+      });
       await checkClash(name, global, { level, folder });
-      await currentTool(folder, name);
       await move();
     });
   }
@@ -397,6 +400,8 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   }
 
   const global = attachLevel(globalDir, undefined);
+  const inGlobal = (name: string) => [...global.registered.values()].some(reg => reg.name === name);
+  const alreadyGlobal = (name: string) => `工具 ${name} 已经在全局`;
   /** 项目各级：键是场所键 */
   const projectLevels = new Map<string, Level>();
   /** 按此刻的项目工作区接上新登记的、撤下取消登记的（连同它的工具与「需要处理」） */
@@ -458,6 +463,12 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     }
   }
 
+  /** 这个会话里新建叫 name 的工具落在哪：会话的场所是登记了目录的项目时落这个项目，别的落全局 */
+  function landingOf(name: string, sessionId: string): Target {
+    const level = projectOf(sessionId) ?? global;
+    return { entry: { name, place: level.place }, level, folder: join(level.dir, name) };
+  }
+
   const missingTool = JSON.stringify({ error: '工具不存在' });
   /**
    * 只查本会话可见的登记，先按 alias，再按原名（自己的优先）。前面还有没做完的时，找不到的可能正是它们要建的：按新建会落的位置交给
@@ -476,8 +487,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
           seen.find(each => each.name === name);
         if (!entry) {
           if (!ctx.queued || !NAME.test(name)) return missingTool;
-          const level = projectOf(ctx.sessionId) ?? global;
-          return await act({ entry: { name, place: level.place }, level, folder: join(level.dir, name) }, ctx, args);
+          return await act(landingOf(name, ctx.sessionId), ctx, args);
         }
         if (entry.pluginName !== self) return JSON.stringify({ error: `工具 ${name} 来自 ${entry.pluginName}，只读` });
         const level = entry.place === undefined ? global : projectLevels.get(entry.place);
@@ -651,10 +661,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       try {
         const { name, description, parameters, command, files } = args as ToolInput & DefinitionFields;
         const yaml = yamlOf({ name, description, ...(parameters !== undefined && { parameters }), command });
-        const target = projectOf(callCtx.sessionId) ?? global;
-        const folder = join(target.dir, name);
-        if (!callCtx.queued) await checkClash(name, target);
-        await writeTool(callCtx, target, folder, { name, yaml, files });
+        const { level, folder } = landingOf(name, callCtx.sessionId);
+        if (!callCtx.queued) await checkClash(name, level);
+        await writeTool(callCtx, level, folder, { name, yaml, files });
         return JSON.stringify({ ok: true, message: `工具「${name}」已创建在 ${folder}，${NEXT_TURN}` });
       } catch (err) {
         return JSON.stringify({ error: errorText(err) });
@@ -730,17 +739,23 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       },
     },
     handler: onTool(async (target, callCtx) => {
-      const { entry, folder, level } = target;
-      if (entry.place === undefined) return JSON.stringify({ error: `工具 ${entry.name} 已经在全局` });
+      const { name } = target.entry;
+      // 全局里的，前面还没做完的几次可能删掉它、在项目里同名新建：来源按新建会落的文件夹算
+      const { level, folder } = callCtx.queued && target.level === global ? landingOf(name, callCtx.sessionId) : target;
+      if (level === global) {
+        // 没有来源可挪，不用批，等前面的都做完再看它在不在
+        if (callCtx.queued) await openLocal(callCtx, []);
+        return inGlobal(name) ? JSON.stringify({ error: alreadyGlobal(name) }) : missingTool;
+      }
       const to = join(globalDir, basename(folder));
       const ends: ReachRequest[] = [
         { effect: 'write', path: folder, whole: true },
         { effect: 'write', path: to, whole: true },
       ];
-      if (!callCtx.queued) await checkClash(entry.name, global, target);
+      if (!callCtx.queued) await checkClash(name, global, target);
       const view = await openLocal(callCtx, ends);
-      await promoteTool(level, folder, entry.name, () => view.move(folder, to));
-      return JSON.stringify({ ok: true, message: `工具「${entry.name}」已挪到 ${to}，${NEXT_TURN}` });
+      await promoteTool(level, folder, name, () => view.move(folder, to));
+      return JSON.stringify({ ok: true, message: `工具「${name}」已挪到 ${to}，${NEXT_TURN}` });
     }),
   });
 

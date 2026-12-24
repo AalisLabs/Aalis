@@ -42,6 +42,8 @@ export async function playSteps(
     before?: (n: number) => Promise<void>;
     /** 换掉权限插件的执行守卫，如一律放行（代替 owner 点批准） */
     guard?: ExecutionGuard;
+    /** 会话不在项目工作区里 */
+    project?: false;
   },
 ): Promise<{ results: Args[]; work: string; self: string }> {
   const { app } = hostedApp({ owners: [OWNER_TURN] });
@@ -84,7 +86,11 @@ export async function playSteps(
   await pluginsSettled(app);
   const host = app.bind({ agent, hooks, sessionManager, tools });
   if (options.guard) host.tools.use.setExecutionGuard(options.guard);
-  const sessionId = await projectSession(host.sessionManager.use, work);
+  const sessions = host.sessionManager.use;
+  const sessionId =
+    options.project === false
+      ? (await sessions.createSession({}, { createdFrom: 'webui' })).id
+      : await projectSession(sessions, work);
   let n = 0;
   host.hooks.use.middleware('agent:tool:before', async (_data, next) => {
     await options.before?.(n++);

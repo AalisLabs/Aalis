@@ -42,11 +42,13 @@ const create = (name: string, command = 'echo new'): Call => [
   { name, description: '新的', command },
 ];
 
+const promote: Call = ['custom_tool_promote', { name: 'zz_a' }];
+
 /** 起应用之前放好 seed 里的文件，跑一轮；交回各次的结果与三个目录里剩下的文件 */
 async function play(
   steps: readonly (readonly Call[])[],
   seed: Record<string, string> = {},
-  guard: ExecutionGuard = async () => ({ ok: true }),
+  { guard = async () => ({ ok: true }), project }: { guard?: ExecutionGuard; project?: false } = {},
 ) {
   const put = (work: string, self: string) => {
     for (const [file, text] of Object.entries(seed)) {
@@ -59,6 +61,7 @@ async function play(
     plugins: [processLocalPlugin, gatewayPlugin, cronEnginePlugin, customToolsPlugin, subagentPlugin],
     seed: put,
     guard,
+    project,
   });
   const files = Object.fromEntries(
     [PROJECT_TOOLS, GLOBAL_TOOLS, WORKFLOWS].flatMap(dir => {
@@ -89,7 +92,17 @@ it.each<[string, readonly Call[], Record<string, string>?]>([
     ],
   ],
   ['新建用户工具再删掉', [create('zz_a'), ['custom_tool_delete', { name: 'zz_a' }]]],
-  ['新建用户工具再提升到全局', [create('zz_a'), ['custom_tool_promote', { name: 'zz_a' }]]],
+  ['新建用户工具再提升到全局', [create('zz_a'), promote]],
+  [
+    '删掉全局的用户工具、在项目里同名新建、再提升到全局',
+    [['custom_tool_delete', { name: 'zz_a' }], create('zz_a'), promote],
+    { [`${GLOBAL_TOOLS}/zz_a/tool.yaml`]: toolYaml('zz_a', 'echo old') },
+  ],
+  [
+    '新建别的工具，再提升文件夹名与工具名不同的',
+    [create('zz_b'), promote],
+    { [`${PROJECT_TOOLS}/other/tool.yaml`]: toolYaml('zz_a', 'echo old') },
+  ],
   [
     '定义工作流再删掉',
     [
@@ -148,9 +161,49 @@ it.each<[string, Call, Call, string]>([
   ],
   ['工作流', ['workflow_define', { yaml: flow('zz-w', 'n') }], ['workflow_remove', { id: 'zz-w' }], '工作流不存在'],
 ])('新建%s没批：接着改它、删它的写明它不在，什么都不写', async (_what, first, second, error) => {
-  const { results, files } = await play([[first, second]], {}, async ({ name }) =>
-    name === first[0] ? { ok: false, reason: '没批' } : { ok: true },
+  const { results, files } = await play(
+    [[first, second]],
+    {},
+    {
+      guard: async ({ name }) => (name === first[0] ? { ok: false, reason: '没批' } : { ok: true }),
+    },
   );
   expect(errorsIn(results)).toEqual(['没批', error]);
   expect(files).toEqual({});
+});
+
+it.each<[string, readonly Call[], Record<string, string>]>([
+  ['连着提升两次', [promote, promote], { [`${PROJECT_TOOLS}/zz_a/tool.yaml`]: toolYaml('zz_a', 'echo old') }],
+  [
+    '新建别的工具，再提升一个全局的',
+    [create('zz_b'), promote],
+    { [`${GLOBAL_TOOLS}/zz_a/tool.yaml`]: toolYaml('zz_a', 'echo old') },
+  ],
+])('%s：没得提升的那次回工具已经在全局，与一步一次一样', async (_what, calls, seed) => {
+  const { results, files } = await play([calls], seed);
+  expect(errorsIn(results)).toEqual(['工具 zz_a 已经在全局']);
+  expect(files).toHaveProperty([`${GLOBAL_TOOLS}/zz_a/tool.yaml`]);
+});
+
+it.each<[string, Call, boolean, Record<string, string>, string]>([
+  ['新建没批', create('zz_a'), false, {}, '工具不存在'],
+  ['新建成了', create('zz_a'), true, {}, '工具 zz_a 已经在全局'],
+  [
+    '删掉它',
+    ['custom_tool_delete', { name: 'zz_a' }],
+    true,
+    { [`${GLOBAL_TOOLS}/zz_a/tool.yaml`]: toolYaml('zz_a', 'echo old') },
+    '工具不存在',
+  ],
+])('不在项目里的会话，%s，接着提升它：轮到时它在不在就怎么回，提升不出卡', async (_what, first, ok, seed, error) => {
+  const asks: Record<string, number> = {};
+  const { results } = await play([[first, promote]], seed, {
+    project: false,
+    guard: async ({ name, judgments = [] }) => {
+      asks[name] = judgments.filter(judgment => judgment.ok && judgment.ask !== undefined).length;
+      return ok || name !== first[0] ? { ok: true } : { ok: false, reason: '没批' };
+    },
+  });
+  expect(results.at(-1)).toEqual({ error });
+  expect(asks).toEqual({ [first[0]]: 1, custom_tool_promote: 0 });
 });
