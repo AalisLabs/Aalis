@@ -11,7 +11,7 @@ import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -22,7 +22,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 按需取回消息附件与群文件（onebot_download_attachment、onebot_download_group_file）：下载不另设时限，两个工具可转后台，等多久由
-// 执行器管；停只认这次调用的中止信号与适配器停用。收到消息时的自动保存仍限 30 秒：同一会话后到的消息在等它。
+// 执行器管；停只认这次调用的中止信号与适配器停用。收到消息时的自动保存仍限 30 秒：同一会话后到的消息在等它。同一步里叫几次
+// 撤回自己的消息，按叫的先后一次撤完再撤下一次。
 // 执行器、会话管理、适配器与工具都是真的；实现端、网络与存储是内存里的替身，正文由用例决定何时来，不监听端口、不联网。
 // ════════════════════════════════════════════════════════════
 
@@ -43,9 +44,14 @@ const fileAt = (n: number) => ({
 
 /** 实现端各动作的应答 */
 let answers: Record<string, Frame>;
+/** 撤掉的各条的消息号 */
+const deleted: unknown[] = [];
 vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', async () => {
   const { onebotWire } = await import('../fixtures/onebot-wire.js');
-  return onebotWire(({ action }) => ok(answers[action] ?? { user_id: 10000, nickname: '机器人' }));
+  return onebotWire(({ action, params }) => {
+    if (action === 'delete_msg') deleted.push(params.message_id);
+    return ok(answers[action] ?? { user_id: 10000, nickname: '机器人' });
+  });
 });
 
 /** AbortSignal.timeout 设下的各个时限：由用例宣布到时 */
@@ -53,6 +59,7 @@ const limits: Array<{ ms: number; expire(): void }> = [];
 let app: App;
 beforeEach(() => {
   limits.length = 0;
+  deleted.length = 0;
   vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
     const limit = new AbortController();
     limits.push({ ms, expire: () => limit.abort(new DOMException('到时', 'TimeoutError')) });
@@ -125,7 +132,7 @@ async function start() {
   let calls = 0;
   const turn = new AbortController();
   /** 她在这个群的一轮里调工具，交回执行器给模型的结果 */
-  const call = async (name: string, args: Frame) => {
+  const run = async (name: string, args: Frame) => {
     const id = ++calls;
     const { content } = await host.tools.use.execute(
       name,
@@ -134,16 +141,19 @@ async function start() {
         sessionId: room,
         platform: 'onebot',
         userId: '30001',
-        selection: { groups: ['onebot-daily'], switches: {} },
+        selection: { groups: ['onebot-daily', 'onebot-group'], switches: {} },
         inbound: { messageId: '43' },
         turnId: 'zz-turn',
         callId: `zz-call-${id}`,
         signal: turn.signal,
       }),
     );
-    return JSON.parse(content) as Record<string, string>;
+    return content;
   };
+  const call = async (name: string, args: Frame) => JSON.parse(await run(name, args)) as Record<string, string>;
   return {
+    room,
+    run,
     call,
     turn,
     host,
@@ -262,4 +272,17 @@ it('同一步取几个：各自换到地址就开始下载，不等前一个下�
   for (const download of downloads) download.finish();
   const refs = (await Promise.all(results)).map(result => result.ref);
   expect(files().sort()).toEqual(refs.sort());
+});
+
+it('同一步里叫两次撤回自己的消息：撤掉最近的两条，不是两次都撤最近那条', async () => {
+  const { room, run, host } = await start();
+  for (const [at, content] of ['更早的', '第一句', '第二句'].entries()) {
+    answers.send_group_msg = { message_id: at + 1 };
+    const message: OutgoingMessage = { platform: 'onebot', sessionId: room, content, source: 'agent' };
+    await host.events.use.emit('outbound:message', message);
+    await message.delivery;
+  }
+  const told = await Promise.all([run('onebot_recall_self', {}), run('onebot_recall_self', {})]);
+  expect(deleted).toEqual([3, 2]);
+  expect(told).toEqual(['已撤回机器人发送的 1 条消息：「第二句」', '已撤回机器人发送的 1 条消息：「第一句」']);
 });

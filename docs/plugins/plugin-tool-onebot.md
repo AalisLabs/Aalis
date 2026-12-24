@@ -71,7 +71,7 @@ export default definePlugin({
 | `onebot_set_group_special_title` | 设置专属头衔 |
 | `onebot_set_group_admin` | 设置/取消管理员 |
 | `onebot_delete_msg` | 撤回消息（需 message_id，撤回他人消息需管理员） |
-| `onebot_recall_self` | 撤回机器人自己最近发的消息（含合并转发与发出的文件，从这次调用开始的一刻往回数最近的 N 条，等批期间与同一批里别的工具发出的不算；按发送顺序认，回执先后不影响顺序，无需 message_id，条数由 count 指定；其中没有消息编号的报撤不了、不改撤更早的：实现端没给，如发出的文件，或还没等到它确认、可能已经发出；要撤的几条都没有编号时，写明更早一条能撤的与它的 message_id）；`group_id`、`user_id`、`self_id` 指到的目标会话的读与操作两项判定（会话管理的跨会话规则）经 `approveFor` 交给权限守卫，过不了时在读发出记录之前回原因，不撤回 |
+| `onebot_recall_self` | 撤回机器人自己最近发的消息（含合并转发与发出的文件，从这次调用开始的一刻往回数最近的 N 条，等批期间与同一批里别的工具发出的不算；同一步里叫几次的，前一次撤完再数下一次的，撤的是不同的几条；按发送顺序认，回执先后不影响顺序，无需 message_id，条数由 count 指定；其中没有消息编号的报撤不了、不改撤更早的：实现端没给，如发出的文件，或还没等到它确认、可能已经发出；要撤的几条都没有编号时，写明更早一条能撤的与它的 message_id）；`group_id`、`user_id`、`self_id` 指到的目标会话的读与操作两项判定（会话管理的跨会话规则）经 `approveFor` 交给权限守卫，过不了时在读发出记录之前回原因，不撤回 |
 | `onebot_set_essence_msg` | 设置/取消精华消息（按 message_id，`enable` 选 `set_essence_msg` 或 `delete_essence_msg`） |
 | `onebot_send_group_notice` | 发布纯文字的群公告；`pinned`、`confirm_required` 可选，缺省都不开 |
 | `onebot_delete_group_notice` | 删除群公告（`notice_id` 来自 `onebot_get_group_notice`） |

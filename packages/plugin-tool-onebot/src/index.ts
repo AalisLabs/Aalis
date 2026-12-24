@@ -1179,6 +1179,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     policy: { level: 0, inScope: 0, confirm: false },
     touches: ['session:read', 'session:operate'],
+    // 撤哪几条按适配器的发出记录数，撤成了才从记录里去掉：同一步里的后一次等前一次撤完再数，不然两次撤的是同一条
+    inOrder: true,
     handler: async (args, callCtx) => {
       // 最近的几条从这一刻往回数：等批期间与同一批里别的工具发出的不算
       const asOf = performance.now();
