@@ -37,7 +37,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 |---|---|---|---|
 | 宿主路径 | `host-paths` 服务（`@aalis/api-host-paths`） | `start` 解析数据目录与安装集（`parseHostArgs` / `resolveDataDir` / `derivePaths`） | 数据目录、安装集与宿主自己用的各处的绝对路径 |
 | 读日志 | `host-logs` 服务（契约在 `@aalis/core`） | 交给 `createHost` 的 `logs`：历史读 `logs/latest.log`，实时接日志中枢 `logHub` | 读日志流：最近的历史与此后的实时日志（core 只给写日志的 logger） |
-| 配置文档 | `host-config` 服务（契约在 `@aalis/core`） | `createFsYamlConfigProvider()` + `createFsSecretsProvider()`，交给 `createHost` 的 `config` | 配置与密钥文件读 / 写 / `fs.watch` 热重载 |
+| 配置文档 | `host-config` 服务（契约在 `@aalis/core`） | `createFsYamlConfigProvider()` + `createFsSecretsProvider()`，交给 `createHost` 的 `config` | 配置与密钥文件读 / 写 / 热重载 |
 | 插件发现 | `app.plugins.register`；热扫描为 `plugin-source` 服务（契约在 `@aalis/core`） | `createFsPluginLoader()` / `createNodeModulesPluginLoader()`，交给 `createHost` 的 `loader` | 扫描 `packages/` 或项目依赖 + dynamic import，整批登记 |
 | 关机 | `host-shutdown` 服务（契约在 `@aalis/core`） | 交给 `createHost` 的 `exit`：与终止信号走同一次停机 | 停完写完日志、`process.exit(0)`（请求由 core 受理） |
 | 重启 | `host-restart` 服务（契约在 `@aalis/core`） | `createProcessRespawnStrategy()` / `createServiceRestartStrategy()`，交给 `createHost` 的 `restart` | `child_process.spawn` 重启进程，或交给服务管理器（请求由 core 受理） |

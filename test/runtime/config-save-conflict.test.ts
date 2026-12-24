@@ -1,7 +1,16 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ConfigProvider, createConfigStore } from '../../packages/core/src/config-store.js';
 import { type ConfigDocument, ConfigSaveRefusedError } from '../../packages/core/src/index.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
@@ -14,26 +23,11 @@ const configLogger = new DefaultLogger('aalis:config', 'info', hub);
 
 // ════════════════════════════════════════════════════════════
 // 配置落盘的读-改-写竞态：save 此前不看盘上实况，整份覆写进程内的旧文档，
-// 用户手改（含刚填的密钥）被静默丢弃。窗口有四种：去抖窗口内、解析失败的草稿、
+// 用户手改（含刚填的密钥）被静默丢弃。窗口有四种：写完还没读进来、解析失败的草稿、
 // 启动期监听未武装、另一个进程写过。
 // 契约：盘上内容 ≠ 本进程最后读入或写出的那份即拒写，盘上原样保留、错误只带路径；
-// 监听武装后立即核对一次；fs.watch 不可用时告警。
+// 监听武装后立即核对一次。
 // ════════════════════════════════════════════════════════════
-
-// fs.watch 不可用的平台 / 挂载无法在测试机上造出来：只在打开开关时让它抛错，其余用例走真实实现。
-// 监听出错（Windows 上被监听的目录被删）同样造不出来：记下最近一个 watcher，用例自己让它发 error
-const watchFault = vi.hoisted(() => ({ fail: false, last: undefined as import('node:fs').FSWatcher | undefined }));
-vi.mock('node:fs', async importOriginal => {
-  const fs = await importOriginal<typeof import('node:fs')>();
-  return {
-    ...fs,
-    watch: (...args: Parameters<typeof fs.watch>) => {
-      if (watchFault.fail) throw new Error('ENOSYS: watch unavailable');
-      watchFault.last = fs.watch(...args);
-      return watchFault.last;
-    },
-  };
-});
 
 const A = 'logLevel: info\nplugins:\n  llm-openai:\n    model: x\n  cli: {}\n';
 const B = A.replace('model: x\n', 'model: x\n    apiKey: sk-PLACEHOLDER\n');
@@ -57,8 +51,6 @@ beforeEach(() => {
 
 afterEach(() => {
   stop?.();
-  watchFault.fail = false;
-  watchFault.last = undefined;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -93,7 +85,7 @@ describe('save 写前比对磁盘实况', () => {
     },
   );
 
-  it('去抖窗口内（经 ConfigStore）：persist 拒绝，去抖到期后手改进入文档', async () => {
+  it('写完还没读进来（经 ConfigStore）：persist 拒绝，之后手改照样进入文档', async () => {
     writeFileSync(path, A);
     const { config, provider } = createFsYamlConfigProvider(path, configLogger);
     const store = createConfigStore(config, provider);
@@ -109,7 +101,7 @@ describe('save 写前比对磁盘实况', () => {
     expect(readFileSync(path, 'utf-8')).toBe(B);
   });
 
-  it('解析失败的草稿在去抖之后仍受保护', async () => {
+  it('解析失败的草稿读过之后仍受保护', async () => {
     writeFileSync(path, A);
     const { provider } = createFsYamlConfigProvider(path, configLogger);
     stop = provider.watch?.(() => {});
@@ -190,12 +182,35 @@ describe('save 写前比对磁盘实况', () => {
     expect(await waitFor(() => seen.length === 1), '文档还领先于文件，要按文件核对').toBe(true);
   });
 
+  it('拒写之后换回来的恰好还是原来那一份：同样按文件核对，被拒的改动不会随下一次保存写出去', async () => {
+    const data = join(dir, 'data');
+    mkdirSync(data);
+    mkdirSync(join(dir, 'other'));
+    const file = join(data, 'aalis.config.yaml');
+    writeFileSync(file, A);
+    writeFileSync(join(dir, 'other', 'aalis.config.yaml'), B);
+    const { config, provider } = createFsYamlConfigProvider(file, configLogger);
+    const store = createConfigStore(config, provider);
+    let delivered = 0;
+    stop = store.watch(() => void delivered++);
+    await settle();
+    store.setPluginConfig('zz-refused', { value: 'refused' });
+    // 整个目录换成别的一份又换回来，两次看之间就做完：看到的一直是原来那一份
+    renameSync(data, join(dir, 'away'));
+    renameSync(join(dir, 'other'), data);
+    const saving = store.persist(NO_NOTES);
+    renameSync(data, join(dir, 'other'));
+    renameSync(join(dir, 'away'), data);
+    await expect(saving).rejects.toBeInstanceOf(ConfigSaveRefusedError);
+    expect(await waitFor(() => delivered === 1)).toBe(true);
+    await store.persist(NO_NOTES);
+    expect(readFileSync(file, 'utf-8')).not.toContain('refused');
+  });
+
   it('武装即核对：武装前的外部修改在武装后投递，之后 save 不再拒写', async () => {
     writeFileSync(path, A);
     const { provider } = createFsYamlConfigProvider(path, configLogger);
     writeFileSync(path, B);
-    // macOS 的 FSEvents 会补报武装前一瞬的写入；隔开一段再武装，测到的才是核对本身。
-    await sleep(200);
     const seen: Partial<ConfigDocument>[] = [];
     stop = provider.watch?.(c => seen.push(c));
     expect(await waitFor(() => seen.length >= 1, 2000)).toBe(true);
@@ -222,51 +237,5 @@ describe('save 写前比对磁盘实况', () => {
     const created = createFsYamlConfigProvider(fresh, configLogger);
     saveOf(created.provider)({ logLevel: 'info', plugins: {} });
     expect(existsSync(fresh)).toBe(true);
-  });
-});
-
-describe('监听不了', () => {
-  it.each([
-    ['fs.watch 不可用', () => path, true, 'ENOSYS'],
-    ['文件所在的目录不存在', () => join(dir, 'missing', 'aalis.config.yaml'), false, 'ENOENT'],
-  ] as const)('%s：告警一次，点名原因，说明手改需重启才生效', (_case, file, fail, reason) => {
-    const { provider } = createFsYamlConfigProvider(file(), configLogger);
-    const warns: string[] = [];
-    const offHub = hub.onEntry(e => {
-      if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);
-    });
-    try {
-      watchFault.fail = fail;
-      stop = provider.watch?.(() => {});
-      expect(warns).toHaveLength(1);
-      expect(warns[0]).toMatch(/无法监听配置文件变更.*重启/);
-      expect(warns[0]).toContain(reason);
-    } finally {
-      offHub();
-    }
-  });
-});
-
-describe('fs.watch 出错', () => {
-  it('告警并停止监听，不成为未捕获异常（未接 error 的 watcher 发 error 会带倒进程）', () => {
-    const warns: string[] = [];
-    const offHub = hub.onEntry(e => {
-      if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);
-    });
-    try {
-      writeFileSync(path, A);
-      const { provider } = createFsYamlConfigProvider(path, configLogger);
-      stop = provider.watch?.(() => {});
-      const watcher = watchFault.last;
-      expect(watcher).toBeDefined();
-      const close = vi.spyOn(watcher as import('node:fs').FSWatcher, 'close');
-      expect(() => watcher?.emit('error', new Error('EPERM: operation not permitted'))).not.toThrow();
-      // 「已停止监听」属实：出错的 watcher 当场关掉
-      expect(close).toHaveBeenCalledTimes(1);
-      expect(warns).toHaveLength(1);
-      expect(warns[0]).toMatch(/^配置文件监听出错，已停止监听（EPERM: operation not permitted）：.*重启/);
-    } finally {
-      offHub();
-    }
   });
 });

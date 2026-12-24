@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ConfigSaveRefusedError } from '../../packages/core/src/index.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';
@@ -69,6 +70,15 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     expect(await waitFor(() => warns.length === 1)).toBe(true);
     atomicWrite(file, bad); // 编辑器自动保存同样的坏内容
     expect(await waitFor(() => warns.length === 2)).toBe(true);
+
+    // 文件没再动：不接着告警。坏着的时候宿主的保存每次都被拒，头一次拒写再核对一遍，之后的不
+    await quiet();
+    expect(warns).toHaveLength(2);
+    for (let i = 0; i < 2; i++) {
+      expect(() => provider.assertSavable?.()).toThrow(ConfigSaveRefusedError);
+      await quiet();
+      expect(warns).toHaveLength(3);
+    }
   });
 
   it('空文件与裸标量：同一道闸拒收，不按默认值 reload、不写回垃圾', async () => {

@@ -6,6 +6,7 @@ import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';
+import { quiet, settle, waitFor } from '../helpers/fs-watch.js';
 
 const hub = new LogHub();
 const secretsLogger = new DefaultLogger('aalis:secrets', 'info', hub);
@@ -13,7 +14,7 @@ const secretsLogger = new DefaultLogger('aalis:secrets', 'info', hub);
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — secrets.yaml
 //
-// 与配置文件共用读写与监听（写前比对、原子写、按目录监听、按内容去重），不同的几处见 createFsSecretsProvider 的说明。
+// 与配置文件共用读写与监听（写前比对、原子写、监听外部修改、按内容去重），不同的几处见 createFsSecretsProvider 的说明。
 // 解析出错只记错误码与行列，不记 yaml 的报错原文。
 // ════════════════════════════════════════════════════════════
 
@@ -39,8 +40,6 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 450));
-
 describe('createFsSecretsProvider', () => {
   it('交回给人看的称呼：文件名', () => {
     expect(createFsSecretsProvider(file, secretsLogger).label).toBe('secrets.yaml');
@@ -54,12 +53,12 @@ describe('createFsSecretsProvider', () => {
     unwatch = provider.watch?.(next => seen.push(next)) ?? null;
     await settle();
     writeFileSync(file, 'k: w\n');
-    await settle();
+    expect(await waitFor(() => seen.length > 0)).toBe(true);
     expect(seen.splice(0)).toEqual([{ k: 'w' }]);
     const tmp = `${file}.edit`;
     writeFileSync(tmp, '# 全部注释掉了\n');
     renameSync(tmp, file);
-    await settle();
+    expect(await waitFor(() => seen.length > 0)).toBe(true);
     expect(seen).toEqual([{}]);
     expect(() => provider.save?.({ k: 'new' })).not.toThrow();
   });
@@ -71,7 +70,7 @@ describe('createFsSecretsProvider', () => {
     unwatch = provider.watch?.(next => seen.push(next)) ?? null;
     await settle();
     rmSync(file);
-    await settle();
+    await quiet();
     expect(seen).toEqual([]);
     provider.save?.({ k: 'v', k2: 'new' });
     expect(readFileSync(file, 'utf-8')).toBe('k: v\nk2: new\n');

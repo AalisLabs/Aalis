@@ -12,10 +12,8 @@ const configLogger = silentLogger();
 // ════════════════════════════════════════════════════════════
 // FsYamlConfigProvider.watch —— 配置文件外部变更监听
 //
-// 回归焦点：**监听的必须是目录，不是文件**。fs.watch 绑定的是那一刻的 inode，
-// 而编辑器保存普遍是「写临时文件 → rename 覆盖」；一旦发生原子替换，绑在旧
-// inode 上的 watcher 就永久失聪——无异常、无日志，文件说一套、进程做一套。
-// save() 现已同样是 tmp + rename（config-atomic-write.test.ts 钉住 inode 必变），自写回也会踩到。
+// 回归焦点：监听跟着路径走，不跟着某一刻的 inode。编辑器保存普遍是「写临时文件 → rename 覆盖」，save() 也是
+// （config-atomic-write.test.ts 钉住 inode 必变）；绑在旧 inode 上的监听从此收不到变化，也没有报错。
 // ════════════════════════════════════════════════════════════
 
 describe('FsYamlConfigProvider.watch', () => {
@@ -177,11 +175,6 @@ describe('FsYamlConfigProvider.watch', () => {
     await quiet();
     expect(hits).toBe(1);
 
-    // 退订时已经排上的那一次核对也不投递：武装即核对，盘上这时与读入的不同
-    provider.watch?.(() => hits++)?.();
-    await quiet();
-    expect(hits).toBe(1);
-
     // 退订之后能重新武装
     unwatch = provider.watch?.(() => hits++) ?? null;
     await settle();
@@ -190,9 +183,7 @@ describe('FsYamlConfigProvider.watch', () => {
   });
 
   it('同级无关文件的持续写入不会饿死真实配置变更', async () => {
-    // 文件名过滤不只是省一次读盘：没有它，目录里任何文件的写入都会重置 300ms 去抖，
-    // 只要无关写入的间隔小于去抖窗口（pnpm 装包、编辑器落 swap 文件、日志轮转），
-    // 真实的配置变更就永远等不到落地——而且照例是静默的。
+    // 别的文件的写入（pnpm 装包、编辑器落 swap 文件、日志轮转）不能算成它变了：算的话，它们一直在写时配置变更永远等不到读入
     writeFileSync(path, 'logLevel: info\nplugins: {}\n', 'utf-8');
     const { provider } = createFsYamlConfigProvider(path, configLogger);
 
@@ -210,7 +201,7 @@ describe('FsYamlConfigProvider.watch', () => {
     }
   });
 
-  it('去抖：连续多次写入只回调一次，且拿到最后一次的内容', async () => {
+  it('一直在写时不读，写停了只回调一次，拿到最后一次的内容', async () => {
     writeFileSync(path, 'logLevel: info\nplugins: {}\n', 'utf-8');
     const { provider } = createFsYamlConfigProvider(path, configLogger);
 
@@ -218,13 +209,14 @@ describe('FsYamlConfigProvider.watch', () => {
     unwatch = provider.watch?.(cfg => seen.push(cfg as unknown as Record<string, unknown>)) ?? null;
     await settle();
 
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 20; i++) {
       writeFileSync(path, `logLevel: info\nplugins:\n  p:\n    n: ${i}\n`, 'utf-8');
-      await sleep(30);
+      await sleep(50);
     }
+    expect(seen).toEqual([]);
     expect(await waitFor(() => seen.length >= 1)).toBe(true);
     await quiet();
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.plugins).toEqual({ p: { n: 5 } });
+    expect(seen[0]?.plugins).toEqual({ p: { n: 20 } });
   });
 });
