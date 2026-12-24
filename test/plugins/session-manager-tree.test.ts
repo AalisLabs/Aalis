@@ -831,6 +831,73 @@ describe('上次清空消息历史的时刻与两次清空之间的一步', () =
     expect(order).toEqual(['清', '清', '做完', '清']);
   });
 
+  it('清空在等在做的步时，别的会话新来的照做，清空也等它；清了之后来的等清完', async () => {
+    const ctx = await setup({}, { a: stored('a'), b: stored('b'), c: stored('c') });
+    const { sm, order } = ctx;
+    const step = (id: string) => {
+      const held = deferred<void>();
+      void sm.betweenClears(id, async () => {
+        order.push(`${id} 开始`);
+        await held.promise;
+        order.push(`${id} 做完`);
+      });
+      return async () => {
+        held.resolve();
+        await macrotask();
+      };
+    };
+    const a = step('a');
+    const finish = await clearing(ctx);
+    const b = step('b');
+    await a();
+    const c = step('c');
+    await b();
+    await c();
+    const late = sm.betweenClears('b', async () => void order.push('清完才来的'));
+    await macrotask();
+    const before = ['a 开始', 'b 开始', 'a 做完', 'c 开始', 'b 做完', 'c 做完', '清'];
+    expect(order).toEqual(before);
+    await finish();
+    await late;
+    expect(order).toEqual([...before, '清完才来的']);
+  });
+
+  it('同一个会话的步一件没做完又来一件：清空照样轮得到，轮到时没有在做的', async () => {
+    const { sm } = await setup({}, { a: stored('a') });
+    let cleared = false;
+    let started = 0;
+    let running = 0;
+    const another = (): Promise<unknown> =>
+      sm.betweenClears('a', async () => {
+        running++;
+        await macrotask();
+        if (!cleared && ++started < 50) void another();
+        await macrotask();
+        running--;
+      });
+    void another();
+    await sm.clearing('a', async () => {
+      cleared = true;
+      expect(running).toBe(0);
+    });
+    expect(started).toBeLessThan(5);
+  });
+
+  it('清空还在等一步时重载：等它清完才停下', async () => {
+    const ctx = await setup({}, { a: stored('a') });
+    const step = deferred<void>();
+    void ctx.sm.betweenClears('a', () => step.promise);
+    const finish = await clearing(ctx, 'a');
+    let reloaded = false;
+    const reloading = Promise.resolve(ctx.app.plugins.reload(sessionManagerPlugin.name)).then(() => (reloaded = true));
+    await macrotask();
+    step.resolve();
+    await macrotask();
+    expect([ctx.order, reloaded]).toEqual([['清'], false]);
+    await finish();
+    await reloading;
+  });
+
   it('清到一半重载：等它清完、记下时刻才停下', async () => {
     const ctx = await setup({}, { a: stored('a') });
     const finish = await clearing(ctx, 'a');

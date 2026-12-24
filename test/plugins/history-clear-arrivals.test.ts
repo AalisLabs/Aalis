@@ -148,3 +148,28 @@ it('清空途中网关重载：等着的话清完照样处理，先后不变', a
   await Promise.all([clearing, ...said]);
   expect(await s.history(s.chat)).toEqual(['[console]: <重载之前说的>', '[console]: <重载之后说的>', '<回复>']);
 });
+
+it('清全部还在等一步补写时 agent 重载：在跑的一轮收尾写完了才清，历史里不留清空之前的', async () => {
+  const s = await setup();
+  const held = s.model.hold(1);
+  const ending = deferred();
+  s.host.hooks.use.middleware('agent:turn:after', async (_data, next) => {
+    await ending.promise;
+    await next();
+  });
+  void s.send(s.chat, '<先说的>');
+  await held.entered;
+  void s.send(s.chat, '<排着的提醒>', { source: 'scheduler' });
+  await quiet();
+  const written = s.writing();
+  const clearing = s.send(s.other, '/clear all');
+  await quiet();
+  const reloading = s.app.plugins.reload(agentPlugin.name);
+  await quiet();
+  written();
+  await quiet();
+  ending.resolve();
+  await Promise.all([clearing, reloading]);
+  await quiet();
+  expect(await s.history(s.chat)).toEqual([]);
+});

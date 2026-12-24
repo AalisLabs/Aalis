@@ -1302,9 +1302,18 @@ class SessionManager implements SessionManagerService {
     return track(this.steps, sessionId, step());
   }
 
-  clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T> {
-    const steps = [...this.steps].filter(step => sessionId === undefined || step.sessionId === sessionId);
-    return track(this.clears, sessionId, Promise.all(steps.map(({ done }) => done)).then(clear));
+  /**
+   * 等到管到的会话没有在做的步才登记这次清空，等着的时候新来的步照做：agent 停下时才来登记的收尾早就在写了，拦下它就落在清空之后。
+   * 每个会话只这样等一回，步一件接一件的也轮得到
+   */
+  async clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T> {
+    const steps = () => [...this.steps].filter(step => sessionId === undefined || step.sessionId === sessionId);
+    const waited = new Set<string | undefined>();
+    for (let fresh = steps(); fresh.length > 0; fresh = steps().filter(step => !waited.has(step.sessionId))) {
+      for (const step of fresh) waited.add(step.sessionId);
+      await Promise.all(fresh.map(({ done }) => done));
+    }
+    return track(this.clears, sessionId, Promise.all(steps().map(({ done }) => done)).then(clear));
   }
 
   /**
@@ -1638,7 +1647,9 @@ class SessionManager implements SessionManagerService {
    * 先等在跑的清空清完：它记下的时刻与它接着删的子会话随这一次落盘。
    */
   async shutdown(): Promise<void> {
-    await Promise.all([...this.clears].map(({ done }) => done));
+    // 还在等各步的清空没登记，它先于这里认出各步做完
+    while (this.steps.size + this.clears.size)
+      await Promise.all([...this.steps, ...this.clears].map(({ done }) => done));
     while (this.removals.size) await Promise.allSettled(this.removals);
     this.closed = true;
     for (const session of this.sessions.values()) {
