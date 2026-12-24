@@ -27,8 +27,8 @@ export interface VectorStoreService {
    * 列出匹配的向量的 metadata，一条向量一份，不带向量与分数，次序不定；没有匹配的交回空数组。匹配规则见 search，空对象匹配全部
    */
   list(filter: Record<string, unknown>): Promise<Record<string, unknown>[]>;
-  /** 按 metadata 字段过滤删除（如 { sessionId: 'xxx' }），匹配规则见 search */
-  deleteByFilter?(filter: Record<string, unknown>): Promise<number>;
+  /** 删除匹配的向量（如 { sessionId: 'xxx' }），交回删了几条。匹配规则见 search，空对象一条也不删 */
+  deleteByFilter(filter: Record<string, unknown>): Promise<number>;
   /** 持久化（由调用方或 dispose 触发）。交回时此刻库里的都已存下，没存下的抛出原因 */
   save(): Promise<void>;
 }

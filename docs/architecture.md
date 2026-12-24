@@ -474,10 +474,10 @@ core 自己不发事件。
 
 ### 索引流程
 
-仅对已落库的入站用户消息建索引（`inbound:message:archived`），助手/出站消息不入向量库。
+以会话历史为准：真人说的话（定稿之后）与助手对外可见的回复都收。存档与记忆的事件只告诉插件哪里变了，正文从历史里读；停下、失败与崩溃之后怎样补，见 [plugin-memory-vector](plugins/plugin-memory-vector.md#停下与崩溃之后追上)。
 
 ```
-inbound:message:archived → embedding.embed(prefixSender(text)) → vectorstore.add(vector, metadata)
+message-archive:written → memory.readEntries → vectorstore.list 核对 → embedding.embed → vectorstore.add(vector, metadata)
 ```
 
 ### 检索与注入

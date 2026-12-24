@@ -157,6 +157,7 @@ async function boot({
       list: async () => [],
       size: async () => vectors.length,
       clear: async () => void vectors.splice(0),
+      deleteByFilter: async () => 0,
       save: async () => {},
     });
     await app.plugins.register(memoryVectorPlugin, {

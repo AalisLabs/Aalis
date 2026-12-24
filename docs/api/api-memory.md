@@ -226,8 +226,8 @@ function compressionDue(usage: CompressionUsage, lines: CompressionLines): boole
 ```
 
 - `memory:messages-deleted`：某会话的若干消息被按时间戳删除（回滚），由动手的检查点发。
-- `memory:messages-rewritten`：某会话已落库的消息正文被改写（`updateMessageContent`，或 `replaceMessageAt` 按时间戳换），由改写的一方在改写成功后发，`messages` 是改写后的整条（时间戳不变）。第一方的发出方有两个：message-archive 给她发出的网址图片与视频补上识图描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)），media 的 `update_image_description` 写回描述。message-archive 把一到就记的入站补成最终的样子不发它，发的是 `inbound:message:archived`。建派生索引的下游按会话与时间戳换掉旧条目：plugin-memory-vector 删掉旧条目，删到了才按改写后的正文重收录。
-- `memory:messages-inserted`：消息按它原来的时间写进了某会话的历史，可能落在已有的各条之间，由写的一方写完后发，`timestamps` 是真写下的各条的时间戳，中途失败时只含已写下的。第一方的发出方有两个：检查点撤销范围回滚把删掉的消息放回时，message-archive 补记漏掉的入站时。按时间顺序读历史、可能已读过那一段的下游据此补上：plugin-memory-vector 把已读过的位置按插入收录。经存档照时钟写下的新消息不发它，发的是 `message-archive:written`。
+- `memory:messages-rewritten`：某会话已落库的消息正文被改写（`updateMessageContent`，或 `replaceMessageAt` 按时间戳换），由改写的一方在改写成功后发，`messages` 是改写后的整条（时间戳不变）。第一方的发出方有两个：message-archive 给她发出的网址图片与视频补上识图描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)），media 的 `update_image_description` 写回描述。message-archive 把一到就记的入站补成最终的样子不发它，发的是 `inbound:message:archived`。建派生索引的下游按会话与时间戳换掉旧条目：plugin-memory-vector 库里原有这一条的，换成改写后的正文。
+- `memory:messages-inserted`：消息按它原来的时间写进了某会话的历史，可能落在已有的各条之间，由写的一方写完后发，`timestamps` 是真写下的各条的时间戳，中途失败时只含已写下的。第一方的发出方有两个：检查点撤销范围回滚把删掉的消息放回时，message-archive 补记漏掉的入站时。按时间顺序读历史、可能已读过那一段的下游据此补上：plugin-memory-vector 收录这几处。经存档照时钟写下的新消息不发它，发的是 `message-archive:written`。
 - `history:changed`：会话历史发生结构性变化（回滚删了这一轮的对话，message-archive 补记进了漏掉的消息），会话服务据此通知订阅的客户端重新取快照。
 
 四个事件的负载都带会话 id，不能当工作流的触发源。

@@ -101,6 +101,9 @@ async function setup(
       return all.length;
     },
     async clear(): Promise<void> {},
+    async deleteByFilter() {
+      return 0;
+    },
     async save(): Promise<void> {},
   });
   const provideManager = (table: readonly Record<string, unknown>[]) =>

@@ -22,7 +22,7 @@ interface VectorStoreService {
   size(): Promise<number>;
   clear(): Promise<void>;
   list(filter: Record<string, unknown>): Promise<Record<string, unknown>[]>;
-  deleteByFilter?(filter: Record<string, unknown>): Promise<number>;
+  deleteByFilter(filter: Record<string, unknown>): Promise<number>;
   save(): Promise<void>;
 }
 ```

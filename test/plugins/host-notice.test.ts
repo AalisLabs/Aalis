@@ -272,6 +272,7 @@ async function setupVector(hits: VectorSearchResult[] = []) {
     list: async () => [],
     size: async () => hits.length,
     clear: async () => {},
+    deleteByFilter: async () => 0,
     save: async () => {},
   });
   // 命中出自房间，召回在别的会话里：会话管理在场，取用规则一律在范围内

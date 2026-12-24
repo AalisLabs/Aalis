@@ -58,6 +58,9 @@ async function setup(opts: { memory?: MemoryService } = {}) {
       return hits.length;
     },
     async clear() {},
+    async deleteByFilter() {
+      return 0;
+    },
     async save() {},
   });
   host.provide.use(tools, { register: () => () => {}, registerGroup: () => () => {} } as never);

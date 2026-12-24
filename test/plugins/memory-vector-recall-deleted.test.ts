@@ -42,6 +42,7 @@ async function setup({
   history,
   recallRoles = 'all',
   modelId,
+  window = 0,
   ...search
 }: {
   vectors: readonly (readonly [sessionId: string, timestamp: number, more?: { role?: string; modelId?: string }])[];
@@ -51,6 +52,7 @@ async function setup({
   timeWeight?: number;
   recallRoles?: string;
   modelId?: string;
+  window?: number;
 }) {
   const warns: string[] = [];
   const logger = {
@@ -85,7 +87,7 @@ async function setup({
   await app.plugins.register(sessionValuesPlugin({}));
   await app.plugins.register(memoryVector, {
     search: { topK: 3, timeWeight: 0, minScore: 0, ...search },
-    contextExpand: { window: 0 },
+    contextExpand: { window },
     crossSessionRecall: true,
     recallRoles,
   });
@@ -124,11 +126,19 @@ async function setup({
 
 /** 会话 A 的历史读不出来，读之前先叫 before */
 function failReads(mem: MemoryService, before: () => void) {
-  const { readEntries } = Object.getPrototypeOf(mem) as MemoryService;
-  vi.spyOn(mem, 'readEntries').mockImplementation(async (sessionId, page) => {
-    if (sessionId !== A) return readEntries.call(mem, sessionId, page);
+  const { readEntries, getFullHistory } = Object.getPrototypeOf(mem) as MemoryService;
+  const check = (sessionId: string) => {
+    if (sessionId !== A) return;
     before();
     throw new Error('SQLITE_BUSY: database is locked');
+  };
+  vi.spyOn(mem, 'readEntries').mockImplementation(async (sessionId, page) => {
+    check(sessionId);
+    return readEntries.call(mem, sessionId, page);
+  });
+  vi.spyOn(mem, 'getFullHistory').mockImplementation(async (sessionId, limit) => {
+    check(sessionId);
+    return getFullHistory.call(mem, sessionId, limit);
   });
 }
 
@@ -205,11 +215,32 @@ describe('召回以会话历史为准', () => {
     expect(warns).toEqual([failure, failure]);
   });
 
+  it('要扩窗而历史读不出来：memory_recall 照旧给命中本身', async () => {
+    const { recalled, mem } = await setup({ window: 1, vectors: [[A, 20]], history: [[A, 10]] });
+    failReads(mem!, () => {});
+    expect(await recalled()).toMatchObject({ tool: [line(A, 20)] });
+  });
+
   it('读历史的途中这一轮被停下、读随之失败：不告警', async () => {
     const { recalled, mem, warns } = await setup({ vectors: [[A, 20]], history: [[A, 10]] });
     const turn = new AbortController();
     failReads(mem!, () => turn.abort());
     expect(await recalled(turn.signal)).toMatchObject({ passive: [], tool: '调用已中止' });
+    expect(warns).toEqual([]);
+  });
+
+  it.each([
+    ['读成了', async () => []],
+    ['读失败了', () => Promise.reject(new Error('SQLITE_BUSY: database is locked'))],
+  ])('取回合截断点的途中这一轮被停下、%s：回已中止，不告警', async (_, read) => {
+    const { recalled, mem, warns } = await setup({ window: 1, vectors: [[A, 10]], history: [[A, 10]] });
+    await mem!.saveMessage(A, { role: 'user', content: '还排着的', timestamp: 20, metadata: { arrived: true } });
+    const turn = new AbortController();
+    vi.spyOn(mem!, 'getFullHistory').mockImplementation(() => {
+      turn.abort();
+      return read();
+    });
+    expect(await recalled(turn.signal)).toMatchObject({ tool: '调用已中止' });
     expect(warns).toEqual([]);
   });
 

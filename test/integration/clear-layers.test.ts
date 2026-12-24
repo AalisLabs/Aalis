@@ -280,14 +280,6 @@ describe('/clear 按层清理', () => {
     ])
       expect(all).toContain(text);
     expect(all).not.toContain('没有已启用的插件处理');
-
-    // 向量存储不支持按条件删除：会话级清理照实报未清除
-    delete store.deleteByFilter;
-    const session = await run('clear', ['vector']);
-    expect(session.startsWith('当前向量存储不支持会话级清空')).toBe(true);
-    // 提示里的指令是能照着发的写法
-    expect(session).toContain('可改用指令 clear all -t vector');
-    expect(session).not.toContain('没有已启用的插件处理');
   });
 
   // 读不出的条目（手改或损坏）listMetadata 会跳过：此前按它枚举键清理，这些条目删不掉、回执条数也不含它们

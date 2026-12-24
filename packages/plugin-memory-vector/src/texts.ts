@@ -43,9 +43,10 @@ const SOURCE = {
     '开启时，被动召回按会话管理的「自动带进来的会话」筛选命中，memory_recall 不点名时搜「能读到的会话」，点名别的要批。关闭时只召回同一棵会话树中的记忆（本会话、父会话、它们派出的子会话）。会话管理不在时只召回本会话的记忆。',
   clearedAll: '所有向量记忆已清空',
   clearedSession: '向量记忆已清空（{count, number} 条）',
-  clearUnsupported:
-    '当前向量存储不支持会话级清空，向量记忆未清除（可改用指令 clear all -t vector，或换支持按条件删除的后端）',
   clearFailed: '向量清空失败：{error}',
+  clearWithoutMemory: '没有记忆后端，记不下清到了哪里，向量没动',
+  clearWhileStopping: '向量记忆正在停用，向量没动',
+  clearSwitched: '清空的途中记忆后端换了或停了，没有做完，可以再清一次',
 } as const;
 export type Source = typeof SOURCE;
 

@@ -19,6 +19,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
+import { pending } from '../helpers/vector-progress.js';
 
 // ════════════════════════════════════════════════════════════
 // 向量没存进盘的那段时间：自带的平面向量库、SQLite 记忆与向量记忆装在一起，数据都在一个临时目录里，停下再启动读的是同一份。
@@ -28,7 +29,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const S = 'webui:s';
 const FILE = 'vectors.json';
-const REWRITES = 'memory-vector-rewrites';
 
 let dir: string;
 const disk = { full: false, ms: 0, writes: 0 };
@@ -126,7 +126,7 @@ async function start(backend: typeof memorySqlite | typeof memoryFiles = memoryS
         results.push({ source: 'memory', type: 'context', success: true, message: '已清理' });
       });
     },
-    redos: async () => (await mem.listMetadata(REWRITES)).map(({ data }) => data),
+    pending: () => pending(mem),
     async stop() {
       await app.stop();
       apps.splice(apps.indexOf(app), 1);
@@ -144,7 +144,7 @@ async function crash(w: Awaited<ReturnType<typeof start>>) {
   disk.ms = 0;
 }
 
-it('盘写满时说的话：停下、腾出空间再启动，补进向量库，补完不留重做记录', async () => {
+it('盘写满时说的话：停下、腾出空间再启动，补进向量库，补完不留待办', async () => {
   const w = await start();
   await w.say(2, '写满前');
   disk.full = true;
@@ -155,7 +155,7 @@ it('盘写满时说的话：停下、腾出空间再启动，补进向量库，�
   disk.full = false;
   const again = await start();
   expect(saved()).toEqual(['写满前', '写满时']);
-  expect(await again.redos()).toEqual([]);
+  expect(await again.pending()).toEqual([]);
 });
 
 it('盘写满时改写的一条：停下、腾出空间再启动，换成改写后的正文', async () => {
@@ -178,7 +178,7 @@ it('盘写满时说的话，不重启就腾出了空间：下一句收录时一�
   disk.full = false;
   await w.say(3, '腾出之后');
   expect(saved()).toEqual(['写满时', '腾出之后']);
-  expect(await w.redos()).toEqual([]);
+  expect(await w.pending()).toEqual([]);
 });
 
 it('盘写满时说的话，腾出空间之后直接停下：停下时存进盘，再启动不重复', async () => {
@@ -189,7 +189,7 @@ it('盘写满时说的话，腾出空间之后直接停下：停下时存进盘�
   await w.stop();
   expect(saved()).toEqual(['写满时']);
   const again = await start();
-  expect(await again.redos()).toEqual([]);
+  expect(await again.pending()).toEqual([]);
   expect(saved()).toEqual(['写满时']);
 });
 
@@ -218,7 +218,7 @@ it.each([
   Object.assign(disk, { ms: 5, writes: 0 });
   await w.rollback(...timestamps);
   await vi.waitFor(() => expect(saved()).toEqual(['留着的']), 5000);
-  await vi.waitFor(async () => expect(await w.redos()).toEqual([]), 5000);
+  await vi.waitFor(async () => expect(await w.pending()).toEqual([]), 5000);
   expect(disk.writes).toBe(1);
 });
 
@@ -236,7 +236,7 @@ it.each(['停下', '崩溃'])('盘写满时回滚许多条、随后%s：腾出�
 
   Object.assign(disk, { full: false, writes: 0 });
   const again = await start();
-  await vi.waitFor(async () => expect(await again.redos()).toEqual([]));
+  await vi.waitFor(async () => expect(await again.pending()).toEqual([]));
   expect(saved()).toEqual(['留着的']);
   expect(disk.writes).toBe(1);
 });
@@ -259,7 +259,7 @@ describe('盘写满时删会话：报没清成，之后照样清掉', () => {
     disk.full = false;
     const again = await start();
     expect(saved()).toEqual(['别的会话的']);
-    expect(await again.redos()).toEqual([]);
+    expect(await again.pending()).toEqual([]);
   });
 
   it('同名会话还满着时说了话，腾出空间之后又说了一句：旧的清掉，新说的都在，再启动也一样', async () => {
@@ -267,7 +267,7 @@ describe('盘写满时删会话：报没清成，之后照样清掉', () => {
     await w.say(4, '满着时说的');
     disk.full = false;
     await w.say(5, '腾出之后说的');
-    await vi.waitFor(async () => expect(await w.redos()).toEqual([]));
+    await vi.waitFor(async () => expect(await w.pending()).toEqual([]));
     expect(saved()).toEqual(['别的会话的', '满着时说的', '腾出之后说的']);
     await w.stop();
     await start();
@@ -294,24 +294,24 @@ describe.each(['all', 'session'] as const)('盘写满时回滚与改写，随后
 
     disk.full = false;
     const again = await start();
-    await vi.waitFor(async () => expect(await again.redos()).toEqual([]));
+    await vi.waitFor(async () => expect(await again.pending()).toEqual([]));
     expect(saved()).toEqual(['改写后']);
   });
 
-  it('没清成，这次运行里腾出了空间：又有收录成功时照记录做完', async () => {
+  it('没清成，这次运行里腾出了空间：又有收录成功时照待办做完', async () => {
     const w = await setup();
     await w.clear(scope);
     disk.full = false;
     await w.say(4, '之后');
-    await vi.waitFor(async () => expect(await w.redos()).toEqual([]));
+    await vi.waitFor(async () => expect(await w.pending()).toEqual([]));
     expect(saved()).toEqual(['改写后', '之后']);
   });
 
-  it('清成了：记录一并去掉，再启动也不收回来', async () => {
+  it('清成了：待办一并去掉，再启动也不收回来', async () => {
     const w = await setup();
     disk.full = false;
     expect(await w.clear(scope)).toMatchObject([{ success: true }]);
-    expect(await w.redos()).toEqual([]);
+    expect(await w.pending()).toEqual([]);
     await w.stop();
     await start();
     expect(saved()).toEqual([]);
@@ -325,7 +325,7 @@ describe.each(['all', 'session'] as const)('盘写满时回滚与改写，随后
     await crash(w);
     await clearing;
     const again = await start();
-    await vi.waitFor(async () => expect(await again.redos()).toEqual([]));
+    await vi.waitFor(async () => expect(await again.pending()).toEqual([]));
     expect(saved()).toEqual(['改写后']);
   });
 });
@@ -337,7 +337,7 @@ it.each([
   const w = await start(backend);
   disk.full = true;
   await w.say(2, '写满时');
-  await vi.waitFor(async () => expect(await w.redos()).toHaveLength(1));
+  await vi.waitFor(async () => expect(await w.pending()).toHaveLength(1));
   Object.assign(disk, { full: false, ms: 200, writes: 0 });
   const clearing = w.clear('all');
   await vi.waitFor(() => expect(disk.writes).toBe(1));
@@ -361,12 +361,12 @@ async function unreadable() {
   const w = await start();
   return {
     w,
-    /** 把文件修好，重载向量库（向量记忆随之重来），等重做做完 */
+    /** 把文件修好，重载向量库（向量记忆随之重来），等待办做完 */
     async repair() {
       writeFileSync(join(dir, FILE), intact);
       await w.app.plugins.reload(vectorstoreFlat.name);
       await pluginsSettled(w.app);
-      await vi.waitFor(async () => expect(await w.redos()).toEqual([]));
+      await vi.waitFor(async () => expect(await w.pending()).toEqual([]));
     },
   };
 }
@@ -383,7 +383,7 @@ it('盘写满时回滚的一条：停下、腾出空间再启动，盘上也没�
   disk.full = false;
   const again = await start();
   expect(saved()).toEqual(['留着的']);
-  expect(await again.redos()).toEqual([]);
+  expect(await again.pending()).toEqual([]);
 });
 
 it.each([
@@ -401,10 +401,10 @@ it.each([
   disk.full = false;
   const again = await start();
   expect(saved()).toEqual(['留着的']);
-  expect(await again.redos()).toEqual([]);
+  expect(await again.pending()).toEqual([]);
 });
 
-it('盘写满时改写、随后只清消息历史：停下、腾出空间再启动，盘上原有的向量留着，不留重做记录', async () => {
+it('盘写满时改写、随后只清消息历史：停下、腾出空间再启动，盘上原有的向量留着，不留待办', async () => {
   const w = await start();
   await w.say(2, '原文');
   disk.full = true;
@@ -415,7 +415,7 @@ it('盘写满时改写、随后只清消息历史：停下、腾出空间再启�
   disk.full = false;
   const again = await start();
   expect(saved()).toEqual(['原文']);
-  expect(await again.redos()).toEqual([]);
+  expect(await again.pending()).toEqual([]);
 });
 
 it.each(['停下', '重载'])('回滚之后还在写盘就%s、这次又没写成：腾出空间再启动，盘上也没有它了', async action => {
@@ -434,7 +434,7 @@ it.each(['停下', '重载'])('回滚之后还在写盘就%s、这次又没写�
   Object.assign(disk, { full: false, ms: 0 });
   const again = await start();
   expect(saved()).toEqual(['留着的']);
-  expect(await again.redos()).toEqual([]);
+  expect(await again.pending()).toEqual([]);
 });
 
 it('回滚之后还在写盘时崩溃：再启动，盘上也没有它了', async () => {

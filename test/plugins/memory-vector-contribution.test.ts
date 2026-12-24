@@ -78,6 +78,9 @@ function makeStore(hits: VectorSearchResult[], opts: { searchThrows?: boolean })
     async clear(): Promise<void> {
       // no-op
     },
+    async deleteByFilter() {
+      return 0;
+    },
     async save(): Promise<void> {
       // no-op
     },
@@ -1236,7 +1239,8 @@ describe('检索管线：被动注入与 memory_recall 共用', () => {
     const prefix = '前'.repeat(4000);
     await writeArchive(host, {
       sessionId: 's1',
-      message: { role: 'user', timestamp: BASE_TS, content: `${prefix}末尾` },
+      incoming: { sessionId: 's1', platform: 'webui', content: '' },
+      archivedMessage: { role: 'user', timestamp: BASE_TS, content: `${prefix}末尾` },
     });
     await waitForEntries(store.added, 1);
     expect(store.added[0].content).toBe(prefix);
@@ -1455,11 +1459,11 @@ describe('plugin-memory-vector：召回片段写出说话的位置', () => {
   });
 });
 
-describe('扩窗不带出当前会话里截断点之后一到就记下的', () => {
+describe('召回不带出当前会话里截断点之后一到就记下的', () => {
   /** 带内存记忆与存档的向量记忆，命中表开着往里加；queue 在当前会话里一到就记下一句（还没补成最终的样子），交回它的那条消息 */
-  async function pendingSetup() {
+  async function pendingSetup(window = 1, more: SetupOptions = {}) {
     const hits: VectorSearchResult[] = [];
-    const s = await setup({ withMemory: true, withArchive: true, contextExpand: { window: 1 }, hits });
+    const s = await setup({ withMemory: true, withArchive: true, contextExpand: { window }, hits, ...more });
     const archive = s.host.services.use.get(messageArchive);
     const inner = s.host.services.use.get(memory);
     if (!archive || !inner) throw new Error('存档与记忆应已提供');
@@ -1469,7 +1473,30 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
       if (incoming.recordedAt === undefined) throw new Error('应已记下');
       return incoming;
     };
-    return { ...s, hits, archive, inner, queue };
+    /** 第一条输入的位置是 handedOver 的一轮自动带进来的 */
+    const injected = async (handedOver?: number) => {
+      const messages = baseMessages();
+      const inputs = inputFromLastUser(messages).map(input => ({
+        ...input,
+        message: { ...input.message, handedOver },
+      }));
+      await assemblePromptContributions(s.assembly, { messages, sessionId: 's-cur' }, inputs);
+      return String(injectedBlock(messages)?.content);
+    };
+    /** 主动召回到的，照名次 */
+    const recalled = async () => {
+      const out = await s.toolHandlers.get('memory_recall')!({ query: '记忆' }, { sessionId: 's-cur' });
+      return JSON.parse(out) as { results: { text: string; context?: { text: string }[] }[] };
+    };
+    /** 她一轮的记录，截断点是 cut */
+    const endTurn = (cut: number, timestamp = Date.now() + 60_000) =>
+      inner.saveMessage('s-cur', {
+        role: 'system',
+        content: '',
+        timestamp,
+        metadata: { [WellKnownMetadataKeys.TurnRecord]: { outcome: 'silent', from: cut } },
+      });
+    return { ...s, hits, archive, inner, queue, injected, recalled, endTurn };
   }
 
   it('扩窗时消息表里定位不到命中点：这一次请求里已有的那一条按向量元数据补时也不收', async () => {
@@ -1509,15 +1536,11 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
     const after = Date.now() + 60_000;
     await reply(before, after);
     s.hits.push(hit(0.9, { sessionId: 's-cur', timestamp: before, content: '<旧话>' }));
-    const recall = async () =>
-      JSON.parse(await s.toolHandlers.get('memory_recall')!({ query: '记忆' }, { sessionId: 's-cur' })) as {
-        results: Array<{ text: string; context?: Array<{ text: string }> }>;
-      };
-    const pending = await recall();
+    const pending = await s.recalled();
     expect(pending.results.map(r => r.text)).toEqual([expect.stringContaining('<旧话>')]);
     expect(pending.results[0].context).toBeUndefined();
     await reply((incoming.recordedAt ?? 0) + 1, after + 1);
-    const settled = await recall();
+    const settled = await s.recalled();
     expect(settled.results[0].context?.map(c => c.text)).toEqual([expect.stringContaining('<排着>')]);
   });
 
@@ -1534,10 +1557,154 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
     });
     await s.archive.archiveIncoming(incoming);
     s.hits.push(hit(0.9, { sessionId: 's-cur', timestamp: before, content: '<旧话>' }));
-    const out = JSON.parse(await s.toolHandlers.get('memory_recall')!({ query: '记忆' }, { sessionId: 's-cur' })) as {
-      results: Array<{ text: string; context?: Array<{ text: string }> }>;
-    };
+    const out = await s.recalled();
     expect(out.results[0].context?.map(c => c.text)).toEqual([expect.stringContaining('<判完>')]);
+  });
+
+  it.each([
+    0, 1,
+  ])('还排着时向量记忆重载、收进了库（扩窗 %i 条）：截断点越过它之前也不作为命中点给，之后照常给', async window => {
+    const s = await pendingSetup(window);
+    const opened = Date.now() - 1;
+    const { recordedAt = 0 } = await s.queue('<排着>');
+    await s.app.plugins.reload(memoryVector.name);
+    await vi.waitFor(() => expect(s.store.added).toHaveLength(1));
+    s.hits.push(
+      { score: 0.9, metadata: s.store.added[0] },
+      { score: 0.8, metadata: { ...s.store.added[0], sessionId: 's-old', content: '<别处排着>' } },
+    );
+    /** 截断点在 cut 的一轮，自动带进来的与主动召回到的 */
+    const both = async (cut: number) => {
+      await s.endTurn(cut, Date.now() + 60_000 + cut - opened);
+      return [await s.injected(cut), JSON.stringify(await s.recalled())];
+    };
+    for (const text of [await s.injected(), ...(await both(opened))]) {
+      expect(text).toContain('<别处排着>');
+      expect(text).not.toContain('<排着>');
+    }
+    for (const text of await both(recordedAt + 1)) expect(text).toContain('<排着>');
+  });
+
+  it('还排着时收进了库的一句，历史里已经定稿、向量还没换成：照常作为命中给', async () => {
+    const s = await pendingSetup();
+    const opened = Date.now() - 1;
+    const incoming = await s.queue('<占位>');
+    await s.app.plugins.reload(memoryVector.name);
+    await vi.waitFor(() => expect(s.store.added).toHaveLength(1));
+    s.hits.push({ score: 0.9, metadata: s.store.added[0] });
+    await s.endTurn(opened);
+    expect((await s.recalled()).results).toEqual([]);
+    await s.archive.archiveIncoming({ ...incoming, content: '<判完>' });
+    expect(await s.injected(opened)).toContain('<判完>');
+    expect((await s.recalled()).results).toEqual([
+      expect.objectContaining({ text: expect.stringContaining('<占位>') }),
+    ]);
+  });
+
+  /** 当前会话里排着 count 句，都收进了库、排在最前；后面是「合格一」「合格二」，各在别处与当前会话 */
+  async function crowded(count: number, more?: SetupOptions) {
+    const s = await pendingSetup(1, more);
+    const before = Date.now() - 60_000;
+    await s.inner.saveMessage('s-cur', { role: 'user', content: '<合格二>', timestamp: before });
+    const queued: VectorSearchResult[] = [];
+    for (let i = 0; i < count; i++) {
+      const { recordedAt = 0 } = await s.queue(`<排着${i}>`);
+      queued.push(hit(0.9, { sessionId: 's-cur', timestamp: recordedAt, content: `<排着${i}>` }));
+    }
+    s.hits.push(
+      ...queued,
+      hit(0.5, { sessionId: 's-old', timestamp: BASE_TS, content: '<合格一>' }),
+      hit(0.4, { sessionId: 's-cur', timestamp: before, content: '<合格二>' }),
+    );
+    return { ...s, queued, before };
+  }
+
+  it('头一批候选全是还排着的：接着往下取，召回到的与名次同它们不在库里时一样', async () => {
+    // topK 是 5，头一批取 20 条
+    const s = await crowded(25);
+    await s.endTurn(s.before + 1);
+    const passive = await s.injected(s.before + 1);
+    const active = await s.recalled();
+    expect(passive).toMatch(/<合格一>[\s\S]*<合格二>/);
+    expect(passive).not.toContain('<排着');
+    expect(active.results.map(({ text }) => text)).toEqual([
+      expect.stringContaining('<合格一>'),
+      expect.stringContaining('<合格二>'),
+    ]);
+    s.hits.splice(0, s.queued.length);
+    expect(await s.injected(s.before + 1)).toBe(passive);
+    expect(await s.recalled()).toEqual(active);
+  });
+
+  it('memory_recall：截断点一次召回只取一遍，不论排着多少', async () => {
+    const s = await crowded(12);
+    await s.endTurn(s.before + 1);
+    const tail = vi.spyOn(s.inner, 'getFullHistory');
+    expect((await s.recalled()).results).toHaveLength(2);
+    expect(tail).toHaveBeenCalledTimes(1);
+  });
+
+  it('memory_recall：当前会话里没有还没定稿的就不取截断点，别的会话里还没定稿的照给', async () => {
+    const s = await crowded(0);
+    const later: Message = { role: 'assistant', content: '<邻居>', timestamp: s.before + 1 };
+    await s.inner.saveMessage('s-cur', later);
+    const metadata = { [WellKnownMetadataKeys.Arrived]: true };
+    await s.inner.saveMessage('s-old', { role: 'user', content: '<合格一>', timestamp: BASE_TS, metadata });
+    const tail = vi.spyOn(s.inner, 'getFullHistory');
+    const { results } = await s.recalled();
+    expect(results.map(({ text }) => text)).toEqual([
+      expect.stringContaining('<合格一>'),
+      expect.stringContaining('<合格二>'),
+    ]);
+    expect(results[1].context).toHaveLength(1);
+    expect(tail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['前一句', -1],
+    ['后一句，它自己是会话里的第一条', 1],
+  ])('还排着的一句，挨着它的%s从历史里删掉了、向量还在：两句都不作为命中给', async (_, offset) => {
+    const s = await pendingSetup(0);
+    if (offset < 0) await s.inner.saveMessage('s-cur', { role: 'user', content: '<最早>', timestamp: BASE_TS });
+    const { recordedAt = 0 } = await s.queue('<排着>');
+    s.hits.push(
+      hit(0.9, { sessionId: 's-cur', timestamp: recordedAt + offset, content: '<删掉的>' }),
+      hit(0.8, { sessionId: 's-cur', timestamp: recordedAt, content: '<排着>' }),
+      hit(0.7, { sessionId: 's-old', timestamp: BASE_TS, content: '<合格>' }),
+    );
+    expect((await s.recalled()).results).toEqual([
+      expect.objectContaining({ text: expect.stringContaining('<合格>') }),
+    ]);
+  });
+
+  it('memory_recall：截断点读不出来时只去掉当前会话里还没定稿的，别的照给', async () => {
+    const s = await crowded(2);
+    await s.endTurn(Date.now() + 1000);
+    expect((await s.recalled()).results).toHaveLength(4);
+    vi.spyOn(s.inner, 'getFullHistory').mockRejectedValue(new Error('SQLITE_BUSY'));
+    const { results } = await s.recalled();
+    expect(results.map(({ text }) => text)).toEqual([
+      expect.stringContaining('<合格一>'),
+      expect.stringContaining('<合格二>'),
+    ]);
+    expect(results[1].context).toBeUndefined();
+  });
+
+  it('算检索词向量的途中收进了几句还排着的：原有的照常召回到', async () => {
+    let grow = () => {};
+    const s = await crowded(4, {
+      search: { topK: 1 },
+      embedImpl: async () => {
+        grow();
+        return FIXED_VEC;
+      },
+    });
+    await s.endTurn(s.before + 1);
+    const queued = s.hits.splice(0, s.queued.length);
+    grow = () => s.hits.unshift(...queued.splice(0));
+    expect((await s.recalled()).results).toEqual([
+      expect.objectContaining({ text: expect.stringContaining('<合格一>') }),
+    ]);
   });
 
   it('写进历史之后、它的 message-archive:written 还在派发时召回：作为命中点后面的邻居也不收', async () => {

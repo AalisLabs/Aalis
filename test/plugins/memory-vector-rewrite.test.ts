@@ -25,6 +25,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { writeArchive } from '../fixtures/vector-archive.js';
 import { deferred } from '../helpers/deferred.js';
+import { pending } from '../helpers/vector-progress.js';
 
 // ════════════════════════════════════════════════════════════
 // 改写已落库的消息（出站附件补上识图描述、update_image_description 写回描述）的一方在改写成功后发
@@ -48,8 +49,6 @@ const embedder: EmbeddingService = {
 };
 
 interface SetupOptions {
-  /** 为假时向量存储没有 deleteByFilter */
-  withDelete?: boolean;
   /** 装 message-archive */
   archive?: boolean;
   /** 识图：给了就登记一个媒体服务 */
@@ -77,6 +76,8 @@ async function setup(opts: SetupOptions = {}) {
   await host.memory.use.saveMetadata('memory-vector', 'progress-floor', { at: 1 });
   host.provide.use(embedding, opts.embedder ?? embedder);
   const entries: Array<Record<string, unknown>> = [];
+  /** 按条件删过的各次条件 */
+  const deletes: Array<Record<string, unknown>> = [];
   const matches = (entry: Record<string, unknown>, filter: Record<string, unknown>) =>
     Object.entries(filter).every(([key, value]) => [value].flat().includes(entry[key]));
   const store: VectorStoreService = {
@@ -95,17 +96,14 @@ async function setup(opts: SetupOptions = {}) {
     async clear() {
       entries.length = 0;
     },
+    async deleteByFilter(filter) {
+      deletes.push(filter);
+      const before = entries.length;
+      entries.splice(0, entries.length, ...entries.filter(entry => !matches(entry, filter)));
+      return before - entries.length;
+    },
     async save() {},
   };
-  /** 按条件删过的各次条件 */
-  const deletes: Array<Record<string, unknown>> = [];
-  const deleteByFilter = async (filter: Record<string, unknown>) => {
-    deletes.push(filter);
-    const before = entries.length;
-    entries.splice(0, entries.length, ...entries.filter(entry => !matches(entry, filter)));
-    return before - entries.length;
-  };
-  if (opts.withDelete !== false) store.deleteByFilter = deleteByFilter;
   host.provide.use(vectorstore, store);
   if (opts.describe) {
     const describe = opts.describe;
@@ -240,7 +238,7 @@ describe('memory-vector 按改写通知重收录', () => {
     await vi.waitFor(() => expect(entries).toHaveLength(1));
     await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: SESSION, types: ['vector'], results: [] });
     await rewrite(host, { sessionId: SESSION, messages: [herImage('一只橘猫')] });
-    await vi.waitFor(async () => expect(await host.memory.use.listMetadata('memory-vector-rewrites')).toEqual([]));
+    await vi.waitFor(async () => expect(await pending(host.memory.use)).toEqual([]));
     expect(entries).toEqual([]);
   });
 
@@ -277,44 +275,23 @@ describe('memory-vector 按改写通知重收录', () => {
     expect(entries).toEqual([]);
   });
 
-  it.each(['已下线', '不支持按条件删除'])('重收录时向量存储%s，保留原条目并告警', async reason => {
+  it('重收录时向量存储已下线，保留原条目并告警', async () => {
     const { host, entries, store, warns } = await setup();
     await writeArchive(host, {
       sessionId: SESSION,
       message: herImage('[图片 | ref:https://example.invalid/cat.png]'),
     });
     await vi.waitFor(() => expect(entries).toHaveLength(1));
-    if (reason === '已下线') {
-      Object.defineProperty(store, 'deleteByFilter', {
-        get() {
-          throw new Error('向量存储已下线');
-        },
-      });
-    } else delete store.deleteByFilter;
+    Object.defineProperty(store, 'deleteByFilter', {
+      get() {
+        throw new Error('向量存储已下线');
+      },
+    });
     await rewrite(host, {
       sessionId: SESSION,
       messages: [herImage('[图片: 一只橘猫 | ref:https://example.invalid/cat.png]')],
     });
-    await vi.waitFor(() => expect(warns).toEqual([expect.stringContaining(reason)]));
-    expect(entries.map(entry => entry.content)).toEqual(['[图片 | ref:https://example.invalid/cat.png]']);
-  });
-
-  it('向量存储没有 deleteByFilter 时分别报告无法补收和改写，条目不变', async () => {
-    const embed = vi.fn(embedder.embed);
-    const { host, entries, warns } = await setup({ withDelete: false, embedder: { embed } });
-    await writeArchive(host, {
-      sessionId: SESSION,
-      message: herImage('[图片 | ref:https://example.invalid/cat.png]'),
-    });
-    await vi.waitFor(() => expect(entries).toHaveLength(1));
-    await rewrite(host, {
-      sessionId: SESSION,
-      messages: [herImage('[图片: 一只橘猫 | ref:https://example.invalid/cat.png]')],
-    });
-    await vi.waitFor(() =>
-      expect(warns).toEqual([expect.stringContaining('不补收'), expect.stringContaining('改写过的消息不重收录')]),
-    );
-    expect(embed).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(warns).toEqual([expect.stringContaining('已下线')]));
     expect(entries.map(entry => entry.content)).toEqual(['[图片 | ref:https://example.invalid/cat.png]']);
   });
 });
@@ -518,7 +495,7 @@ describe('群里一到就记的话补成最终的样子', () => {
     expect(embedded).toEqual([]);
   });
 
-  it('带图的群话：补完时按补完的样子收录一次，只向量化一次，按位置先删再写、不发改写通知', async () => {
+  it('带图的群话：补完时按补完的样子收录一次，只向量化一次，不删旧的、不发改写通知', async () => {
     const { entries, embedded, deletes, rewritten, archive, idle } = await arrivalSetup({ recognize: '一只猫' });
     const message: IncomingMessage = {
       ...userIncoming,
@@ -531,11 +508,11 @@ describe('群里一到就记的话补成最终的样子', () => {
     await idle();
     expect(entries.map(entry => entry.content)).toEqual([expect.stringContaining('一只猫')]);
     expect(embedded).toEqual([expect.stringContaining('一只猫')]);
-    expect(deletes).toEqual([{ sessionId: SESSION, timestamp: message.recordedAt }]);
+    expect(deletes).toEqual([]);
     expect(rewritten).toEqual([]);
   });
 
-  it('识图期间下一轮截断点越过入站，迟到的定稿仍把完整正文写进向量库', async () => {
+  it('识图期间下一轮已经完了，迟到的定稿仍把完整正文写进向量库', async () => {
     const release = deferred<string>();
     const { host, entries, archive, idle } = await arrivalSetup({ recognize: release.promise });
     const image: IncomingMessage = { ...userIncoming, attachments: [{ kind: 'image', data: 'data:/example.png' }] };

@@ -28,7 +28,7 @@ export interface VectorStoreService {
   size(): Promise<number>;
   clear(): Promise<void>;
   list(filter: Record<string, unknown>): Promise<Record<string, unknown>[]>;
-  deleteByFilter?(filter: Record<string, unknown>): Promise<number>; // 可选
+  deleteByFilter(filter: Record<string, unknown>): Promise<number>;
   save(): Promise<void>;
 }
 ```
@@ -41,8 +41,8 @@ export interface VectorStoreService {
 - `search(queryVector, topK, filter?)`：返回**最多** topK 条，按 `score` 降序。给了 `filter` 时只在 metadata 各字段都等于给定值的向量里找，给的是数组时等于其中之一就算（空数组配不上任何一条），匹配规则与 `list`、`deleteByFilter` 相同；没给或给空对象时在全部向量里找。实现方要认它：memory-vector 把取得到的会话作为一组交来，不认的话交回的是全库最近的一批，被取不到的会话占满时就召回不到。`score` 约定为**余弦相似度**（见 §6 跨后端可比性）。
 - `size()`：当前向量总数。
 - `clear()`：清空全部数据。
-- `list(filter)`：交回匹配的条目的 metadata，一条向量一份，不带向量与分数，次序不定；没有匹配的交回空数组，空对象匹配全部。
-- `deleteByFilter?(filter)`：删除「metadata 中 filter 的每个键都精确相等（给数组时等于其中之一）」的条目，返回删除条数。是**可选方法**——消费者调用前必须判存在性（`!!store.deleteByFilter`）。语义是「全部键匹配才删」，flat 与 lancedb 实现一致（flat `index.ts`、lancedb `index.ts`）；**空 filter 返回 0、不删任何东西**（防误清全库，两实现均如此）。
+- `list(filter)`：交回匹配的条目的 metadata，一条向量一份，不带向量与分数，次序不定；没有匹配的交回空数组，空对象匹配全部。memory-vector 用它核对一条消息的向量是不是已经在库里、与历史一不一样，不必先算向量。
+- `deleteByFilter(filter)`：删除「metadata 中 filter 的每个键都精确相等（给数组时等于其中之一）」的条目，返回删除条数。语义是「全部键匹配才删」，flat 与 lancedb 实现一致（flat `index.ts`、lancedb `index.ts`）；**空 filter 返回 0、不删任何东西**（防误清全库，两实现均如此）。
 - `save()`：持久化。契约把持久化时机交给调用方：消费者在写入与删除之后应显式 `save()`（参考实现里 LanceDB 是 no-op，flat 才真正落盘）。交回时此刻库里的都已存下；没存下（如盘写满）时抛出原因，消费者据此留着重做，不当成已经存下。
 
 ## 3. 谁提供 / 谁消费
@@ -56,13 +56,13 @@ export interface VectorStoreService {
 
 - `@aalis/plugin-memory-vector`（向量记忆）：`packages/plugin-memory-vector/src/index.ts`
   - 声明依赖：`uses` 中 `vectorstore`、`embedding` 为必需。
-  - 取服务：单次调用（`search`、`size`）经业务句柄 `vectorstore.use`（活句柄，每次访问成员重新解析）；一段操作（写入再落盘、清空再落盘、判方法再删除落盘）取 `list()` 里选中那一条的 `use` 固定在同一家，选不到时退回 `vectorstore.use`。
-  - 典型调用：索引时 `add` + `save`；按会话删 `deleteByFilter`；清库 `clear` + `save`；检索 `search`，并对结果做 `score >= minScore` 过滤。
+  - 取服务：单次调用（`search`、`size`）经业务句柄 `vectorstore.use`（活句柄，每次访问成员重新解析）；一段操作（核对、删旧写新再落盘，清空再落盘）取 `list()` 里选中那一条的 `use` 固定在同一家，选不到时退回 `vectorstore.use`。
+  - 典型调用：收录时 `list` 核对库里已有的，不一样才 `deleteByFilter` 删旧的、`add` 写新的，再 `save`；回滚与按会话清空用 `deleteByFilter` + `save`；清库 `clear` + `save`；检索 `search`，并对结果做 `score >= minScore` 过滤。
 - `@aalis/plugin-commands` 仅探测可用性：`services.use.get('vectorstore') !== undefined`（`packages/plugin-commands/src/index.ts`）。
 
 ## 4. 写一个 provider
 
-最小必须实现（契约非可选方法）：`add`、`search`、`size`、`clear`、`list`、`save`。可选：`deleteByFilter`（不实现则消费者会跳过按会话删除）。
+契约的方法都要实现：`add`、`search`、`size`、`clear`、`list`、`deleteByFilter`、`save`。
 
 双源元数据必须同步声明（manifest 与导出都要写，见 docs/concepts/manifest-metadata.md）：
 

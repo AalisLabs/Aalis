@@ -46,7 +46,8 @@ export default defineLocale<Source>()({
     'When enabled, passive recall uses “Sessions brought in automatically” and memory_recall searches “Readable sessions”; naming any other session needs approval. When disabled, both are limited to the same session tree (this session, its parents, and child sessions they started). Without session management, both recall only this session.',
   clearedAll: 'Cleared all vector memory',
   clearedSession: 'Cleared the vector memory of this session ({count, plural, one {# entry} other {# entries}})',
-  clearUnsupported:
-    'The current vector store cannot clear a single session, so vector memory was not cleared (use the command clear all -t vector instead, or switch to a backend that can delete by condition)',
   clearFailed: 'Clearing vector memory failed: {error}',
+  clearWithoutMemory: 'there is no memory backend to record how far the clear went, so no vectors were deleted',
+  clearWhileStopping: 'vector memory is being disabled, so no vectors were deleted',
+  clearSwitched: 'the memory backend was switched or stopped before the clear finished; you can clear again',
 });

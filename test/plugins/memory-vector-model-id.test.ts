@@ -165,7 +165,6 @@ async function setup(opts: {
     },
     async clear(): Promise<void> {},
     async save(): Promise<void> {},
-    // 支持按条件删除：启动时能补收，不记「不补收」的告警
     async deleteByFilter(): Promise<number> {
       return 0;
     },

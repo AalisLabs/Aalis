@@ -74,6 +74,7 @@ export const vectorBackends: Around = {
       list: async () => [],
       size: async () => 0,
       clear: async () => {},
+      deleteByFilter: async () => 0,
       save: async () => {},
     });
   },

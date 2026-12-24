@@ -115,7 +115,7 @@ DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs
 - **`plugin-agent`**（构建 LLM 上下文）：按会话设置 `historyLimit` 定发给模型的那一段（活跃历史超过它时成段丢弃最早的，见 [plugin-agent](../plugins/plugin-agent.md#会话设置项)）：先用 `countHistory` 数活跃历史里的对话消息，再用 `getHistory` 只读起点之后的那一段，`historyLimit` 为 0 与没设置时读全部活跃历史。拼进 messages。监听 `memory:messages-deleted`：量过用量的话删掉了，之后不照那时的比值算。
 - **`plugin-checkpoint`**（回滚）：声明 `uses: { memory }`，经 `use` 调用 `deleteMessagesByTimestamps`，并 emit `memory:messages-deleted` / `history:changed`；撤销范围回滚把消息放回后 emit `memory:messages-inserted` / `history:changed`。
 - **`plugin-memory-summary`**（压缩）：用 `getHistory(sessionId, Infinity)` 读全部活跃历史，压成摘要后用 `archiveSpan` 归档切分点之前的消息（摘要模型挑出、原样保留的不归档；带 `verify`，压缩期间这一段被改动过就不归档），摘要本体存进 `saveMetadata` / `getMetadata`（namespace 为 `SUMMARY_NAMESPACE`）。
-- **`plugin-memory-vector`**（召回）：监听 `memory:messages-deleted` 清除同时间戳的向量，监听 `memory:messages-rewritten` 按改写后的正文重收录，监听 `memory:messages-inserted` 收录按原来的时间写进历史的消息，用 `readEntries` 扩窗，并用 `getMetadata` / `saveMetadata` 存取 embedding 模型的存量标记（namespace `memory-vector`）。
+- **`plugin-memory-vector`**（召回）：监听 `memory:messages-deleted` 清除同时间戳的向量，监听 `memory:messages-rewritten` 按改写后的正文重收录，监听 `memory:messages-inserted` 收录按原来的时间写进历史的消息，用 `readEntries` 扩窗，并用 `getMetadata` / `saveMetadata` 存取 embedding 模型的存量标记（namespace `memory-vector`）与各会话的收录进度（namespace `memory-vector-progress`）。
 - **`plugin-message-archive`** 与 **`plugin-media`**（改写已落库的消息）：message-archive 经 `replaceMessageAt` 按时间戳换掉一条（一到就记的入站补成最终的样子、出站附件补描述），media 经 `updateMessageContent` 改正文；补描述与写回描述改到了发 `memory:messages-rewritten`。
 - 其余广泛消费：`session-manager`、`user-profile`、`user-relation`、`media`、`commands`、`todo-list`、`tool-session`、`maimai`、`adapter-onebot`、`image-sender` 等。
 

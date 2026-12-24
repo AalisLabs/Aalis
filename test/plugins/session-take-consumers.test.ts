@@ -543,6 +543,7 @@ describe('跨会话历史与召回过规则', () => {
       list: async () => [],
       size: async () => VECTORS.length,
       clear: async () => {},
+      deleteByFilter: async () => 0,
       save: async () => {},
     });
     const recorder = toolRecorder();

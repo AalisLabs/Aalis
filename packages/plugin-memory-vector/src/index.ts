@@ -4,7 +4,7 @@ import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { historyCleared, memory, type MemoryService, recentBefore, visibleText } from '@aalis/api-memory';
+import { memory, type MemoryService, recentBefore, visibleText } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的键类型
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
 import { accessOf, SESSIONS_PARAM, sessionManager, sessionsToSearch, sessionTreeOf } from '@aalis/api-session-manager';
@@ -14,7 +14,7 @@ import { type VectorSearchResult, vectorstore } from '@aalis/api-vectorstore';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, type ServiceSelection } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
 import {
   afterCut,
@@ -139,12 +139,18 @@ const configSchema = defineConfig({
 /** 过了准入与所在会话的命中，带时间加权与同用户加权后的终分 */
 type RankedHit = VectorSearchResult & { finalScore: number };
 
-/** 一次召回里读到的一个会话的历史 */
+/** 历史里有消息的一个位置；waiting 是上面一到就记下、还没定稿的那一条，同一毫秒还有别的时没有 */
+interface Place {
+  timestamp: number;
+  waiting?: Message;
+}
+
+/** 一次召回里读到的一个会话的历史。后面都没有消息的位置记成 Infinity */
 interface SeenHistory {
-  /** 第一条的时间戳，没有历史、读不出来的是 Infinity，没读过时没有 */
-  first?: number;
-  /** 各段 [from, to]：from 起、to 之前没有消息，to 上有（后面都没有时是 Infinity） */
-  gaps: [from: number, to: number][];
+  /** 第一条，没有历史、读不出来的是 Infinity，没读过时没有 */
+  first?: Place;
+  /** 各段：from 起、to 之前没有消息 */
+  gaps: { from: number; to: Place }[];
 }
 
 /** 一个会话的扩窗取数结果 */
@@ -204,7 +210,7 @@ function truncate(text: string, max: number) {
   return `${shown}…[已截断，还剩 ${text.length - shown.length} 个字符未展示]`;
 }
 
-function hitMessage({ metadata }: RankedHit): Message {
+function hitMessage({ metadata }: VectorSearchResult): Message {
   return {
     role: (metadata.role as Message['role']) ?? 'user',
     content: (metadata.content as string) ?? '',
@@ -360,12 +366,12 @@ async function run(caps: Caps): Promise<void> {
     sessionManager.present && fields.get(sessionId, { platform }).crossSessionRecall === true;
 
   /**
-   * 扩窗带出的邻居要不要跳过：当前会话里截断点 cut 之后一到就记下、还没补成最终样子的（schema-message 的 afterCut：还在判定、排着
-   * 或插在这一轮里的话，它们之后作为一轮的输入交给模型，扩窗带出来的话模型先看到一句之后才轮到它回的话）。扩窗读的是会话历史，它们
-   * 在里面。向量收录跳过带 arrived 的入站，因此它们不会成为命中点。
+   * 召回时要不要跳过历史里的这一条：当前会话里截断点之后一到就记下、还没补成最终样子的（schema-message 的 afterCut：还在判定、
+   * 排着或插在这一轮里的话，它们之后作为一轮的输入交给模型，召回带出来的话模型先看到一句之后才轮到它回的话）。命中点与它前后的邻居
+   * 同一条规则，都看历史里此刻的样子。遇到还没补成的才取截断点
    */
-  const unsettled = (sid: string, m: Message, curSessionId: string, cut: number) =>
-    sid === curSessionId && afterCut(m, cut);
+  const unsettledIn = (curSessionId: string, cut: () => number | Promise<number>) => async (sid: string, m: Message) =>
+    sid === curSessionId && arrived(m) && afterCut(m, await cut());
 
   // === embedding 模型（向量空间）===
   // 只有同一模型算出的向量才能互相比较。索引时 metadata 记下提供者的 modelId；不带它的存量
@@ -387,17 +393,13 @@ async function run(caps: Caps): Promise<void> {
   let legacyFailureWarned = false;
 
   /**
-   * 标记的读写与删除排成一队：全局清空删标记时，在途的读写先落定再删，删之后才轮到的读写看到的是删后的库。
-   * 否则清空前读到的旧标记会在删除之后进缓存，在途的写入会在删除之后落库。队尾只等前一个操作落定：
-   * 某个操作拒绝时拒绝照常交给它的调用方，之后排队的操作照常执行
+   * 标记的读写与删除，一家记忆后端排成一队：全局清空删标记时，在途的读写先落定再删，删之后才轮到的读写看到的是删后的库。
+   * 否则清空前读到的旧标记会在删除之后进缓存，在途的写入会在删除之后落库。排进来的操作自己接住错误，不拒绝
    */
-  let markerQueue: Promise<void> = Promise.resolve();
-  function queueMarker<T>(op: () => Promise<T> | T): Promise<T> {
-    const queued = markerQueue.then(op);
-    markerQueue = queued.then(
-      () => undefined,
-      () => undefined,
-    );
+  const markerQueues = new WeakMap<MemoryService, Promise<unknown>>();
+  function queueMarker<T>(mem: MemoryService, op: () => Promise<T>): Promise<T> {
+    const queued = (markerQueues.get(mem) ?? Promise.resolve()).then(op);
+    markerQueues.set(mem, queued);
     return queued;
   }
 
@@ -437,10 +439,10 @@ async function run(caps: Caps): Promise<void> {
    * 向量库全局清空后，存量向量已不复存在：删掉存量标记并复位缓存，之后按届时的模型重新确定。
    * 删除失败只记 warn，不影响清空结果（残留的标记只作用于不带 modelId 的向量）。
    */
-  function dropLegacyModel(mem: MemoryService | undefined): Promise<void> {
-    return queueMarker(async () => {
+  function dropLegacyModel(mem: MemoryService): Promise<void> {
+    return queueMarker(mem, async () => {
       try {
-        await mem?.deleteMetadata(LEGACY_MODEL_NAMESPACE, LEGACY_MODEL_KEY);
+        await mem.deleteMetadata(LEGACY_MODEL_NAMESPACE, LEGACY_MODEL_KEY);
       } catch (err) {
         logger.use.warn('删除存量向量的模型标记失败:', err);
       }
@@ -455,31 +457,35 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 命中的这一句是不是从历史里删掉的（回滚、单条删除）：它的位置上已经没有消息，而历史里还有比它更早的。删的时候向量记忆
-   * 不在的，靠这里不召回；只是不收，不删向量。历史里没有更早的不算：只清过消息历史、换过记忆后端的，向量是有意留着的；
-   * 历史读不出来也不算。seen 记各会话读到过的，第一条只问一次。一起删掉的多半连着：在 found（手上的全部检索结果）更早的那些时间戳里，
-   * 二分出从哪一个起到这一条之间都没有了，落在这一段里的之后不再问
+   * 命中的这一句在历史里此刻怎样：从历史里删掉的（回滚、单条删除）是 deleted，还没定稿的交回那一条，别的都没有。删掉的是它的位置上
+   * 已经没有消息，而历史里还有比它更早的。删的时候向量记忆不在的，靠这里不召回；只是不收，不删向量。历史里没有更早的不算：只清过消息
+   * 历史、换过记忆后端的，向量是有意留着的；历史读不出来也不算。seen 记各会话读到过的，第一条只问一次。一起删掉的多半连着：在
+   * found（手上的全部检索结果）更早的那些时间戳里，二分出从哪一个起到这一条之间都没有了，落在这一段里的之后不再问
    */
-  async function isDeleted(
+  async function lookUp(
     mem: MemoryService,
     hit: VectorSearchResult,
     found: readonly VectorSearchResult[],
     seen: Map<string, SeenHistory>,
     signal?: AbortSignal,
-  ) {
+  ): Promise<'deleted' | Message | undefined> {
     const { sessionId, timestamp } = hit.metadata as { sessionId: string; timestamp: unknown };
-    if (!isTimestamp(timestamp)) return false;
+    if (!isTimestamp(timestamp)) return;
     const history = seen.get(sessionId) ?? { gaps: [] };
     seen.set(sessionId, history);
-    if (history.first !== undefined && history.first >= timestamp) return false;
-    const next = async (after?: number) =>
-      (await mem.readEntries(sessionId, { after, limit: 1 }))[0]?.message.timestamp ?? Number.POSITIVE_INFINITY;
+    const { first } = history;
+    if (first && first.timestamp >= timestamp) return first.timestamp === timestamp ? first.waiting : undefined;
+    const next = async (after?: number): Promise<Place> => {
+      const group = (await mem.readEntries(sessionId, { after, limit: 1 })).map(({ message }) => message);
+      const waiting = group.every(arrived) ? group[0] : undefined;
+      return { timestamp: group[0]?.timestamp ?? Number.POSITIVE_INFINITY, waiting };
+    };
     try {
-      let gap = history.gaps.find(([from, to]) => from <= timestamp && timestamp <= to);
+      let gap = history.gaps.find(({ from, to }) => from <= timestamp && timestamp <= to.timestamp);
       if (!gap) {
-        gap = [timestamp, await next(timestamp - 1)];
+        gap = { from: timestamp, to: await next(timestamp - 1) };
         history.gaps.push(gap);
-        if (gap[1] === timestamp) return false;
+        if (gap.to.timestamp === timestamp) return gap.to.waiting;
         const earlier = found
           .map(({ metadata }) => metadata.timestamp)
           .filter(isTimestamp)
@@ -488,27 +494,28 @@ async function run(caps: Caps): Promise<void> {
         let [low, high] = [0, earlier.length];
         while (low < high) {
           const middle = (low + high) >> 1;
-          if ((await next(earlier[middle] - 1)) === gap[1]) high = middle;
+          if ((await next(earlier[middle] - 1)).timestamp === gap.to.timestamp) high = middle;
           else low = middle + 1;
         }
-        gap[0] = earlier[low] ?? timestamp;
+        gap.from = earlier[low] ?? timestamp;
       }
-      if (gap[1] === timestamp) return false;
+      if (gap.to.timestamp === timestamp) return gap.to.waiting;
       history.first ??= await next();
     } catch (err) {
       signal?.throwIfAborted();
-      history.first = Number.POSITIVE_INFINITY;
+      history.first = { timestamp: Number.POSITIVE_INFINITY };
       logger.use.warn(`读会话历史失败，分不出删掉的，这个会话的命中照旧收 (session=${sessionId}):`, err);
     }
-    return history.first < timestamp;
+    if (history.first.timestamp < timestamp) return 'deleted';
   }
 
   /**
    * 检索并排序：search → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序取前 topK 名。
    * 所在会话：由存储只在 sessions 的向量里找（search 的 filter），别的会话的高分向量占满全库最近的那一批时照样召回到。它在查询向量
    * 算好之后才取：算的途中（一次模型请求）删掉的、移出范围的会话不找。
-   * present 里的向量（`<会话>|<时间戳>`，按条列出）、等着删的与从历史里删掉的当作库里没有：候选总是去掉它们之后最近的 topK 乘以倍数
-   * 那么多条，不够就往下取。加权能把不那么像的提到前面，候选多了或少了，名次就跟着上文的长短、删掉多少条变，所以候选逐条对着历史核。
+   * present 里的向量（`<会话>|<时间戳>`，按条列出）、等着删的、从历史里删掉的与 unsettled 认出的当作库里没有：候选总是去掉它们之后
+   * 最近的 topK 乘以倍数那么多条，不够就往下取。加权能把不那么像的提到前面，候选多了或少了，名次就跟着上文的长短、删掉多少条变，
+   * 所以候选逐条对着历史核。
    * 同模型：queryModelId 取自算查询向量的那个提供者；声明了时只留同模型的向量（存量向量按存量标记
    * 认定模型），未声明时不按模型过滤。
    * 准入：others-only 档过滤 AI 自身发言；存量旧向量无 role 字段，不等于 'assistant'，按对方对待。
@@ -519,15 +526,16 @@ async function run(caps: Caps): Promise<void> {
     query: string,
     topK: number,
     scope: {
-      storeSize: number;
       present: readonly string[];
       sessions: () => readonly string[];
       speakers: readonly UserIdentity[];
       signal?: AbortSignal;
       mem: MemoryService | undefined;
+      /** 见 unsettledIn */
+      unsettled(sessionId: string, m: Message): Promise<boolean>;
     },
   ): Promise<RankedHit[]> {
-    const { storeSize, present, signal, mem } = scope;
+    const { present, signal, mem } = scope;
     const provider = pinned(embedding);
     const { modelId: queryModelId } = provider;
     const queryVec = await provider.embed(query, { signal });
@@ -549,23 +557,28 @@ async function run(caps: Caps): Promise<void> {
       for (;;) {
         for (; candidates.length < candidateCount && taken < found.length; taken++)
           if (stands(found[taken])) candidates.push(found[taken]);
-        if (candidates.length >= candidateCount || found.length < limit || limit >= storeSize) return;
-        limit = Math.min(limit * 4 || candidateCount + present.length, storeSize);
+        if (candidates.length >= candidateCount || found.length < limit) return;
+        // 每次现取：算查询向量、核历史的途中库会变大
+        const size = await vectorstore.use.size();
+        if (limit >= size) return;
+        limit = Math.min(limit * 4 || candidateCount + present.length, size);
         found = await vectorstore.use.search(queryVec, limit, { sessionId: sessions });
         taken = 0;
         candidates = [];
       }
     }
     await refill();
-    const legacy = queryModelId && mem ? await queueMarker(() => loadLegacyModelId(mem, queryModelId)) : undefined;
+    const legacy = queryModelId && mem ? await queueMarker(mem, () => loadLegacyModelId(mem, queryModelId)) : undefined;
     const now = Date.now();
     const seen = new Map<string, SeenHistory>();
     // 按角色、模型不收的也核，它们同样占着候选
     for (;;) {
       const known = absent.size;
-      for (const c of candidates)
-        if (mem && wanted.has(c.metadata.sessionId as string) && (await isDeleted(mem, c, found, seen, signal)))
-          absent.add(position(c));
+      for (const c of candidates) {
+        const sid = c.metadata.sessionId as string;
+        const at = mem && wanted.has(sid) && (await lookUp(mem, c, found, seen, signal));
+        if (at && (at === 'deleted' || (await scope.unsettled(sid, at)))) absent.add(position(c));
+      }
       if (absent.size === known) break;
       await refill();
     }
@@ -728,7 +741,8 @@ async function run(caps: Caps): Promise<void> {
     return m.role === 'notice' && DIRECTIVE_KINDS.includes(m.kind ?? '') && !m.metadata?.[WellKnownMetadataKeys.Source];
   }
 
-  async function embed(sessionId: string, message: Message, signal: AbortSignal) {
+  /** 一条消息该有的那一条向量：元数据，与怎样算向量。没有可收的正文时没有 */
+  function entry(sessionId: string, message: Message) {
     const assistant = message.role === 'assistant';
     // 对方的存档正文已含发送者前缀、引用和附件描述。自己的回复取可见正文，只在向量化时加前缀。
     const content = indexedContent(message);
@@ -741,7 +755,6 @@ async function run(caps: Caps): Promise<void> {
     const provider = pinned(embedding);
     const { modelId } = provider;
     const text = assistant ? prefixSender(content, nickname, userId) : content;
-    const vec = await provider.embed(text, { signal });
     const metadata: Record<string, unknown> = {
       sessionId,
       role: assistant ? 'assistant' : 'user',
@@ -759,136 +772,120 @@ async function run(caps: Caps): Promise<void> {
     const senderLabel = fact(WellKnownMetadataKeys.SenderLabel);
     if (!assistant && senderLabel) metadata[WellKnownMetadataKeys.SenderLabel] = senderLabel;
     if (modelId) metadata.modelId = modelId;
-    return { vec, metadata };
+    return { metadata, embed: (signal: AbortSignal) => provider.embed(text, { signal }) };
   }
 
+  /** 照此刻选中的那家记忆后端收录，没有后端时没有 */
   let progress: ReturnType<typeof createProgress> | undefined;
-  // 交接期间新后端已经能发通知。等它挂上再处理，期间再次切换的通知不能转交给另一家。
-  const waiting = new Set<() => void>();
-  function wake() {
-    for (const resolve of waiting) resolve();
-    waiting.clear();
-  }
-  async function pendingTracker(mem = selectedMemory()) {
-    if (!mem || lifecycle.use.signal.aborted) return;
-    await new Promise<void>(resolve => waiting.add(resolve));
-    if (selectedMemory() === mem) return progress;
-  }
-  lifecycle.use.signal.addEventListener('abort', wake, { once: true });
-  memory.watch(() => {
-    if (!memory.present) wake();
-  });
-  memory.follow(mem => {
-    const controller = new AbortController();
-    const tracker = createProgress({
-      memory: mem,
-      store: () => pinned(vectorstore),
-      listSessions: () => (sessionManager.present ? sessionManager.use.listSessions().map(s => s.id) : undefined),
-      indexable,
-      embed,
-      ...cfg.indexing,
-      logger: logger.use,
-      signal: lifecycle.use.signal,
-      backendSignal: controller.signal,
+  const changing = new Set<Promise<unknown>>();
+  /** 各家后端先前那一份收录 */
+  const previous = new WeakMap<MemoryService, { stopped: Promise<unknown>; floor: number }>();
+  /**
+   * 收录跟着选中的后端换：换走的那一刻旧的停、新的建。一次跟随只管一家：它的清理要等旧的把进度存下，提供旧的那一家的插件也等着，
+   * 新的一家不能跟着等，另开一次跟随当场挂上
+   */
+  function track() {
+    const leave = memory.follow(mem => {
+      const home = selectedMemory()!;
+      const controller = new AbortController();
+      const tracker = createProgress({
+        memory: mem,
+        store: () => pinned(vectorstore),
+        listSessions: () => (sessionManager.present ? sessionManager.use.listSessions().map(s => s.id) : undefined),
+        indexable,
+        entry,
+        ...cfg.indexing,
+        logger: logger.use,
+        signal: lifecycle.use.signal,
+        backendSignal: controller.signal,
+        changing,
+        previous: previous.get(home),
+      });
+      progress = tracker;
+      void tracker.load();
+      return () => {
+        progress = undefined;
+        resetMarker();
+        const stopping = lifecycle.use.signal.aborted;
+        if (!stopping) controller.abort(new TextError(t('clearSwitched')));
+        const stopped = tracker.stop();
+        previous.set(home, { stopped, floor: tracker.floor });
+        leave();
+        if (!stopping) track();
+        return stopped;
+      };
     });
-    progress = tracker;
-    wake();
-    void tracker.start();
-    return () => {
-      progress = undefined;
-      void queueMarker(resetMarker);
-      // 换后端时保留原实例，等已经开始的写入更新完恢复记录，下一家再开始读取。
-      if (!lifecycle.use.signal.aborted) controller.abort();
-      return tracker.stop();
-    };
-  });
+  }
+  track();
 
-  events.use.on('message-archive:written', async ({ sessionId, message }) =>
-    (progress ?? (await pendingTracker()))?.written(sessionId, message.timestamp),
+  events.use.on('message-archive:written', ({ sessionId, message }) =>
+    progress?.written(sessionId, message.timestamp, !isPersonSpeech(message)),
   );
-  events.use.on('inbound:message:archived', async ({ sessionId, archivedMessage }) =>
-    (progress ?? (await pendingTracker()))?.finalized(sessionId, archivedMessage.timestamp),
+  events.use.on('inbound:message:archived', ({ sessionId, archivedMessage }) =>
+    progress?.finalized(sessionId, archivedMessage.timestamp),
   );
   events.use.on('memory:messages-rewritten', async ({ sessionId, messages }) => {
-    const tracker = progress ?? (await pendingTracker());
-    await Promise.all(messages.map(m => tracker?.rewritten(sessionId, m.timestamp)));
+    await Promise.all(messages.map(m => progress?.rewritten(sessionId, m.timestamp)));
   });
   events.use.on('memory:messages-inserted', async ({ sessionId, timestamps }) => {
-    const tracker = progress ?? (await pendingTracker());
-    await Promise.all(timestamps.map(ts => tracker?.inserted(sessionId, ts)));
+    await Promise.all(timestamps.map(ts => progress?.inserted(sessionId, ts)));
   });
-  events.use.on('memory:messages-deleted', async ({ sessionId, timestamps }) =>
-    (progress ?? (await pendingTracker()))?.deleted(sessionId, timestamps),
-  );
-  events.use.on('session:deleted', async id => (progress ?? (await pendingTracker()))?.forget(id));
+  events.use.on('memory:messages-deleted', ({ sessionId, timestamps }) => progress?.deleted(sessionId, timestamps));
+  events.use.on('session:deleted', id => progress?.forget(id));
 
   // === 统一记忆清除（登记 vector 类型，/clear -t 才选得中）===
 
   contributions.use.contribute('memory:clear-type', { id: 'vector', label: t('displayName') });
   hooks.use.middleware('memory:clear', async (data, next) => {
+    if (data.types && !data.types.includes('vector')) return next();
     const withHistory = !data.types || data.types.includes('context');
-    const withVectors = !data.types || data.types.includes('vector');
-    if (!withHistory && !withVectors) return next();
     const mem = selectedMemory();
-    const tracker = progress ?? (await pendingTracker(mem));
     const id = data.scope === 'all' ? undefined : data.sessionId;
-    const resume = tracker?.pause(id, withHistory);
-    const finish = async () => {
-      try {
-        await next();
-        if (historyCleared(data)) await tracker?.historyCleared(id);
-      } finally {
-        resume?.();
-      }
-    };
-    if (!withVectors) return finish();
+    // 历史也清完才接着收：两步之间写进历史的一句随后也清掉
+    const hold = progress?.hold(id, withHistory);
 
     try {
+      // 清到了哪里记在后端里，记不下的之后会收回来
+      if (!hold || !mem) throw new TextError(t('clearWithoutMemory'));
       const store = pinned(vectorstore);
       if (data.scope === 'all') {
-        const wipe = () => store.clear().then(() => store.save());
-        await (tracker?.clear(undefined, false, wipe) ?? wipe());
-        await dropLegacyModel(mem);
+        await hold.clear(() => store.clear().then(() => store.save()));
+        // 删没删成不影响清空的结果，不等
+        void dropLegacyModel(mem);
         data.results.push({ source: 'vector', type: 'vector', success: true, message: t('clearedAll') });
         logger.use.info('向量记忆已全部清空');
       } else if (data.sessionId) {
         const { sessionId } = data;
-        if (store.deleteByFilter) {
-          const wipe = async () => {
-            const count = await store.deleteByFilter!({ sessionId });
-            await store.save();
-            return count;
-          };
-          const deleted = await (tracker?.clear(sessionId, withHistory, wipe) ?? wipe());
-          data.results.push({
-            source: 'vector',
-            type: 'vector',
-            success: true,
-            message: t('clearedSession', { count: deleted }),
-          });
-          logger.use.info(`向量记忆已清空: session=${data.sessionId}, 删除 ${deleted} 条向量`);
-        } else {
-          // 不支持按条件删除时报告跳过、不报成功：报成「已清空 0 条」会让用户以为这个会话的向量已经清掉。
-          logger.use.warn('当前向量存储不支持按条件删除，会话级向量清空跳过');
-          data.results.push({
-            source: 'vector',
-            type: 'vector',
-            success: false,
-            message: t('clearUnsupported'),
-          });
-        }
+        const deleted = await hold.clear(async () => {
+          const count = await store.deleteByFilter({ sessionId });
+          await store.save();
+          return count;
+        });
+        data.results.push({
+          source: 'vector',
+          type: 'vector',
+          success: true,
+          message: t('clearedSession', { count: deleted }),
+        });
+        logger.use.info(`向量记忆已清空: session=${data.sessionId}, 删除 ${deleted} 条向量`);
       }
     } catch (err) {
       data.results.push({
         source: 'vector',
         type: 'vector',
         success: false,
-        message: t('clearFailed', { error: textOf(err) }),
+        message: t('clearFailed', {
+          error: err === lifecycle.use.signal.reason ? t('clearWhileStopping') : textOf(err),
+        }),
       });
       logger.use.warn('向量清空失败:', err);
     }
 
-    await finish();
+    try {
+      await next();
+    } finally {
+      hold?.release();
+    }
   });
 
   // === 检索并注入上下文（agent:prompt 贡献 / turn-context 槽：按这一轮的输入检索、每轮必变，落历史后护前缀缓存）===
@@ -933,10 +930,12 @@ async function run(caps: Caps): Promise<void> {
           const take = accessOf(sessionManager, curSessionId, id, 'read');
           return take.ok && take.passive;
         };
+        // 这一轮的截断点是第一条输入的位置
+        const unsettled = unsettledIn(curSessionId, () => placeOf(data.inputs[0].message) ?? Number.NEGATIVE_INFINITY);
         const topResults = await rankCandidates(query, cfg.search.topK, {
-          storeSize,
           present,
           mem,
+          unsettled,
           signal: data.signal,
           sessions: () =>
             crossRecall ? sessionsWhere(curSessionId, passive) : sessionTreeOf(curSessionId, sessionManager),
@@ -953,16 +952,13 @@ async function run(caps: Caps): Promise<void> {
             : new Map<string, PivotWindow>();
         const collected: Message[] = [];
 
-        // 扩窗带出的邻居另不收当前会话里这一轮截断点（第一条输入的位置）之后一到就记下、还没补成最终样子的（见 unsettled）
-        const cut = placeOf(data.inputs[0].message) ?? Number.NEGATIVE_INFINITY;
-
         for (const [sid, { sorted, pivots }] of windows) {
           // 重叠窗口按历史下标合并，同毫秒仍按写入顺序呈现。
           const indices = new Set<number>();
           for (const { pivot } of pivots.values()) {
             for (const i of windowIndices(sorted, pivot, W, true)) {
               const m = sorted[i];
-              if (present.includes(`${sid}|${m.timestamp}`) || unsettled(sid, m, curSessionId, cut)) continue;
+              if (present.includes(`${sid}|${m.timestamp}`) || (await unsettled(sid, m))) continue;
               indices.add(i);
             }
           }
@@ -1106,12 +1102,26 @@ async function run(caps: Caps): Promise<void> {
         callCtx.signal?.throwIfAborted();
         if (storeSize === 0) return empty('向量库为空');
 
+        // 工具没有这一轮的输入，取存下来的最后一条回合记录的截断点（schema-message 的 settledBefore）：比这一轮的早，之间到的话已在
+        // 交给模型的上文里。一次召回只取一遍；取不出来时还没补成最终样子的都不收，别的照给
+        let lastCut: Promise<number> | undefined;
+        const readCut = async () => {
+          const keep = (m: Message): m is Message => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined;
+          try {
+            return settledBefore(mem ? await recentBefore(mem, curSessionId, { limit: 1, keep }) : []);
+          } catch (err) {
+            callCtx.signal?.throwIfAborted();
+            logger.use.warn(`读回合截断点失败，还没定稿的都不召回 (session=${curSessionId}):`, err);
+            return Number.NEGATIVE_INFINITY;
+          }
+        };
+        const unsettled = unsettledIn(curSessionId, () => (lastCut ??= readCut()));
         // 与被动注入同一排序：对调用者本人相关的命中同样加权。调用者是物理发言者，这一轮几个人说话时没有，不加权（被动注入按各条
         // 输入的发言者加权）
         const top = await rankCandidates(query, requestedTopK, {
-          storeSize,
           present: [],
           mem,
+          unsettled,
           signal: callCtx.signal,
           sessions: () => sessionsWhere(curSessionId, search.includes),
           speakers: platform && userId ? [{ platform, userId }] : [],
@@ -1125,22 +1135,12 @@ async function run(caps: Caps): Promise<void> {
         const contexts = new Map<RankedHit, { match?: Message; neighbors: CtxEntry[] }>();
         if (effectiveWindow > 0 && mem) {
           const windows = await loadPivotWindows(mem, top, effectiveCrossSession, curSessionId, callCtx.signal);
-          // 扩窗带出的邻居不给当前会话里截断点之后一到就记下、还没补成最终样子的（见 unsettled）。工具没有这一轮的输入，取存下来的
-          // 最后一条回合记录的截断点（schema-message 的 settledBefore）：比这一轮的早，之间到的话已在交给模型的上文里
-          const records = windows.has(curSessionId)
-            ? await recentBefore(mem, curSessionId, {
-                limit: 1,
-                keep: (m): m is Message => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined,
-              })
-            : [];
-          callCtx.signal?.throwIfAborted();
-          const cut = settledBefore(records);
           for (const [sid, { sorted, pivots }] of windows) {
             for (const [hit, { pivot, match }] of pivots) {
               const ctxArr: CtxEntry[] = [];
               for (const i of windowIndices(sorted, pivot, effectiveWindow, false)) {
                 const m = sorted[i];
-                if (unsettled(sid, m, curSessionId, cut)) continue;
+                if (await unsettled(sid, m)) continue;
                 ctxArr.push({
                   role: m.role,
                   text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
@@ -1149,6 +1149,7 @@ async function run(caps: Caps): Promise<void> {
               contexts.set(hit, { match, neighbors: ctxArr });
             }
           }
+          callCtx.signal?.throwIfAborted();
         }
 
         const results = top.map(r => {

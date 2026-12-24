@@ -17,7 +17,7 @@ import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 向量记忆停下时放掉排着的、中止在途的；下一次启动（停用之后再启用，或崩溃之后重启）从记下的进度起补收。
-// 进度按会话各记一个（记忆元数据的 memory-vector-progress，键是会话 id）：这个会话里时间戳不超过它、该收录的都已落定。
+// 进度每个会话一份（记忆元数据的 memory-vector-progress，键是会话 id）：读到了哪里（upTo），与还没收好的几处（add 等，待办）。
 // 记忆、向量库与向量化都是内存里的替身，存档由用例直接发它会发的事件；按时间读一页最多 2 条，翻页也走到。
 // ════════════════════════════════════════════════════════════
 
@@ -92,7 +92,11 @@ function fakeMemory() {
     put,
     meta,
     writing,
-    progress: (sessionId: string) => meta.get(id(PROGRESS, sessionId))?.upTo as number | undefined,
+    /** 该收录的都已收好的最后位置：第一处待办之前 */
+    progress(sessionId: string) {
+      const doc = meta.get(id(PROGRESS, sessionId)) as { upTo: number; add?: number[] } | undefined;
+      return doc && Math.min(doc.upTo, ...(doc.add ?? []).map(ts => ts - 1));
+    },
     setProgress: (sessionId: string, upTo: number) => void meta.set(id(PROGRESS, sessionId), { upTo }),
     setFloor: (at: number) => void meta.set(FLOOR, { at }),
     /** 闸住读页，交回放行 */
@@ -117,17 +121,19 @@ function fakeMemory() {
 }
 
 /** 向量库：条目只记元数据 */
-function fakeStore({ deleteByFilter = true }: { deleteByFilter?: boolean }) {
+function fakeStore() {
   const entries: Array<Record<string, unknown>> = [];
-  const service = {
-    async add(_vector: number[], metadata: Record<string, unknown>) {
+  const matches = (entry: Record<string, unknown>, filter: Record<string, unknown>) =>
+    Object.entries(filter).every(([k, v]) => [v].flat().includes(entry[k]));
+  const service: VectorStoreService = {
+    async add(_vector, metadata) {
       entries.push(metadata);
     },
     async search() {
       return [];
     },
-    async list(filter: Record<string, unknown>) {
-      return entries.filter(e => Object.entries(filter).every(([k, v]) => e[k] === v));
+    async list(filter) {
+      return entries.filter(e => matches(e, filter));
     },
     async size() {
       return entries.length;
@@ -135,18 +141,14 @@ function fakeStore({ deleteByFilter = true }: { deleteByFilter?: boolean }) {
     async clear() {
       entries.length = 0;
     },
+    async deleteByFilter(filter) {
+      const before = entries.length;
+      const kept = entries.filter(e => !matches(e, filter));
+      entries.splice(0, entries.length, ...kept);
+      return before - kept.length;
+    },
     async save() {},
-    ...(deleteByFilter
-      ? {
-          async deleteByFilter(filter: Record<string, unknown>) {
-            const before = entries.length;
-            const kept = entries.filter(e => !Object.entries(filter).every(([k, v]) => e[k] === v));
-            entries.splice(0, entries.length, ...kept);
-            return before - kept.length;
-          },
-        }
-      : {}),
-  } as VectorStoreService;
+  };
   /** 一个会话里各条的正文，按时间戳排 */
   const contents = (sessionId = S) =>
     entries
@@ -195,9 +197,9 @@ type Fakes = {
   store: ReturnType<typeof fakeStore>;
   embedder: ReturnType<typeof fakeEmbedder>;
 };
-const fakes = (opts: { deleteByFilter?: boolean } = {}): Fakes => ({
+const fakes = (): Fakes => ({
   memory: fakeMemory(),
-  store: fakeStore(opts),
+  store: fakeStore(),
   embedder: fakeEmbedder(),
 });
 
@@ -404,100 +406,13 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     await until(() => expect(withSessions.memory.progress(OTHER)).toBe(BASE + 1));
   });
 
-  it('向量存储不支持按条件删除：不补收，warn 一次，实时收录照常、位置照记', async () => {
-    const f = fakes({ deleteByFilter: false });
-    f.memory.setFloor(BASE - 100);
-    f.memory.setProgress(S, BASE);
-    f.memory.put(S, said(BASE + 1, '存量'));
-    const w = await start(f);
-    await w.archive.inbound(said(BASE + 2, '新消息'));
-    await until(() => expect(f.memory.progress(S)).toBe(BASE + 2));
-    expect(f.store.contents()).toEqual(['新消息']);
-    f.memory.put(OTHER, said(BASE + 1, '没有进度的存量'));
-    await w.archive.write(replied(BASE + 2, '首次写入'), OTHER);
-    f.memory.put(OTHER, said(BASE + 3, '通知尚未送达'));
-    await w.archive.write(replied(BASE + 4, '再次写入'), OTHER);
-    await until(() => expect(f.memory.progress(OTHER)).toBe(BASE + 4));
-    expect(f.store.contents(OTHER)).toEqual(['首次写入', '通知尚未送达', '再次写入']);
-    expect(
-      w.logs.warn.filter(line => line.includes('向量存储不支持按条件删除') && line.includes('不补收')),
-    ).toHaveLength(1);
-  });
-
-  it('不支持按条件删除时，失败的一条告警后越过，不留重做记录', async () => {
-    const f = fakes({ deleteByFilter: false });
-    f.memory.setProgress(S, BASE);
-    const w = await start(f);
-    vi.spyOn(f.embedder.service, 'embed').mockRejectedValueOnce(new Error('嵌入失败'));
-    await w.archive.inbound(said(BASE + 1, '失败的'));
-    await until(() => expect(f.memory.progress(S)).toBe(BASE + 1));
-    expect(w.logs.warn.filter(line => line.includes('嵌入失败'))).toHaveLength(1);
-    expect(await f.memory.service.listMetadata('memory-vector-rewrites')).toEqual([]);
-    await w.archive.inbound(said(BASE + 2, '新消息'));
-    await until(() => expect(f.memory.progress(S)).toBe(BASE + 2));
-    expect(f.store.contents()).toEqual(['新消息']);
-  });
-
-  it.each([
-    '读得出进度',
-    '读不出进度',
-  ])('不支持按条件删除时，只报了插入的会话不从插入处读：它之后收过的不重收（%s）', async progress => {
-    const f = fakes({ deleteByFilter: false });
-    if (progress === '读不出进度')
-      vi.spyOn(f.memory.service, 'listMetadata').mockRejectedValueOnce(new Error('读失败'));
-    f.memory.setProgress(S, BASE + 3);
-    f.memory.put(S, said(BASE + 3, '收过的'));
-    const { app, archive } = await start(f);
-    f.memory.put(S, said(BASE + 1, '插入的'));
-    await app.bind({ events }).events.use.emit('memory:messages-inserted', { sessionId: S, timestamps: [BASE + 1] });
-    await archive.write(said(BASE + 5, '新消息'));
-    await until(() => expect(f.store.contents()).toEqual(['新消息']));
-  });
-
-  it('不支持按条件删除时回滚：告警说向量留着，不留重做记录；之后照旧从首次写入开始读', async () => {
-    const f = fakes({ deleteByFilter: false });
-    f.memory.setFloor(BASE - 100);
-    f.memory.put(S, said(BASE + 1, '存量'));
-    const { app, archive, logs } = await start(f);
-    logs.warn.length = 0;
-    await app.bind({ events }).events.use.emit('memory:messages-deleted', { sessionId: S, timestamps: [BASE] });
-    expect(logs.warn).toEqual(['当前向量存储不支持按条件删除，回滚掉的消息的向量留着']);
-    expect(await f.memory.service.listMetadata('memory-vector-rewrites')).toEqual([]);
-    await archive.write(said(BASE + 5, '新消息'));
-    await until(() => expect(f.store.contents()).toEqual(['新消息']));
-
-    logs.warn.length = 0;
-    await app.bind({ events }).events.use.emit('memory:messages-deleted', { sessionId: S, timestamps: [BASE + 5] });
-    expect(logs.warn).toEqual(['当前向量存储不支持按条件删除，回滚掉的消息的向量留着']);
-  });
-
-  it('不支持按条件删除时删会话：不留待删的记录', async () => {
-    const f = fakes({ deleteByFilter: false });
-    const { app, archive } = await start(f);
-    await archive.write(said(BASE + 5, '新消息'));
-    await until(() => expect(f.store.contents()).toEqual(['新消息']));
-    await app.bind({ events }).events.use.emit('session:deleted', S);
-    expect(await f.memory.service.listMetadata('memory-vector-rewrites')).toEqual([]);
-  });
-
   it('没见过的会话只报了插入：第一次写入时从首次启用的时刻读起，插入的一并收录', async () => {
     const f = fakes();
     const { app, archive } = await start(f);
     f.memory.put(S, said(BASE + 1, '插入的'));
     await app.bind({ events }).events.use.emit('memory:messages-inserted', { sessionId: S, timestamps: [BASE + 1] });
-    await archive.write(said(BASE + 5, '新消息'));
+    await archive.inbound(said(BASE + 5, '新消息'));
     await until(() => expect(f.store.contents()).toEqual(['插入的', '新消息']));
-  });
-
-  it('不支持按条件删除时从首次写入开始读，进度不能倒退', async () => {
-    const f = fakes({ deleteByFilter: false });
-    f.memory.setFloor(BASE - 100);
-    f.memory.setProgress(S, BASE + 5);
-    const w = await start(f);
-    await w.archive.write(replied(BASE + 2, '位置靠前'));
-    await flush();
-    expect(f.store.contents()).toEqual(['位置靠前']);
-    expect(f.memory.progress(S)).toBe(BASE + 5);
   });
 
   it('实时与补收对该不该收录的判断一致：存档写出的每一种记录，两条路的结论相同', async () => {
