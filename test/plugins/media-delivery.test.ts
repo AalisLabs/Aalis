@@ -27,15 +27,20 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-/** analyze_image 直通分支的远端下载桩：只替换 safeFetchBuffer，其余走原实现；seen 记下下载的网址，next 为空时按下载失败抛错 */
+/**
+ * analyze_image 直通分支的远端下载桩：只替换 safeFetchBuffer，其余走原实现；seen 记下下载的网址，signal 是最近一次交来的中止信号，
+ * next 为空时按下载失败抛错
+ */
 const download = vi.hoisted(() => ({
   next: null as Uint8Array | null,
   seen: [] as string[],
+  signal: undefined as AbortSignal | undefined,
 }));
 vi.mock(import('../../packages/plugin-media/src/safe-fetch.js'), async importOriginal => ({
   ...(await importOriginal()),
-  safeFetchBuffer: async (url: string) => {
+  safeFetchBuffer: async (url: string, signal?: AbortSignal) => {
     download.seen.push(url);
+    download.signal = signal;
     if (!download.next) throw new Error('上游返回 404');
     return Buffer.from(download.next);
   },
@@ -214,18 +219,23 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     setMediaRuntime({ proc: {} as never, storage: {} as never, network: {} as never });
     const { result, calls } = await withTool('main', true, url);
     expect(download.seen.at(-1)).toBe(url);
+    expect(download.signal, '下载随这次调用中止').toBeInstanceOf(AbortSignal);
     expect(calls).toHaveLength(0);
     expect(result.images).toEqual([`data:image/png;base64,${image.toString('base64')}`]);
     expect(JSON.parse(result.content)).toMatchObject({ ok: true, image: url });
   });
 
   it.each([
-    ['下载失败', null],
-    ['下到的不是图片', Buffer.from('<!doctype html><p>placeholder</p>')],
-  ])('passthrough + 远端%s：工具层返回错误，不交给主请求', async (_label, next) => {
+    ['下载失败：写明主机名与原因，不带网址', null, '图片没取到（example.invalid）：上游返回 404'],
+    [
+      '下到的不是图片：只说不是图片',
+      Buffer.from('<!doctype html><p>placeholder</p>'),
+      '目标不是图片（文件内容不是受支持的图片格式）',
+    ],
+  ])('passthrough + 远端%s，不交给主请求', async (_label, next, error) => {
     download.next = next;
     const { result, calls } = await withTool('main', true, 'https://example.invalid/404');
-    expect(JSON.parse(result.content).error).toMatch(/无法下载/);
+    expect(JSON.parse(result.content)).toEqual({ error });
     expect(result.images).toBeUndefined();
     expect(calls).toHaveLength(0);
   });
@@ -255,7 +265,7 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     const url = 'https://example.invalid/cat.png';
     const { result } = await withTool('main', true, `[图片 | ref:${url}]`);
     expect(download.seen.at(-1)).toBe(url);
-    expect(JSON.parse(result.content).error).toMatch(/无法下载/);
+    expect(JSON.parse(result.content).error).toBe('图片没取到（example.invalid）：上游返回 404');
   });
 
   it('passthrough + 调用方接图（agent 循环）：图片随结果交给主模型，识别模型一次不调；content 对后续回合也成立', async () => {
@@ -425,11 +435,12 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
   });
 
   it.each([
-    ['文本', YAML],
-    ['音频', MP3],
-  ])('扩展名是 .png、内容是%s：用本工具的话拒，不交给识别模型', async (_label, content) => {
+    ['文本', YAML, 'model'],
+    ['音频', MP3, 'model'],
+    ['文本', YAML, 'main'],
+  ] as const)('扩展名是 .png、内容是%s：用本工具的话拒，不交给模型', async (_label, content, visionMode) => {
     const { result, calls } = await analyze({ 'attachments:/s/fake.png': content }, 'attachments:/s/fake.png', {
-      visionMode: 'model',
+      visionMode,
     });
     expect(JSON.parse(result.content).error).toBe('目标不是图片（文件内容不是受支持的图片格式）');
     expect(calls).toHaveLength(0);

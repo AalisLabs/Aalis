@@ -10,7 +10,7 @@ import type { Logger, ProviderEntry, ServiceSelection } from '@aalis/core';
 import { asText, type TextRef, toSource } from '@aalis/schema-i18n';
 import type { Message, MessageAttachment } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';
-import { materializeAttachment, transcodeAudioToWav } from './ffmpeg.js';
+import { materializeAttachment, SourceUnread, transcodeAudioToWav } from './ffmpeg.js';
 import { getMediaRuntime } from './runtime.js';
 import { t } from './texts.js';
 
@@ -220,10 +220,12 @@ function readMaterialized({ uri, path }: { uri?: string; path: string }): Promis
  * input_audio.format，没写明的拒收。Message.audios 是 string[]，data URL 照样合法
  */
 async function audioToBase64(data: string, signal: AbortSignal): Promise<string> {
-  const mat = await materializeAttachment(data, signal);
-  if (!mat) throw new Error(`无法物化音频附件：${data.slice(0, 80)}`);
+  const mat = await materializeAttachment(data, '音频', signal);
   try {
-    const buf = Buffer.from(await readMaterialized(mat));
+    const bytes = await readMaterialized(mat).catch(err => {
+      throw new SourceUnread('音频', data, err);
+    });
+    const buf = Buffer.from(bytes);
     const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
 
     // 这几种原样交出、写明判定出的类型，不转码；模型插件不收的类型由它自己报错（Ollama 的兼容接口只收 wav 与 mp3）

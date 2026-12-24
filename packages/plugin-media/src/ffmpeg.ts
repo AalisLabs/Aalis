@@ -6,45 +6,63 @@
 // ============================================================
 
 import { Buffer } from 'node:buffer';
+import { describeError } from '@aalis/api-llm';
 import { inlineBase64 } from '@aalis/api-media';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
+import { toSource } from '@aalis/schema-i18n';
 import { detectMediaFormat, FILE_HEAD_BYTES, isAnimatedImage, type MediaFormatName } from '@aalis/util-file-signature';
 import { getMediaRuntime } from './runtime.js';
-import { DownloadTooLarge, safeFetchBuffer } from './safe-fetch.js';
+import { safeFetchBuffer } from './safe-fetch.js';
 
 /** 要抽帧的媒体：视频容器，或多帧的 GIF、APNG 与动态 WebP；单帧的 GIF 与别的图片按静图。扩展名与写着的类型都不看 */
 export function needsFrames(bytes: Uint8Array): boolean {
   return detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.kind === 'video' || isAnimatedImage(bytes);
 }
 
-/** 静图只按文件头确定类型，按读到的字节转成 data URL。 */
+/** 静图只按文件头确定类型，按读到的字节转成 data URL；不是图片的抛出。 */
 export function staticImageSource(
-  data: string,
-  bytes: Uint8Array | null,
+  bytes: Uint8Array,
   validate?: (bytes: Uint8Array, format: MediaFormatName) => void,
 ): string {
-  const format = bytes && detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
-  if (bytes && format?.kind === 'image') {
-    validate?.(bytes, format.format);
-    return `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`;
-  }
-  if (isWebUrl(data)) throw new Error(`网址没取到图片的字节，这张不交给模型：${data}`);
-  throw new Error('认不出格式或未读到图片，这张不交给模型');
+  const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
+  if (format?.kind !== 'image') throw new Error('目标不是图片（文件内容不是受支持的图片格式）');
+  validate?.(bytes, format.format);
+  return `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`;
 }
 
-/** 来源的字节：内联数据解码，文件、网址与存储地址分别由对应服务读。下载超限或中止时抛出原因，其余读取失败返回 null。 */
-export async function readSourceBytes(data: string, signal?: AbortSignal): Promise<Uint8Array | null> {
+/**
+ * 来源的字节没取到：what 是取的什么，data 是来源，cause 是底下的错。这句话进日志，也写进给她看的正文、群里她可能照着说：网址只写
+ * 主机名（路径与查询串里有签名，前面可能带账号密码），原因里已经有它的不重复；系统报错末尾的本机路径去掉；折成一行、去掉句号，
+ * 好接进别的句子
+ */
+export class SourceUnread extends Error {
+  constructor(what: string, data: string, cause: unknown) {
+    const reason = toSource(describeError(cause))
+      .replace(/https?:\/\/\S+/gi, url => URL.parse(url)?.hostname ?? '…')
+      .replace(/\s+/g, ' ')
+      .replace(/, \w+ '.*'/, '')
+      .replace(/。$/, '');
+    // 不是网址的没有主机名，是空串，同样不写
+    const host = URL.parse(data)?.hostname ?? '';
+    super(`${what}没取到${reason.includes(host) ? '' : `（${host}）`}：${reason}`);
+  }
+}
+
+/**
+ * 来源的字节：内联数据解码，文件、网址与存储地址分别由对应服务读。没取到时抛 {@link SourceUnread}（what 是取的什么），中止时抛
+ * 中止原因
+ */
+export async function readSourceBytes(data: string, what: string, signal?: AbortSignal): Promise<Uint8Array> {
   try {
     const payload = inlineBase64(data);
     if (payload) return Buffer.from(payload, 'base64');
     if (data.startsWith('file://')) return await getMediaRuntime().proc.readExternalFile(data);
     if (isWebUrl(data)) return await safeFetchBuffer(data, signal);
     if (isStorageUri(data)) return (await getMediaRuntime().storage.readFile(data)) as Uint8Array;
-    return null;
+    throw new Error('来源不是能读的地址或内联数据');
   } catch (err) {
     signal?.throwIfAborted();
-    if (err instanceof DownloadTooLarge) throw err;
-    return null;
+    throw new SourceUnread(what, data, err);
   }
 }
 
@@ -181,34 +199,27 @@ export async function materializeBytes(
   }
 }
 
-/** file:// 和能解析成本地路径的存储地址直接返回路径，内联数据和网址内容写到临时文件。下载中止时抛中止原因 */
+/**
+ * file:// 和存储地址直接返回本地路径，内联数据和网址内容写到临时文件。没取到时抛 {@link SourceUnread}（what 是取的什么），下载中止时
+ * 抛中止原因
+ */
 export async function materializeAttachment(
   data: string,
+  what: string,
   signal?: AbortSignal,
-): Promise<{ path: string; uri?: string; cleanup: () => Promise<void> } | null> {
-  const { storage } = getMediaRuntime();
-  try {
-    const payload = inlineBase64(data);
-    if (payload) return await materializeBytes(Buffer.from(payload, 'base64'));
-    if (data.startsWith('file://')) {
-      return { path: data.slice('file://'.length), cleanup: async () => {} };
-    }
-    // 网址：受保护的下载（SSRF 防护、20 MiB 上限、15 秒超时）读进内存再落临时文件
-    if (isWebUrl(data)) {
-      return await materializeBytes(await safeFetchBuffer(data, signal));
-    }
-    // storage URI（如 attachments:/...）→ 解析到本地路径。
-    if (isStorageUri(data)) {
-      try {
-        return { path: await storage.resolveLocalPath(data, 'read'), uri: data, cleanup: async () => {} };
-      } catch {
-        /* fall through */
-      }
-    }
-    return null;
-  } catch {
-    // 中止不是取不到：抛中止原因，调用方停下
-    signal?.throwIfAborted();
-    return null;
+): Promise<{ path: string; uri?: string; cleanup: () => Promise<void> }> {
+  if (data.startsWith('file://')) {
+    return { path: data.slice('file://'.length), cleanup: async () => {} };
   }
+  if (isStorageUri(data)) {
+    try {
+      const path = await getMediaRuntime().storage.resolveLocalPath(data, 'read');
+      return { path, uri: data, cleanup: async () => {} };
+    } catch (err) {
+      throw new SourceUnread(what, data, err);
+    }
+  }
+  const local = await materializeBytes(await readSourceBytes(data, what, signal));
+  if (!local) throw new Error(`${what}写不进临时文件`);
+  return local;
 }

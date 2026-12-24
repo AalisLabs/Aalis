@@ -275,21 +275,129 @@ it.each([
   expect(stopped).toBe(true);
 });
 
-it('入站视频的描述位区分缺少来源和来源读不到', async () => {
+it('网址 15 秒没下载完时停下，原因写明是超时', async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchUntrusted = (_url: string, { signal }: { signal: AbortSignal }) =>
+      new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    setMediaRuntime({ storage: {} as never, proc: {} as never, network: { fetchUntrusted } as never });
+    const failure = expect(safeFetchBuffer('https://example.invalid/slow')).rejects.toThrow('15 秒内没有下载完');
+    await vi.advanceTimersByTimeAsync(15_000);
+    await failure;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** 本机存储里没有的文件：系统报错里带着本机路径 */
+const missing = async () => {
+  throw new Error("ENOENT: no such file or directory, realpath '/virtual/zz-home/it's here.bin'");
+};
+
+it('入站视频与语音的描述位区分缺少来源和来源没取到：没取到的写明原因，日志与报告同样，都不带本机路径', async () => {
   videoFiles();
-  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '画面' }), cfg);
+  const media = getMediaRuntime();
+  media.storage.resolveLocalPath = missing;
+  media.proc.readExternalFile = missing;
+  media.network = { fetchUntrusted: async () => new Response(null, { status: 404 }) } as never;
+  const logger = silentLogger();
+  const warn = vi.spyOn(logger, 'warn');
+  const caps = visionMediaCaps(logger, [visionLLM('p/both', () => '画面', ['vision', 'audio'])]);
+  const svc = new MediaServiceImpl(caps, { ...cfg, audio: { mode: 'enabled' } });
   const msg: IncomingMessage = {
     ...base,
     attachments: [
       { kind: 'video', data: '' },
       { kind: 'video', data: 'attachments:/s/missing.mp4' },
+      { kind: 'video', data: 'https://example.invalid/v?sig=zz-secret' },
+      { kind: 'audio', data: 'https://example.invalid/a?sig=zz-secret' },
+      { kind: 'audio', data: 'file:///virtual/zz-home/a.ogg' },
     ],
   };
-  await svc.processMessage(msg);
+  const report = await svc.processMessage(msg);
+  const reasons = [
+    '视频没取到：ENOENT: no such file or directory',
+    '视频没取到（example.invalid）：上游返回 404',
+    '音频没取到（example.invalid）：上游返回 404',
+    '音频没取到：ENOENT: no such file or directory',
+  ];
   expect(msg._attachmentDescriptions).toEqual([
-    expect.stringContaining('没有给出视频文件地址'),
-    expect.stringContaining('无法下载或读取视频文件内容'),
+    '[视频] 来源没有给出视频文件地址，无法获取内容',
+    `[视频：获取或识别失败（${reasons[0]}），内容未知]`,
+    `[视频：获取或识别失败（${reasons[1]}），内容未知]`,
+    `[音频：获取或识别失败（${reasons[2]}），内容未知]`,
+    `[音频：获取或识别失败（${reasons[3]}），内容未知]`,
   ]);
+  expect(report.items.slice(1).map(item => item.error)).toEqual(reasons);
+  expect(warn.mock.calls.map(([line]) => String(line).replace(/^.*?: |（session=.*$/g, ''))).toEqual(reasons);
+});
+
+it('describeVideo 取不到视频时告警写明原因、回空串', async () => {
+  setMediaRuntime({
+    storage: { resolveLocalPath: missing } as never,
+    proc: {} as never,
+    network: {} as never,
+  });
+  const logger = silentLogger();
+  const warn = vi.spyOn(logger, 'warn');
+  const svc = new MediaServiceImpl(recognitionCaps(logger, { see: () => '画面' }), cfg);
+  expect(await svc.describeVideo('attachments:/s/gone.mp4')).toBe('');
+  expect(warn.mock.calls).toEqual([
+    ['describeVideo 失败 url=attachments:/s/gone.mp4: 视频没取到：ENOENT: no such file or directory'],
+  ]);
+});
+
+it.each<[what: string, data: string, failure: () => unknown, reason: string]>([
+  [
+    '连不上：带上底层的原因，主机名已在原因里的不重复',
+    'https://img.invalid/a.png?sig=zz-secret',
+    () => new TypeError('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND img.invalid') }),
+    '图片没取到：fetch failed ← getaddrinfo ENOTFOUND img.invalid',
+  ],
+  [
+    '原因里的网址只留主机名，换行折成空格',
+    'https://img.invalid/a.png?sig=zz-secret',
+    () => new TypeError('转到\nHTTPS://u:p@cdn.invalid/a.png?sig=zz-secret 又转到 https://b.invalid/?sig=zz-secret'),
+    '图片没取到（img.invalid）：转到 cdn.invalid 又转到 b.invalid',
+  ],
+  [
+    '网址写得不对：整个去掉',
+    'https://img.invalid:99999/a.png?sig=zz-secret',
+    () => new Error('https://img.invalid:99999/a.png?sig=zz-secret 不是网址。'),
+    '图片没取到：… 不是网址',
+  ],
+  ['不是能读的地址：不照写它', 'zz-secret', () => undefined, '图片没取到：来源不是能读的地址或内联数据'],
+])('图片取不到的原因：%s', async (_what, data, failure, reason) => {
+  const fetchUntrusted = async () => {
+    throw failure();
+  };
+  setMediaRuntime({ storage: {} as never, proc: {} as never, network: { fetchUntrusted } as never });
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '描述' }), cfg);
+  await expect(svc.describeImage(data)).rejects.toThrow(new Error(reason));
+});
+
+it('网址的图落过盘：盘上读不到时取网址，也没取到时报取网址的原因；读盘途中中止的不再取', async () => {
+  const url = 'https://example.invalid/landed.png';
+  const stop = new AbortController();
+  const fetchUntrusted = vi.fn(async () => new Response(null, { status: 404 }));
+  setMediaRuntime({
+    storage: { readFile: missing } as never,
+    proc: {} as never,
+    network: { fetchUntrusted } as never,
+  });
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '描述' }), cfg);
+  svc.rememberDescriptionAlias(url, 'attachments:/s/image.00112233aabbccdd.png');
+  await expect(svc.describeImage(url)).rejects.toThrow(new Error('图片没取到（example.invalid）：上游返回 404'));
+  expect(fetchUntrusted).toHaveBeenCalledOnce();
+  getMediaRuntime().storage.readFile = async () => {
+    stop.abort(new Error('停下了'));
+    return missing();
+  };
+  await expect(svc.describeImage(url, { signal: stop.signal })).rejects.toBe(stop.signal.reason);
+  expect(fetchUntrusted).toHaveBeenCalledOnce();
+  // 没有落盘的取网址：图与视频同样抛中止原因，不当成没取到
+  await expect(svc.describeImage(`${url}?bare`, { signal: stop.signal })).rejects.toBe(stop.signal.reason);
+  await expect(materializeAttachment(`${url}?bare`, '视频', stop.signal)).rejects.toBe(stop.signal.reason);
 });
 
 it('视频抽不出帧时 describeVideo 按服务契约返回空串', async () => {
@@ -408,7 +516,7 @@ it('写入内联视频失败时释放临时目录', async () => {
     } as never,
     network: {} as never,
   });
-  expect(await materializeAttachment('data:video/mp4;base64,AAAA')).toBeNull();
+  await expect(materializeAttachment('data:video/mp4;base64,AAAA', '视频')).rejects.toThrow('视频写不进临时文件');
   expect(cleaned).toBe(1);
 });
 
@@ -485,9 +593,9 @@ it('内联数据与存储地址中的文本即使标成图片也不交给识图�
   const see = vi.fn(() => '描述');
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see }), cfg);
   const data = 'data:image/png;base64,YWJj';
-  await expect(svc.describeImage(data)).rejects.toThrow('认不出格式');
+  await expect(svc.describeImage(data)).rejects.toThrow('目标不是图片');
   const audio = Buffer.from('RIFF0000WAVE').toString('base64');
-  await expect(svc.describeImage(`data:image/png;base64,${audio}`)).rejects.toThrow('认不出格式');
+  await expect(svc.describeImage(`data:image/png;base64,${audio}`)).rejects.toThrow('目标不是图片');
   expect((await svc.processMessage(pic('data:/text.png'))).successCount).toBe(0);
   expect(see).not.toHaveBeenCalled();
 });
@@ -907,7 +1015,7 @@ it('没有落盘别名的网址取图失败时只请求一次，成功后按网�
     .mockResolvedValueOnce(new Response(null, { status: 404 }));
   setMediaRuntime({ storage: {} as never, network: { fetchUntrusted } as never, proc: {} as never });
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '海面' }), cfg);
-  await expect(svc.describeImage(url)).rejects.toThrow('网址没取到图片的字节');
+  await expect(svc.describeImage(url)).rejects.toThrow(new Error('图片没取到（example.invalid）：上游返回 404'));
   expect(fetchUntrusted).toHaveBeenCalledOnce();
   expect(await svc.describeImage(url)).toBe('海面');
   expect(svc.lookupDescription(url)).toBe('海面');

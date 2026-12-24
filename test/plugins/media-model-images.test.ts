@@ -169,9 +169,9 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
       const data = { messages: [message], tools: [], sessionId: 's', acceptsImages: true, dryRun: false };
       expect(await host.hooks.use.run('agent:llm:before', data as never)).toBe(true);
       expect(message.images).toEqual([DATA_URI]);
-      expect(message.content).toContain('2 张图交不出');
-      expect(message.content).toContain('20 MiB');
-      expect(message.content).toContain(missing);
+      expect(message.content).toContain(
+        '2 张图交不出：图片没取到（example.invalid）：资源过大，超过网址下载上限 20 MiB；图片没取到（example.invalid）：上游返回 404。',
+      );
     } finally {
       await app.stop();
     }

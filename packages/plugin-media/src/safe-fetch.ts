@@ -17,11 +17,7 @@ export const DOWNLOAD_LIMIT = `${DEFAULT_MAX_BYTES / 1024 / 1024} MiB`;
 /** 上游连接 + 完整下载总超时。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-export class DownloadTooLarge extends Error {
-  constructor() {
-    super(`资源过大，超过网址下载上限 ${DOWNLOAD_LIMIT}`);
-  }
-}
+const TOO_LARGE = `资源过大，超过网址下载上限 ${DOWNLOAD_LIMIT}`;
 
 /**
  * 按出口策略取网址、带体积上限和超时的 HTTP(S) 下载。
@@ -29,7 +25,10 @@ export class DownloadTooLarge extends Error {
  */
 export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promise<Buffer> {
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), DEFAULT_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => ac.abort(new Error(`${DEFAULT_TIMEOUT_MS / 1000} 秒内没有下载完`)),
+    DEFAULT_TIMEOUT_MS,
+  );
   try {
     // fetchUntrusted 内含协议/host/逐跳重定向校验（SSRF），杜绝 30x 跳内网。
     const res = await getMediaRuntime().network.fetchUntrusted(url, {
@@ -46,11 +45,11 @@ export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promis
     const declared = Number(res.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > DEFAULT_MAX_BYTES) {
       ac.abort();
-      throw new DownloadTooLarge();
+      throw new Error(TOO_LARGE);
     }
     if (!res.body) throw new Error('上游无响应体');
     const bytes = await readCapped(res, DEFAULT_MAX_BYTES);
-    if (!bytes) throw new DownloadTooLarge();
+    if (!bytes) throw new Error(TOO_LARGE);
     return bytes;
   } finally {
     clearTimeout(timer);

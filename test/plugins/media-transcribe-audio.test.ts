@@ -288,10 +288,12 @@ describe('按需转写音频和视频', () => {
     expect(hear.mock.calls[0][0].attachment).toEqual(audioOf(MP3));
     for (const res of [declared(limit + 1), new Response(new Uint8Array(limit + 1))]) {
       fetchUntrusted.mockResolvedValueOnce(res);
-      expect(await call({ audio: WEB })).toEqual({ error: '资源过大，超过网址下载上限 20 MiB' });
+      expect(await call({ audio: WEB })).toEqual({
+        error: '音频或视频没取到（example.invalid）：资源过大，超过网址下载上限 20 MiB',
+      });
     }
     fetchUntrusted.mockResolvedValueOnce(new Response(null, { status: 404 }));
-    expect(await call({ audio: WEB })).toEqual({ error: '音频或视频无法下载' });
+    expect(await call({ audio: WEB })).toEqual({ error: '音频或视频没取到（example.invalid）：上游返回 404' });
     expect(hear).toHaveBeenCalledTimes(2);
   });
 

@@ -19,7 +19,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //
 // 两件事都要成立：网址下载件写成临时文件时交回它的 tmp uri（下游按 uri 判「是否落入
 // storage 根」，丢了就必抛），audioToBase64 对没有 uri 的物化结果退回 proc.readExternalFile。
-// 缺一样，http 或 file:// 音频这条路就会抛错，描述位只剩「[音频：获取或识别失败，内容未知]」。
+// 缺一样，http 或 file:// 音频这条路就会抛错，描述位只剩「获取或识别失败」。
 //
 // 真 http 服务 + 真 fs：blockPrivate 临时关掉，才能连本机测试服务。
 // ════════════════════════════════════════════════════════════

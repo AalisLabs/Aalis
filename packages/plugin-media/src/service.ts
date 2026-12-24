@@ -52,6 +52,7 @@ import {
   materializeBytes,
   needsFrames,
   readSourceBytes,
+  SourceUnread,
   selectFrameIndices,
   staticImageSource,
 } from './ffmpeg.js';
@@ -216,7 +217,7 @@ function imagePointer(ref: string | null): string | undefined {
   return ref ? formatAttachmentRef({ kind: AttachmentRefKind.Image, ref }) : undefined;
 }
 
-/** 识别失败写进描述位的实话：已落盘的带上引用，按需看还找得到它；reason 给了时写明原因（前台识图的） */
+/** 识别失败写进描述位的实话：已落盘的带上引用，按需看还找得到它；reason 给了时写明原因（前台识图的，与没取到的语音、视频） */
 function unrecognizedText(kind: MessageAttachment['kind'], ref: string | null, reason?: string): string {
   const desc = reason === undefined ? UNRECOGNIZED : toSource(t('unrecognizedBecause', { reason }));
   return ref
@@ -300,17 +301,23 @@ export interface MediaConfigResolved {
   contextHistory: { enabled: boolean; maxMessages: number };
 }
 
-/** 网址内容可能变化。别名指向的文件读不到时取网址，描述不记到落盘文件上。 */
+/** 网址内容可能变化。别名指向的文件读不到时取网址，描述不记到落盘文件上；网址也没取到时报的是取网址的原因。 */
 async function readMedia<T>(
-  read: (data: string, signal: AbortSignal) => Promise<T | null>,
+  read: (data: string, what: string, signal: AbortSignal) => Promise<T>,
+  what: string,
   data: string,
   source: string,
   signal: AbortSignal,
 ) {
-  const aliased = isWebUrl(data) && source !== data;
-  const value = await read(aliased ? source : data, signal);
-  if (aliased && !value) return { value: await read(data, signal), cacheable: false };
-  return { value, cacheable: true };
+  if (isWebUrl(data) && source !== data) {
+    try {
+      return { value: await read(source, what, signal), cacheable: true };
+    } catch {
+      signal.throwIfAborted();
+      return { value: await read(data, what, signal), cacheable: false };
+    }
+  }
+  return { value: await read(data, what, signal), cacheable: true };
 }
 
 export class MediaServiceImpl implements MediaService {
@@ -819,8 +826,10 @@ export class MediaServiceImpl implements MediaService {
           } else if (!signal.aborted) {
             // 停用、停机时中止不是识别失败：不告警，描述位不写「未能识别」
             this.logger.warn(`附件处理失败${arrivalTag(msg)} [${att.kind}]: ${item.error}（session=${msg.sessionId}）`);
-            // 把失败如实写进描述位：留空的话渲染出来只是个裸占位，LLM 无从区分「这里有个附件但没识别出来」和「这条消息本来就没有」
-            result.outcomes.set(i, { text: unrecognizedText(att.kind, null) });
+            // 把失败如实写进描述位：留空的话渲染出来只是个裸占位，LLM 无从区分「这里有个附件但没识别出来」和「这条消息本来就没有」。
+            // 没取到的写明原因，她能照实说；识别模型的报错只进日志
+            const reason = err instanceof SourceUnread ? item.error : undefined;
+            result.outcomes.set(i, { text: unrecognizedText(att.kind, null, reason) });
           }
         }
       }
@@ -891,10 +900,10 @@ export class MediaServiceImpl implements MediaService {
             this.logger.debug(`识图开始${arrivalTag(msg)} | session=${msg.sessionId}`);
             const source = descriptionSource(landed[i] ?? att.data);
             const { value: bytes, cacheable } = await settleBy(
-              readMedia(readSourceBytes, att.data, source.source, within),
+              readMedia(readSourceBytes, '图片', att.data, source.source, within),
               within,
             );
-            const described = await this.recognizeImage(model.describer, att, bytes, ctxText, msg.sessionId, within);
+            const described = await this.recognizeImage(model.describer, bytes, ctxText, msg.sessionId, within);
             raw = described.text;
             within.throwIfAborted();
             recognitionEnded(began, '成功');
@@ -929,19 +938,17 @@ export class MediaServiceImpl implements MediaService {
    */
   private async recognizeImage(
     describer: ImageDescriber,
-    att: MessageAttachment,
-    bytes: Uint8Array | null,
+    bytes: Uint8Array,
     ctxText: string | undefined,
     sessionId: string,
     within: AbortSignal,
   ): Promise<{ text: string; cacheable: boolean }> {
-    const frames =
-      bytes && needsFrames(bytes)
-        ? await settleBy(
-            this.processVideo(bytes, within, describer, this.transcribeTrack, { hint: ctxText, sessionId }),
-            within,
-          )
-        : undefined;
+    const frames = needsFrames(bytes)
+      ? await settleBy(
+          this.processVideo(bytes, within, describer, this.transcribeTrack, { hint: ctxText, sessionId }),
+          within,
+        )
+      : undefined;
     if (frames && 'text' in frames) return frames;
     // 自动归档路径：单次自路由推理（模型看图自判类型、按类型给相应详略），不再前置一次分类推理。显式覆盖的 cfg.vision.prompt
     // 视为用户强意图，直接尊重。basePrompt（完整 prompt 覆盖）vs hint（额外追加约束）语义分离，避免两段 prompt 同时存在产生指令冲突
@@ -949,7 +956,7 @@ export class MediaServiceImpl implements MediaService {
     this.logger.info(`[vision.describe] source=auto promptChars=${basePrompt.length} (session=${sessionId})`);
     const raw = await settleBy(
       describer.describe({
-        images: [staticImageSource(att.data, bytes)],
+        images: [staticImageSource(bytes)],
         basePrompt,
         context: ctxText,
         sessionId,
@@ -1068,8 +1075,8 @@ export class MediaServiceImpl implements MediaService {
     const out: Awaited<ReturnType<MediaServiceImpl['transformModelImages']>> = { images: [], failures: [] };
     for (const source of images) {
       try {
-        const bytes = await readSourceBytes(source, signal);
-        if (bytes && needsFrames(bytes)) {
+        const bytes = await readSourceBytes(source, '图片', signal);
+        if (needsFrames(bytes)) {
           const frames = await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal);
           if (frames.length > 0) {
             // 抽出的帧是 PNG（见 extractFrames）、保持源图的宽高，与静图过同一道关：一帧不过就抛出，整张不交、原因记一条
@@ -1078,7 +1085,7 @@ export class MediaServiceImpl implements MediaService {
             this.logger.info(`[passthrough] 动图抽帧 ${frames.length} 帧直通主模型`);
             out.images.push(...frames);
           } else out.failures.push({ reason: '动图抽不出帧（缺 ffmpeg 或解码不了），主模型只收静图', source });
-        } else out.images.push(staticImageSource(source, bytes, checkModelImage));
+        } else out.images.push(staticImageSource(bytes, checkModelImage));
       } catch (err) {
         signal.throwIfAborted();
         out.failures.push({ reason: err instanceof Error ? err.message : String(err), source });
@@ -1099,14 +1106,15 @@ export class MediaServiceImpl implements MediaService {
     transcribe: boolean,
     { hint: contextText, sessionId }: DescribeVideoOptions,
   ): Promise<VideoResult> {
+    // 显式占位，避免 LLM 看不到"视频曾到达但没有地址可取"这一事实
+    if (data.length === 0) return { failure: VIDEO_FAILURE_TEXTS.noUrl };
     const animated = typeof data !== 'string';
     const { value: local, cacheable } = animated
       ? { value: await materializeBytes(data), cacheable: true }
-      : await readMedia(materializeAttachment, data, descriptionSource(data).source, signal);
+      : await readMedia(materializeAttachment, '视频', data, descriptionSource(data).source, signal);
     if (!local) {
-      this.logger.debug('视频无法物化为本地文件，跳过');
-      // 显式占位，避免 LLM 看不到"视频曾到达但无法读取内容"这一事实
-      return { failure: data.length > 0 ? VIDEO_FAILURE_TEXTS.unreadable : VIDEO_FAILURE_TEXTS.noUrl };
+      this.logger.debug('动图写不进临时文件，不抽帧');
+      return { failure: VIDEO_FAILURE_TEXTS.noFrames };
     }
     const t0 = Date.now();
     this.logger.info(
@@ -1236,9 +1244,8 @@ export class MediaServiceImpl implements MediaService {
 
     const signal = this.callSignal(opts.signal);
     using generation = useCache ? descriptionGeneration('image', source) : undefined;
-    const { value: bytes, cacheable } = await readMedia(readSourceBytes, imageUrl, source.source, signal);
-    const frames =
-      bytes && needsFrames(bytes) ? await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal) : [];
+    const { value: bytes, cacheable } = await readMedia(readSourceBytes, '图片', imageUrl, source.source, signal);
+    const frames = needsFrames(bytes) ? await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal) : [];
     const animated = frames.length > 0;
     let basePrompt: string;
     if (animated) {
@@ -1256,7 +1263,7 @@ export class MediaServiceImpl implements MediaService {
       this.logger.info(`[vision.describe] source=tool detailLevel=${detailLevel} promptChars=${basePrompt.length}`);
     }
     const result = await model.describer.describe({
-      images: animated ? frames : [staticImageSource(imageUrl, bytes)],
+      images: animated ? frames : [staticImageSource(bytes)],
       basePrompt,
       hint: opts.hint,
       sessionId: opts.sessionId,

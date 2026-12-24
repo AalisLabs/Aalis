@@ -21,7 +21,7 @@ import type { ServiceSelection } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { AttachmentRefKind, buildAttachmentRefMatcher, formatAttachmentRef, type Message } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, MEDIA_FORMATS } from '@aalis/util-file-signature';
-import { extractAudioTrack, materializeBytes, readSourceBytes } from './ffmpeg.js';
+import { extractAudioTrack, materializeBytes, readSourceBytes, staticImageSource } from './ffmpeg.js';
 import { DOWNLOAD_LIMIT } from './safe-fetch.js';
 import type { MediaServiceImpl } from './service.js';
 import { t } from './texts.js';
@@ -156,23 +156,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     }
   }
 
-  async function mediaBytes(source: Uint8Array | string, signal?: AbortSignal) {
-    const bytes = typeof source === 'string' ? await readSourceBytes(source, signal) : source;
-    const format = bytes && detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
-    return { bytes, format };
-  }
-
   async function imageOf(source: Uint8Array | string, signal: AbortSignal | undefined, inline: boolean) {
-    if (!inline && typeof source === 'string') return source;
-    const { bytes, format } = await mediaBytes(source, signal);
-    if (!bytes || format?.kind !== 'image') {
-      throw new Error(
-        typeof source === 'string' && isWebUrl(source)
-          ? '图片无法下载，或目标不是图片'
-          : '目标不是图片（文件内容不是受支持的图片格式）',
-      );
-    }
-    return dataUrl(bytes, format.mime);
+    if (typeof source !== 'string') return staticImageSource(source);
+    return inline ? staticImageSource(await readSourceBytes(source, '图片', signal)) : source;
   }
 
   tools.use.register({
@@ -308,9 +294,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         signal.throwIfAborted();
         const { source } = await sourceOf(args, callCtx, { field: 'audio', signal });
         signal.throwIfAborted();
-        const { bytes, format } = await mediaBytes(source, signal);
+        const bytes = typeof source === 'string' ? await readSourceBytes(source, '音频或视频', signal) : source;
         signal.throwIfAborted();
-        if (!bytes) throw new Error('音频或视频无法下载');
+        const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
         let data: string | null;
         let mimeType: string;
         if (format?.kind === 'audio') {

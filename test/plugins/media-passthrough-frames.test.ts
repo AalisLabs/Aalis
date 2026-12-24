@@ -180,8 +180,8 @@ describe('transformModelImages：原图交给主模型之前', () => {
     expect(out.failures).toEqual([
       { reason: expect.stringContaining('BMP'), source: bmp },
       { reason: expect.stringContaining('AVIF'), source: avif },
-      { reason: expect.stringContaining('认不出格式'), source: svg },
-      { reason: expect.stringContaining('认不出格式'), source: svgAsPng },
+      { reason: expect.stringContaining('目标不是图片'), source: svg },
+      { reason: expect.stringContaining('目标不是图片'), source: svgAsPng },
     ]);
     expect(warn).not.toHaveBeenCalled();
   });

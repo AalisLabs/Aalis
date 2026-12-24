@@ -16,11 +16,14 @@ import { loopbackOnly } from '../helpers/loopback-only.js';
 
 // ════════════════════════════════════════════════════════════
 // 网址形式的图片由 media 在本机经网络服务取回，读到图片的字节才交给模型；读不到的不把网址交给识别模型或主模型的提供方
-// 去取（取的地方不受出口策略管），这张丢掉并告警。网址是私网地址，被网络服务的出口策略直接拒，不产生连接：网络服务判过之后
+// 去取（取的地方不受出口策略管），这张丢掉并告警，日志与她读到的话里写着网络服务拒绝的原因，不带网址（查询串里可能有签名）。
+// 网址是私网地址，被网络服务的出口策略直接拒，不产生连接：网络服务判过之后
 // 才调的全局 fetch 换成只记不连的替身，一次也不该被调到
 // ════════════════════════════════════════════════════════════
 
-const URL_IMAGE = 'http://10.0.0.1/cat.png';
+const URL_IMAGE = 'http://10.0.0.1/cat.png?sig=zz-secret';
+/** 原因里已经写着主机名，不再重复 */
+const REASON = '图片没取到：拒绝访问：10.0.0.1 解析得到 10.0.0.1，不是公网单播地址';
 
 loopbackOnly();
 
@@ -75,18 +78,23 @@ it('media 读不到字节的网址图不交给模型', async () => {
   const msg = { sessionId: 's', platform: 'test', content: '', attachments: [{ kind: 'image', data: URL_IMAGE }] };
   const report = await svc.processMessage(msg as unknown as IncomingMessage);
   expect(report.successCount).toBe(0);
-  expect((msg as { _attachmentDescriptions?: string[] })._attachmentDescriptions?.[0]).toMatch(/获取或识别失败/);
+  expect(report.items[0].error).toBe(REASON);
+  // 要她回的一轮：描述位写明原因
+  const turn = { ...msg } as unknown as IncomingMessage;
+  await svc.processMessage(turn, { turn: { id: 't', acceptsImages: false } });
+  expect(turn._attachmentDescriptions).toEqual([`[图片: 获取或识别失败（${REASON}），内容未知 | ref:${URL_IMAGE}]`]);
   // 直通主模型：这张丢掉
   const direct = svc as unknown as MediaServiceImpl;
   expect(await direct.transformModelImages([URL_IMAGE])).toEqual({
     images: [],
-    failures: [{ reason: expect.stringContaining(URL_IMAGE), source: URL_IMAGE }],
+    failures: [{ reason: REASON, source: URL_IMAGE }],
   });
   // 按网址识图：报失败
-  await expect(svc.describeImage(URL_IMAGE)).rejects.toThrow();
+  await expect(svc.describeImage(URL_IMAGE)).rejects.toThrow(new Error(REASON));
 
   expect(requests).toEqual([]);
   expect(fetched).not.toHaveBeenCalled();
   // 到达识图告警一次；直通交回原因（由调用方写进正文、记 error）；按网址识图的失败抛给调用方
-  expect(warns.filter(message => message.includes(URL_IMAGE))).toHaveLength(1);
+  expect(warns.filter(message => message.includes(REASON))).toHaveLength(1);
+  expect(warns.join('\n')).not.toContain('zz-secret');
 });

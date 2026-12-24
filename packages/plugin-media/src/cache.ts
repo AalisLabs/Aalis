@@ -124,7 +124,6 @@ export const VIDEO_ASR_VARIANT = 'videoasr';
  * 调用方不写进缓存：写进 30 天缓存的话，同一个视频或动图此后每次命中都直接回这句、永不重试。
  */
 export const VIDEO_FAILURE_TEXTS = {
-  unreadable: '[视频] 无法下载或读取视频文件内容（URL 不可访问或解码失败）',
   noUrl: '[视频] 来源没有给出视频文件地址，无法获取内容',
   noFrames: '[视频] 已收到视频文件但未能抽取关键帧或音轨（可能缺少 ffmpeg/ffprobe，或视频解码失败）',
   noSpeech: '[视频] 画面没有识别，声音里没有转写出文字（可能没有音轨或没有人声）',
