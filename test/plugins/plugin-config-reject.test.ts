@@ -9,8 +9,10 @@ import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import whisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
+import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
+import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import maimai from '../../packages/plugin-maimai/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import okx from '../../packages/plugin-okx-trading/src/index.js';
@@ -40,7 +42,8 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   const requests: string[] = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string | URL) => {
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      new Headers(init?.headers); // 与真的 fetch 一样先核请求头
       requests.push(String(url));
       return Response.json({ data: [{ id: 'm' }], embeddings: [[1]], choices: [] });
     }),
@@ -172,6 +175,28 @@ describe('请求基址不是 http 或 https 的完整地址、带查询串或片
     expect(instance?.state).toBe('error');
     expect(summarizeError(instance?.failure)).toBe(
       '配置项 baseUrl 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码，改正后生效',
+    );
+    expect(requests).toEqual([]);
+  });
+});
+
+// 密钥字段由 schema-config 统一判：放不进请求头的值在读配置时就拒绝。放过去的话，fetch 的报错带着整串原值进日志与给人看的原因
+describe('密钥夹着换行：读配置时报错，点名哪一项、不带值，不发请求', () => {
+  const key = 'zz-PLACEHOLDER\nTAIL';
+  it.each([
+    { plugin: deepseek, config: { apiKey: key }, field: 'apiKey' },
+    { plugin: llmOpenai, config: { apiKey: key }, field: 'apiKey' },
+    { plugin: anthropic, config: { apiKey: key }, field: 'apiKey' },
+    { plugin: embeddingOpenai, config: { apiKey: key }, field: 'apiKey' },
+    { plugin: asrOpenai, config: { apiKey: key }, field: 'apiKey' },
+    { plugin: serper, config: { apiKey: key }, field: 'apiKey' },
+    { plugin: maimai, config: { developerToken: key }, field: 'developerToken' },
+    { plugin: okx, config: { apiKey: key, secretKey: 's', passphrase: 'p' }, field: 'apiKey' },
+    { plugin: okx, config: { apiKey: 'k', secretKey: 's', passphrase: key }, field: 'passphrase' },
+  ])('$plugin.name 的 $field', async ({ plugin, config, field }) => {
+    const { app, requests } = await activate(plugin, config);
+    expect(summarizeError(app.plugins.getPlugin(plugin.name)?.failure)).toBe(
+      `配置项 ${field} 夹着换行或别的控制字符，改正后生效`,
     );
     expect(requests).toEqual([]);
   });

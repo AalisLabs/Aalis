@@ -34,6 +34,7 @@ export default defineLocale<Source>()({
   baseUrl:
     'must be a full http or https address without a query string or fragment (anything after ? or #) and without a user name or password',
   reservedKey: 'reserved key, not allowed',
+  controlCharacter: 'contains a line break or another control character',
   secretUnresolved: 'the referenced secret {key} has no value in the host secret store',
   validateFailed: '{reason}',
   validateError: 'an error occurred during validation',

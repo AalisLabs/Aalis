@@ -157,6 +157,50 @@ describe('validateConfig 与 parseConfig 对引用的处理', () => {
   });
 });
 
+// 粘贴、手写 YAML 会把换行带进来。夹在中间的放不进请求头，fetch 的报错带着整串原值，所以在读配置时就拒绝，只写是哪一项
+describe('单行的密钥字段（string）里的换行与别的控制字符', () => {
+  const REASON = '夹着换行或别的控制字符';
+
+  it.each(['\n', '\r\n', '\r', '\0', '\u0001', '\u0085'])('中间夹着 %j：拒绝，不带原值', char => {
+    const apiKey = `sk-HEAD${char}TAIL`;
+    expect(validateConfig(SCHEMA, { apiKey })).toMatchObject([
+      { path: 'apiKey', kind: 'invalid', code: 'control-character', message: REASON },
+    ]);
+    expect(() => parseConfig(SCHEMA, { apiKey })).toThrow(
+      expect.objectContaining({ name: 'ConfigError', message: `配置项 apiKey ${REASON}，改正后生效` }),
+    );
+  });
+
+  it('不是必填的照别的无效值处置，告警不带原值', () => {
+    const warnings: string[] = [];
+    const raw = { apiKey: 'k', group: { token: 'HEAD\nTAIL' }, list: [{ url: 'u', accessToken: 'HEAD\nTAIL' }] };
+    expect(parseConfig(SCHEMA, raw, { warn: message => warnings.push(message) })).toMatchObject({
+      group: {},
+      list: [{ url: 'u' }],
+    });
+    expect(warnings).toEqual([`配置项 group.token ${REASON}，已忽略`, `配置项 list[0].accessToken ${REASON}，已忽略`]);
+  });
+
+  it('首尾的换行去掉，只有换行的算没填；空格、制表符与别的文字原样交', () => {
+    const read = (apiKey: string) => parseConfig(SCHEMA, { apiKey }).apiKey;
+    expect(read('\r\nsk-PLACEHOLDER\n\n')).toBe('sk-PLACEHOLDER');
+    expect(read(' 口令 带\t空白 ')).toBe(' 口令 带\t空白 ');
+    expect(() => read('\n')).toThrow('缺少配置项 apiKey');
+    expect(validateConfig(SCHEMA, { apiKey: 'sk-PLACEHOLDER\n' })).toEqual([]);
+  });
+
+  it('多行文字、映射与不是密钥的字段不查', () => {
+    const schema = {
+      pem: { type: 'textarea', label: 'P', secret: true },
+      env: { type: 'map', label: 'E', secret: true },
+      note: { type: 'string', label: 'N' },
+    } satisfies ConfigSchema;
+    const raw = { pem: 'a\nb\n', env: { PEM: 'a\nb\n' }, note: 'a\nb\n' };
+    expect(validateConfig(schema, raw)).toEqual([]);
+    expect(parseConfig(schema, raw)).toEqual(raw);
+  });
+});
+
 describe('defaultsFrom', () => {
   it('密钥字段的默认值不写进文档（map 的默认值也不会被深合并进引用对象），必填的只写空串占位', () => {
     expect(defaultsFrom(SCHEMA)).toEqual({ apiKey: '', group: {} });

@@ -136,7 +136,9 @@ export interface SchemaField {
    * 值是凭据（API key、token、带账号密码的连接串）。宿主不把它放在配置文档里：值存进宿主的密钥存储
    * （Node 宿主是数据目录的 `secrets.yaml`），文档里只写引用 {@link SecretRef}，交给插件之前解析回原值；
    * 展示与回传都不给原值。标在 map、list 上时整个值算一个密钥。插件照常经 parseConfig 读到原值；
-   * 引用没被宿主解析（键在密钥存储里没有值）时 parseConfig 拒绝激活，不回落默认值。
+   * 引用没被宿主解析（键在密钥存储里没有值）时 parseConfig 拒绝激活，不回落默认值。string 类型的（单行）去掉首尾的换行再判、
+   * 再交给插件，中间夹着换行或别的控制字符（制表符除外）的按无效处理：放不进请求头，报错还会带出原值；空格不去，它可能是口令
+   * 的一部分。
    * `false` 与不写在运行时相同；仓内第一方的声明守卫要名字像凭据的字段写 `false` 表明判断过
    */
   secret?: boolean;
@@ -478,6 +480,7 @@ export function deepMergeDefaults(
  * - `type`：类型或形状不符（如期望字符串却是对象、期望数组却是字符串）；
  * - `not-option`：不是可选值；`pattern`：不匹配正则；`format`：路径或地址的写法不符；
  * - `integer`、`min`、`max`：数值约束；`reserved-key`：映射里用了保留键；
+ * - `control-character`：密钥夹着换行或别的控制字符；
  * - `validate`：字段自己的 validate 判为不合法（含它抛错）。
  */
 export type SchemaIssueCode =
@@ -490,6 +493,7 @@ export type SchemaIssueCode =
   | 'min'
   | 'max'
   | 'reserved-key'
+  | 'control-character'
   | 'validate';
 
 /**
@@ -766,8 +770,14 @@ function judgeField(field: SchemaField, value: unknown): FieldVerdict {
   switch (field.type) {
     case 'string':
     case 'textarea': {
-      const text = asText(value);
+      let text = asText(value);
       if (text === undefined) return { invalid: mismatch('expectedString', value) };
+      if (isSecretLine(field)) {
+        text = withoutOuterBreaks(text);
+        if (CONTROL_CHARACTER.test(text)) {
+          return { invalid: { code: 'control-character', text: t('controlCharacter') } };
+        }
+      }
       if (field.pattern !== undefined && !matchesPattern(field.pattern, text)) {
         return { invalid: { code: 'pattern', text: t('pattern', { pattern: field.pattern }) } };
       }
@@ -876,11 +886,12 @@ function runValidate(field: SchemaField, value: unknown): Reason | undefined {
 }
 
 /**
- * 填的是空串（WebUI 与脚手架用 `''` 表示未填）。声明了 format 的 string / textarea 交给插件的是去掉首尾空白的那份
- * （见 judgeField），只有空白同样算空串
+ * 填的是空串（WebUI 与脚手架用 `''` 表示未填）。声明了 format 的 string / textarea 交给插件的是去掉首尾空白的那份、单行的密钥
+ * 是去掉首尾换行的那份（见 judgeField），只有它们的同样算空串
  */
 function isBlank(field: SchemaField, value: unknown): boolean {
   if (typeof value !== 'string') return false;
+  if (isSecretLine(field) && withoutOuterBreaks(value) === '') return true;
   const trims = field.format !== undefined && (field.type === 'string' || field.type === 'textarea');
   return (trims ? value.trim() : value) === '';
 }
@@ -894,6 +905,14 @@ function isUnset(field: SchemaField, value: unknown): boolean {
   if (field.required || field.format !== undefined) return isBlank(field, value);
   return value === '' && !NEUTRAL_FIELD_TYPES.has(field.type);
 }
+
+/** 单行的密钥字段（见 SchemaField 的 secret） */
+const isSecretLine = (field: SchemaField) => field.secret === true && field.type === 'string';
+
+const withoutOuterBreaks = (text: string) => text.replace(/^[\r\n]+|[\r\n]+$/g, '');
+
+/** 制表符之外的控制字符：放不进请求头 */
+const CONTROL_CHARACTER = /[^\t\P{Cc}]/u;
 
 /** 期望字符串的位置：字符串原样，有限数字转成字符串（YAML 里不加引号的 QQ 号、端口照常可用） */
 function asText(value: unknown): string | undefined {
