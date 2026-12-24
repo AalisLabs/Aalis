@@ -35,7 +35,7 @@ import { sessionFields } from '@aalis/api-session-settings';
 import { todoList } from '@aalis/api-todo-list';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { defineConfig } from '@aalis/schema-config';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
 import {
@@ -315,6 +315,7 @@ const conversational = (m: Message) => !CONTROL_KINDS.includes(m.kind ?? '');
 // ===== 插件元数据 =====
 
 const configSchema = defineConfig({
+  // 按会话字段：只有 owner 能改
   summaryBudgetRatio: {
     type: 'number',
     label: t('budgetRatioLabel'),
@@ -322,6 +323,7 @@ const configSchema = defineConfig({
     min: 0,
     max: 0.5,
     description: t('budgetRatioDescription', { min: MIN_BUDGET }),
+    session: { prominence: 'advanced' },
   },
   // 按会话字段：只有 owner 能改
   compressAt: {
@@ -597,7 +599,6 @@ async function run(caps: Caps): Promise<void> {
     lifecycle,
     provide,
   } = caps;
-  const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
   const selectedMemory = () => memory.list().find(p => p.selected)?.use;
 
@@ -674,16 +675,16 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 摘要预算（摘要与保留的原文合计）：这个会话的压缩线 × summaryBudgetRatio，不论怎么触发；不超过这次要压的内容 input（上一份摘要
+   * 摘要预算（摘要与保留的原文合计）：这个会话的压缩线 × 它的摘要预算比例 ratio，不论怎么触发；不超过这次要压的内容 input（上一份摘要
    * 加新压的对话：摘要不比原文长），这两项合起来不少于 MIN_BUDGET。再不超过压缩线的四分之一（压过下限：摘要是每轮重发的常驻块，
    * 小窗口的会话里摘要一大，之后每轮都到线或被硬裁剪）与物理上限的三分之二。还没有用量时没有压缩线，按要压的内容，同样不少于
    * MIN_BUDGET、不超过物理上限的三分之二
    */
-  function summaryBudget(sessionId: string, physical: number, input: number): number {
+  function summaryBudget(sessionId: string, ratio: number, physical: number, input: number): number {
     const cap = Math.floor(physical / 1.5);
     const line = usageLine(sessionId);
     if (line === undefined) return Math.min(cap, Math.max(MIN_BUDGET, input));
-    const share = Math.min(Math.floor(cfg.summaryBudgetRatio * line), input);
+    const share = Math.min(Math.floor(ratio * line), input);
     return Math.min(cap, Math.floor(line / 4), Math.max(MIN_BUDGET, share));
   }
 
@@ -764,7 +765,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 这些单位（含待办那一段）压成一次时的预算与保留上限：预算见 summaryBudget，要压的内容按它们的文字稿（不带编号标注）加已有摘要
-   * 估算；保留上限是 min(预算, ⌊比例 × 它们的文字稿⌋)，不算已有摘要
+   * 估算；保留上限是 min(预算, ⌊比例 × 它们的文字稿⌋)，不算已有摘要。比例是这个会话此刻的 summaryBudgetRatio
    */
   function allowance(
     sessionId: string,
@@ -772,8 +773,9 @@ async function run(caps: Caps): Promise<void> {
     previous: string | undefined,
     added: number,
   ): { budget: number; keepCap: number } {
-    const budget = summaryBudget(sessionId, physical, added + estimateTextTokens(previous ?? ''));
-    return { budget, keepCap: Math.min(budget, Math.floor(cfg.summaryBudgetRatio * added)) };
+    const { summaryBudgetRatio: ratio } = fields.get(sessionId, { platform: lastUsages.get(sessionId)?.platform });
+    const budget = summaryBudget(sessionId, ratio, physical, added + estimateTextTokens(previous ?? ''));
+    return { budget, keepCap: Math.min(budget, Math.floor(ratio * added)) };
   }
 
   /** 工作模板的「未完成的事」以待办插件此刻的待办为准：逐项写成最后一段，不能保留；别的模板、没有待办时没有 */

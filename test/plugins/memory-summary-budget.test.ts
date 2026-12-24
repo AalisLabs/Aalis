@@ -9,6 +9,7 @@ import {
 } from '../../packages/api-llm/src/index.js';
 import { compression, type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
@@ -52,6 +53,22 @@ async function setup(...args: Parameters<typeof setupSummary>) {
   return { ...env, statuses };
 }
 
+/** 带会话管理与会话设置的宿主，插件配置与平台档取自宿主文档 doc */
+async function hosted(doc: Parameters<typeof hostedApp>[0]) {
+  const { app, store } = hostedApp(doc);
+  apps.push(app);
+  await registerHubs(app);
+  const summaryLLM = fakeSummaryLLM({ contextLength: 64_000, maxOutputTokens: 12_000 });
+  const host = app.bind({ provide, events, memory, compression, sessionManager, sessionSettings });
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(messageArchive, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  host.provide.use(llm, summaryLLM.model);
+  await registerFromDoc(app, store, memorySummary);
+  return { host, summaryLLM };
+}
+
 /** 写 count 条消息（正文后缀 pad 个「。」），返回它们进摘要输入的各行 */
 async function seed(memory: MemoryService, sessionId: string, count: number, pad = 0): Promise<string[]> {
   const lines: string[] = [];
@@ -72,9 +89,15 @@ const WIDE = { used: 1, compressible: 0, contextWindow: 200_000, tokenBudget: 19
 const settle = () => new Promise<void>(r => setTimeout(r, 20));
 
 describe('plugin-memory-summary: 摘要预算', () => {
-  it('设置项 summaryBudgetRatio：0 到 0.5，默认 0.1，标签与说明取自本插件的字典', () => {
+  it('设置项 summaryBudgetRatio：0 到 0.5，默认 0.1，按会话可设、高级，标签与说明取自本插件的字典', () => {
     const field = memorySummary.configSchema?.summaryBudgetRatio;
-    expect(field).toMatchObject({ type: 'number', default: 0.1, min: 0, max: 0.5 });
+    expect(field).toMatchObject({
+      type: 'number',
+      default: 0.1,
+      min: 0,
+      max: 0.5,
+      session: { prominence: 'advanced' },
+    });
     for (const text of [field?.label, field?.description]) {
       if (!isTextRef(text)) throw new Error('标签与说明应是文字对象');
       expect(resolveText(text, ['en'])).not.toBe(toSource(text));
@@ -249,19 +272,8 @@ describe('plugin-memory-summary: 摘要预算', () => {
       75,
     ],
   ] as const)('压缩线按这个会话的自动压缩线算：%s', async (_label, doc, budget) => {
-    const { app, store } = hostedApp(doc);
-    apps.push(app);
-    await registerHubs(app);
-    const summaryLLM = fakeSummaryLLM({ contextLength: 64_000, maxOutputTokens: 8000 });
-    const host = app.bind({ provide, events, memory, compression, sessionManager });
-    await app.plugins.register(memoryInMemory);
-    await app.plugins.register(messageArchive, { debugLogs: false });
-    await app.plugins.register(sessionManagerPlugin);
-    await app.plugins.register(sessionSettingsPlugin);
-    host.provide.use(llm, summaryLLM.model);
-    await registerFromDoc(app, store, memorySummary);
-    const sm = host.sessionManager.use;
-    const { id } = await sm.createSession({ name: '本机会话' });
+    const { host, summaryLLM } = await hosted(doc);
+    const { id } = await host.sessionManager.use.createSession({ name: '本机会话' });
     await seed(host.memory.use, id, 2);
     await host.events.use.emit(
       'token:usage',
@@ -271,6 +283,42 @@ describe('plugin-memory-summary: 摘要预算', () => {
     await host.compression.use.compress(id, { reason: 'manual' });
 
     expect(budgetOf(summaryLLM.requests[0])).toBe(budget);
+  });
+
+  it('比例按会话取：会话自己填的、入口平台上填的、插件设置里的各算各的，预算与保留上限用同一个', async () => {
+    const { host, summaryLLM } = await hosted({
+      plugins: { [memorySummary.name]: { summaryBudgetRatio: 0.05 } },
+      sessionConfig: { platforms: { webui: { [memorySummary.name]: { summaryBudgetRatio: 0.15 } } } },
+    });
+    const own = await host.sessionManager.use.createSession({ name: '自己填了的会话' });
+    await host.sessionSettings.use.update(
+      { sessionId: own.id },
+      { plugin: memorySummary.name, key: 'summaryBudgetRatio', value: 0.2 },
+    );
+    const web = await host.sessionManager.use.createSession({ name: '网页会话' });
+    const cli = await host.sessionManager.use.createSession({ name: '终端会话' });
+    // 压缩线 0.8 × 40000 = 32000
+    const usage = { used: 1, compressible: 0, contextWindow: 40_000, tokenBudget: 40_000 };
+    for (const [id, platform] of [
+      [own.id, 'webui'],
+      [web.id, 'webui'],
+      [cli.id, 'cli'],
+    ])
+      await host.events.use.emit('token:usage', usageEvent(id, usage, { platform }));
+
+    for (const [id, ratio] of [
+      [own.id, 0.2],
+      [web.id, 0.15],
+      [cli.id, 0.05],
+    ] as const) {
+      const added = tokensOf(await seed(host.memory.use, id, 50, 100));
+      expect(added).toBeGreaterThan(6400);
+      await host.compression.use.compress(id, { reason: 'manual' });
+      expect(budgetOf(summaryLLM.requests.at(-1)!)).toBe(Math.floor(ratio * 32_000));
+      expect(systemOf(summaryLLM.requests.at(-1)!)).toContain(
+        `其中保留的原文合计不超过 ${Math.floor(ratio * added)} tokens`,
+      );
+    }
   });
 
   it.each([
