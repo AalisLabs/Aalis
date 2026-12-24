@@ -863,14 +863,12 @@ async function run(caps: Caps): Promise<void> {
   const retiredTargets = new Map<string, Unscheduled>();
   /**
    * 目标会话删过没有，删过的到点与立即执行都不执行。动态任务比收下时记下的删过次数与会话管理此刻记的（generationOf，跟会话表
-   * 一起存着），不相等即收下之后删过：按调用方给的 id 建档的会话删掉之后按同一个 id 建回来的也认得出，删除那一刻本插件不在也一样。
+   * 一起存着），变大了即收下之后删过：按调用方给的 id 建档的会话删掉之后按同一个 id 建回来的也认得出，删除那一刻本插件不在也一样。
    * 配置文件里的任务问删过、不会再回来（见 configTargetRetired）。会话管理不在时问不了，按没删过（见 sessionRetired）
    */
   function targetDeleted(rt: JobRuntime): boolean {
     if (configJobNames.has(rt.config.name)) return configTargetRetired(rt);
-    return (
-      sessionManager.present && sessionManager.use.generationOf(rt.config.sessionId) !== rt.config.targetGeneration
-    );
+    return sessionManager.present && sessionManager.use.generationOf(rt.config.sessionId) > rt.config.targetGeneration!;
   }
   /**
    * 配置文件里的任务的目标会话是不是删过、不会再回来（{@link sessionRetired}）。启用着的任务的提示跟着答案走：删过的发一条、记一条

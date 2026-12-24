@@ -357,7 +357,8 @@ export function registerSubagents(
   /** 忙：有回合在飞，或有发给它的送达还没落定 */
   function activity(id: string) {
     const active = counts.get(id);
-    return active && active.generation === manager()?.generationOf(id) ? active : undefined;
+    const sm = manager();
+    return active && sm && sm.generationOf(id) <= active.generation ? active : undefined;
   }
   const inTurn = (id: string) => !!activity(id)?.turns;
   const busy = (id: string) => !!activity(id);
@@ -393,8 +394,9 @@ export function registerSubagents(
   // 跨异步调用只认原会话表中的同一代，实例停用也撤销这次交付。
   function current(id: string) {
     const sm = tracked;
-    const generation = sm?.generationOf(id);
-    return () => !closing.aborted && sm === tracked && sm?.generationOf(id) === generation;
+    const generation = () => sm?.generationOf(id) ?? 0;
+    const before = generation();
+    return () => !closing.aborted && sm === tracked && generation() <= before;
   }
   function bothCurrent(targetId: string, senderId: string) {
     const target = current(targetId);
@@ -1670,7 +1672,7 @@ export function registerSubagents(
   sessionManager.follow(sm => {
     tracked = sm;
     const settled = (id: string, generation: number, ended: boolean) => {
-      if (sm.generationOf(id) !== generation) return changed();
+      if (sm.generationOf(id) > generation) return changed();
       if (ended) flush(id);
       if (!busy(id)) reschedule(id);
       changed();

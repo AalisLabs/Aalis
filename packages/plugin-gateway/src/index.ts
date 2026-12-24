@@ -54,7 +54,7 @@ const PRE_DISPATCH = INBOUND_PHASE_ORDER.filter(p => p !== INBOUND_PHASE.DISPATC
 
 /**
  * placed 等本条和前面各条都定了位置（记入聊天记录、指令调用 preceding、派发或处理结束）。handed 等它们都判完
- * （被相位挡下、处理出错、代号变化或派发）。派发时调了 handleMessage 就算判完，agent 缺席时也不等兜底回复
+ * （被相位挡下、处理出错、会话删过或派发）。派发时调了 handleMessage 就算判完，agent 缺席时也不等兜底回复
  */
 interface InLine {
   placed: Promise<void>;
@@ -256,15 +256,14 @@ function runGateway({
    *   4. inbound:dispatch — 默认动作：调用 agent.handleMessage（plugin-gateway 提供）
    *
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
-   * 指令相位放行、会话没删过时，等在清的消息历史清完，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
-   * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）；那时 agent 不在、派发时它回来了的，派发之前补交一次。在指令相位里处理掉的
-   * 标上 takenAsCommand。
+   * 指令相位放行、会话没删过时，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
+   * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）。
    * 等收录之前按会话排队，没收录的在收尾时交出位置。arrive 等前一条的 placed，dispatch 等前一条的 handed（见 {@link InLine}）。前一条还在判定时，后到的
    * 可以记下和判定，交给 agent 的次序仍与聊天记录一致。排队的指令经 preceding 等前面的都判完、agent 那里这个会话也空了再执行。
    * 指令执行完、这次入站处理结束之前，后到的不交给 agent。别的会话不等。
    * 房间类别为 owner-only 的会话跳过 trigger 与 flow（结构性放行），这两个相位不运行、不发 gateway:phase:done。
    * 会话管理在场时，收到消息就记下会话代号，再等 recordInbound 收录。新房间等建档落定（记录落盘、建档通知与窗口的场所记录），
-   * 各读取方在相位里按记下的字段取。收录交回 false 或会话代号与收到时不同就放掉，不再跑后续相位、不交给 agent、不回兜底的那句。
+   * 各读取方在相位里按记下的字段取。收录交回 false 或会话代号比收到时大了就放掉，不再跑后续相位、不交给 agent、不回兜底的那句。
    * 每个相位、arrive 与 handleMessage 之前都比对代号，避免触发判定和流控给已删除的会话建状态、排定时器、影子归档；收到时或比对时
    * 会话管理不在（如它重载的空档）的不比，照常往下走。
    * 没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。判定、吞噬、开轮与回合结束各行日志据到达序号串起
@@ -283,10 +282,10 @@ function runGateway({
         );
         return;
       }
-      /** 会话代号与收到消息时不同：两次都取得到才比，有一次会话管理不在的不算 */
+      /** 收到消息之后会话代号变大了（会话删过）：两次都取得到才比，有一次会话管理不在的不算 */
       const superseded = (): boolean => {
         const now = generationOf(message.sessionId);
-        return generation !== undefined && now !== undefined && now !== generation;
+        return generation !== undefined && now !== undefined && now > generation;
       };
       /** superseded 时记一行并交回 true */
       const stale = (phase: InboundPhase): boolean => {

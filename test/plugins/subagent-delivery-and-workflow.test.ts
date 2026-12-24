@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -910,6 +911,36 @@ it.each([
   );
   expect(JSON.parse(String(result)).error).toContain('会话已变更');
   expect(h.delivered).toHaveLength(0);
+});
+
+it('等待判定期间代号读回更小（会话表读不出、换了后端）：不算删过，照样送达', async () => {
+  const { h, ctx } = await setup();
+  await h.sm.ensureSession('fixed-recipient');
+  const generation = vi.spyOn(h.host.services.use.get(sessionManager)!, 'generationOf').mockReturnValue(1);
+  const result = await h.registered.get('session_send')!.handler(
+    { to: 'fixed-recipient', message: '询问' },
+    {
+      ...toolContext(ctx),
+      approveFor: async () => {
+        generation.mockReturnValue(0);
+        return { ok: true };
+      },
+    },
+  );
+  expect(JSON.parse(String(result))).toEqual({ sent: true, to: 'fixed-recipient' });
+});
+
+it('会话删过又建回来：给删除之前那一代的送达还没落定，不算它忙', async () => {
+  const { h, ctx } = await setup();
+  const to = 'fixed-recipient';
+  const callCtx = { ...toolContext(ctx), approveFor: async () => ({ ok: true }) as const };
+  const watch = async () => JSON.parse(String(await h.registered.get('session_notify_idle')!.handler({ to }, callCtx)));
+  await h.sm.ensureSession(to);
+  await h.registered.get('session_send')!.handler({ to, message: '询问' }, callCtx);
+  expect(await watch()).toEqual({ subscribed: true });
+  await h.sm.deleteSession(to);
+  await h.sm.ensureSession(to);
+  expect(await watch()).toEqual({ idle: true });
 });
 
 it('重载后仍在等待送达的会话在消息放掉后重新计时', async () => {

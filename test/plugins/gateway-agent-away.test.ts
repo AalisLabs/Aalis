@@ -62,7 +62,20 @@ async function setup() {
   };
   const say = (content: string, sessionId = ROOM) =>
     host.gateway.use.ingressMessage({ sessionId, platform: 'onebot', userId: '30001', content });
-  return { app, host, calls, replies, agentUp, inject, say, retire: () => void generation++ };
+  return {
+    app,
+    host,
+    calls,
+    replies,
+    agentUp,
+    inject,
+    say,
+    retire: () => void generation++,
+    /** 会话表读不出：代号读回 0 */
+    lose: () => {
+      generation = 0;
+    },
+  };
 }
 
 /** 清这个会话的消息历史：/clear 与删会话都经这个钩子 */
@@ -106,6 +119,17 @@ describe('宿主注入的话到时 agent 不在', () => {
     s.agentUp();
     await vi.waitFor(() => expect(state.settled).toBe(true));
     expect(s.calls).toEqual([]);
+  });
+
+  it('会话早先删过又建回来，期间会话表读不出（代号读回 0）：不算删过，回来照样交', async () => {
+    const s = await setup();
+    s.retire();
+    const state = s.inject('<提醒>');
+    await tick();
+    s.lose();
+    s.agentUp();
+    await vi.waitFor(() => expect(state.settled).toBe(true));
+    expect(s.calls).toEqual(['她:<提醒>']);
   });
 
   it.each<[string, Partial<HookContextMap['memory:clear']>]>([

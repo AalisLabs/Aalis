@@ -572,7 +572,7 @@ describe('动态任务到点、立即执行时才问到目标删过：删掉', (
   });
 });
 
-describe('动态任务记下目标会话删过的次数：之后不相等即目标删过', () => {
+describe('动态任务记下目标会话删过的次数：之后变大了即目标删过', () => {
   it('停用期间删掉按固定 id 建档的目标会话、按同一 id 建回来，之后启用：指着它的动态任务删掉；回来之后新建的指着它的照常', async () => {
     const t = await boot();
     await t.sm().ensureSession(LOCAL);
@@ -609,7 +609,16 @@ describe('动态任务记下目标会话删过的次数：之后不相等即目�
     expect(t.targetGenerations(), '暂停改写这一条时次数照留').toEqual({ job: 1 });
   });
 
-  it('持久化文件里记下的次数：没记的按 0；激活时与会话管理记的不相等的删掉，相等的照常', async () => {
+  it('激活时会话表读不出（次数是 0）：记着 1 次的不算删过，照留、到点照常执行', async () => {
+    const t = await boot([], { persisted: [{ ...dynamic('job', LOCAL), targetGeneration: 1 }] });
+    expect(t.sm().generationOf(LOCAL)).toBe(0);
+    expect(t.jobs()).toEqual(['job']);
+    expect(t.targetGenerations()).toEqual({ job: 1 });
+    await t.tick();
+    expect(t.started).toEqual(['job']);
+  });
+
+  it('持久化文件里记下的次数：没记的按 0；激活时会话管理记的比它大的删掉，相等的照常', async () => {
     const t = await boot([], {
       persisted: [
         dynamic('stale', LOCAL),

@@ -1775,6 +1775,16 @@ it('离线前取的登录信息在恢复后才返回，不再多补一遍', asyn
   expect(await s.ids()).toEqual(['1', '2', '3']);
 });
 
+it('通知排队期间代号读回更小（会话表读不出）：不算删过，照样入档', async () => {
+  const s = await boot();
+  await s.login([]);
+  const generation = vi.spyOn(s.manager, 'generationOf').mockReturnValue(1);
+  push({ post_type: 'notice', notice_type: 'friend_add', user_id: 20000, self_id: 10000 });
+  generation.mockReturnValue(0);
+  await tick();
+  expect((await s.history()).at(-1)).toMatchObject({ kind: 'friend_add' });
+});
+
 it('带附件收据的入站正常交出，普通通知排队期间换代则不入档', async () => {
   const s = await boot();
   await s.login([]);

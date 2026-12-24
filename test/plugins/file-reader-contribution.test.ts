@@ -1202,6 +1202,18 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
     }
   });
 
+  it('处理途中代号读回更小（会话表读不出）：不算删过，文件照存、照读', async () => {
+    const reads = [1, 0];
+    const fx = await setup({}, { generationOf: () => reads.shift() ?? 0 });
+    try {
+      const { ref, desc } = await fx.upload('s-q', 'a.txt', '正文');
+      expect(ref).toMatch(/^attachments:\/s-q\//);
+      expect(desc).toContain('正文');
+    } finally {
+      await fx.dispose();
+    }
+  });
+
   it('网址的文件超过上限：声明的长度超限的不读响应体，没声明长度的读到超限就停', async () => {
     // 两条路由都只发一部分就一直不回：没按上限停下的话，要等满下载时限才报出处理失败
     const server = createServer((req, res) => {

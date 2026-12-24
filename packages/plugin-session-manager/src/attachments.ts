@@ -311,7 +311,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     carried?.uris.add(uri);
     return inDir(name, async dir => {
       // 算哈希和排队期间可能换代。上一代的收据不写文件，交接时按代号放掉消息。
-      if (sessions.generationOf(sessionId) !== generation) {
+      if (sessions.generationOf(sessionId) > generation) {
         if (!carried) throw new Error(`会话 ${sessionId} 已删除，不能写入附件`);
         return uri;
       }
@@ -330,7 +330,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       dir.readme ||= '';
       // 说明写不下不拦附件：下一次写进这个目录时再写
       await writeReadme(name, dir, sessionId).catch(err => logger.warn(`会话附件的说明没能写下 (${name}):`, err));
-      if (sessions.generationOf(sessionId) !== generation) {
+      if (sessions.generationOf(sessionId) > generation) {
         await removeAttachment(name, fileName);
         await sweep(name, dir);
         if (!carried) throw new Error(`会话 ${sessionId} 已删除，已撤销附件写入`);
@@ -366,7 +366,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
           return put(sessionId, file, origin, record);
         },
         async handOver(message) {
-          if (sessions.generationOf(sessionId) === generation) {
+          if (sessions.generationOf(sessionId) <= generation) {
             if (record) record.message = message;
             return true;
           }
@@ -449,7 +449,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   /** 删了会话：删除之前那一代还在路上的附件不再留，接着的清理照常删；删除开始之后收到的是新的一代，照旧在路上 */
   function forget(sessionId: string): void {
     for (const carried of carrying)
-      if (carried.sessionId === sessionId && sessions.generationOf(sessionId) !== carried.generation)
+      if (carried.sessionId === sessionId && sessions.generationOf(sessionId) > carried.generation)
         carrying.delete(carried);
   }
 

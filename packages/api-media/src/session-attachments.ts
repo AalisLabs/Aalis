@@ -98,7 +98,7 @@ export interface AttachmentReceipt {
   /** 存一份，交回存储地址 */
   store(file: AttachmentInput): Promise<string>;
   /**
-   * 交出这条消息之前调：会话在收到之后删过（会话管理的 generationOf 变了）的不交出，回 false，这条不再在路上、存下的附件删掉
+   * 交出这条消息之前调：会话在收到之后删过（会话管理的 generationOf 变大了）的不交出，回 false，这条不再在路上、存下的附件删掉
    * （删会话时的清理可能在存完之前就跑过）。同一个地址还有别的消息在路上或已有新一代写入的不删。其余记下这条消息、
    * 回 true，它交接完之前附件还在路上
    */

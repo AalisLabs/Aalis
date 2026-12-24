@@ -118,9 +118,9 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 **最小必须实现**：`ingressMessage`、`dispatchOutbound`、`clearing` 与 `placed` 四个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`，收下时在消息上写 `arrival` 与 `receivedAt`，在指令相位里处理掉的写 `takenAsCommand`（schema-message）：平台适配器据它们认出哪些收到过，不写的话漏收的消息补错。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则现有 `plugin-commands` / `plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住；她发进房间的消息没有适配器接手时记一条投递失败（schema-message 的 `OutboundDeliveryFailed`），否则刷新之后会话服务的历史与她下一轮都以为这条发出去了。
 
-会话管理在场时，网关收到消息就按 [api-session-manager](../api/api-session-manager.md) 的 `generationOf` 记下会话代号，再等 `recordInbound` 收录。收录会等新房间建档落定，交回 `false` 时网关放掉这条消息。网关在每个前置相位之前、交给 agent 的 `arrive` 和 `handleMessage` 之前都与收到时的代号比对，代号变了就停止处理，不回兜底提示；收到时或比对时会话管理不在（如它重载的空档）的不比，照常往下走，`preceding` 也交回真。这样，收录期间开始删除的会话不会再因这条消息建立判定状态或排定时器。按固定 id 建档的会话从开始删除那一步起就换了代号，删除期间才到的消息带着新代号，等删除完成后照常处理。
+会话管理在场时，网关收到消息就按 [api-session-manager](../api/api-session-manager.md) 的 `generationOf` 记下会话代号，再等 `recordInbound` 收录。收录会等新房间建档落定，交回 `false` 时网关放掉这条消息。网关在每个前置相位之前、交给 agent 的 `arrive` 和 `handleMessage` 之前都与收到时的代号比对，代号变大了就停止处理，不回兜底提示；收到时或比对时会话管理不在（如它重载的空档）的不比，照常往下走，`preceding` 也交回真。这样，收录期间开始删除的会话不会再因这条消息建立判定状态或排定时器。按固定 id 建档的会话从开始删除那一步起就换了代号，删除期间才到的消息带着新代号，等删除完成后照常处理。
 
-交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，代号没变的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。相位数据带上 `preceding()`（契约里是必填项）：排队的指令在指令相位里经它定下自己的位置、等前面的都处理完再执行；排在指令相位之后的话，指令会越过前面还在判定、还在跑的话先执行，相位插件调 `preceding` 也会抛错。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。agent 不在时带 `source` 的注入要留着，agent 回来时再交、同一个会话里按到达的先后，期间清空了消息历史的放掉清空之前到的，`handleMessage` 返回 `'returned'` 的也一样：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。
+交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，会话没删过的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。相位数据带上 `preceding()`（契约里是必填项）：排队的指令在指令相位里经它定下自己的位置、等前面的都处理完再执行；排在指令相位之后的话，指令会越过前面还在判定、还在跑的话先执行，相位插件调 `preceding` 也会抛错。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。agent 不在时带 `source` 的注入要留着，agent 回来时再交、同一个会话里按到达的先后，期间清空了消息历史的放掉清空之前到的，`handleMessage` 返回 `'returned'` 的也一样：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。
 
 `package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务**双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'i18n', 'message-archive', 'platform', 'session-manager']`；另必需 `services`，按宿主记各会话的队与留着的注入）：
 
@@ -201,10 +201,10 @@ export default definePlugin({
         const generation = generationOf(message.sessionId);
         // 会话管理说不往下交的（删除之前的一代、建档没能落盘）放掉
         if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) return;
-        // 会话代号与收到时不同：两次都取得到才比，有一次会话管理不在的不算
+        // 收到之后会话代号变大了（会话删过）：两次都取得到才比，有一次会话管理不在的不算
         const superseded = () => {
           const now = generationOf(message.sessionId);
-          return generation !== undefined && now !== undefined && now !== generation;
+          return generation !== undefined && now !== undefined && now > generation;
         };
         const data: InboundPhaseData = {
           message,

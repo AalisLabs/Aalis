@@ -740,7 +740,7 @@ async function run(caps: Caps): Promise<void> {
         }
 
         // 下载期间会话删过的，这条消息会被放掉，它的附件不存进新一代
-        if (sessionManager.use.generationOf(msg.sessionId) !== generation) break;
+        if (sessionManager.use.generationOf(msg.sessionId) > generation) break;
         let landed = att.data;
         if (!stored) {
           landed = await attachments.write(

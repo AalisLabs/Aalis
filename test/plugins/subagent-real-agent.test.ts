@@ -3,6 +3,7 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { BACKGROUND_TASK_NOTICE, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, pluginsService, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -1516,6 +1517,22 @@ describe('会话管理重载、停用', () => {
     await h.quiet();
     await h.quiet();
     expect(h.turnsOf(ROOM)).toEqual(['人 interrupted', '人 replied', RESULT]);
+  });
+
+  it('在跑的一轮里代号读回更小（会话表读不出）：不算删过，仍算忙，这一轮结束时照样交攒着的结果', async () => {
+    const h = await setup({ holds: ['<长活>'] });
+    await h.hub.sm.deleteSession(ROOM);
+    await h.hub.sm.ensureSession(ROOM);
+    const child = (await h.hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
+    h.say(ROOM, '<长活>');
+    await h.running(ROOM);
+    await h.send(ROOM, child, '<短活>');
+    await vi.waitFor(() => expect(h.turnsOf(child)).toEqual(['subagent:message replied']));
+    vi.spyOn(h.hub.host.services.use.get(sessionManager)!, 'generationOf').mockReturnValue(0);
+    await h.running(ROOM);
+    h.release('<长活>');
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual(['人 replied', RESULT]);
   });
 
   /** 给子代理的一条送达在网关里排在它的一条慢指令后面 */

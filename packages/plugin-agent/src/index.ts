@@ -768,7 +768,7 @@ class DefaultAgent implements AgentService {
     for (let held = this.queues.held(sessionId); held; held = this.queues.held(sessionId)) {
       const generation = sm.generationOf(sessionId);
       await held;
-      if (sm.generationOf(sessionId) !== generation) return;
+      if (sm.generationOf(sessionId) > generation) return;
     }
     const writing = this.recordArrival(incoming);
     const set = this.arriving.get(sessionId) ?? new Set();
@@ -794,7 +794,7 @@ class DefaultAgent implements AgentService {
       await waiting;
       set.delete(waiting);
       if (set.size === 0) this.handing.delete(sessionId);
-      if (sm.generationOf(sessionId) !== generation) {
+      if (sm.generationOf(sessionId) > generation) {
         this.logRoute(incoming, '放掉');
         return;
       }
