@@ -187,6 +187,7 @@ export function statusFailure(status: number): typeof TextError; // 非 2xx 的�
 export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?: AbortSignal): LLMModel;
 export const deliversReply: (chunk: ChatStreamChunk) => boolean;
 export function backOff(ms: number, ...signals: Array<AbortSignal | undefined>): Promise<void>; // 等 ms 毫秒，或等到任一信号中止
+export function keepTrying(work: () => Promise<boolean>, signal: AbortSignal): Promise<void>; // 在后台隔 2、4、8 秒这样翻倍、至多 60 秒再做一次，到 work 交回假或 signal 中止
 ```
 
 - **哪些算瞬时：** 服务商把底层错误换成给人看的说明时，可以原样重发的几类报成 `TransientError`：连不上、按停顿计的时限到了、读应答途中连接断开、限速（429）、服务端 5xx；应答头已是 200、之后才在应答里报的限速、服务端出错与生成半路断开，或整次应答作废、同一个请求可以再发的，服务商写明了的同样算。别的失败（429 以外的 4xx；应答不是 JSON 或不合形状；调用方中止；服务商已停用或重载）不报成它。429 的应答里写明是额度用完（余额、花费或用量到顶）的，重发没用，报成 `DeniedError`；没写明的分不出，照限速多等 14 秒再报。取模型列表时，这几类同样报成它（429 不分是不是额度用完），服务商据此[在后台再取](../utils/util-openai-compat.md#取不到模型列表时)。`TransientError` 是 `TextError` 的子类，消息与文字对象照旧；判定用 `isTransient`，按 `name` 认（进程里装了两份本包时两份的类互不认得）。

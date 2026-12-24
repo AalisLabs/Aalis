@@ -3,8 +3,8 @@ import type { BoundDoctor } from '@aalis/api-doctor';
 import type { events } from '@aalis/api-events';
 import type { LLMCapability } from '@aalis/api-llm';
 import {
-  backOff,
   isTransient,
+  keepTrying,
   LLMCapabilities,
   llm,
   ModelHandle,
@@ -118,21 +118,17 @@ export function modelListKeeper(
     logger.use.warn(`模型信息没取全${kept}${next}：${toSource(textOf(failure))}`);
   }
 
-  async function reload(): Promise<void> {
-    let delay = 2_000;
-    let failure: unknown;
-    do {
-      await backOff(delay, signal);
-      if (signal.aborted) return;
-      failure = await load().then(
-        () => undefined,
-        (err: unknown) => err,
-      );
-      if (signal.aborted) return;
-      show(failure);
-      delay = Math.min(delay * 2, 60_000);
-    } while (isTransient(failure));
+  /** 再取一次，交回还要不要再取 */
+  async function reload(): Promise<boolean> {
+    const failure = await load().then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    if (signal.aborted) return false;
+    show(failure);
+    if (isTransient(failure)) return true;
     if (failure !== undefined) warn(failure);
+    return false;
   }
 
   return failure => {
@@ -141,7 +137,7 @@ export function modelListKeeper(
     warn(failure);
     if (reloading || !isTransient(failure)) return;
     reloading = true;
-    void reload().finally(() => {
+    void keepTrying(reload, signal).finally(() => {
       reloading = false;
     });
   };

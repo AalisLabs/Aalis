@@ -475,6 +475,7 @@
 - @aalis/plugin-agent：会话该用的模型所在的插件正在重载（改了它的配置、换了代码）时来的话，先等它起来（至多 30 秒）再答。原先回一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答。
 - @aalis/api-llm、@aalis/plugin-media、@aalis/plugin-agent、@aalis/plugin-webui-client：选识图模型、后台识图模型时，没登记看图能力的模型在下拉里标「没登记看图能力」，选上之后写明这一项用不上它、去哪加（提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 `vision`）；照样选得上。原先只有登记了的标「能看图」，选错了要等来了图才在日志里报。看不了图的原因里也写到这一栏，原先只说「在模型服务里标上看图」。声明模型字段的插件用新的 `modelCapability` 写明要哪种能力。
 - @aalis/plugin-gateway：模型插件、agent 或它靠的别的服务正在重载（改了配置、换了代码）时，以及宿主刚启动、agent 还没起来时说的话，等它回来由它答：宿主里还有插件在关或在起就等，至多 30 秒。原先只装了一家模型插件的，改完它的配置紧接着说一句，立刻得到「没有 agent 服务，请检查插件配置」，那句话也没有人答。插件都落定了还没有 agent 的，照旧当场回这一句。
+- @aalis/plugin-llm-anthropic、@aalis/api-llm、@aalis/util-openai-compat：登记模型时没查到它的信息、过一会儿可能就好的（连不上、没应答、限速、5xx），在后台隔 2、4、8 秒这样翻倍、至多 60 秒再查，查到了就地换上。原先只查一次，启动那一刻网络不通，这个模型的上下文长度、输出上限、看不看得了图就一直照配置的缺省，直到重载。平台不收服务端回退的 beta、为它拒掉这次查询的，不带它再问一次。一轮里先回退过、跑工具时插件重载成不带回退的，接着的请求照带回退的 beta，原先被模型服务以 400 拒绝。「服务端回退」的说明里写明：请求仍因 `fallbacks` 被拒的，关掉这一项。api-llm 加 `keepTrying(work, signal)`，后台再试的间隔都照它；登记的模型的 `maxOutputTokens` 可以就地换。
 - @aalis/plugin-adapter-onebot：发出的网址附件取不到时，投递失败的原因与日志里只写主机名。原先写整个网址，里面带的签名也留在日志里。
 - @aalis/plugin-draw：画图时能用会话里的图。`draw_image` 与 `draw_animation` 多一个参数 `images`（附件引用，至多 10 张），`source` 里按次序写成 `img1`、`img2`，`<img src="img1">`、CSS 的 `url(img1)`、SVG 的 `<image href="img1">` 都行：往图上加字、拼图、做表情包、裁剪、打码、调色都做得了。能用哪些与看图同一个判据：本会话的照用，别的会话的要 owner 确认，网址与本机路径不收。收 PNG、JPEG、GIF、WebP，合计至多 40 MiB、6400 万像素；有一张不行就不画，写明是第几张与为什么。结果的 `images` 写每张显示出来的宽高。原先只能把字节写进 `source`，会话里的图用不上。
 - @aalis/plugin-draw：`source` 里用了没给的图（如写了 `img3` 只给两张，或别的相对地址）时报错，不交出缺了图的画；原先照画、不提。`http`、`https` 的外链照旧拦下。
@@ -4328,7 +4329,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### Anthropic 模型提供者
 
-- 新包 @aalis/plugin-llm-anthropic：Anthropic Messages API 的 `llm` 提供者，经官方 SDK 连接，SDK 的 fetch 是网络服务的 `fetchFixed`，SDK 不重试，超时按停顿计。配置里的每个模型一个条目（缺省 `claude-opus-5-5`），上下文、输出上限、能不能看图与思考取 Models API 的报告，取不到时按配置的上下文与输出上限、能力为 `chat`、`tool_calling`、`streaming`、`thinking`，不按模型名推断。一律流式；能思考的模型用 adaptive 思考、给摘要，档位写进 `output_config.effort`（出厂 `low, medium, high, xhigh, max`，默认 `medium`，后台 `low`）；不发采样参数，不做 assistant 预填。带签名的思考块随 `replay` 交出、在工具循环里原样带回，前面的内容对不上时由服务端丢掉那一块。请求带顶层自动缓存，开头的 system 另设断点，用量含读缓存与写缓存。拒答时结束原因为 `content_filter`、不交工具调用；服务端回退（`fallbacks`）与工具参数边生成边发（`eagerToolInput`）出厂打开：回退只用在模型服务报了有备用模型的模型上，工具参数那一项中转服务不认时可以关掉。
+- 新包 @aalis/plugin-llm-anthropic：Anthropic Messages API 的 `llm` 提供者，经官方 SDK 连接，SDK 的 fetch 是网络服务的 `fetchFixed`，SDK 不重试，超时按停顿计。配置里的每个模型一个条目（缺省 `claude-opus-5-5`），上下文、输出上限、能不能看图与思考取 Models API 的报告，取不到时按配置的上下文与输出上限、能力为 `chat`、`tool_calling`、`streaming`、`thinking`（过一会儿可能就好的在后台再查），不按模型名推断。一律流式；能思考的模型用 adaptive 思考、给摘要，档位写进 `output_config.effort`（出厂 `low, medium, high, xhigh, max`，默认 `medium`，后台 `low`）；不发采样参数，不做 assistant 预填。带签名的思考块随 `replay` 交出、在工具循环里原样带回，前面的内容对不上时由服务端丢掉那一块。最后一条消息与开头的 system 各设一个缓存断点，都写在块上（请求转给 Amazon Bedrock 的中转也收），用量含读缓存与写缓存。拒答时结束原因为 `content_filter`、不交工具调用；服务端回退（`fallbacks`）与工具参数边生成边发（`eagerToolInput`）出厂打开：回退只用在模型服务报了有备用模型的模型上，工具参数那一项中转服务不认时可以关掉。
 - create-aalis：full 档断网时的离线插件表加上 @aalis/plugin-llm-anthropic。
 
 ### 管理动作被拒时当场返回 false

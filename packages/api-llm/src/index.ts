@@ -241,8 +241,8 @@ declare module '@aalis/api-events' {
 }
 
 /**
- * 换掉 chat 与 chatStream，其余字段与方法照原样转给 model；重取模型列表时会换的三个字段每次读现值。逐个字段列出，LLMModel 加了
- * 字段这里漏写时编译报错（chatStream 要写出来，没有时是 undefined）
+ * 换掉 chat 与 chatStream，其余字段与方法照原样转给 model；服务商会就地换的四个字段（重取模型列表、后来才查到模型信息）每次读现值。
+ * 逐个字段列出，LLMModel 加了字段这里漏写时编译报错（chatStream 要写出来，没有时是 undefined）
  */
 function withCalls(model: LLMModel, calls: { chat: LLMModel['chat']; chatStream: LLMModel['chatStream'] }): LLMModel {
   const refresh = model.refresh?.bind(model);
@@ -253,7 +253,9 @@ function withCalls(model: LLMModel, calls: { chat: LLMModel['chat']; chatStream:
     get contextLength() {
       return model.contextLength;
     },
-    maxOutputTokens: model.maxOutputTokens,
+    get maxOutputTokens() {
+      return model.maxOutputTokens;
+    },
     get capabilities() {
       return model.capabilities;
     },
@@ -392,6 +394,18 @@ export function backOff(ms: number, ...signals: Array<AbortSignal | undefined>):
     signal.addEventListener('abort', abort, { once: true });
   });
 }
+
+/** 在后台隔一阵再做一次 work，先等 2、4、8 秒这样翻倍、至多 60 秒：做到它交回假（不用再做了）或 signal 中止为止 */
+export async function keepTrying(work: () => Promise<boolean>, signal: AbortSignal): Promise<void> {
+  for (let delay = 2_000; ; delay = Math.min(delay * 2, 60_000)) {
+    await backOff(delay, signal);
+    if (signal.aborted || !(await work())) return;
+  }
+}
+
+/** 这一段交出了回复：正文、思考、工具调用，或说完了。只报思考起止的 hiddenReasoning 和只报用量的不算 */
+export const deliversReply = ({ done, contentDelta, reasoningDelta, toolCallProgress, toolCalls }: ChatStreamChunk) =>
+  Boolean(done || contentDelta || reasoningDelta || toolCallProgress || toolCalls?.length);
 
 /**
  * 模型抛出 {@link TransientError} 时，重试层依次等 2、4、8 秒各重发一次，耗尽后抛出最后一次的错误。其他错误原样抛出。

@@ -15,6 +15,7 @@ import {
   isNonBlank,
   isResponseIndex,
   isResponseObject,
+  keepTrying,
   LLMCapabilities,
   type LLMCapability,
   type LLMModel,
@@ -73,6 +74,10 @@ import { t } from './texts.js';
 
 /** 本插件写进 replay 的 format：data 是这次回复按顺序的内容块，Messages API 的写法 */
 const REPLAY_FORMAT = 'anthropic-messages';
+
+/** 收缓存断点的块：本插件发的块里，思考、隐去的思考与回退块不收；空的正文也不收，本插件不发 */
+const isCacheable = (block: BetaContentBlockParam) =>
+  block.type === 'text' || block.type === 'image' || block.type === 'tool_use' || block.type === 'tool_result';
 
 /** 工具名的上限：Anthropic 定义工具的文档写明工具名匹配 `^[a-zA-Z0-9_-]{1,128}$` */
 const NAME_LIMIT = 128;
@@ -134,6 +139,13 @@ const FINISH_REASONS: Partial<Record<BetaStopReason, ChatResponse['finishReason'
   tool_use: 'tool_calls',
   refusal: 'content_filter',
 };
+
+/** 过一会儿可能就好的 API 错误：限速、服务端出错、流里的过载与处理超时；每月花费到顶的不是 */
+const isPassing = (err: APIError) =>
+  err.errorCode !== SPEND_LIMIT &&
+  (err.status === undefined
+    ? err.type !== null && TRANSIENT_STREAM_ERRORS.has(err.type)
+    : err.status === 429 || err.status >= 500);
 
 const { bodyExcerpt } = responseErrors(truncateChars);
 
@@ -342,21 +354,27 @@ class AnthropicClient {
   }
 
   /**
-   * Models API 报的这个模型的上下文、输出上限、能力与收不收 fallbacks，登记时用。10 秒内没应答、应答不是 2xx 时记 warn、按配置登记；
-   * signal（这次激活的）中止时抛它的中止原因
+   * 查 Models API 报的这个模型的上下文、输出上限、能力与收不收 fallbacks，10 秒为限。没查到时没有 report，err 是原因，again 说过会儿
+   * 再查可能就好（连不上、没应答、限速、5xx）；这次激活停下时也算没查到
    */
-  async report(id: string): Promise<ModelReport> {
+  async report(id: string): Promise<{ report?: ModelReport; err?: unknown; again: boolean }> {
+    const limit = AbortSignal.timeout(10_000);
+    const signal = AbortSignal.any([limit, this.activation]);
+    const ask = async (betas?: string[]) => reportOf(await this.client.beta.models.retrieve(id, { betas }, { signal }));
     try {
-      const info = await this.client.beta.models.retrieve(
-        id,
-        { betas: this.fallbacks ? [FALLBACK_BETA] : undefined },
-        { signal: AbortSignal.any([AbortSignal.timeout(10_000), this.activation]) },
-      );
-      return reportOf(info);
+      if (!this.fallbacks) return { report: await ask(), again: false };
+      const report = await ask([FALLBACK_BETA]).catch(async err => {
+        if (!(err instanceof APIError && err.status === 400)) throw err;
+        // 平台不收这个 beta：不带它再问，上下文与能力照用；带回退的请求它同样不收
+        return { ...(await ask()), fallbacks: false };
+      });
+      return { report, again: false };
     } catch (err) {
-      this.activation.throwIfAborted();
-      this.logger.warn(`取不到模型 ${id} 的信息，按配置登记:`, err);
-      return { fallbacks: false };
+      const again =
+        limit.aborted ||
+        err instanceof APIConnectionError ||
+        (err instanceof APIError && failureIn(err) === TransientError);
+      return { err, again };
     }
   }
 
@@ -654,16 +672,20 @@ class AnthropicClient {
     request: ChatModelRequest,
     level: string | undefined,
   ): Promise<MessageCreateParamsStreaming> {
-    const { system, messages } = await this.conversation(request);
+    // 在等取图之前读：等的时候模型的这几项可能就地换了，与 level 对不上
+    const { maxOutputTokens, fallbacks } = model;
     const thinking = model.capabilities.includes(Thinking);
-    const betas = [...(thinking ? [THINKING_BETA] : []), ...(model.fallbacks ? [FALLBACK_BETA] : [])];
+    const { system, messages } = await this.conversation(request);
+    // 历史里有回退块的请求都要带回退的 beta，不带会被拒：这一轮先回退过，插件重载之后不再带 fallbacks 的也要
+    const hasFallback = messages.some(
+      ({ content }) => Array.isArray(content) && content.some(({ type }) => type === 'fallback'),
+    );
+    const betas = [...(thinking ? [THINKING_BETA] : []), ...(fallbacks || hasFallback ? [FALLBACK_BETA] : [])];
     return {
       model: model.id,
-      max_tokens: request.maxTokens ?? model.maxOutputTokens,
+      max_tokens: request.maxTokens ?? maxOutputTokens,
       messages,
       stream: true,
-      // 自动缓存：断点随对话往后挪，工具循环里下一次请求读得到上一次的
-      cache_control: { type: 'ephemeral' },
       ...(system.length > 0 ? { system } : {}),
       ...(request.tools?.length
         ? {
@@ -673,7 +695,7 @@ class AnthropicClient {
         : {}),
       ...(thinking ? { thinking: ADAPTIVE_THINKING } : {}),
       ...(level !== undefined ? { output_config: { effort: level as BetaOutputConfig['effort'] } } : {}),
-      ...(model.fallbacks ? { fallbacks: 'default' as const } : {}),
+      ...(fallbacks ? { fallbacks: 'default' as const } : {}),
       ...(betas.length > 0 ? { betas } : {}),
     };
   }
@@ -691,8 +713,9 @@ class AnthropicClient {
 
   /**
    * 消息写成 Messages API 的 system 与 messages。开头连续的 system 进顶层 system，最后一块设缓存断点：每轮插在历史之后的内容
-   * 会变，跨轮能命中的只有这一段（与顶层的自动缓存一起用）。之后的各条见 turnOf；相邻同角色的并成一条（并行的工具结果因此在
-   * 同一条 user 里、排在载体文字与图之前）；第一条不是 user 时前面补一条
+   * 会变，跨轮能命中的只有这一段。之后的各条见 turnOf；相邻同角色的并成一条（并行的工具结果因此在同一条 user 里、排在载体文字与图
+   * 之前）；第一条不是 user 时前面补一条。最后一条里最后一个收断点的块也设一个，它随对话往后挪，工具循环里下一次请求读得到上一次的。
+   * 断点都写在块上：顶层的 cache_control（自动缓存）Amazon Bedrock 不收，回 400
    */
   private async conversation(
     request: ChatModelRequest,
@@ -716,6 +739,10 @@ class AnthropicClient {
       } else messages.push({ role, content: [...content] });
     }
     if (messages[0]?.role !== 'user') messages.unshift({ role: 'user', content: textBlocks(EARLIER_CONTEXT) });
+    const { content } = messages.at(-1)!;
+    const last = content.findLast(isCacheable);
+    // 带回的块是调用方的 replay，换成拷贝再写
+    if (last) content[content.lastIndexOf(last)] = { ...last, cache_control: { type: 'ephemeral' } };
     return { system, messages };
   }
 
@@ -790,19 +817,24 @@ class AnthropicClient {
 
 // ===== 每个模型一个条目 =====
 
+/** 几项设置不是只读：登记时没查到模型信息、后来查到了的就地换，不撤下重登 */
 class AnthropicModelHandle implements LLMModel {
+  contextLength!: number;
+  maxOutputTokens!: number;
+  capabilities!: readonly LLMCapability[];
+  /** 请求带 fallbacks：回退开着、模型服务报了它有备用模型 */
+  fallbacks!: boolean;
+  /** 能思考的模型才有：档位取实例配置 */
+  thinking?: ThinkingLevels;
+
   constructor(
     private readonly client: AnthropicClient,
     readonly id: string,
     readonly providerId: string,
-    readonly contextLength: number,
-    readonly maxOutputTokens: number,
-    readonly capabilities: readonly LLMCapability[],
-    /** 请求带 fallbacks：回退开着、模型服务报了它有备用模型 */
-    readonly fallbacks: boolean,
-    /** 能思考的模型才有：档位取实例配置 */
-    readonly thinking?: ThinkingLevels,
-  ) {}
+    settings: ModelSettings,
+  ) {
+    Object.assign(this, settings);
+  }
 
   chatStream(request: ChatModelRequest) {
     return this.client.chatStream(this, request);
@@ -831,6 +863,12 @@ class AnthropicModelHandle implements LLMModel {
   }
 }
 
+/** 一个模型登记的几项设置：Models API 报了的照报告，没报的照配置 */
+type ModelSettings = Pick<
+  AnthropicModelHandle,
+  'contextLength' | 'maxOutputTokens' | 'capabilities' | 'fallbacks' | 'thinking'
+>;
+
 // ===== 插件定义 =====
 
 const uses = { config, logger, lifecycle, provide, events, network };
@@ -857,32 +895,43 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
     background: cfg.thinkingBackground,
   });
 
-  const client = new AnthropicClient(cfg, logger.use, network.use, lifecycle.use.signal);
-  // 停用或停机时中止查询（中止即抛出）；取不到的按配置登记
-  const reports = await Promise.all(models.map(id => client.report(id)));
+  const { signal } = lifecycle.use;
+  const client = new AnthropicClient(cfg, logger.use, network.use, signal);
+  const lookups = await Promise.all(models.map(id => client.report(id)));
+  signal.throwIfAborted();
 
   const baseLabel = `Anthropic (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
   for (const [i, id] of models.entries()) {
-    const report = reports[i];
-    let capabilities = modelCapabilities.get(id) ?? report.capabilities ?? DEFAULT_CAPABILITIES;
-    if (capabilities.includes(LLMCapabilities.Audio)) {
+    let configured = modelCapabilities.get(id);
+    if (configured?.includes(LLMCapabilities.Audio)) {
       logger.use.warn(`模型 ${id} 的请求接口不支持音频输入，忽略 audio 能力`);
-      capabilities = capabilities.filter(cap => cap !== LLMCapabilities.Audio);
+      configured = configured.filter(cap => cap !== LLMCapabilities.Audio);
     }
-    const handle = new AnthropicModelHandle(
-      client,
-      id,
-      lifecycle.use.id,
-      report.contextLength ?? cfg.contextLength,
-      report.maxOutputTokens ?? cfg.maxTokens,
-      capabilities,
-      cfg.fallbacks && report.fallbacks,
-      capabilities.includes(Thinking) ? thinking : undefined,
-    );
-    provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {
+    const settingsOf = (report?: ModelReport): ModelSettings => {
+      const capabilities = configured ?? report?.capabilities ?? DEFAULT_CAPABILITIES;
+      return {
+        contextLength: report?.contextLength ?? cfg.contextLength,
+        maxOutputTokens: report?.maxOutputTokens ?? cfg.maxTokens,
+        capabilities,
+        fallbacks: cfg.fallbacks && report?.fallbacks === true,
+        thinking: capabilities.includes(Thinking) ? thinking : undefined,
+      };
+    };
+    const { report, err, again } = lookups[i];
+    const handle = new AnthropicModelHandle(client, id, lifecycle.use.id, settingsOf(report));
+    provide.use(llm, metered(retrying(handle, events.use, signal), events.use), {
       label: `${baseLabel} / ${id}`,
       entryId: `${lifecycle.use.id}/${id}`,
     });
+    if (!report) logger.use.warn(`取不到模型 ${id} 的信息，按配置登记${again ? '，在后台再查' : ''}:`, err);
+    if (!again) continue;
+    void keepTrying(async () => {
+      const later = await client.report(id);
+      if (signal.aborted) return false;
+      if (later.report) Object.assign(handle, settingsOf(later.report));
+      else if (!later.again) logger.use.warn(`取不到模型 ${id} 的信息，不再查:`, later.err);
+      return later.again;
+    }, signal);
   }
   logger.use.info(`${cfg.baseUrl}：注册 ${models.length} 个 model entry`);
 }
