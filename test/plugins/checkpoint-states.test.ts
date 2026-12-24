@@ -145,6 +145,23 @@ describe('范围回滚', () => {
     expect([states[0].get('s'), messages.length]).toEqual([['乙'], 2]);
   });
 
+  it('回滚时有一项停用着：不碰它；启用之后撤销也不碰，那时没有值的照样写回没有', async () => {
+    const { states, turn, rewindRange, handles, svc } = world({ id: 'todo' }, { id: 'skills' });
+    const [todo, skills] = states;
+    await turn(1, () => void skills.set('s', ['x']));
+    await turn(2, () => {
+      todo.set('s', ['乙']);
+      skills.delete('s');
+    });
+    const [off] = handles.splice(0, 1);
+
+    const result = await rewindRange('t2');
+    expect([result.ok, todo.get('s'), skills.get('s')]).toEqual([true, ['乙'], ['x']]);
+    handles.push(off);
+    expect((await svc.undoRange('s', result.rangeId!, CREDENTIAL)).ok).toBe(true);
+    expect([todo.get('s'), skills.get('s')]).toEqual([['乙'], undefined]);
+  });
+
   it('只回代码的不碰会话状态；回合开始时有一项读不出的告警，之后不能从它范围回滚对话，代码照常能回', async () => {
     let broken = true;
     const { states, turn, svc, log, warns } = world({

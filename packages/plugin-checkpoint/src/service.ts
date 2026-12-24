@@ -574,7 +574,8 @@ export class CheckpointServiceImpl implements CheckpointService {
           messages: removed,
           ...(states && {
             remainingHash: await this.historyHash(history.slice(0, start)),
-            states: await this.readStates(sessionId, handles),
+            // 一项一条：没有值的也在，与那时停用着的分得开
+            states: Object.entries(await this.readStates(sessionId, handles)).map(([key, value]) => ({ key, value })),
           }),
         };
         // Durable recovery must precede every destructive operation.
@@ -628,7 +629,7 @@ export class CheckpointServiceImpl implements CheckpointService {
               fileTurnIds: string[];
               messages: Message[];
               remainingHash?: string;
-              states?: SessionStates;
+              states?: Array<{ key: string; value?: unknown }>;
             }
           | undefined = await this.storage
           .readFile(this.rangeUndoUri(sessionId, rangeId))
@@ -680,7 +681,12 @@ export class CheckpointServiceImpl implements CheckpointService {
             }
           }
         }
-        if (record.states) await this.writeStates(sessionId, record.states, handles);
+        if (record.states) {
+          const values = Object.fromEntries(record.states.map(({ key, value }) => [key, value]));
+          // 回滚时停用着的没有动过，不写
+          const written = handles.filter(({ key }) => Object.hasOwn(values, key));
+          await this.writeStates(sessionId, values, written);
+        }
         if (record.messages.length) this._emitHistoryChanged(sessionId);
         for (const id of record.fileTurnIds) {
           if (!(await this.getManifest(sessionId, id))?.undo) continue;
