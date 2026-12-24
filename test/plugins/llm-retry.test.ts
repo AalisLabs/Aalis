@@ -1013,6 +1013,26 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
       expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1001, 500]]);
     });
 
+    it.each([
+      ['写明了 error', { error: { code: 502 } }],
+      ['只写了半路断开、这一帧带着用量', { ...BROKEN[2][1], usage: usageOf(1) }],
+    ])('流式%s：当场报错，不等连接关上', async (_, broken) => {
+      const [, { plugin, config, call }] = COMPAT;
+      const state = stubFetch();
+      state.reply = () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              for (const frame of [half, broken])
+                c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`));
+            },
+          }),
+        );
+      const { handle } = await start(plugin, config);
+
+      expect((await outcome(call.run(handle))).error).toBeInstanceOf(TransientError);
+    });
+
     /** 流式写了半路断开的一帧，下一次读时照 end 收场 */
     const thenEnd = (end: (c: ReadableStreamDefaultController<Uint8Array>) => void) => {
       let sent = false;
