@@ -59,6 +59,19 @@ describe('flat 向量库：序列化失败不得毒死 save 链', () => {
   });
 });
 
+it.each([0, 1, 2, 3, 4, 5, 6])('写盘当场被拒，第二次保存晚 %i 个微任务来：两次都抛出原因', async ticks => {
+  const { storage } = recordingStorage();
+  storage.writeFile = async () => {
+    throw new Error('写不进');
+  };
+  const store = new FlatVectorStore(storage, 'ws:/vectors.json');
+  await store.add([1, 0], { tag: '甲' });
+  const save = () => store.save().catch((err: Error) => err.message);
+  const first = save();
+  for (let i = 0; i < ticks; i++) await Promise.resolve();
+  expect(await Promise.all([first, save()])).toEqual(['写不进', '写不进']);
+});
+
 it('同时在等的几次保存各按自己等的那次写盘报：前一次写不进的抛出，随后写进了的不抛', async () => {
   const { storage } = recordingStorage();
   const writes: ReturnType<typeof deferred<void>>[] = [];

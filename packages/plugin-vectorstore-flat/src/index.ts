@@ -54,7 +54,7 @@ export class FlatVectorStore implements VectorStoreService {
   private readonly storage: StorageService;
   private readonly dataUri: string;
   private dirty = false;
-  /** 盘上的不是现在这份库的原因：最近一次写盘失败（下一次开始写时清掉），或 init 读不懂数据文件 */
+  /** 盘上的不是现在这份库的原因：最近一次写盘失败（下一次写成时清掉），或 init 读不懂数据文件 */
   private failure: unknown;
   /** 维度不匹配只告警一次，避免每次召回刷屏 */
   private warnedDimMismatch = false;
@@ -65,10 +65,10 @@ export class FlatVectorStore implements VectorStoreService {
    * 不例外），原文件留在原位等人修；本次运行只在内存里工作
    */
   private readonly writes = createWriteChain({
-    write: () => {
+    write: async () => {
       this.dirty = false; // 先清脏；写着时新 add 会重新置脏，由下一次 save 再写
+      await this.storage.writeFile(this.dataUri, JSON.stringify(this.entries));
       this.failure = undefined;
-      return this.storage.writeFile(this.dataUri, JSON.stringify(this.entries));
     },
     onError: err => {
       this.dirty = true;
@@ -168,7 +168,7 @@ export class FlatVectorStore implements VectorStoreService {
 
   /**
    * 有改动时排一次整库写盘，等到此前排上的写都落定。盘上的不是现在这份库时抛出原因：等的那次写失败了，或数据文件读不懂、这次运行
-   * 不写。等着一次写的在排着的下一次开始之前先接着跑，读到的是自己等的那次的结果
+   * 不写。失败的原因留到下一次写成才清：等着失败那次的在这之前已经接着跑，读得到
    */
   async save(): Promise<void> {
     if (this.dirty) this.writes.request();
