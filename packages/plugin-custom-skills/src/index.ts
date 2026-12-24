@@ -179,10 +179,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         const current = await readSkill(info).catch((err: unknown) => {
           if (!isNotFound(err)) throw err;
         });
-        if (!current) {
-          additions.delete(info.alias);
-          continue;
-        }
+        if (!current) continue;
       }
       const from = info.place ? `${info.source}，${info.place}` : info.source;
       throw new Error(`已有同名的技能 ${info.name}（来自 ${from}，位于 ${info.dir}），换一个名字`);
@@ -261,6 +258,11 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   ) {
     const { dir, name, place } = target;
     const extra = attached(dir, files);
+    const tooLong = body !== undefined && tooLarge('正文', body);
+    if (tooLong) throw new Error(tooLong);
+    // 给了的说明写错的不为它出卡：没给的留着原来的，这里填一个字
+    const given = { description: 'x', ...frontmatter, ...(description !== undefined && { description }), name };
+    if (!validSkillFields(given)) throw new Error('name 和 description 必须是非空文字');
     const skillMd = join(dir, 'SKILL.md');
     await write(
       callCtx,
@@ -285,7 +287,6 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
           const fm: Record<string, unknown> = { ...current?.fm, ...frontmatter, name: current?.fm.name ?? name };
           if (description !== undefined) fm.description = description;
           if (license !== undefined) fm.license = license;
-          if (current && !validSkillFields(fm)) throw new Error('name 和 description 必须是非空文字');
           header = `---\n${stringifyYaml(fm, { lineWidth: 0 })}---`;
         } else header = was!;
         // 没给正文的照原文留着，换行与开头的空行都不动
@@ -368,6 +369,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       if (!name || !summary) return json({ error: 'name 和 description 必填' });
       const target = targetOf(callCtx.sessionId);
       const dir = join(target.dir, folderOf(name));
+      if (!callCtx.queued) await checkName(name, dir, target.place);
       await writeSkill(callCtx, { ...fields, description: summary }, { dir, name, place: target.place });
       return json({ ok: true, message: `技能「${name}」已创建在 ${dir}，${NEXT_TURN}` });
     },
@@ -532,6 +534,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         { effect: 'write', path: info.dir, whole: true },
         { effect: 'write', path: to, whole: true },
       ];
+      if (!callCtx.queued) await checkName(info.name, to, undefined, info);
       await write(callCtx, ends, view => promote(info, to, () => view.move(info.dir, to)));
       return json({ ok: true, message: `技能「${info.name}」已挪到 ${to}，${NEXT_TURN}` });
     },

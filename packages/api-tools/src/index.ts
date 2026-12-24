@@ -134,7 +134,7 @@ export interface ToolCallContext {
   /**
    * 同一回合里先交来的、声明了 {@link RegisteredTool.inOrder} 的还有没返回的，这次调用在 approveFor 里才轮到；只给连同
    * {@link RegisteredTool.touches} 声明了 inOrder 的工具。轮到之前看到的状态会被它们改掉：在不在、重不重名这类据状态报错的检查留到
-   * approveFor 放行之后
+   * approveFor 放行之后。不看状态就知道写错的参数照旧在 approveFor 之前回错
    */
   queued?: true;
   /**

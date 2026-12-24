@@ -6,13 +6,14 @@ import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import customToolsPlugin from '../../packages/plugin-custom-tools/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import processLocalPlugin from '../../packages/plugin-process-local/src/index.js';
+import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { type Call, errorsIn, playSteps } from '../fixtures/agent-steps.js';
 import { type ReachDirs, reachDirs, removeDirs } from '../fixtures/reach-host.js';
 
 // ════════════════════════════════════════════════════════════
-// 模型在同一步里叫的几次改用户工具、改工作流定义，留下的文件与一步一次一样：后一次看得到前一次的结果。真的 agent、工具服务、触及与
-// 本地存储，真的磁盘；模型是替身，守卫一律放行，代替 owner 逐张点批准。
+// 模型在同一步里叫的几次改用户工具、改工作流定义、删了再建定时任务，留下的与一步一次一样：后一次看得到前一次的结果。真的 agent、
+// 工具服务、触及与本地存储，真的磁盘；模型是替身，守卫一律放行，代替 owner 逐张点批准。
 // ════════════════════════════════════════════════════════════
 
 let dirs: ReachDirs;
@@ -139,6 +140,20 @@ it.each<[string, readonly Call[], Record<string, string>?]>([
   expect(together.files).toEqual(apart.files);
 });
 
+it('手写的定义文件里 id 不合新文件名的写法，删掉它再按这个 id 定义：报 id 的写法，不写文件', async () => {
+  const { results, files } = await play(
+    [
+      [
+        ['workflow_remove', { id: 'zz w' }],
+        ['workflow_define', { yaml: flow('zz w', 'new') }],
+      ],
+    ],
+    { [`${WORKFLOWS}/old.yaml`]: flow('zz w', 'old') },
+  );
+  expect(errorsIn(results)).toEqual(['工作流 id 只能用字母、数字、下划线与连字符（它是定义文件的文件名）：zz w']);
+  expect(files).toEqual({});
+});
+
 it('覆盖工作流再运行：跑的是新定义的那份', async () => {
   const { results } = await play(
     [
@@ -206,4 +221,15 @@ it.each<[string, Call, boolean, Record<string, string>, string]>([
   });
   expect(results.at(-1)).toEqual({ error });
   expect(asks).toEqual({ [first[0]]: 1, custom_tool_promote: 0 });
+});
+
+it('删掉定时任务再按同名新建：照建，留下的是新的那个', async () => {
+  const job = (content: string): Call => ['scheduler_create_job', { name: 'zz-job', interval: 3600, content }];
+  const { results } = await playSteps(
+    dirs,
+    [[job('旧的')], [['scheduler_remove_job', { name: 'zz-job' }], job('新的')], [['scheduler_list_jobs', {}]]],
+    { plugins: [gatewayPlugin, cronEnginePlugin, schedulerPlugin] },
+  );
+  expect(errorsIn(results)).toEqual([]);
+  expect(results.at(-1)).toMatchObject({ total: 1, jobs: [{ name: 'zz-job' }] });
 });

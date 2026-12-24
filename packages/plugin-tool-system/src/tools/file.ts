@@ -1019,10 +1019,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     touches: ['local:read'],
     handler: async (args, callCtx) => {
       try {
-        const local = await localCall(config, callCtx);
-        const path = local.credential.at(args.path as string);
-        const files = await local.open([{ effect: 'read', path }]);
-        const info = await files.stat(path);
         const pattern = args.pattern as string;
         const ignoreCase = (args.ignoreCase as boolean) ?? true;
         const maxResults = Math.min((args.maxResults as number) || 50, 200);
@@ -1043,6 +1039,11 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const excludeProvided = args.exclude !== undefined;
         const excludePatterns = ((args.exclude ?? DEFAULT_EXCLUDE_PATTERNS) as readonly string[]).map(compileGlob);
         const includePatterns = ((args.include ?? []) as string[]).map(compileGlob);
+        // 正则写错的在交判定之前就报了，不为它出卡
+        const local = await localCall(config, callCtx);
+        const path = local.credential.at(args.path as string);
+        const files = await local.open([{ effect: 'read', path }]);
+        const info = await files.stat(path);
 
         // 目录：边走边逐个搜索，预算（maxResults / maxSearchBytes）跨文件累加，用完就停，后面的目录不再列。
         //

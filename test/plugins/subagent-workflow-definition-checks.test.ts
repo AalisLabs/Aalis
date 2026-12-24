@@ -439,8 +439,14 @@ describe('写错的触发器当场拒收', () => {
     });
     expect((await listed()).find(def => def.id === 'zz-month')?.enabled).toBe(false);
     const off = `${yamlOf('zz-off', '  type: interval\n  seconds: 2592000')}enabled: false\n`;
-    expect(await tool('workflow_define', { yaml: off })).toMatchObject({ ok: true });
-    expect((await listed()).find(def => def.id === 'zz-off')?.enabled).toBe(false);
+    for (const persist of [true, false]) {
+      expect(await tool('workflow_define', { yaml: off, persist })).toMatchObject({ ok: true });
+      expect(toSource(await pages.act('workflows', 'enableWorkflow', { rowKey: 'zz-off' })), `${persist}`).toEqual({
+        status: 500,
+        body: { error: badInterval('2592000') },
+      });
+      expect((await listed()).find(def => def.id === 'zz-off')?.enabled).toBe(false);
+    }
   });
 
   it('定义目录里触发器写错的：工作流页的状态写触发源不可用与原因，行上不出启用、停用，停用了的同样', async () => {

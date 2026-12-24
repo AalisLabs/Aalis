@@ -455,10 +455,14 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       throw new TextError(t('approvedFileChanged', { id, approved: approved[0], file }));
   }
 
-  // 停用不注册触发器，允许停用触发器写错的定义，启用时再校验。text 是要写进文件的文本，不给时按定义写出
-  async function save(def: LoadedDef, persist: boolean, definer: TurnPeople, signal: AbortSignal, text?: string) {
+  /** 触发器写错的抛出原因。停用不注册触发器，允许停用触发器写错的定义，启用时再校验 */
+  function assertTrigger(def: LoadedDef) {
     const err = def.enabled === false ? null : triggerError(def.trigger);
     if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
+  }
+
+  /** text 是要写进文件的文本，不给时按定义写出 */
+  async function save(def: LoadedDef, persist: boolean, definer: TurnPeople, signal: AbortSignal, text?: string) {
     if (persist) {
       signal.throwIfAborted();
       // 写入一旦开始，拆卸等定义者入队后再等运行历史写完。
@@ -479,12 +483,16 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       return def;
     },
     async define(def, persist, definer, callCtx) {
+      // 写错的不为它出卡。现在定义不了的 id，前面还没做完的几次也不会让它变得能定义
+      loader.assertDefinable(def.id);
+      const err = validateGraph(def);
+      if (err) throw new TextError(err);
+      assertTrigger(def);
       const approved = callCtx && (await requireWrite(def.id, callCtx));
       return edit(callCtx?.signal, async signal => {
         assertApproved(def.id, approved);
+        // 手写的定义文件里 id 不限写法：等的期间删掉了它的，这个 id 不一定作得了新文件的名字
         loader.assertDefinable(def.id);
-        const err = validateGraph(def);
-        if (err) throw new TextError(err);
         return save(def, persist, definer, signal);
       });
     },
@@ -494,11 +502,13 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         // 只在内存里的（含覆盖了已有文件的那一份）只改内存：不写文件，定义者也不记进运行历史文件
         if (!loader.persisted(id)) {
           const def = { ...current, enabled };
+          assertTrigger(def);
           await save(def, false, loader.definedBy(id), signal);
           return { def, persist: false };
         }
         // 写了文件的按文件此刻的内容：载入之后在磁盘上改过的不盖掉，内存里随之换成它，定义者与载入时一样按文本认
         const { def, text, sha256 } = await loader.toggled(id, enabled);
+        assertTrigger(def);
         await save(def, true, runStore.definerOf(id, sha256), signal, text);
         return { def, persist: true };
       }),

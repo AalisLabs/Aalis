@@ -698,6 +698,8 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const fields = Object.fromEntries(
         Object.entries({ description, parameters, command }).filter(([, value]) => value !== undefined),
       );
+      // 给了的写错的不为它出卡：没给的留着原来的，这里各填一个字
+      yamlOf({ name: entry.name, description: 'x', command: 'x', ...fields });
       await writeTool(callCtx, level, folder, { name: entry.name, fields, files, removeFiles });
       return JSON.stringify({ ok: true, message: `已更新，${NEXT_TURN}` });
     }),

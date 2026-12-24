@@ -98,12 +98,12 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
     policy: { level: 'owner', confirm: false },
     touches: ['local:read'],
     handler: async (args, callCtx) => {
+      const { names, pattern } = args as { names?: string[]; pattern?: string };
+      if (!names?.length && !pattern) return JSON.stringify({ error: '请提供 names 或 pattern 参数' });
       // 环境变量里有密钥：读之前与读那些读写都要批的位置一样交判定
       const { credential } = await localCall(config, callCtx);
       const verdict = await credential.require([{ effect: 'read', env: true }], callCtx.approveFor);
       if (!verdict.allowed) return JSON.stringify({ error: verdict.message });
-      const names = args.names as string[] | undefined;
-      const pattern = args.pattern as string | undefined;
 
       const sensitivePatterns = [/key/i, /secret/i, /password/i, /token/i, /credential/i, /auth/i, /private/i];
 
@@ -127,8 +127,6 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
             result[key] = isSensitive(key) ? '[REDACTED]' : (value ?? null);
           }
         }
-      } else {
-        return JSON.stringify({ error: '请提供 names 或 pattern 参数' });
       }
 
       return JSON.stringify({ variables: result });

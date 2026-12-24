@@ -1119,7 +1119,8 @@ async function run(caps: Caps): Promise<void> {
     return true;
   }
 
-  function accept(job: JobConfig, replace: boolean) {
+  /** 名称与调度方式不能收下的抛出原因，不看目标会话；交回调度方式的校验结果 */
+  function checkJob(job: JobConfig, replace: boolean) {
     if (disposed) throw new TextError(t('disposed', { name: job.name }));
     if (!validJobName(job.name)) throw new TextError(t('nameEmpty'));
     const existing = runtimes.get(job.name);
@@ -1138,6 +1139,11 @@ async function run(caps: Caps): Promise<void> {
       if (!checked.ok) throw typeof checked.text === 'string' ? new Error(checked.text) : new TextError(checked.text);
     }
     if (schedule.intervalError) throw new TextError(schedule.intervalError);
+    return schedule;
+  }
+
+  function accept(job: JobConfig, replace: boolean) {
+    const schedule = checkJob(job, replace);
     if (sessionRetired(job.sessionId)) {
       throw new TextError(t('targetRetired', { sessionId: job.sessionId }));
     }
@@ -1146,6 +1152,7 @@ async function run(caps: Caps): Promise<void> {
       ...job,
       targetGeneration: sessionManager.present ? sessionManager.use.generationOf(job.sessionId) : 0,
     };
+    const existing = runtimes.get(job.name);
     if (existing) dropJob(existing);
     initJob(stored, schedule);
     dynamicJobs.set(job.name, stored);
@@ -1370,8 +1377,6 @@ async function run(caps: Caps): Promise<void> {
         });
       }
       const sessionId = target || callCtx.sessionId;
-      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, sessionId, 'operate')]);
-      if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
       // 安全关键：执行身份强制取这次调用那一轮的人（工具调用上下文的 people），不从 args 读取：即使 LLM 在 prompt 中尝试
       // 伪造身份也会被忽略。代人执行的回合（如子代理链、工作流或定时任务驱动的）就是被代的人；没有人的一轮建的任务按
       // 匿名运行，实现权限的自然传递与不可提升
@@ -1384,6 +1389,14 @@ async function run(caps: Caps): Promise<void> {
         content,
         enabled: true,
       };
+      // 写错的不为它出卡。重名放行之后才看：她改任务是先删掉再按同名建，同一步里叫时，这时可能还没删完
+      try {
+        checkJob(job, true);
+      } catch (err) {
+        return createJobError(err);
+      }
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, sessionId, 'operate')]);
+      if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
       const existing = runtimes.get(job.name);
       if (existing) {
         const busy = runningOneShot(existing);

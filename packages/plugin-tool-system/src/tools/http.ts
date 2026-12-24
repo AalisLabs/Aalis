@@ -234,6 +234,9 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
     background: {},
     handler: async (args, callCtx) => {
       const url = args.url as string;
+      const protocol = URL.canParse(url) && new URL(url).protocol;
+      if (protocol !== 'http:' && protocol !== 'https:')
+        return JSON.stringify({ error: 'url 要是完整的 http 或 https 网址' });
       try {
         // 先判存到哪与联网，过了才下
         const local = await localCall(config, callCtx);

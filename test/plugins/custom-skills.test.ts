@@ -118,12 +118,14 @@ async function start(seed?: (at: { global: string; p: string; q: string }) => vo
     args: Record<string, unknown>,
     sessionId: string,
     approve?: () => Promise<void>,
+    queued?: true,
   ) => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`没有登记 ${name}`);
     try {
       const out = await tool.handler(args, {
         ...ownerTurn(sessionId),
+        queued,
         approveFor: async judgments => {
           cards.push([...judgments]);
           await approve?.();
@@ -344,6 +346,27 @@ describe('新建撞名', () => {
       expect(existsSync(join(roots.global, name))).toBe(false);
     }
   });
+});
+
+it.each([
+  'skill_create',
+  'skill_promote',
+])('%s 撞名：当场报错，不交判定；同一步里前面还有没做完的（queued），轮到时那一个已删掉的照做', async tool => {
+  const { call, sessions, roots, cards, skills } = await start(at => {
+    writeSkill(at.global, 'zz-g');
+    if (tool === 'skill_promote') writeSkill(at.p, 'zz-dup', { name: 'zz-g' });
+  });
+  const name = tool === 'skill_promote' ? skills.list().find(info => info.dir.endsWith('zz-dup'))!.alias : 'zz-g';
+  // 等的期间前面的做完了：给 approve 的就是 queued 的那种
+  const run = (approve?: () => Promise<void>) =>
+    call(tool, { name, description: '新的' }, sessions.p, approve, approve && true);
+  await expect(run()).rejects.toThrow('已有同名的技能 zz-g');
+  expect(cards).toEqual([]);
+  const removed = async () => {
+    expect(await call('skill_delete', { name: 'zz-g' }, sessions.plain)).toMatchObject({ ok: true });
+  };
+  expect(await run(removed)).toMatchObject({ ok: true });
+  expect(existsSync(join(roots.global, 'zz-g'))).toBe(false);
 });
 
 describe('改、删只认自己目录里的', () => {

@@ -114,6 +114,19 @@ describe('建任务', () => {
     expect(await call('scheduler_create_job', hourly('zz-refused'))).toEqual({ error: '<不许>' });
     expect(names()).toEqual(['zz-here', 'zz-there']);
   });
+
+  it.each([
+    ['cron 写错', { interval: undefined, cron: 'bad' }, 'cron'],
+    ['间隔写错', { interval: -1 }, '间隔'],
+    ['名称是空白', { name: ' ' }, '名称不能为空'],
+  ])('发到别的会话的，%s：回错，不交判定', async (_what, wrong, reason) => {
+    const { call, judged, names } = await setup();
+    const args = hourly('zz-new', { sessionId: 'zz-other', ...wrong });
+    const { error } = await call('scheduler_create_job', args, OWNER);
+    expect(error).toContain(reason);
+    expect(judged).toEqual([]);
+    expect(names()).toEqual([]);
+  });
 });
 
 describe('删、停、恢复', () => {
