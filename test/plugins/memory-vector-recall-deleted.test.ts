@@ -33,17 +33,24 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** topK 缺省是 3，候选取 12 条。vectors 是库里的各条，从最像检索词的到最不像的；history 是历史里还有的 */
+/**
+ * topK 缺省是 3，候选取 12 条。vectors 是库里的各条，从最像检索词的到最不像的，缺省是对方说的、没记模型；history 是历史里还有的；
+ * modelId 是此刻的嵌入模型
+ */
 async function setup({
   vectors,
   history,
+  recallRoles = 'all',
+  modelId,
   ...search
 }: {
-  vectors: readonly (readonly [sessionId: string, timestamp: number])[];
+  vectors: readonly (readonly [sessionId: string, timestamp: number, more?: { role?: string; modelId?: string }])[];
   /** null 时没有记忆服务 */
   history: readonly (readonly [sessionId: string, timestamp: number])[] | null;
   topK?: number;
   timeWeight?: number;
+  recallRoles?: string;
+  modelId?: string;
 }) {
   const warns: string[] = [];
   const logger = {
@@ -56,14 +63,14 @@ async function setup({
   await registerHubs(app);
   const host = app.bind({ provide, contributions, events, services });
   const store = new FlatVectorStore(memoryStorage(new Map()), 'data:/vectors.json');
-  for (const [i, [sessionId, timestamp]] of vectors.entries()) {
+  for (const [i, [sessionId, timestamp, more]] of vectors.entries()) {
     const score = 0.9 * (1 - i / vectors.length);
-    const metadata = { sessionId, role: 'user', timestamp, content: line(sessionId, timestamp) };
+    const metadata = { sessionId, role: 'user', timestamp, content: line(sessionId, timestamp), ...more };
     await store.add([score, Math.sqrt(1 - score * score)], metadata);
   }
   const { service, handlers } = recordToolCalls();
   host.provide.use(tools, service);
-  const provideEmbedding = () => host.provide.use(embedding, { embed: async () => [1, 0] });
+  const provideEmbedding = () => host.provide.use(embedding, { modelId, embed: async () => [1, 0] });
   const withdrawEmbedding = provideEmbedding();
   host.provide.use(vectorstore, store);
   host.provide.use(sessionManager, sessionTableManager([{ id: A }, { id: B }]));
@@ -80,6 +87,7 @@ async function setup({
     search: { topK: 3, timeWeight: 0, minScore: 0, ...search },
     contextExpand: { window: 0 },
     crossSessionRecall: true,
+    recallRoles,
   });
   // 启动时依次补收两个会话，各读一次；读到后一个之后清零，之后数的都是召回读的
   if (readEntries) await vi.waitFor(() => expect(readEntries).toHaveBeenCalledWith(B, expect.anything()));
@@ -272,10 +280,10 @@ describe('召回以会话历史为准', () => {
     expect(await recalled()).toMatchObject({ passive: [], passiveLimits: [12] });
   });
 
-  it('去掉删掉的之后还够：不再往下取', async () => {
+  it('去掉删掉的之后够 topK 条、候选不到 12 条：往下补足', async () => {
     const left = run(1, 20);
     const { recalled } = await setup({ vectors: [...run(100, 9), ...left], history: left });
-    expect(await recalled()).toMatchObject({ passive: [line(A, 1), line(A, 2), line(A, 3)], passiveLimits: [12] });
+    expect(await recalled()).toMatchObject({ passive: [line(A, 1), line(A, 2), line(A, 3)], passiveLimits: [12, 29] });
   });
 
   it('全是删掉的：取到库里没有了为止', async () => {
@@ -289,15 +297,32 @@ describe('召回以会话历史为准', () => {
     expect(await recalled()).toMatchObject({ passive: left.map(([id, timestamp]) => line(id, timestamp)) });
   });
 
-  it('删掉多少条都不改变别的句子的名次：候选总是去掉它们之后最像的 12 条', async () => {
-    const now = Date.now();
-    const day = 24 * 60 * 60 * 1000;
+  it.each([
+    ['只召回对方说的，删掉的是她说的', { recallRoles: 'others-only' }, { role: 'assistant' }],
+    ['换过嵌入模型，删掉的是旧模型算的', { modelId: 'new' }, { modelId: 'old' }],
+  ])('召回本来就不收的，删掉之后同样不占候选：%s', async (_, scope, more) => {
+    const left = run(1, 3);
+    const deleted = run(100, 40).map(([id, timestamp]) => [id, timestamp, more] as const);
+    const { recalled } = await setup({ vectors: [...deleted, ...left], history: left, ...scope });
+    const passive = left.map(([id, timestamp]) => line(id, timestamp));
+    expect(await recalled()).toMatchObject({ passive, tool: passive });
+  });
+
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  it.each([
+    [1, '排在最前的', now],
+    [9, '排在最前的', now],
+    [12, '排在最前的', now],
+    [40, '排在最前的', now],
+    [1, '排不进名额的', now - 20 * day + 1],
+  ])('删掉 %i 条%s都不改变别的句子的名次：候选总是去掉它们之后最像的 12 条', async (deleted, _, from) => {
     // 只按时间排名，越不像的越近：候选多取一条，它就排到最前
     const left = Array.from({ length: 13 }, (_, i) => [A, now - (20 - i) * day] as const);
     const plain = await setup({ vectors: left, history: left, timeWeight: 1 });
     const { passive } = await plain.recalled();
     expect(passive).toEqual(left.slice(9, 12).map(([id, timestamp]) => line(id, timestamp)));
-    const vectors = [...run(now, 12), ...left];
+    const vectors = [...run(from, deleted), ...left];
     const rolledBack = await setup({ vectors, history: left, timeWeight: 1 });
     expect((await rolledBack.recalled()).passive).toEqual(passive);
   });

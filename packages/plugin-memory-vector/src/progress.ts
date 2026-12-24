@@ -1,7 +1,7 @@
 // 每次选中一个记忆后端，按会话从进度 W 之后顺序读历史。事件只通知位置，排队也只记位置，
 // 开始向量化前再读这一毫秒的全部消息。W 之前（含 W）该收录的都已落定，没记过的从首次启用时刻起读。
-// 游标可以领先 W，未定稿、排队和在途的位置挡住 W。已读区间的插入与替换单独记在元数据里，收录失败的位置也记在那里、
-// 记下了才算落定。停用或换后端时保留未完成的位置，下次启动继续。回滚与删会话要删的向量另记一条，一次删完。
+// 游标可以领先 W，未定稿、排队和在途的位置挡住 W。已读区间的插入与替换单独记在元数据里，收录失败的、一轮完了还没定稿的位置
+// 也记在那里，记下了才算落定。停用或换后端时保留未完成的位置，下次启动继续。回滚与删会话要删的向量另记一条，一次删完。
 import type { HistoryEntry, MemoryService } from '@aalis/api-memory';
 import type { VectorStoreService } from '@aalis/api-vectorstore';
 import type { Logger } from '@aalis/core';
@@ -56,9 +56,12 @@ class Session {
   pending = new Set<number>();
   order: number[] = [];
   head = 0;
-  arrived = new Set<number>();
+  /** 读到了还没定稿的，各带着定稿时要收的那一笔 */
+  arrived = new Map<number, Job>();
   finalized = new Set<number>();
   deleted = new Set<number>();
+  /** 启动时照重做记录收的，顺读读到时略过 */
+  redone = new Set<number>();
   writing?: Promise<void>;
   reading = false;
   again = false;
@@ -147,7 +150,8 @@ export function createProgress(deps: ProgressDeps) {
   let replace = false;
   let loaded = false;
 
-  function session(id: string, first?: number) {
+  // first 是从哪里读起，缺省从首次启用的时刻。没读全时不顺着读：不知道收到了哪里，各条通知到时照插入与改写重做，记着没做完的
+  function session(id: string, first = loaded ? undefined : Infinity) {
     const cursor = first === undefined ? undefined : first - 1;
     let s = sessions.get(id);
     if (!s) {
@@ -219,31 +223,36 @@ export function createProgress(deps: ProgressDeps) {
     }
   }
 
+  /** 去掉重做记录，交回去掉了没有。没去掉的下次启动会照它收：留在 jobs 里，清空时再去 */
   async function dropRecord(job: Job) {
-    const { record } = job;
+    const { session, timestamp, record } = job;
     job.record = undefined;
-    if (record) await erase(record);
+    if (!record || (await erase(record))) return true;
+    jobs.add({ session, timestamp, record });
+    return false;
   }
 
   function detach(job: Job, key: string) {
     if (beforeEmbed.get(key) === job) beforeEmbed.delete(key);
   }
 
-  function settle(s: Session, timestamp: number) {
+  // 平常收录的做完了，按插入重做的存下记录或做完了，这个位置才算落定。改写不算：同一位置平常收录的可能还没收成
+  function settle({ session: s, timestamp, record }: Job) {
+    if (record && !record.data.insert) return;
     s.pending.delete(timestamp);
     advance(s);
   }
 
-  // 失败的留下重做记录，下次启动照它补。另留一项在 jobs 里，清理时连记录一起撤掉。记录写不进时，平常收录的不算落定，照旧挡住
-  // 进度；改写的挡不住，这时与停下时各再写一次。
-  // 又有收录成功之后再试仍失败的，是这一条自己的问题，这次运行里不再试。
+  // 失败的与还没定稿的留下重做记录，下次启动照它补。另留一项在 jobs 里，清理时连记录一起撤掉。记录写不进时，平常收录的不算落定，
+  // 照旧挡住进度；改写的挡不住，这时与停下时各再写一次。
+  // 还没定稿的等定稿通知；失败的又有收录成功时再试，仍失败的是这一条自己的问题，这次运行里不再试。
   async function keep({ session: s, timestamp, record, retried }: Job) {
     const job: Job = { session: s, timestamp, record: record ?? saveRecord(redoAt(s, timestamp, true)) };
     jobs.add(job);
-    if (record) await rerecord(job);
-    else if (await job.record!.saved) settle(s, timestamp);
-    else job.record = undefined;
-    if (!retried && jobs.has(job)) failed.add(job);
+    const waits = s.arrived.has(timestamp);
+    if (waits) s.arrived.set(timestamp, job);
+    if (await (record ? rerecord(job) : job.record!.saved)) settle(job);
+    if (!waits && !retried && jobs.has(job)) failed.add(job);
   }
 
   function owe(
@@ -287,8 +296,9 @@ export function createProgress(deps: ProgressDeps) {
     return removal.work;
   }
 
-  // 照上次留下的记录删之前：历史里又有了的（撤销回滚放回的，放回时没听到）不删，照插入重收
+  // 照上次留下的记录删之前：历史里又有了的（撤销回滚放回的，放回时没听到）不删，照插入重收。清空时不登记新的收录，它清完就漏了
   async function restore(s: Session, timestamps: Set<number>) {
+    if (paused(s.id)) throw new Error('这个会话正在清空');
     const sorted = [...timestamps].sort((a, b) => a - b);
     let after = sorted[0] - 1;
     while (after < sorted[sorted.length - 1]) {
@@ -305,7 +315,9 @@ export function createProgress(deps: ProgressDeps) {
     const { session: s, timestamp, record } = job;
     const sessionId = s.id;
     let active = AbortSignal.any([signal, controller.signal]);
+    let waits = false;
     let lost = false;
+    let added = false;
     try {
       if (record) await record.saved;
       for (const removal of removals) {
@@ -320,12 +332,9 @@ export function createProgress(deps: ProgressDeps) {
         const page = await mem.readEntries(sessionId, { after: timestamp - 1, limit: 1 });
         stored = page.filter(({ message }) => message.timestamp === timestamp);
       } while (job.changed);
+      waits = stored.some(({ message }) => arrived(message) && deps.indexable(message));
       const group = stored.filter(({ message }) => !arrived(message));
-      if (!group.length) {
-        // 还没定稿的位置等定稿通知再收
-        if (stored.length) s.arrived.add(timestamp);
-        return;
-      }
+      if (!group.length) return;
       detach(job, key);
       const entries = [];
       for (const [groupIndex, { message }] of group.entries()) {
@@ -364,19 +373,23 @@ export function createProgress(deps: ProgressDeps) {
         await store.add(entry.vec, entry.metadata);
       }
       await store.save();
-      // 只删了向量的不算又收得进了：嵌入服务可能还停着
-      if (entries.length) retry();
+      added = entries.length > 0;
     } catch (err) {
       if (!active.aborted) logger.warn(`更新向量失败 (session=${sessionId}, timestamp=${timestamp}):`, err);
       lost = true;
     } finally {
       detach(job, key);
       if (!active.aborted) {
+        if (waits) s.arrived.set(timestamp, job);
         // 不支持按条件删除时不做单点重做，失败的照样越过。
-        if (lost && replace) await keep(job);
-        else if (record) await dropRecord(job);
-        else settle(s, timestamp);
+        if (replace && (lost || waits)) await keep(job);
+        else {
+          settle(job);
+          await dropRecord(job);
+        }
       }
+      // 又收得进了，或再试的一条做完了（没有可收的也算）。别的没有收进什么的不算：嵌入服务可能还停着
+      if (added || (job.retried && !lost)) retry();
     }
   }
 
@@ -431,7 +444,7 @@ export function createProgress(deps: ProgressDeps) {
     }
   }
 
-  // 又收得进了：没删成的都再删一次；收录失败留着的从最早一条起再试，成了接着试下一条
+  // 没删成的都再删一次；收录失败留着的从最早一条起再试，做完接着试下一条
   function retry() {
     for (const removal of removals) void remove(removal);
     const [next] = failed;
@@ -463,9 +476,12 @@ export function createProgress(deps: ProgressDeps) {
     return record.saved;
   }
 
+  // 顺读不会再收这个位置
+  const passed = (s: Session, ts: number) => ts <= s.cursor || s.redone.has(ts);
+
   // 按原来的时间写进历史的，可能落在已读过的一段里
   function insert(s: Session, ts: number) {
-    if (ts <= s.cursor) {
+    if (passed(s, ts)) {
       s.deleted.delete(ts);
       return redo(s, ts, true);
     }
@@ -477,6 +493,7 @@ export function createProgress(deps: ProgressDeps) {
   // 已经开始写向量的要等到保存结束。其余的立即让出并发位，即使向量化提供者尚未返回。带着重做记录的交给 onRecord，缺省当场删掉记录。
   async function discard(matches: (job: Job) => boolean, onRecord: (job: Job) => unknown = dropRecord) {
     const writes: unknown[] = [];
+    let retrying = false;
     for (const job of jobs) {
       if (!matches(job)) continue;
       job.controller?.abort();
@@ -491,7 +508,9 @@ export function createProgress(deps: ProgressDeps) {
         if (indexing.get(key) === work) indexing.delete(key);
       }
       if (job.record) writes.push(onRecord(job));
+      if (job.retried) retrying = true;
     }
+    if (retrying) retry();
     drain();
     await Promise.all(writes);
   }
@@ -523,23 +542,23 @@ export function createProgress(deps: ProgressDeps) {
           if (stale()) break;
           const cut = settledBefore(messages);
           if (cut > -Infinity) {
-            for (const pending of s.arrived) {
-              // 已落定的重读过一次、仍没定稿，留在 arrived 里只等定稿通知。不跳过的话，重读后加回的又会被这个循环遍历到
-              if (pending >= cut || !s.pending.has(pending)) continue;
-              s.arrived.delete(pending);
+            for (const [pending, job] of [...s.arrived]) {
+              // 重读过一次、仍没定稿的已经落定（留着重做记录），只等定稿通知
+              if (pending >= cut || !s.pending.has(pending) || !s.arrived.delete(pending)) continue;
               // 归档可能已去掉标记，定稿通知还在等附件描述。由收录任务重读后判定。
-              await enqueue({ session: s, timestamp: pending });
+              await enqueue(job);
               if (stale()) break positions;
             }
           }
           s.cursor = ts;
           const final = s.finalized.delete(ts);
-          const candidates = messages.filter(deps.indexable);
+          const candidates = s.redone.has(ts) ? [] : messages.filter(deps.indexable);
           if (candidates.length) {
             s.pending.add(ts);
             s.order.push(ts);
-            if (!final && candidates.some(arrived)) s.arrived.add(ts);
-            else await enqueue({ session: s, timestamp: ts });
+            const job = { session: s, timestamp: ts };
+            if (!final && candidates.some(arrived)) s.arrived.set(ts, job);
+            else await enqueue(job);
           }
           advance(s);
         }
@@ -557,7 +576,10 @@ export function createProgress(deps: ProgressDeps) {
     if (signal.aborted) return;
     if (isTimestamp(stored)) floor = stored - 1;
     else await mem.saveMetadata(FLOOR_NAMESPACE, FLOOR_KEY, { at: floor + 1 });
-    for (const { key, data } of await mem.listMetadata(PROGRESS)) {
+    // 少了哪一样都不算读全：记下的进度、报成的清空，会与没读到的那些对不上
+    const [progress, redos] = await Promise.all([mem.listMetadata(PROGRESS), mem.listMetadata(REWRITES)]);
+    if (signal.aborted) return;
+    for (const { key, data } of progress) {
       // 不支持替换时仍按已存进度判断是否前进，游标等第一次写入通知才初始化。
       if (isTimestamp(data.upTo)) sessions.set(key, new Session(key, data.upTo, replace ? undefined : -Infinity));
     }
@@ -570,27 +592,36 @@ export function createProgress(deps: ProgressDeps) {
     const listed = deps.listSessions();
     if (listed) for (const id of listed) waiting.add(id);
     else logger.info('会话管理不在：只补收记过收录进度的会话，向量记忆停着时才出现的新会话不补收');
-    for (const { key, data } of await mem.listMetadata(REWRITES)) {
+    for (const { key, data } of redos) {
       const { sessionId, timestamp, removed } = data;
-      if (signal.aborted) return;
       if (typeof sessionId !== 'string') continue;
       const record = { key, data, saved: Promise.resolve(true) };
-      if (isTimestamp(timestamp)) void enqueue({ session: session(sessionId), timestamp, record });
-      else if (removed === 'all') void remove(owe(sessionId, undefined, async () => {}, record));
-      else if (Array.isArray(removed)) {
+      if (isTimestamp(timestamp)) {
+        const s = session(sessionId);
+        if (data.insert) s.redone.add(timestamp);
+        void enqueue({ session: s, timestamp, record });
+      } else if (removed === 'all') {
+        // 删会话没做完的接着做：先去掉它的进度、再删向量，同一个 id 又建起来的从头收。进度只在这时去一次，之后记下的是重收的
+        const s = sessions.get(sessionId);
+        if (s) s.progress = s.cursor = s.start = floor;
+        const dropped = mem.deleteMetadata(PROGRESS, sessionId);
+        void remove(owe(sessionId, undefined, () => dropped, record));
+      } else if (Array.isArray(removed)) {
         const timestamps = new Set<number>(removed);
         void remove(owe(sessionId, timestamps, () => restore(session(sessionId), timestamps), record));
       }
     }
   }
-  const ready = load().catch(err => logger.warn('读向量收录进度或改写位置失败:', err));
+  const ready = load().catch(err => {
+    logger.warn('读向量收录进度或改写位置失败:', err);
+  });
 
   const onPosition =
     (handle: (s: Session, ts: number) => unknown, create = false) =>
     async (id: string, ts: number | undefined): Promise<void> => {
       await ready;
       if (signal.aborted || !isTimestamp(ts)) return;
-      const s = create ? session(id, replace && loaded ? undefined : ts) : sessions.get(id);
+      const s = create || (replace && !loaded) ? session(id, replace ? undefined : ts) : sessions.get(id);
       if (!s) return;
       // 游标之后恢复顺读即可。按原时间补记的位置可能在游标及以前，等清理结果确定再判。
       const held = paused(id)?.held;
@@ -614,11 +645,12 @@ export function createProgress(deps: ProgressDeps) {
   /** 中止在途的收录、进度推到历史末尾之后叫 wipe 删向量。重做记录等它删完、存下才去掉；没清成的都留着再试 */
   async function clear<T>(id: string | undefined, withHistory: boolean, wipe: () => Promise<T>) {
     if (!loaded) await ready;
-    if (!loaded) throw new Error('无法读取向量收录进度');
+    if (!loaded) throw new Error('读不出收录进度或重做记录，重启之后再清');
     const undone: Job[] = [];
     const inScope = (job: Job) => id === undefined || job.session.id === id;
-    // 恢复中的重做任务也要撤销，取历史末尾不等恢复结束。
-    const writes = ready.then(() => discard(inScope, job => undone.push(job)));
+    // 正在删的可能还要登记放回的几条（见 restore）：等它做完，一并撤掉
+    const removing = Promise.all(Array.from(removals, ({ work }) => work));
+    const writes = removing.then(() => discard(inScope, job => undone.push(job)));
     const ends = new Map<Session, number | undefined>();
     async function takeEnd(key: string) {
       const s = session(key);
@@ -646,7 +678,8 @@ export function createProgress(deps: ProgressDeps) {
       }
       const wiped = await wipe();
       const removed = [...removals].filter(removal => id === undefined || removal.id === id);
-      await Promise.all([...undone.splice(0).map(dropRecord), ...removed.map(close)]);
+      const dropped = await Promise.all([...undone.splice(0).map(dropRecord), ...removed.map(close)]);
+      if (dropped.includes(false)) throw new Error('重做记录去不掉，下次启动会照它把清掉的收回来');
       return wiped;
     } finally {
       await writes;
@@ -667,13 +700,15 @@ export function createProgress(deps: ProgressDeps) {
       else if (ts <= s.start || s.deleted.delete(ts)) return redo(s, ts, true);
     }, true),
     finalized: onPosition((s, ts) => {
-      if (ts > s.cursor) s.finalized.add(ts);
-      else if (s.arrived.delete(ts)) {
-        if (!paused(s.id)) void enqueue({ session: s, timestamp: ts });
-      } else return redo(s, ts, false);
+      const job = s.arrived.get(ts);
+      if (job) {
+        s.arrived.delete(ts);
+        if (!paused(s.id)) void enqueue(job);
+      } else if (passed(s, ts)) return redo(s, ts, false);
+      else s.finalized.add(ts);
     }),
     rewritten: onPosition((s, ts) => {
-      if (ts <= s.cursor) return redo(s, ts, false);
+      if (passed(s, ts)) return redo(s, ts, false);
     }),
     // 没见过的会话不必登记：第一次写入时从首次启用的时刻读起，读得到它
     inserted: onPosition(insert),
@@ -688,6 +723,7 @@ export function createProgress(deps: ProgressDeps) {
       const removed = new Set(timestamps);
       for (const ts of removed) {
         if (s.start < ts && ts <= s.cursor) s.deleted.add(ts);
+        s.redone.delete(ts);
         s.finalized.delete(ts);
         s.arrived.delete(ts);
         s.pending.delete(ts);
@@ -695,6 +731,12 @@ export function createProgress(deps: ProgressDeps) {
       advance(s);
       const cancelled = discard(job => job.session === s && removed.has(job.timestamp));
       if (replace) await remove(owe(id, removed, () => cancelled));
+    },
+    /** 这个位置上的向量要删、还没删成 */
+    removing(id: unknown, timestamp: unknown) {
+      return Array.from(removals).some(
+        removal => removal.id === id && removal.timestamps?.has(timestamp as number) !== false,
+      );
     },
     // 向量由随后的清空删，清成了去掉这里留的记录（见 clear）；没清成、没清就停下的照它再删
     async forget(id: string) {
@@ -704,7 +746,7 @@ export function createProgress(deps: ProgressDeps) {
       sessions.delete(id);
       const cancelled = discard(job => job.session === s);
       const removal = replace && !signal.aborted ? owe(id, undefined, () => cancelled) : undefined;
-      await Promise.all([s?.writing, cancelled, removal?.record.saved]);
+      await Promise.allSettled([s?.writing, cancelled, removal?.record.saved]);
       if (!signal.aborted) await mem.deleteMetadata(PROGRESS, id);
     },
     async historyCleared(id?: string) {
@@ -741,7 +783,8 @@ export function createProgress(deps: ProgressDeps) {
       const undone = [...jobs];
       const writes = undone.map(job => (job.writing || deps.signal.aborted) && job.work);
       const removing = Array.from(removals, ({ work }) => work);
-      await Promise.all([clearing, ...writes, ...removing, ...Array.from(sessions.values(), s => s.writing)]);
+      // 进度写不进的已记过 warn，别的照样等完
+      await Promise.allSettled([clearing, ...writes, ...removing, ...Array.from(sessions.values(), s => s.writing)]);
       await Promise.all([...undone, ...removals].map(rerecord));
     },
   };

@@ -455,14 +455,14 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 命中的这一句是不是从历史里删掉的（回滚、单条删除）：它的位置上已经没有消息，而历史里还有比它更早的。向量还没删成、删的时候
-   * 向量记忆不在，靠这里不召回；只是不收，不删向量。历史里没有更早的不算：只清过消息历史、换过记忆后端的，向量是有意留着的；
+   * 命中的这一句是不是从历史里删掉的（回滚、单条删除）：它的位置上已经没有消息，而历史里还有比它更早的。删的时候向量记忆
+   * 不在的，靠这里不召回；只是不收，不删向量。历史里没有更早的不算：只清过消息历史、换过记忆后端的，向量是有意留着的；
    * 历史读不出来也不算。seen 记各会话读到过的，第一条只问一次。一起删掉的多半连着：在 found（手上的全部检索结果）更早的那些时间戳里，
    * 二分出从哪一个起到这一条之间都没有了，落在这一段里的之后不再问
    */
   async function isDeleted(
     mem: MemoryService,
-    hit: RankedHit,
+    hit: VectorSearchResult,
     found: readonly VectorSearchResult[],
     seen: Map<string, SeenHistory>,
     signal?: AbortSignal,
@@ -507,8 +507,8 @@ async function run(caps: Caps): Promise<void> {
    * 检索并排序：search → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序取前 topK 名。
    * 所在会话：由存储只在 sessions 的向量里找（search 的 filter），别的会话的高分向量占满全库最近的那一批时照样召回到。它在查询向量
    * 算好之后才取：算的途中（一次模型请求）删掉的、移出范围的会话不找。
-   * present 里的向量（`<会话>|<时间戳>`，按条列出）与从历史里删掉的当作库里没有：候选总是去掉它们之后最近的 topK 乘以倍数那么
-   * 多条，不够就往下取。加权能把不那么像的提到前面，候选多了，名次就跟着上文的长短、删掉多少条变。
+   * present 里的向量（`<会话>|<时间戳>`，按条列出）、等着删的与从历史里删掉的当作库里没有：候选总是去掉它们之后最近的 topK 乘以倍数
+   * 那么多条，不够就往下取。加权能把不那么像的提到前面，候选多了或少了，名次就跟着上文的长短、删掉多少条变，所以候选逐条对着历史核。
    * 同模型：queryModelId 取自算查询向量的那个提供者；声明了时只留同模型的向量（存量向量按存量标记
    * 认定模型），未声明时不按模型过滤。
    * 准入：others-only 档过滤 AI 自身发言；存量旧向量无 role 字段，不等于 'assistant'，按对方对待。
@@ -537,16 +537,18 @@ async function run(caps: Caps): Promise<void> {
     const wanted = new Set(sessions);
     const absent = new Set(present);
     const position = ({ metadata: { sessionId, timestamp } }: VectorSearchResult) => `${sessionId}|${timestamp}`;
+    const stands = (c: VectorSearchResult) =>
+      !absent.has(position(c)) && !progress?.removing(c.metadata.sessionId, c.metadata.timestamp);
     let limit = 0;
     let found: VectorSearchResult[] = [];
     let taken = 0;
     let candidates: VectorSearchResult[] = [];
     // 手上的用完了才再检索，每次取到上次的四倍：删掉的再多，检索也只有几次，取回的至多是够用的四倍
     async function refill() {
-      candidates = candidates.filter(c => !absent.has(position(c)));
+      candidates = candidates.filter(stands);
       for (;;) {
         for (; candidates.length < candidateCount && taken < found.length; taken++)
-          if (!absent.has(position(found[taken]))) candidates.push(found[taken]);
+          if (stands(found[taken])) candidates.push(found[taken]);
         if (candidates.length >= candidateCount || found.length < limit || limit >= storeSize) return;
         limit = Math.min(limit * 4 || candidateCount + present.length, storeSize);
         found = await vectorstore.use.search(queryVec, limit, { sessionId: sessions });
@@ -557,57 +559,53 @@ async function run(caps: Caps): Promise<void> {
     await refill();
     const legacy = queryModelId && mem ? await queueMarker(() => loadLegacyModelId(mem, queryModelId)) : undefined;
     const now = Date.now();
-    function rank(): RankedHit[] {
-      const excludedModels = new Set<string>();
-      const ranked = candidates
-        // 存储不认 filter 时交回的是全库最近的，别的会话的不收
-        .filter(c => wanted.has(c.metadata.sessionId as string))
-        .filter(c => {
-          if (!queryModelId) return true;
-          const vecModel = (c.metadata.modelId as string | undefined) ?? legacy ?? queryModelId;
-          if (vecModel === queryModelId) return true;
-          excludedModels.add(vecModel);
-          return false;
-        })
-        .filter(c => !(cfg.recallRoles === 'others-only' && c.metadata.role === 'assistant'))
-        .filter(c => Number.isFinite(c.score) && (cfg.search.minScore === 0 || c.score >= cfg.search.minScore))
-        .map(c => {
-          let score =
-            (1 - cfg.search.timeWeight) * c.score +
-            cfg.search.timeWeight * recencyScore((c.metadata.timestamp as number) ?? 0, now);
-          const { platform, userId, mentions } = c.metadata;
-          const boosted =
-            cfg.search.userPriorityBoost > 1 &&
-            scope.speakers.some(
-              who =>
-                who.platform === platform &&
-                (who.userId === userId || (Array.isArray(mentions) && mentions.includes(who.userId))),
-            );
-          if (boosted) score = score < 0 ? score / cfg.search.userPriorityBoost : score * cfg.search.userPriorityBoost;
-          return { ...c, finalScore: score };
-        });
-      if (queryModelId && excludedModels.size > 0 && !mismatchWarned.has(queryModelId)) {
-        mismatchWarned.add(queryModelId);
-        logger.use.warn(
-          `向量库里有其它 embedding 模型生成的向量（${[...excludedModels].join('、')}），与当前模型 ${queryModelId} ` +
-            '的向量不可比较，检索时已排除。要继续召回这些记忆，改回原模型或用当前模型重新 embed 这些向量；' +
-            '不再需要时可用指令 clear all -t vector 清空向量库，由新消息重建。',
-        );
-      }
-      return ranked.sort((a, b) => b.finalScore - a.finalScore);
-    }
     const seen = new Map<string, SeenHistory>();
+    // 按角色、模型不收的也核，它们同样占着候选
     for (;;) {
-      const kept: RankedHit[] = [];
       const known = absent.size;
-      for (const hit of rank()) {
-        if (kept.length >= topK) break;
-        if (mem && (await isDeleted(mem, hit, found, seen, signal))) absent.add(position(hit));
-        else kept.push(hit);
-      }
-      if (kept.length >= topK || absent.size === known) return kept;
+      for (const c of candidates)
+        if (mem && wanted.has(c.metadata.sessionId as string) && (await isDeleted(mem, c, found, seen, signal)))
+          absent.add(position(c));
+      if (absent.size === known) break;
       await refill();
     }
+    const excludedModels = new Set<string>();
+    const ranked = candidates
+      // 存储不认 filter 时交回的是全库最近的，别的会话的不收
+      .filter(c => wanted.has(c.metadata.sessionId as string))
+      .filter(c => {
+        if (!queryModelId) return true;
+        const vecModel = (c.metadata.modelId as string | undefined) ?? legacy ?? queryModelId;
+        if (vecModel === queryModelId) return true;
+        excludedModels.add(vecModel);
+        return false;
+      })
+      .filter(c => !(cfg.recallRoles === 'others-only' && c.metadata.role === 'assistant'))
+      .filter(c => Number.isFinite(c.score) && (cfg.search.minScore === 0 || c.score >= cfg.search.minScore))
+      .map(c => {
+        let score =
+          (1 - cfg.search.timeWeight) * c.score +
+          cfg.search.timeWeight * recencyScore((c.metadata.timestamp as number) ?? 0, now);
+        const { platform, userId, mentions } = c.metadata;
+        const boosted =
+          cfg.search.userPriorityBoost > 1 &&
+          scope.speakers.some(
+            who =>
+              who.platform === platform &&
+              (who.userId === userId || (Array.isArray(mentions) && mentions.includes(who.userId))),
+          );
+        if (boosted) score = score < 0 ? score / cfg.search.userPriorityBoost : score * cfg.search.userPriorityBoost;
+        return { ...c, finalScore: score };
+      });
+    if (queryModelId && excludedModels.size > 0 && !mismatchWarned.has(queryModelId)) {
+      mismatchWarned.add(queryModelId);
+      logger.use.warn(
+        `向量库里有其它 embedding 模型生成的向量（${[...excludedModels].join('、')}），与当前模型 ${queryModelId} ` +
+          '的向量不可比较，检索时已排除。要继续召回这些记忆，改回原模型或用当前模型重新 embed 这些向量；' +
+          '不再需要时可用指令 clear all -t vector 清空向量库，由新消息重建。',
+      );
+    }
+    return ranked.sort((a, b) => b.finalScore - a.finalScore).slice(0, Math.ceil(topK));
   }
 
   /**

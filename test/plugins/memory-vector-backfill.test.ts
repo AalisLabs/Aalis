@@ -435,8 +435,13 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     expect(f.store.contents()).toEqual(['新消息']);
   });
 
-  it('不支持按条件删除时，只报了插入的会话不从插入处读：它之后收过的不重收', async () => {
+  it.each([
+    '读得出进度',
+    '读不出进度',
+  ])('不支持按条件删除时，只报了插入的会话不从插入处读：它之后收过的不重收（%s）', async progress => {
     const f = fakes({ deleteByFilter: false });
+    if (progress === '读不出进度')
+      vi.spyOn(f.memory.service, 'listMetadata').mockRejectedValueOnce(new Error('读失败'));
     f.memory.setProgress(S, BASE + 3);
     f.memory.put(S, said(BASE + 3, '收过的'));
     const { app, archive } = await start(f);

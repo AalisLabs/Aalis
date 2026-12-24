@@ -185,11 +185,13 @@ export async function roomCommands(
  * 会话管理的替身，给只看平台适配器的用例：按地址找或建房间，房间的 id 用旧写法 `<平台>:<账号>:<类型名>:<目标>`（升级前的房间
  * 就是这种 id，记录里记齐了平台、账号与聊天窗口），记录同 {@link sessionInfoOf}：旧写法的 id 都当作已有的房间、一建即落定，
  * 用例里按群号写的会话 id 照旧可用。参考实现以随机 id 建档，见 onebot-room-ids.test.ts。取别的会话只放行同一会话（与会话管理
- * 不在时一样）；入站收录不做事、一律往下交，不删会话，代号一直是 0，没有删过的会话，没清过历史
+ * 不在时一样）；入站收录不做事、一律往下交，不删会话，代号一直是 0，没有删过的会话，没清过历史；
+ * 列出的会话是空的
  */
 export function roomsDouble(): Pick<
   SessionManagerService,
   | 'getSession'
+  | 'listSessions'
   | 'findRoom'
   | 'openRoom'
   | 'roomSettled'
@@ -203,6 +205,7 @@ export function roomsDouble(): Pick<
     sessionInfoOf(`${platform}:${selfId}:${type}:${targetId}`);
   return {
     getSession: id => (id.split(':').length >= 4 ? sessionInfoOf(id) : undefined),
+    listSessions: () => [],
     findRoom: room,
     openRoom: room,
     roomSettled: async () => true,
