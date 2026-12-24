@@ -727,6 +727,46 @@ describe('写工具的工具', () => {
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
 
+  it.each([
+    'update',
+    'delete',
+    'promote',
+  ])('%s 找不到工具、同一步里前面还有没做完的（queued）：按新建会落的位置交判定，轮到时不在的写明；名字作不了文件夹名的照旧不交', async action => {
+    const { call, sessions, roots, cards } = await start();
+    const run = (name: string, extra: Partial<ToolCallContext>) =>
+      call(`custom_tool_${action}`, { name, description: '新说明' }, sessions.p, undefined, extra);
+    expect(await run('../demo', { queued: true })).toEqual({ error: '工具不存在' });
+    expect(cards).toHaveLength(0);
+    expect((await run('demo', { queued: true })).error).toContain('没建成');
+    expect(cards).toHaveLength(1);
+    const approveFor = async () => {
+      expect((await call('custom_tool_create', echo('demo'), sessions.p)).ok).toBe(true);
+      return { ok: true as const };
+    };
+    expect(await run('demo', { queued: true, approveFor })).toMatchObject({ ok: true });
+    expect(existsSync(join(roots.p, '.aalis/tools/demo'))).toBe(action === 'update');
+  });
+
+  it('提升时全局有同名的：当场报撞名；同一步里前面还有没做完的（queued），轮到时那一个已删掉的照挪', async () => {
+    const { call, sessions, roots, cards, placeOf } = await start({
+      seed: at => {
+        writeTool(at.global, 'demo', echo('demo', { description: '全局的' }));
+        writeTool(at.p, 'demo', echo('demo', { description: '项目的' }));
+      },
+    });
+    const name = hashedName('demo', `${PLUGIN}\u0000${placeOf(sessions.p)}`);
+    const promote = (extra: Partial<ToolCallContext> = {}) =>
+      call('custom_tool_promote', { name }, sessions.p, undefined, extra);
+    expect((await promote()).error).toContain('已有同名的工具 demo');
+    expect(cards).toHaveLength(0);
+    const approveFor = async () => {
+      expect((await call('custom_tool_delete', { name: 'demo' }, sessions.p)).ok).toBe(true);
+      return { ok: true as const };
+    };
+    expect(await promote({ queued: true, approveFor })).toMatchObject({ ok: true });
+    expect(readFileSync(join(roots.global, 'demo/tool.yaml'), 'utf8')).toContain('项目的');
+  });
+
   async function setupShow(maxFileBytes: number) {
     watching.on = true;
     const { call, roots, sessions } = await start({

@@ -14,9 +14,9 @@ import { parse, stringify } from 'yaml';
 import type { Caps } from '../index.js';
 import { CANCELLED, type Nodes } from '../subagents.js';
 import { t } from '../texts.js';
-import { GENERAL } from '../types.js';
+import { GENERAL, validName } from '../types.js';
 import { INTERRUPTED, initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
-import { type LoadedDef, normalizeDef, WorkflowLoader } from './loader.js';
+import { type LoadedDef, newFileOf, normalizeDef, WorkflowLoader } from './loader.js';
 import { RunStore } from './persistence.js';
 import { isObject, type TriggerSpec, type WorkflowRun } from './spec.js';
 import { BLOCKED_EVENT_TRIGGERS, TriggerManager } from './triggers.js';
@@ -428,21 +428,31 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     });
   }
 
-  /** 写或删这个工作流的定义文件之前交判定，交回判过的文件（相对内容目录） */
+  /**
+   * 写或删这个工作流的定义文件之前交判定，交回判过的文件（相对内容目录）。前面还有没做完的时，它们可能删掉现在的文件，轮到时写的是
+   * 按 id 起名的新文件：一并交
+   */
   async function requireWrite(id: string, callCtx: ToolCallContext) {
-    const file = loader.pathOf(id);
-    const path = await storage.content.resolveLocalPath(file, 'write');
+    const files = [loader.pathOf(id)];
+    const created = newFileOf(id);
+    if (callCtx.queued && created !== files[0]) files.push(created);
+    const targets = await Promise.all(
+      files.map(async file => ({
+        effect: 'write' as const,
+        path: await storage.content.resolveLocalPath(file, 'write'),
+      })),
+    );
     const credential = await caps.reach.use.forCall(callCtx);
-    const verdict = await credential.require([{ effect: 'write', path }], callCtx.approveFor);
+    const verdict = await credential.require(targets, callCtx.approveFor);
     if (!verdict.allowed) throw new Error(verdict.message);
-    return file;
+    return files;
   }
 
-  /** 轮到时这个工作流的定义文件已不是批过的那个（等确认期间删了又建）时不写 */
-  function assertApproved(id: string, approved: string | undefined) {
+  /** 轮到时这个工作流的定义文件不在批过的里面（等确认期间删了又建）时不写 */
+  function assertApproved(id: string, approved: readonly string[] | undefined) {
     const file = loader.pathOf(id);
-    if (approved !== undefined && file !== approved)
-      throw new TextError(t('approvedFileChanged', { id, approved, file }));
+    if (approved && !approved.includes(file))
+      throw new TextError(t('approvedFileChanged', { id, approved: approved[0], file }));
   }
 
   // 停用不注册触发器，允许停用触发器写错的定义，启用时再校验。text 是要写进文件的文本，不给时按定义写出
@@ -495,10 +505,10 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     definedBy: id => loader.definedBy(id),
     triggerError,
     async remove(id, callCtx) {
-      let approved: string | undefined;
+      let approved: readonly string[] | undefined;
       if (callCtx) {
-        // 不存在的工作流不交判定
-        if (!loader.get(id)) return false;
+        // 不存在的工作流不交判定；前面还有没做完的时可能正是它们要定义的，轮到时再看在不在
+        if (!loader.get(id) && !(callCtx.queued && validName(id))) return false;
         approved = await requireWrite(id, callCtx);
       }
       return edit(callCtx?.signal, async signal => {
@@ -835,6 +845,8 @@ function registerTools(caps: Caps, workflows: Workflows): void {
 
   tools.register({
     policy: { level: 'owner', confirm: true },
+    // 同一步里先定义再运行的，跑的是新定义的那份
+    inOrder: true,
     groups: ['workflow'],
     definition: {
       type: 'function',
