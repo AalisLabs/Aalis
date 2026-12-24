@@ -44,6 +44,8 @@ const create = (name: string, command = 'echo new'): Call => [
 ];
 
 const promote: Call = ['custom_tool_promote', { name: 'zz_a' }];
+const createJob = (interval: number): Call => ['scheduler_create_job', { name: 'zz-job', interval, content: '<提醒>' }];
+const onJob = (action: 'remove' | 'pause' | 'resume'): Call => [`scheduler_${action}_job`, { name: 'zz-job' }];
 
 /** 起应用之前放好 seed 里的文件，跑一轮；交回各次的结果与三个目录里剩下的文件 */
 async function play(
@@ -59,7 +61,7 @@ async function play(
     }
   };
   const { results, work, self } = await playSteps(dirs, steps, {
-    plugins: [processLocalPlugin, gatewayPlugin, cronEnginePlugin, customToolsPlugin, subagentPlugin],
+    plugins: [processLocalPlugin, gatewayPlugin, cronEnginePlugin, customToolsPlugin, subagentPlugin, schedulerPlugin],
     seed: put,
     guard,
     project,
@@ -175,6 +177,7 @@ it.each<[string, Call, Call, string]>([
     '工具已不在：删掉了、挪走了，或没建成，请重新查看',
   ],
   ['工作流', ['workflow_define', { yaml: flow('zz-w', 'n') }], ['workflow_remove', { id: 'zz-w' }], '工作流不存在'],
+  ['定时任务', createJob(3600), onJob('remove'), '任务不存在'],
 ])('新建%s没批：接着改它、删它的写明它不在，什么都不写', async (_what, first, second, error) => {
   const { results, files } = await play(
     [[first, second]],
@@ -223,13 +226,25 @@ it.each<[string, Call, boolean, Record<string, string>, string]>([
   expect(asks).toEqual({ [first[0]]: 1, custom_tool_promote: 0 });
 });
 
-it('删掉定时任务再按同名新建：照建，留下的是新的那个', async () => {
-  const job = (content: string): Call => ['scheduler_create_job', { name: 'zz-job', interval: 3600, content }];
-  const { results } = await playSteps(
-    dirs,
-    [[job('旧的')], [['scheduler_remove_job', { name: 'zz-job' }], job('新的')], [['scheduler_list_jobs', {}]]],
-    { plugins: [gatewayPlugin, cronEnginePlugin, schedulerPlugin] },
-  );
+it.each<[string, readonly (readonly Call[])[], object[]]>([
+  [
+    '删掉再按同名新建',
+    [[createJob(3600)], [onJob('remove'), createJob(7200)]],
+    [{ schedule: '每 7200s', paused: false }],
+  ],
+  ['新建再暂停', [[createJob(3600), onJob('pause')]], [{ schedule: '每 3600s', paused: true }]],
+  ['暂停再恢复', [[createJob(3600)], [onJob('pause'), onJob('resume')]], [{ schedule: '每 3600s', paused: false }]],
+  ['新建再删掉', [[createJob(3600), onJob('remove')]], []],
+])('定时任务，%s：前一次等着批时后一次也等，留下的与一步一次一样', async (_what, steps, left) => {
+  let later = steps.flat().length;
+  const { results } = await playSteps(dirs, [...steps, [['scheduler_list_jobs', {}]]], {
+    plugins: [gatewayPlugin, cronEnginePlugin, schedulerPlugin],
+    // 同一步里两次中的前一次晚一会儿才批
+    guard: async () => {
+      if (--later === 1) await new Promise(resolve => setTimeout(resolve, 50));
+      return { ok: true };
+    },
+  });
   expect(errorsIn(results)).toEqual([]);
-  expect(results.at(-1)).toMatchObject({ total: 1, jobs: [{ name: 'zz-job' }] });
+  expect(results.at(-1)).toMatchObject({ total: left.length, jobs: left });
 });
