@@ -792,6 +792,48 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     expect(state.calls()).toBe(calls);
   });
 
+  it.each(COMPAT)('$name / $via / 429 写明是额度用完：当场报状态码与上游说明，不等不重发', async c => {
+    const state = stubFetch();
+    const error = {
+      message: 'You exceeded your current quota',
+      type: 'insufficient_quota',
+      code: 'insufficient_quota',
+    };
+    state.reply = () => Response.json({ error }, { status: 429 });
+    const { handle, steps } = await start(c.plugin, c.config);
+
+    const { error: thrown } = await outcome(c.call.run(handle));
+    expect(isTransient(thrown)).toBe(false);
+    expect(String(thrown)).toContain('(429)');
+    expect(String(thrown)).toContain('上游说明：You exceeded your current quota');
+    expect(state.calls()).toBe(1);
+    expect(steps).toEqual([]);
+  });
+
+  it.each(
+    [
+      { type: 'insufficient_quota' },
+      { code: 'credit_balance_exhausted' },
+      { code: 'project_spend_limit_exceeded' },
+      { code: 'api_key_spend_limit_exceeded' },
+      { code: 'organization_spend_limit_exceeded' },
+      { code: 'organization_usage_limit_exceeded' },
+    ].map(error => ({ error, wrote: JSON.stringify(error) })),
+  )('额度用完的 $wrote：按 429 报的、写在应答流里的都只发一次', async ({ error }) => {
+    const [, { plugin, config, call }] = COMPAT;
+    const state = stubFetch();
+    const { handle } = await start(plugin, config);
+    const replies = [
+      () => Response.json({ error }, { status: 429 }),
+      () => inBand(call.via, { ...error, type: error.type ?? 'rate_limit_error' }),
+    ];
+    for (const [i, reply] of replies.entries()) {
+      state.reply = reply;
+      expect(isTransient((await outcome(call.run(handle))).error)).toBe(false);
+      expect(state.calls()).toBe(i + 1);
+    }
+  });
+
   it('流式交出一块之后才报限速：不重发，抛出 TransientError', async () => {
     const [, { plugin, config, call }] = COMPAT;
     const state = stubFetch();

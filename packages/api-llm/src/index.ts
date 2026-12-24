@@ -346,8 +346,8 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
 
 /**
  * 可以原样重发的模型请求失败：连接没建立或中途断开、按停顿计的时限到了、限速（429）、服务端 5xx，后两种在 200 的应答里报的也算。
- * 服务商把底层错误换成给人看的说明时报成它，{@link retrying} 只认它；别的失败（429 以外的 4xx、应答不合形状、调用方中止、
- * 服务商已停用）不报成它。取模型列表时同样这几种失败也报成它，服务商据此在后台再取
+ * 服务商把底层错误换成给人看的说明时报成它，{@link retrying} 只认它；别的失败（429 以外的 4xx、写明额度用完的 429、应答不合形状、
+ * 调用方中止、服务商已停用）不报成它。取模型列表时同样这几种失败也报成它，服务商据此在后台再取
  */
 export class TransientError extends TextError {
   override name = 'TransientError';

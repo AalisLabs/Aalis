@@ -1219,6 +1219,29 @@ describe('出错与重试', () => {
   });
 
   it.each([
+    { via: '429', reply: (error: object) => Response.json({ type: 'error', error }, { status: 429 }) },
+    { via: '流里', reply: (error: object) => sseResponse([replyEvents([])[0], { type: 'error', error }]) },
+  ])('$via 报每月花费到顶（错误类型与限速相同，写明 enforced_spend_limit_reached）：当场报，不重发', async ({
+    reply,
+  }) => {
+    const { sent, state } = stubFetch();
+    state.reply = () =>
+      reply({
+        type: 'rate_limit_error',
+        message: 'You have reached your API usage limits',
+        details: { error_code: 'enforced_spend_limit_reached' },
+      });
+    const { app, handle } = await start();
+    restore.push(skipRetryWaits(app));
+
+    const { error } = await outcome(collect(handle, { ...ASK, sessionId: 's1' }));
+
+    expect(isTransient(error), String(error)).toBe(false);
+    expect(String(error)).toContain('上游说明：You have reached your API usage limits');
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each([
     { status: 400, hint: undefined },
     { status: 401, hint: '密钥无效或没有权限' },
     { status: 404, hint: '模型或地址不对' },
