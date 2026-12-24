@@ -51,7 +51,7 @@ const caseInsensitive = (() => {
 })();
 const badInterval = (value: string) => `间隔须大于 0 且不超过 2,147,483 秒（约 24.8 天）：${value}`;
 const badRunAt = (runAt: string) =>
-  `once 触发器的 runAt 读不成时间：${runAt}。要写成 2026-12-24T08:00 这样：年月日写全、有这一天，时分各两位`;
+  `once 触发器的 runAt 读不成时间：${runAt}。要写成 2026-12-24T08:00 这样：年月日写全、有这一天，带 T 的月、日、时、分各两位、用连字符`;
 
 let base: string;
 let app: App;
@@ -398,6 +398,7 @@ describe('写错的触发器当场拒收', () => {
         badRunAt('2027-02-30T09:00:00+08:00'),
       ],
       ['once 的小时只写了一位', '  type: once\n  runAt: "2027-12-22T8:00"', badRunAt('2027-12-22T8:00')],
+      ['once 的年月日用了斜杠', '  type: once\n  runAt: "2027/12/22T08:00"', badRunAt('2027/12/22T08:00')],
     ];
     for (const [label, trigger, error] of bad) {
       expect(await tool('workflow_define', { yaml: yamlOf('zz-bad', trigger) }), label).toEqual({ error });

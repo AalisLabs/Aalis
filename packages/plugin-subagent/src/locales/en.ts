@@ -154,7 +154,7 @@ export default defineLocale<Source>()({
   blockedEventTrigger:
     'The event trigger subscribes to {event}, whose payload carries session content (session IDs, platforms, message text and the like), so it cannot be a trigger source',
   badRunAt:
-    'The runAt of the once trigger cannot be read as a time: {runAt}. Write it like 2026-12-24T08:00: the full year, month and day of a date that exists, with two digits each for hours and minutes',
+    'The runAt of the once trigger cannot be read as a time: {runAt}. Write it like 2026-12-24T08:00: the full year, month and day of a date that exists; with a T, two digits each for month, day, hours and minutes, and hyphens in the date',
   definedBy: 'Defined by',
   anonymous: 'Anonymous',
   people: '{people, list}',

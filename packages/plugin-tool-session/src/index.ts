@@ -79,8 +79,9 @@ export function parseTimestamp(value: unknown, timeOfDay?: string): number | nul
   return typeof value === 'string' ? (parseTime(value, timeOfDay) ?? null) : null;
 }
 
-/** 读不成时间的报错后面写明该怎么写：没有那一天、小时只写一位的也读不成，不能只说要写明年月日 */
-const TIME_HINT = '（写成 2026-12-24、2026-12-24T08:00 这样：年月日写全、有这一天，时分各两位；也可以给毫秒时间戳）';
+/** 读不成时间的报错后面写明该怎么写：没有那一天、带 T 而有一项只写一位或用斜杠的也读不成，不能只说要写明年月日 */
+const TIME_HINT =
+  '（写成 2026-12-24、2026-12-24T08:00 这样：年月日写全、有这一天，带 T 的月、日、时、分各两位、用连字符；也可以给毫秒时间戳）';
 
 /**
  * 根据工具入参解析出时间区间 [fromTs, toTs]（毫秒）。
