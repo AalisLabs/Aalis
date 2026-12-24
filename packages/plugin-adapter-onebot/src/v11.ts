@@ -144,8 +144,11 @@ export class OneBotV11 implements OneBotProtocol {
         // 放宽 URL/file 约束：部分 OneBot 实现（如 NapCat 在 某些场景）不会同步返回 URL，
         // 此时仍保留 attachment 让下游 media 能输出「无法获取」描述，避免静默丢失
         attachments.push({ kind: 'video', url, name, segment: seg });
-      } else if (seg.type === 'file' && (seg.data.url || seg.data.file || seg.data.file_id)) {
-        attachments.push({ kind: 'file', url, name, segment: seg });
+      } else if (seg.type === 'file') {
+        const fileName = name ?? nameOf(seg.data.file_name);
+        // 只有名字、没有来源的也留着，同上
+        if (seg.data.url || seg.data.file_id || fileName)
+          attachments.push({ kind: 'file', url, name: fileName, segment: seg });
       }
     }
 

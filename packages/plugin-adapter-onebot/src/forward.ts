@@ -157,7 +157,7 @@ function renderNodeContent(segments: OneBotMessageSegment[], collect: MediaColle
         parts.push(data.id != null && String(data.id) ? '[展开见下]' : '[合并转发]');
         break;
       case 'file':
-        parts.push(collect('file', segmentSource(data.url), idOf(data.file_id), idOf(data.file)));
+        parts.push(collect('file', segmentSource(data.url), idOf(data.file_id), idOf(data.file || data.file_name)));
         break;
       case 'voice':
       case 'audio':

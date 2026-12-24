@@ -104,6 +104,24 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     expect(r.fullText).toBe('1. 甲(1): [图片][语音][视频][图片][图片: D]');
   });
 
+  it('文件段的名字写在 file 或 file_name 的都认，两样都写的以 file 为准', async () => {
+    const seen: ForwardMediaTask[] = [];
+    const resolveMedia = async (tasks: ForwardMediaTask[]) => {
+      seen.push(...tasks);
+      return new Map();
+    };
+    const files = [{ file: '周报.pdf' }, { file_name: '月报.pdf' }, { file: '年报.pdf', file_name: '别名.pdf' }, {}];
+    const nodes = [
+      node(
+        '甲',
+        '1',
+        files.map(name => ({ type: 'file', data: { ...name, file_id: 'f' } })),
+      ),
+    ];
+    await expandForward('F1', nodes, { ...baseOpts, resolveMedia });
+    expect(seen.map(t => t.name)).toEqual(['周报.pdf', '月报.pdf', '年报.pdf', undefined]);
+  });
+
   it('CQ 字符串节点的媒体段同样进任务收集', async () => {
     const resolveMedia = async (tasks: ForwardMediaTask[]) =>
       new Map(tasks.map(t => [t.token, { desc: `D${t.kind}` }]));

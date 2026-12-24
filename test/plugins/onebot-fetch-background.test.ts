@@ -204,6 +204,31 @@ describe('下载不另设时限', () => {
     expect(files()).toEqual([ref]);
   });
 
+  it.each([
+    ['文件名写在 file_name 的', { file_id: 'f', file_name: '周报.txt' }],
+    ['同上，没有 file_id', { file_name: '周报.txt' }],
+    ['两样都写的，以 file 为准', { file_id: 'f', file: '周报.txt', file_name: '月报.txt' }],
+  ])('文件按原名存下：%s', async (_, data) => {
+    const { call, downloads } = await start();
+    answers.get_msg = {
+      ...MESSAGE,
+      message: [{ type: 'file', data: { ...data, url: 'https://download.example.invalid/1' } }],
+    };
+    const result = call('onebot_download_attachment', { message_id: '42' });
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+    downloads[0].finish();
+    expect(await result).toMatchObject({ kind: 'file', name: '周报.txt', ref: expect.stringContaining('/周报.') });
+  });
+
+  it('只写了 file_name、没有来源的文件：附件与名字照留，没有名字的不算附件', async () => {
+    const { inbox, downloads } = await start();
+    push({ ...MESSAGE, message: [{ type: 'file', data: { file_name: '周报.txt' } }] });
+    push({ ...MESSAGE, message_id: 43, message: [{ type: 'file', data: { file_name: '' } }] });
+    await vi.waitFor(() => expect(inbox).toHaveLength(2));
+    expect(inbox.map(m => m.attachments)).toEqual([[{ kind: 'file', data: '', name: '周报.txt' }], undefined]);
+    expect(downloads).toEqual([]);
+  });
+
   it('收到消息时的自动保存仍限 30 秒：到时没收完的不存，消息照常交出', async () => {
     const { inbox, downloads, files } = await start();
     push({ ...MESSAGE, message: [fileAt(1)] });
