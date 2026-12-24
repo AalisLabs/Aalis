@@ -141,6 +141,31 @@ describe('出口的选择', () => {
     }
   });
 
+  it.each([
+    ['直连、判过地址', { policy: { blockPrivate: false } }],
+    ['直连、不判地址的主机', { policy: { trustedHosts: [new URL(TARGET).hostname] } }],
+    [
+      '经代理出口',
+      { egresses: [{ name: 'p', url: 'http://127.0.0.1:9' }], defaultEgress: 'p', policy: { blockPrivate: false } },
+    ],
+  ])('取不可信的网址（%s）：连接器留着等响应头与读响应体的默认时限，对方停住的不会一直挂着', async (_way, config) => {
+    const sent = vi.fn(async (_url: unknown, _init?: { dispatcher?: object }) => new Response('ok'));
+    vi.stubGlobal('fetch', sent);
+    const net = await networkFor(await world(config), 'plain');
+    await net.fetchUntrusted(TARGET);
+    const dispatcher = sent.mock.calls[0]?.[1]?.dispatcher;
+    if (!dispatcher) throw new Error('请求没有带连接器');
+    // undici 把构造参数记在描述为 options 的 symbol 属性上（经代理的在它里面那个连接器上），没有公开的读法；没给的按它的默认，
+    // 各 300 秒
+    const at = (owner: object, name: string) =>
+      Object.getOwnPropertySymbols(owner)
+        .filter(key => key.description === name)
+        .map(key => Reflect.get(owner, key))[0];
+    const options = at(at(dispatcher, 'proxy agent') ?? dispatcher, 'options');
+    expect(options).toBeDefined();
+    expect([options.headersTimeout, options.bodyTimeout]).toEqual([undefined, undefined]);
+  });
+
   it('出口名对不上的实例出站一律拒绝，别的实例照常', async () => {
     const proxy = await egress();
     const app = await world({

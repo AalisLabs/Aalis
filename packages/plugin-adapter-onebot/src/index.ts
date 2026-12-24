@@ -1513,7 +1513,7 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 查资料的请求（入站交之前取群名、昵称、自己在群里的身份、被引用的消息、表情回应所贴的消息、语音、转发内容）：按收件时的连接
-   * on 发，停用时不等回执，收件之后换了号的不再经这条连接查（见 sendAction）。工具发起的动作（含当场取转发内容）不走它，照常等回执
+   * on 发，停用时不等回执，收件之后断开过、换过号的不再经这条连接查（见 sendAction）。工具发起的动作（含当场取转发内容）不走它，照常等回执
    */
   function ask(on: ReceivedOn, action: string, params: Record<string, unknown>): Promise<unknown> {
     return sendAction(on.state, action, params, on.epoch);
@@ -2787,7 +2787,7 @@ function runAdapter(caps: Caps): void {
 
   // ----- 事件处理 -----
 
-  /** 收件时带上连接当时的换号次数，按需取回时用账号当前的连接，和取群文件一样等动作回执。 */
+  /** 收件时带上连接当时的 accountEpoch；按需取回时不带，用账号当前的连接，和取群文件一样等动作回执 */
   type AttachmentConnection = { state: ConnectionState; epoch?: number };
 
   /** 没有网址的文件段换出的地址也留给未落盘的附件。语音用 get_record 换出的来源转码，换不到时用段里的来源。 */
@@ -2795,7 +2795,7 @@ function runAdapter(caps: Caps): void {
     on: AttachmentConnection,
     event: NormalizedMessageEvent,
     att: NonNullable<NormalizedMessageEvent['attachments']>[number],
-  ): Promise<{ url: string; error?: OneBotActionError }> {
+  ): Promise<{ url: string; error?: Error }> {
     if (att.kind === 'file' && !att.url) {
       att.url = await receivedFileUrl(on, event.detailType, event.groupId, idOf(att.segment.data.file_id));
     }
@@ -2814,14 +2814,12 @@ function runAdapter(caps: Caps): void {
       if (data?.url) return { url: String(data.url) };
       if (data?.file) return { url: `file://${data.file}` };
     } catch (err) {
-      // 原网址仍可用时继续转码，取不回时把实现端的原话交给工具。
-      if (on.epoch === undefined && err instanceof OneBotActionError) return { url: att.url, error: err };
+      // 原网址仍可用时继续转码，取不回时把换取的错误交给工具。
+      if (on.epoch === undefined) return { url: att.url, error: err as Error };
       logger.use.debug(`OneBot get_record 转换失败 (file=${fileRef}): ${err}`);
     }
     return { url: att.url };
   }
-
-  class UnsupportedActionError extends TextError {}
 
   /**
    * 群文件、私聊文件的下载地址：调实现端取地址的动作，群文件 get_group_file_url（群号与 file_id，给了 busid 的一并带上），私聊文件
@@ -2834,7 +2832,7 @@ function runAdapter(caps: Caps): void {
     epoch?: number,
   ): Promise<string> {
     const action = groupId === undefined ? 'get_private_file_url' : 'get_group_file_url';
-    if (state.unsupported.has(action)) throw new UnsupportedActionError(t('unsupportedAction', { action }));
+    if (state.unsupported.has(action)) throw new TextError(t('unsupportedAction', { action }));
     const params =
       groupId === undefined
         ? { file_id: fileId }
@@ -2847,7 +2845,8 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 收到的文件（没有网址的文件段、群文件上传通知）的下载地址：带着 file_id、在群或私聊里的经 {@link fileUrl} 换。
-   * 按需取回时把实现端的明确失败交给工具。收件时换不出的（别的会话类型、没有 file_id、换的时候出错）为空串，出错的记 debug：附件照留、没有来源，与段里没有地址一样
+   * 按需取回时换的时候出错（实现端回失败、不支持，或没等到回执）照原样抛给工具。收件时换不出的（别的会话类型、没有 file_id、换的
+   * 时候出错）为空串，出错的记 debug：附件照留、没有来源，与段里没有地址一样
    */
   async function receivedFileUrl(
     on: AttachmentConnection,
@@ -2863,8 +2862,7 @@ function runAdapter(caps: Caps): void {
     try {
       return await fileUrl(on.state, file, on.epoch);
     } catch (err) {
-      if (on.epoch === undefined && (err instanceof OneBotActionError || err instanceof UnsupportedActionError))
-        throw err;
+      if (on.epoch === undefined) throw err;
       logger.use.debug(`OneBot 收到的文件换不出下载地址 (file_id=${file.fileId}): ${err}`);
       return '';
     }

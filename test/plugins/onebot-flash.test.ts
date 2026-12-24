@@ -575,7 +575,7 @@ describe('取回闪传里的文件：存成当前会话的附件', () => {
     ['解析不了的网址', { url: `https://[${KEY}` }],
   ])('换地址交回%s：报没有给出下载地址，不下载', async (_, data) => {
     const { fetch, download, logs } = await start([card()], { [LIST]: page([file(1)]), [URL_OF]: () => ok(data) });
-    await expect(fetch(1)).rejects.toThrow(new Error(`实现端的 ${URL_OF} 没有给出下载地址`));
+    await expect(fetch(1)).rejects.toThrow(new Error(`实现端的 ${URL_OF} 没有给出下载地址，文件可能已经过期`));
     expect(download).not.toHaveBeenCalled();
     expect(logs.join('\n')).not.toContain(KEY);
   });

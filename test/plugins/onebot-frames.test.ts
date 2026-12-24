@@ -793,6 +793,7 @@ describe('按需取回 QQ 附件', () => {
   const args = { message_id: '42' };
   const url = 'https://example.invalid/a';
   const groupFile = { file_id: 'g', name: 'g.txt' };
+  const SILK = `data:audio/silk;base64,${Buffer.concat([Buffer.from('#!SILK_V3'), Buffer.alloc(16)]).toString('base64')}`;
 
   it('私聊按收件顺序只取指定附件，文件换地址，视频与图片直接用段里的网址', async () => {
     const message = [
@@ -889,15 +890,28 @@ describe('按需取回 QQ 附件', () => {
     ['voice.amr', /不支持换取语音/],
     [undefined, /SILK/],
   ] as const)('按需取回的原音为 SILK，报告换取或格式失败（文件名 %s）', async (file, reason) => {
-    const bytes = Buffer.concat([Buffer.from('#!SILK_V3'), Buffer.alloc(16)]);
-    const url = `data:audio/silk;base64,${bytes.toString('base64')}`;
-    const message = [{ type: 'record', data: { file, url } }];
+    const message = [{ type: 'record', data: { file, url: SILK } }];
     await start(undefined, action => {
       if (action === 'get_msg') return ok(incoming(42, { message }));
       if (action === 'get_record') return { status: 'failed', retcode: 1404, wording: '不支持换取语音' };
     });
     const call = await recorder();
     await expect(call(tool, args)).rejects.toThrow(reason);
+  });
+
+  it.each([
+    ['文件', 'get_group_file_url', { type: 'file', data: { file: '清单.txt', file_id: 'f' } }],
+    ['语音', 'get_record', { type: 'record', data: { file: 'a.amr' } }],
+    ['原音为 SILK 的语音', 'get_record', { type: 'record', data: { file: 'a.amr', url: SILK } }],
+  ])('按需取回%s，等换地址的回执时断线：报没拿到结果、可以再查', async (_what, action, segment) => {
+    await start(undefined, a => (a === 'get_msg' ? ok(incoming(42, { message: [segment] })) : undefined));
+    const answer = reply;
+    reply = (a, params) => (a === action ? undefined : answer(a, params));
+    const call = await recorder();
+    const refused = expect(call(tool, args)).rejects.toThrow(`${action} 没拿到结果（连接已关闭）；这是查询，可以再查`);
+    await vi.waitFor(() => expect(actions.map(a => a.action)).toContain(action));
+    wire.emit('close');
+    await refused;
   });
 
   it('按需取回语音时，原音转码失败与下载失败分开报告', async () => {

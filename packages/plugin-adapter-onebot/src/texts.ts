@@ -154,7 +154,7 @@ const SOURCE = {
   typeNoFile: '会话类型 {type} 不支持文件附件',
   // 文件地址与按需取回附件的报错
   unsupportedAction: '实现端不支持 {action}',
-  noFileUrl: '实现端的 {action} 没有给出下载地址',
+  noFileUrl: '实现端的 {action} 没有给出下载地址，文件可能已经过期',
   noMessageAttachments: '这条消息没有附件',
   attachmentOutOfRange: '附件序号超出范围，这条消息有 {count, number} 个附件',
   noAttachmentUrl: '实现端没有给出附件的下载地址，附件可能已经过期',

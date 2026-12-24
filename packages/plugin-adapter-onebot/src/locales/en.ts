@@ -157,7 +157,7 @@ export default defineLocale<Source>()({
   v12NoFile: 'OneBot v12 connections do not support file attachments',
   typeNoFile: 'Session type {type} does not support file attachments',
   unsupportedAction: 'The OneBot implementation does not support {action}',
-  noFileUrl: '{action} of the OneBot implementation gave no download URL',
+  noFileUrl: '{action} of the OneBot implementation gave no download URL. The file may have expired.',
   noMessageAttachments: 'This message has no attachments',
   attachmentOutOfRange: 'Attachment index out of range. The total number of attachments is {count, number}.',
   noAttachmentUrl: 'The OneBot implementation gave no download URL. The attachment may have expired.',
