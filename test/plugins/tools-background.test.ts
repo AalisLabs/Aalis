@@ -16,7 +16,7 @@ import { BackgroundTasks } from '../../packages/plugin-tools/src/background.js';
 import { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { type FromTurn, formatTimeLabel, type IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { toWellFormedText } from '../../packages/util-text-normalize/src/index.js';
+import { toWellFormedText, truncateChars } from '../../packages/util-text-normalize/src/index.js';
 import { ownView } from '../fixtures/own-storage.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
@@ -554,6 +554,7 @@ describe('上限', () => {
     void w.registry.execute('zz_slow', {}, turn().ctx);
     await flush();
     expect(w.runs).toHaveLength(4);
+    w.runs[0].ctx.output?.('编译到第 37 个文件\n');
     const guardedBefore = w.guarded.length;
     const fifth = track(w.registry.execute('zz_slow', {}, turn({ userId: 'zz-someone-else' }).ctx));
     await flush();
@@ -561,7 +562,7 @@ describe('上限', () => {
     const refused = parse(await fifth.value);
     expect(String(refused.error)).toContain('先等待或停掉一个');
     expect(refused.running).toEqual([
-      expect.objectContaining({ taskId: a.taskId, tool: 'zz_slow' }),
+      expect.objectContaining({ taskId: a.taskId, tool: 'zz_slow', lastLine: '编译到第 37 个文件' }),
       expect.objectContaining({ taskId: b.taskId, tool: 'zz_slow' }),
     ]);
     expect(w.runs).toHaveLength(4);
@@ -576,6 +577,37 @@ describe('上限', () => {
     void w.registry.execute('zz_slow', {}, turn().ctx);
     await flush();
     expect(w.runs).toHaveLength(6);
+  });
+
+  it('被拒时列出的在跑任务合起来放不进单条结果的上限时，最后一行各给一段，任务一个不少', async () => {
+    const w = world();
+    w.slow();
+    for (let i = 0; i < 4; i++) {
+      await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx);
+      w.runs[i].ctx.output?.('正在处理'.repeat(300));
+    }
+    const { content } = await w.registry.execute('zz_slow', {}, turn({ resultMaxTokens: 2000 }).ctx);
+    expect(estimateTextTokens(content)).toBeLessThanOrEqual(2000);
+    const { running } = JSON.parse(content) as { running: Array<{ taskId: string; lastLine: string }> };
+    expect(running.map(task => task.taskId)).toEqual(w.tasks.list().map(task => task.id));
+    for (const { lastLine } of running) expect(lastLine).toMatch(/^正在处理.*…$/);
+  });
+
+  it('转后台时带回已有输出的末尾 2000 字；放不进单条结果的上限时少给较早的，最新的都在', async () => {
+    const w = world();
+    w.slow();
+    const written = `${'较早的'.repeat(900)}zz-latest`;
+    const yielded = async (resultMaxTokens?: number) => {
+      const call = w.registry.execute('zz_slow', {}, turn({ resultMaxTokens }).ctx);
+      await flush();
+      w.runs.at(-1)!.ctx.output?.(written);
+      await vi.advanceTimersByTimeAsync(30_000);
+      return (await call).content;
+    };
+    expect(JSON.parse(await yielded()).output).toBe(written.slice(-2000));
+    const content = await yielded(1000);
+    expect(estimateTextTokens(content)).toBeLessThanOrEqual(1000);
+    expect(JSON.parse(content).output).toMatch(/较早的zz-latest$/);
   });
 
   it('守卫拒绝后让出占的位置', async () => {
@@ -1047,6 +1079,10 @@ describe('停止、撤回、停用与会话删除', () => {
     await flush();
     expect(w.tasks.list().map(t => t.sessionId)).toEqual([OTHER]);
     expect(w.changes()).toContainEqual({ removed: mine.taskId, sessionId: SESSION });
+    // 删掉之后它再写什么都不报：收到的一方会把它又列出来
+    const told = w.changes().length;
+    w.runs[0].ctx.output?.('zz-after-delete\n');
+    expect(w.changes()).toHaveLength(told);
     w.runs[0].finish();
     w.runs[1].finish();
     await flush();
@@ -1757,6 +1793,114 @@ describe('四个后台任务工具', () => {
     t.abort();
     await flush();
     expect(aborted.done()).toBe(true);
+  });
+
+  /** 各起一个立即以给定结果结束的任务，回等它们的调用 */
+  async function endedWith(results: string[]) {
+    const w = world({ maxPerSession: 10 });
+    const taskIds: string[] = [];
+    for (const [i, content] of results.entries()) {
+      w.plain(
+        `zz_long_${i}`,
+        async (_args, ctx) => {
+          ctx.output?.(`第 ${i} 个的输出\n`);
+          return { content, images: [`data:image/png;base64,${i}`] };
+        },
+        { background: {} },
+      );
+      const { taskId } = parse(await w.registry.execute(`zz_long_${i}`, { runInBackground: true }, turn().ctx));
+      taskIds.push(String(taskId));
+    }
+    await flush();
+    const wait = async (resultMaxTokens?: number) => {
+      const args = { taskIds, waitSeconds: 0 };
+      const given = await w.registry.execute('background_wait', args, turn({ resultMaxTokens }).ctx);
+      return { ...given, rows: parse(given).tasks as Array<Record<string, unknown>> };
+    };
+    return { w, taskIds, wait };
+  }
+
+  it('background_wait 几个任务的结果合起来放不进单条结果的上限时，各任务的状态都在，结果各给一段、写明从哪里取', async () => {
+    // 最长的排在前面：从尾部截的话，后面的任务一个都看不到。𠮷 占两个码元，不在它中间断开
+    const results = [`${'乙'.repeat(600)}尾`, `${'甲𠮷'.repeat(100)}尾`, 'zz-short', `${'丙'.repeat(200)}尾`];
+    const { w, taskIds, wait } = await endedWith(results);
+    const whole = await wait();
+    expect(whole.rows.map(row => [row.taskId, row.result, row.hint])).toEqual(
+      results.map((result, i) => [taskIds[i], result, undefined]),
+    );
+    const tokens = estimateTextTokens(whole.content);
+    const least = estimateTextTokens((await wait(1)).content) + 60;
+    expect(least).toBeLessThan(tokens / 2);
+    for (let bound = least; bound < tokens; bound++) {
+      const { content, images, rows } = await wait(bound);
+      expect(estimateTextTokens(content)).toBeLessThanOrEqual(bound);
+      expect(images).toEqual(whole.images);
+      expect(rows.map(row => [row.taskId, row.status])).toEqual(taskIds.map(id => [id, 'completed']));
+      // 各给同样多的字，短的给全、不带 hint
+      const chars = String(rows[0].result).length;
+      expect(rows.map(row => row.result)).toEqual(
+        results.map(text => (text.length <= chars ? text : truncateChars(text, chars))),
+      );
+      expect(rows.map(row => row.hint !== undefined)).toEqual(results.map(text => text.length > chars));
+      // 放得下的都给：再多一个字就放不下
+      const wider = rows.map((row, i) => (row.hint ? { ...row, result: truncateChars(results[i], chars + 1) } : row));
+      if (chars + 1 < results[0].length)
+        expect(estimateTextTokens(JSON.stringify({ tasks: wider })), `上限 ${bound}`).toBeGreaterThan(bound);
+    }
+
+    // 照写明的去取，拿得到整份结果
+    const [{ taskId, hint }] = (await wait(least)).rows;
+    const after = Number(/background_output 取，after 填 (\d+)$/.exec(String(hint))?.[1]);
+    const rest = await w.registry.execute('background_output', { taskId, after }, turn().ctx);
+    expect(parse(rest)).toMatchObject({ output: '', result: results[0] });
+
+    // 上限小到放不下任何结果：状态照列，结果都写明去哪里取
+    for (const row of (await wait(1)).rows)
+      expect(row).toMatchObject({
+        status: 'completed',
+        result: '',
+        hint: expect.stringContaining('background_output'),
+      });
+  });
+
+  it('background_wait 整份正好放得下的一次给完，不论多长', async () => {
+    for (let length = 400; length < 700; length += 10) {
+      const { wait } = await endedWith(['长'.repeat(length)]);
+      const whole = await wait();
+      expect(await wait(estimateTextTokens(whole.content)), `${length} 字`).toEqual(whole);
+    }
+  });
+
+  it('background_list 几个任务的最后一行与原因合起来放不进单条结果的上限时，各给一段，任务一个不少', async () => {
+    const w = world({ maxPerSession: 10 });
+    for (let i = 0; i < 5; i++) {
+      w.plain(
+        `zz_noisy_${i}`,
+        async (_args, ctx) => {
+          ctx.output?.('行'.repeat(900));
+          throw new Error('因'.repeat(200));
+        },
+        { background: {} },
+      );
+      await w.registry.execute(`zz_noisy_${i}`, { runInBackground: true }, turn().ctx);
+    }
+    await flush();
+    const list = async (resultMaxTokens?: number) => {
+      const given = await w.registry.execute('background_list', {}, turn({ resultMaxTokens }).ctx);
+      return { ...given, rows: parse(given).tasks as Array<Record<string, unknown>> };
+    };
+    const whole = await list();
+    expect(String(whole.rows[4].lastLine)).toHaveLength(900);
+    expect(String(whole.rows[4].reason)).toHaveLength(200);
+    const tokens = estimateTextTokens(whole.content);
+    expect((await list(tokens)).content).toBe(whole.content);
+    const given = await list(1500);
+    expect(estimateTextTokens(given.content)).toBeLessThanOrEqual(1500);
+    expect(given.rows.map(row => [row.taskId, row.status])).toEqual(whole.rows.map(row => [row.taskId, 'failed']));
+    for (const row of given.rows) {
+      expect(row.lastLine).toMatch(/^行{20,}…$/);
+      expect(row.reason).toMatch(/^因{20,}…$/);
+    }
   });
 
   it('background_stop 等落定再如实回报，停后不通知', async () => {

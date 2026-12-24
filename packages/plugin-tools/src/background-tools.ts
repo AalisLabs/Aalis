@@ -4,10 +4,9 @@
 // 前台调用的结果一样谁在场谁看得到；停与 /stop 停这个会话在跑的一轮同一规则。结束通知开的那一轮仍按发起它的人的身份运行。
 // ════════════════════════════════════════════════════════════
 
-import { estimateTextTokens } from '@aalis/api-llm';
 import type { BackgroundTask, RegisteredTool, ToolCallContext, ToolExecutionResult } from '@aalis/api-tools';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, viewOf } from './background.js';
+import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, fitting, viewOf } from './background.js';
 
 type Tool = Omit<RegisteredTool, 'pluginName'>;
 
@@ -25,6 +24,19 @@ function withResults(
 }
 
 const resultOf = (task: BackgroundTask) => (task.result ? { result: task.result.content } : {});
+
+/** 几个任务一起列：整份放不下时，各段长文字（最后一行、原因与 rest 给的）各自最多给同样多的字，取放得下的最多，任务一个不少 */
+function listed(
+  tasks: BackgroundTask[],
+  ctx: ToolCallContext,
+  rest: (task: BackgroundTask, chars: number) => Record<string, unknown> = () => ({}),
+): Record<string, unknown> {
+  const upTo = (chars: number) => ({ tasks: tasks.map(task => ({ ...viewOf(task, chars), ...rest(task, chars) })) });
+  const whole = upTo(Number.POSITIVE_INFINITY);
+  const content = JSON.stringify(whole);
+  if (fits(content, ctx)) return whole;
+  return upTo(widest(0, content.length, chars => fits(JSON.stringify(upTo(chars)), ctx)));
+}
 
 function tool(
   name: string,
@@ -60,7 +72,7 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         '失败或被打断的带原因，命令带退出码。',
       {},
       [],
-      async (_args, ctx) => JSON.stringify({ tasks: inSession(ctx).map(viewOf) }),
+      async (_args, ctx) => JSON.stringify(listed(inSession(ctx), ctx)),
     ),
 
     tool(
@@ -76,10 +88,8 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         if (!task) return missing(args.taskId);
         // 刚同步找到的任务，记录同一拍还在
         const { text, end, truncated } = tasks.output(task.id, after)!;
-        // 整个结果不超过调用方给模型的上限（resultMaxTokens）：超过的会从尾部截掉，模型看到的就到不了 end，结果也看不到
-        const fits = (content: string) => estimateTextTokens(content) <= (ctx.resultMaxTokens ?? Infinity);
         const whole = withResults({ ...viewOf(task), end, truncated, output: text, ...resultOf(task) }, [task], ctx);
-        if (text === '' || fits(whole.content)) return whole;
+        if (text === '' || fits(whole.content, ctx)) return whole;
         const part = (chars: number) => {
           const output = truncateChars(text, chars);
           return JSON.stringify({
@@ -91,20 +101,14 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
           });
         };
         // 至少两个字：一个代理对放得下，接着取总能往前走
-        let given = 2;
-        for (let most = text.length; given < most; ) {
-          const chars = Math.ceil((given + most) / 2);
-          if (fits(part(chars))) given = chars;
-          else most = chars - 1;
-        }
-        return part(given);
+        return part(widest(2, text.length, chars => fits(part(chars), ctx)));
       },
     ),
 
     tool(
       'background_wait',
       `等列出的后台任务都结束，最多等 waitSeconds 秒（默认 ${DEFAULT_YIELD_SECONDS}，最多 ${maxWaitSeconds}），这一轮被中止时不再等。` +
-        '返回各任务的状态与最后输出时间，结束的带工具的结果。在对话里转到后台的任务结束时会通知你，不必一直等。',
+        '返回各任务的状态与最后输出时间，结束的带工具的结果；合起来放不下时结果各给开头一段、写明 hint。在对话里转到后台的任务结束时会通知你，不必一直等。',
       {
         taskIds: { type: 'array', items: { type: 'string' }, description: '要等的任务 id' },
         waitSeconds: {
@@ -121,7 +125,16 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         if (unknown.length > 0) return missing(unknown.join('、'));
         await tasks.wait(taskIds, Math.min(waitSeconds, maxWaitSeconds) * 1000, ctx.signal);
         const settled = taskIds.flatMap(id => find(ctx, id) ?? []);
-        return withResults({ tasks: settled.map(task => ({ ...viewOf(task), ...resultOf(task) })) }, settled, ctx);
+        const resultUpTo = (task: BackgroundTask, chars: number) => {
+          if (!task.result || task.result.content.length <= chars) return resultOf(task);
+          // 刚同步找到的任务，记录同一拍还在
+          const { end } = tasks.output(task.id)!;
+          return {
+            hint: `结果没给全：用 background_output 取，after 填 ${end}`,
+            result: truncateChars(task.result.content, chars),
+          };
+        };
+        return withResults(listed(settled, ctx, resultUpTo), settled, ctx);
       },
     ),
 

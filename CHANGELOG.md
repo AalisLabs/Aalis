@@ -90,6 +90,60 @@
 - @aalis/util-cron：cron 表达式一栏里有一项写错或超出范围（如 `1,FRI` 里的 `FRI`、小时里的 `24`、`9am`）就整条不收，原因写明是第几栏的哪一项，多打了逗号的（如 `9,18,`）写明多了逗号；全角逗号也当逗号认。原先认不出的那一项悄悄丢掉、照样收下，任务少触发，没有任何提示。已存的定时任务与工作流里有这样写的，载入时不再排上，按写错的提示，改对之后照常。
 - @aalis/plugin-okx-trading：`okx_get_max_size` 与 `okx_get_max_avail_size` 加 `ccy`（保证金币种），查逐仓杠杆、合约模式下查全仓杠杆时要给。原先参数表里没有，要给也给不了。
 - @aalis/plugin-okx-trading：有条件必填的参数缺了就不发请求，回缺哪个：查期权的产品列表与持仓总量要 `instFamily`；查订单、撤单、改单与批量撤单的每一笔，`ordId` 与 `clOrdId` 要给一个，改单的 `newSz` 与 `newPx` 至少给一个；`limit`、`post_only`、`fok`、`ioc` 单要 `px`；计划委托要 `triggerPx` 与 `orderPx`；止盈、止损的触发价与委托价一起给、至少给一边。批量的有一笔缺，整批都不发，写明是第几笔。原先照样发出一次注定失败的请求，回的是交易所的报错。
+- @aalis/plugin-tools：`background_wait` 一次等几个任务、结果合起来放不进单条工具结果的上限时，各任务的状态都列出来，结果各给开头一段，没给全的写明用 `background_output` 从哪里取。原先整份从尾部截掉，排在后面的任务连结束没有都看不到。`background_list` 任务多、最后一行很长时同样各给一段，不再截掉后面的任务。
+- @aalis/plugin-tool-system、@aalis/plugin-skills：`file_list` 与 `list_skills` 的一页放不进单条工具结果的上限（缺省是模型窗口的 15%）时少给几条，结果里的 `next_offset` 写明下一页从哪起。原先照要的条数给，尾部被截掉，她照「上次 offset + limit」往下翻，截掉的几条就漏了：32K 的窗口里列 50 个中文长文件名、128K 的窗口里一次要 200 个都会超。
+- @aalis/plugin-usage-stats：启动时读回用量账本期间结束的模型调用照样记账。原先读完才开始听，账本越长漏记的窗口越长，当天的用量与花费少算这几次。
+- @aalis/plugin-webui-client：同一句失败提示还挂着时不再往上加一条（来源不同的、带「撤销」这类操作的照加）。原先自动重复的失败一条条堆起来，如数据盘写满时每来一条回复就多一条「没标成已读」，不会自己消失，手机上盖住页面，得一条一条关。
+- @aalis/plugin-webui-client：连文件回滚（或撤销回滚）有几处没回去时，提示里把各处连原因都列出来，「查看日志」打开检查点插件的日志。原先只写第一处，另外几个文件是哪几个看不到；「查看日志」打开的是会话服务的日志，写着全部原因的那一行不在那里。
+- @aalis/plugin-persona：人设卡的 `nick_name` 里不加引号的数字（如 `- 2233`）照写的收下，叫她 2233 她应；只写一个数字、不写成列表的也一样。原先 YAML 把它读成数字，这一项悄悄丢掉。别的类型（如 `true`）写在列表里时记一条警告，写明是第几项。
+- @aalis/plugin-user-relation：`/relation compress` 的回执里，人物一行与事件、实体两行同一写法（「删 N，阈 M」）；原先写成「删 N 个孤儿」，按人物上限淘汰掉的人也说成没有连边的，主人会以为只清了没用的节点。
+- @aalis/plugin-asr-whisper-cpp：转写超时被停下的，报错写明是音频转码还是语音识别、超过了多少秒、要更久改哪一项（`timeoutMs`）。原先写的是「失败」加子进程 stderr 的末尾，多半是加载模型的日志，看着像模型或安装坏了。
+- @aalis/plugin-webui-client：从表格、文档软件里复制一段粘进输入框，进来的是文字；原先剪贴板里带着这一段的图时，只变成一张图片附件，文字没进来。复制的图片与文件照旧成为附件。
+- @aalis/plugin-flow-control：把回复后冷却（`cooldownSeconds`）调小或关掉，已经在冷却的群从下一条消息起就按新的算；原先要等旧的时长走完，设过 600 秒、回过一句之后改回 0，这个群还要十分钟才理人。调大、打开也按上次回复的时刻算。
+- @aalis/plugin-user-relation：查关系图的工具，`session_scope` 写成 `*`、`auto`、`current` 或一类会话（如 `onebot:group`）时当场说清它只认一个会话 id 或 `global`、别的写在 `sessions` 里。原先写 `*` 或一类会话时先请人批一次，四种写法都回「共 0 条」，她会照着说查过了、没有。
+- @aalis/plugin-memory-history：`recent_messages` 的 `sessions` 点到当前会话的 id 时，它的消息照样取，与写 `current` 一样不受 `excludeCurrentSession` 影响。原先回「搜的这些会话最近没有消息」，她会当成这里真的没人说过话；与别的会话一起点时，当前会话的几条不给，也不说。
+- @aalis/plugin-subagent、@aalis/plugin-gateway：从市场更新这两个插件、不重启而原地换上新代码时，正在跑的子代理与给别的会话传的话做完了照样收到结果，攒着的结果、订的空闲通知、等 agent 回来的提醒也照样来，各一次；用 `subagent_wait` 取走的不再说一遍。原先新代码拿到的是另一份空的记录，这些全丢掉，派它的会话一直等不到。这次更新改了记录的写法的，丢掉更新那一刻在途的几件。
+- @aalis/plugin-okx-trading：`okx_place_algo_order` 的计划委托（`trigger`）带了止盈止损时不下单，说明先不带它们下单、成交之后再用 `conditional` 或 `oco` 挂。原先放在请求的外层照发，而 OKX 计划委托的止盈止损要放在 `attachAlgoOrds` 里：回执里看不出没附上，触发后开出的仓位可能没有止损。
+- @aalis/plugin-okx-trading：`baseUrl` 末尾带斜杠时，请求的地址里不再多一个斜杠。原先拼成 `//api/v5/…`，与签名用的路径对不上，查询与下单全都发到错的地址。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic、@aalis/api-llm：对话请求碰上限速（429，Anthropic 流里报的 `rate_limit_error` 也算）时，等 2、4、8 秒各重发一次，与 5xx 一样。原先当场报错，隔一两秒就好的一次限速让她这一轮的回复没了。OpenAI 兼容与 DeepSeek 都经 util-openai-compat。额度用完也回 429 的服务商，多等 14 秒再报同一句。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：「最大 Token」（`maxTokens`）没填时的缺省由 8192、4096 改为 32768、16384。思考也算在里面，原先的缺省常被思考用完、写不出正文。所接的模型上限更低的，端点会拒绝请求，要在实例里填小。
+- @aalis/plugin-agent：一次回复的输出上限至多取模型窗口的四分之一。原先照模型报的取：上限与窗口差不多大时，从窗口里预留掉它，历史就留不下几条。
+- @aalis/plugin-subagent、@aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-system：她把参数写错的调用当场回错，不再请你批准：`workflow_define` 的图、id 与触发器，`custom_tool_update` 的说明、参数表与命令，`skill_create`、`skill_update` 的说明与正文大小，`scheduler_create_job` 的名称与调度方式，`env_get` 什么都没写，`file_search` 的正则，`http_download` 的网址。新建、提升技能撞了名的也一样，同一步里前面还有没做完的改动时仍是轮到才知道。原先要批的先出卡，你批了才报写错，什么也没做成。
+- @aalis/plugin-agent：模型写到输出上限（「最大 Token」，会思考的模型把思考也算在内）还没有正文时，这一轮按出错收尾，在聊天里写明原因与怎么调；子代理与工作流的节点同样报没做成。原先当成她不想说话，对方什么也收不到，派出去的活报做完了却没有内容。正文写到一半的，末尾标「（已在长度上限处截断）」。
+- @aalis/plugin-memory-summary：压缩因摘要模型停在输出上限而没成的，原因里写明该调哪一项。
+- @aalis/plugin-llm-openai-account、@aalis/plugin-llm-ollama：对方回了 401、错误状态或吊销成功之后就断开连接的，照应答的状态码办：换一枚令牌重发、写明状态码、回已退出登录。原先丢弃应答正文时抛的错盖过了它：对话那次请求直接失败，退出登录说成远端没确认吊销。
+- @aalis/plugin-adapter-onebot：一轮里先有戳一戳、群文件上传或表情回应、后有别人说的话时，给她的说明写明是谁、哪个时刻的那一条是平台通知。原先写的是「这条消息」，又贴在最后一条输入前面，别人真说的话被她当成通知。
+- @aalis/plugin-tool-onebot：她在同一步里叫两次 `onebot_recall_self`，撤的是最近的两条，与一步一次叫一样。原先两次撤的是同一条，都回「已撤回」，要撤的另一条还在群里。同一步里前面还有改文件、改办公文档这类按先后做的调用时，撤回等它们返回。
+- @aalis/plugin-network：取不可信网址跟随跳转时，对方回了跳转就断开连接的，照去跳转后的地址。原先取消跳转应答的正文会抛错，整次请求按失败交回。
+- @aalis/plugin-subagent、@aalis/plugin-tool-session：工作流 `once` 的 `runAt`、会话工具的 `since` 与 `until` 读不成时间的，报错写明该怎么写（年月日写全、有这一天，时分各两位）。原先一律说要写明年月日，写了 `2026-02-30T08:00` 或 `2026-12-22T8:00` 的照着报错改不对。
+- @aalis/plugin-commands：QQ 群里敲 `/skills 名字 后面的话`，禁言关键词只查后面的话里发言人写的字。原先查的是整条指令原文：技能名里有禁言关键词时，这句话没交给她，群也跟着禁言。别的交回 `continueWith` 的指令同样。
+- @aalis/plugin-adapter-onebot：清空历史还没做完时，补存档才轮到这个群或私聊的（断线重连、重启之后逐个补，或清着时适配器重载），等清完再补，清掉之前漏收的不再写回来；没清成的照补。原先只管得住清空开始时正在补的那一个，才轮到的照补，刚清空的历史里又冒出清空之前别人说的话。
+- @aalis/plugin-user-relation：`user_relation_merge_nodes` 一次合并几个节点时，每并完一个就让出，别的会话的收发照常；途中停用的停在两个之间，报错写明并完了哪几个、还没并的哪几个。原先一口气并完：图到缺省上限时，一次并十个，整个进程停住约 2 秒。
+- @aalis/plugin-tools、@aalis/api-tools：可转后台的工具返回之后，结束的任务的输出不再变。命令自己放到后台的子进程（命令里写了 `&`、`nohup`）在这次调用结束之后写的字不再收进来，要留日志就让它写进文件。原先照收：任务已经结束，输出还在变长，最后一行与最后输出时间却停着。
+- @aalis/plugin-session-server：agent 停着（停用、在重载）时点「继续」，当场提示没有 agent 服务。原先受理了却没有任何回音，再点报「上一次接着做还没结束」。
+- @aalis/plugin-subagent：「全部停止」或 `subagent_stop` 停下的子代理，停下之前刚结束的后台任务的结束通知这时才到的，只记进它的历史，不再开一轮；有人再叫它时看得到。原先它为这条通知又跑起来，那一轮结束时还把派它的会话也叫醒。
+- @aalis/plugin-gateway：agent 不在时留着的提醒、别的会话传来的话等，会话在这期间清空了消息历史（`/clear`）的，随之放掉。原先 agent 回来仍为它开一轮，说的是清掉之前的事；agent 在时排着的本来就随清空放掉。
+- @aalis/api-gateway、@aalis/plugin-gateway：到点的提醒、后台任务的结束通知、别的会话传来的话等 agent 回来时，网关自己也重载过、停用过的，或钩子、事件插件重载、两者先后停下的，照样留着，两者都回来时按到达的先后交给它。原先网关重载过之后 agent 再重载，或两者一起停下，排着的这些就丢了，一次性提醒不再来；网关停用时留着的当场放掉。`IncomingMessage.arrival` 随之在网关重载过后接着数，原先从头计。
+- @aalis/plugin-adapter-onebot：用 `onebot_download_attachment` 取附件，换下载地址时断线或满 30 秒没等到实现端应答的，报没拿到结果、可以再查。原先说成「附件可能已经过期」，语音说成「不支持 SILK 语音转码」，再取一次就成的也被当成取不了。实现端没给下载地址的群文件与闪传，报错也写明可能已经过期。
+- @aalis/plugin-tool-onebot、@aalis/plugin-adapter-onebot：`onebot_download_attachment` 与 `onebot_download_group_file` 可转后台，下载不另设时限：30 秒没取完就转到后台，她可以先回复，取完通知她。原先从连接到收完正文总共限 30 秒，每秒 1 MiB 的连接最多取到 30 MiB，再大的文件重试多少次都取不下来。两个工具随之算进同一会话里可转后台的调用的上限（`background.maxPerSession`，默认 4）。到达时的自动保存仍限 30 秒。
+- @aalis/plugin-custom-tools、@aalis/plugin-subagent：她在同一步里叫的几次改用户工具、改工作流，后一次看得到前一次的结果，与一步一次叫一样：删掉工具再按同名新建、新建再补文件、新建再删或提升、删掉全局的再在项目里同名新建并提升，定义工作流再删、删掉再按同一个 id 定义，都照做。原先后一次在前一次做完之前就查，报「已有同名」「工具不存在」「工作流不存在」，前一次照做：删掉再新建的，最后什么都没了。定义再接着 `workflow_run` 的，跑的是新定义的那份，原先跑旧的那份或报不存在；同一步里运行几个工作流因此一个接一个。前面的还没做完时，这几次照样先出卡，轮到时才知道撞没撞名、在不在。
+- @aalis/plugin-office、@aalis/plugin-tools、@aalis/api-tools：她在同一步里往 Word、Excel、PowerPoint 或 PDF 文档里加内容、接着保存，按叫的先后一件一件做，加的都在存下来的文件里；存下之后同一步里用 `pdf_convert` 转的也是新存的那份。原先保存抢在前面，存出一份空文档、报「已保存」并释放文档，加内容的几次报「文档正在保存」，内容全丢了。保存等你批准期间加进文档的内容一并存进去，不再拒绝；从写文件开始到写完照旧拒绝。工具声明 `inOrder` 不再要连同 `touches`；同一回合里前面还有没返回的，调用上下文带 `queued`。
+- @aalis/plugin-webui-client：正在输出时，行末写了价位 `$$`、不空行接着写的（如「人均：$$」下一行「地址：某路 5 号」），后面几行正文不再画成一块公式、到空行才变回；价位后面有一块还没写完的 `\[` 公式时，中间的正文也不再连着画进去。因此 `$$` 前面还有字、里面有中文又没有 LaTeX 命令的整块公式，写到收尾才画出来。
+- @aalis/plugin-webui-client：正在输出时，`\[` 或行末的 `$$` 后面一行写到 `- |`、`>|-` 这样的半行，整条回复不再退成源码；写到 `|-`、`-|` 时也不再闪成一张表。原先这半行同时被当成公式的头一行与表格的分隔行，如公式的头一行是 `- |x| \le x`、`|-3| = 3` 的，前一种解析出错。
+- @aalis/plugin-tool-session、@aalis/plugin-memory-summary、@aalis/api-memory（破坏性）、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb、@aalis/plugin-memory-files、@aalis/plugin-memory-inmemory：新工具 `session_search_messages` 在会话记录里按字、按人、按时间找原话，含归档的与她调工具的参数，能搜哪些会话由参数 `sessions` 写明，规则与 `recent_messages` 相同。`MemoryService` 加方法 `searchMessages`，自写的记忆后端要实现它，会话与时间之外的几项交给 api-memory 导出的 `searchMatcher` 判。
+- @aalis/plugin-tool-session、@aalis/plugin-tool-onebot、@aalis/api-session-history：`session_get_history` 不写会话 ID 就是本会话；她调了工具的那条接着写出每次调用的名字与参数，`session_read_message` 接着取的也含这些。`onebot_get_session_history` 同样带上。原先这些条的 `content` 只有正文，跑过的命令、写过的文件取不回。整个结果放不下时，长的各条先截短、写明从哪接着取，还放不下就少给几条、带 `truncated`，按条数读的留最近的；原先从尾部截，丢的正是最近的几句。按时间读没给全时带 `next`，`since` 照抄它接着读，不重不漏；原先只能猜着缩小时间窗。各条不再带存档记的整份 `metadata`（里面常有正文或调用参数的又一份），只留平台的消息编号（写在 `messageId`）与程序派的那条的来源（写在 `source`，如定时任务）。按时间读不再受记忆后端一次给几条（`rangeQueryLimit`，默认 500）的限制，原先超出的不给也不说。契约的结果加 `next`，参数加 `skip`。
+- @aalis/plugin-memory-history：`recent_messages` 整个结果放不下时，长的各条先截短、写明从哪接着看，还放不下就少给更早的几条、开头写明。原先从尾部截，丢的正是最近的几句，也看不出少了。
+- @aalis/api-llm：加 `largestFitting` 与 `fitEntries`，工具的结果据 `resultMaxTokens` 定给多少时用。
+- @aalis/plugin-memory-summary：压缩摘要后面写明原文还在会话记录里、用哪个工具找回，这一轮没有那个工具时不写。原先她不知道压缩掉的内容还找得到。
+- @aalis/schema-config、@aalis/plugin-network：标了 `secret: true` 的单行字段（`string`）夹着换行或别的控制字符（制表符除外）时按无效处理，写明是哪一项、不带值：WebUI 保存时拦下，插件读配置时报错，必填或标 `onInvalid: 'error'` 的拒绝激活；网络服务照常起，不用密码填坏的那个出口，指着它的出站一律拒绝。首尾的换行去掉再交给插件，只有换行的算没填。原先照收：API key 粘贴时带进来一个换行，拼进请求头时报错里带着整串原值，进日志、「需要处理」与给模型看的错误。问题清单的 `code` 加 `control-character`。
+- @aalis/plugin-media：音频识别的「识别后端」下拉打开时现算。原先只在模型与语音识别服务增减时更新：模型的能力就地改了（Ollama 晚启动后补探测到能力、账号插件换了账号）时，新能听的模型不在下拉里、不能听了的还在，要等别的模型增减。
+- @aalis/plugin-llm-ollama、@aalis/util-openai-compat、@aalis/api-llm：模型的能力（`/api/show`）临时没问到时（连不上、超时、应答读到一半断开、429、5xx），先按默认能力登记，在后台隔 2、4、8 秒这样翻倍、至多 60 秒再探测，问到就改正。原先关着 `discoverModels`、Ollama 比 Aalis 晚启动时，手写的 `customModels` 一直停在默认能力，能看图、能思考的用不上，要人重载；开着发现、反向代理对 `/api/tags` 回 404，或列表取到了、`/api/show` 还没好的也一样。能力在 `modelCapabilities` 里手写了的模型照写的用，不再探测。日志里这一类告警的开头从「取不到模型列表」改成「模型信息没取全」。`serialRefresh` 的函数可以带参数。
+- @aalis/plugin-llm-openai-account：登录着、取到了模型列表，里面却一个能用的都没有时，「需要处理」里提示、日志记一条，写明这个原因。原先账号页写「没取到列表的原因在『需要处理』里」，那里是空的，日志也没有。账号页那句改成「没有。原因在『需要处理』里」。
+- @aalis/plugin-llm-openai-account：续期时登录服务限速（429）与服务端出错一样算临时失败：启动时碰上的在后台再取模型列表，限速过去模型自己出来；对话请求碰上的等 2、4、8 秒各重发一次。原先当成被拒绝：模型列表停在「不再自动取」，要人重载插件；对话当场失败。
+- @aalis/plugin-memory-vector：回滚、删消息时先记下要删哪些位置，再删向量，存下了才撤记录：没删成的（向量库出错，或盘写满没存下）这次运行里又有收录成功时再删，仍没成的、删到一半停下或崩溃的，下次启动再删。原先只记一条告警，回滚掉的话一直留在向量库里，还会被召回、被她当成说过的提起。回滚之后只清了消息历史的也一样。Flat 向量库的数据文件读不懂期间回滚的旧消息，修好、重载之后同样删掉。
+- @aalis/plugin-memory-vector：改写（补图片描述等）时向量与重做记录都写不进的（如盘写满），恢复之后停下再启动，照样换成改写后的正文：重做记录在收录失败与停下时各再写一次。原先这次改写只留在内存里，重启就丢了，召回的还是旧文；旧向量已经删掉的，这一条再也召回不到。
+- @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot、@aalis/api-platform：收得到 QQ 闪传。收到闪传的卡片（`flash_file` 段）或 `https://qfile.qq.com/q/` 开头的分享链接时，正文列出里面前 18 个文件的名字与大小，不自动下载，卡片另写明叫什么、一共多大、哪天到期；为列文件最多等 10 秒，到时先交出消息、写明还没列出来。她要用时用 `onebot_download_attachment` 按列出的序号取回其中一个，存成会话附件，上限与清理同消息附件。引用一条存档里没有的闪传时写明消息号，不当场去列。下到的字节数与列出的不同时算失败，不存。实现端要有 `get_flash_file_list` 与 `get_flash_file_url` 两个动作，没有的在正文与报错里写明它还不支持闪传。原先卡片只写成 `[未知段:flash_file]`，里面的文件看不到也打不开。
+- @aalis/plugin-tools：`background_wait` 一次等几个任务、结果合起来放不进单条工具结果的上限时，各任务的状态都列出来，结果各给开头一段，没给全的写明用 `background_output` 从哪里接着取。原先整份从尾部截掉，排在后面的任务连结束没有都看不到。`background_list` 任务多、最后一行很长时同样各给一段，不再截掉后面的任务。名额满时列出的在跑任务同样；转到后台时带回的已有输出放不下时少给较早的，原先截掉的是最新的几百字。
 - @aalis/plugin-user-relation、@aalis/plugin-user-profile：提取模型把结果拆成几个 JSON 对象（一行一个，或写进一个数组）时，照不合法的回复处理：写明原因重试一次，仍是就留到下一批。原先只收最后一个，前面的人物、关系与事实静静丢掉，这批话算提取过了、不再提取。
 - @aalis/util-json-repair：加 `hasSeveralJsonObjects(raw)`，判断模型的回复里是不是不止一个顶层 JSON 对象；`extractJsonCandidate` 与 `parseLLMJsonObject` 照旧取最后一个。
 - @aalis/plugin-user-relation：关系图很大时，提取把一批人、事、物与关系写进图里，每连着算约 50 毫秒同样让出 50 毫秒。原先一口气写完，图到缺省上限、一批八个新节点十几条边时，整个进程停住约 2 秒，每提取一次停一次。

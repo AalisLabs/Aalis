@@ -7,6 +7,7 @@
 import type { Judgment, Verdict } from '@aalis/api-authority';
 import type { Events } from '@aalis/api-events';
 import type { GatewayService } from '@aalis/api-gateway';
+import { largestFitting } from '@aalis/api-llm';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import {
   BACKGROUND_TASK_NOTICE,
@@ -93,8 +94,8 @@ function formatDuration(ms: number): string {
   return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
 }
 
-/** 给模型看的任务：时刻写成带日期的本地时间，不带参数与结果 */
-export function viewOf(task: BackgroundTask): Record<string, unknown> {
+/** 给模型看的任务：时刻写成带日期的本地时间，不带参数与结果；最后一行与原因各最多 chars 字 */
+export function viewOf(task: BackgroundTask, chars = Number.POSITIVE_INFINITY): Record<string, unknown> {
   const now = Date.now();
   return {
     taskId: task.id,
@@ -102,11 +103,18 @@ export function viewOf(task: BackgroundTask): Record<string, unknown> {
     status: task.status,
     startedAt: formatTimeLabel(task.startedAt, now),
     ...(task.endedAt !== undefined ? { endedAt: formatTimeLabel(task.endedAt, now) } : {}),
-    ...(task.lastLine !== undefined ? { lastLine: task.lastLine } : {}),
+    ...(task.lastLine !== undefined ? { lastLine: truncateChars(task.lastLine, chars, '…') } : {}),
     ...(task.lastOutputAt !== undefined ? { lastOutputAt: formatTimeLabel(task.lastOutputAt, now) } : {}),
-    ...(task.reason !== undefined ? { reason: toSource(task.reason) } : {}),
+    ...(task.reason !== undefined ? { reason: truncateChars(toSource(task.reason), chars, '…') } : {}),
     ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
   };
+}
+
+/** 整份放不进单条结果的上限（resultMaxTokens）时，各段长文字各自最多给同样多的字（至少 least 个），取放得下的最多 */
+export function fitting<T>(least: number, upTo: (chars: number) => T, ctx: ToolCallRequest): T {
+  // 每一段都不长过整份，照整份的长度给就是全给
+  const longest = JSON.stringify(upTo(Number.POSITIVE_INFINITY)).length;
+  return largestFitting(least, longest, upTo, ctx.resultMaxTokens);
 }
 
 /** 一次调用的输出缓冲：只留末尾 OUTPUT_LIMIT 字，记至今的总字数、最后一行与最后输出的时刻 */
@@ -413,14 +421,11 @@ export class BackgroundTasks implements BackgroundTaskService {
     const counted = inTurn(ctx);
     const inSession = [...this.calls].filter(call => call.callId !== undefined && call.sessionId === ctx.sessionId);
     if (counted && inSession.length >= this.limits.maxPerSession) {
-      return JSON.stringify({
-        error:
-          `这个会话里已有 ${inSession.length} 个可转后台的工具调用在跑（上限 ${this.limits.maxPerSession}，前台与后台一起数），` +
-          '先等待或停掉一个',
-        running: this.list({ sessionId: ctx.sessionId })
-          .filter(task => task.status === 'running')
-          .map(viewOf),
-      });
+      const error =
+        `这个会话里已有 ${inSession.length} 个可转后台的工具调用在跑（上限 ${this.limits.maxPerSession}，前台与后台一起数），` +
+        '先等待或停掉一个';
+      const running = this.list({ sessionId: ctx.sessionId }).filter(task => task.status === 'running');
+      return JSON.stringify(fitting(0, chars => ({ error, running: running.map(task => viewOf(task, chars)) }), ctx));
     }
     let markReleased = () => {};
     const released = new Promise<void>(resolve => {
@@ -464,7 +469,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     const { ctx } = spec;
     if (ctx.signal?.aborted) {
       this.release(call);
-      return this.yielded(call, { error: TURN_STOPPED });
+      return this.yielded(call, ctx, { error: TURN_STOPPED });
     }
     const { signal } = call.controller;
     const onTurnAbort = () => call.controller.abort(ctx.signal?.reason);
@@ -508,13 +513,13 @@ export class BackgroundTasks implements BackgroundTaskService {
     if (!inTurn(ctx)) {
       call.controller.abort();
       await within(settled, STOP_GRACE_MS);
-      return this.yielded(call, {
+      return this.yielded(call, ctx, {
         error: `${waitSeconds} 秒内没有结束，已中止；要多等就给 waitSeconds`,
       });
     }
     const record = this.register(call, spec, { turnId: ctx.turnId, callId: ctx.callId, startedAt });
     void settled.then(result => this.finish(record, result, spec.display));
-    return this.yielded(call, {
+    return this.yielded(call, ctx, {
       taskId: record.task.id,
       status: 'running',
       message: record.notice
@@ -606,7 +611,10 @@ export class BackgroundTasks implements BackgroundTaskService {
     if (chunk) void this.events.emit('tool:output', { sessionId, turnId, callId, text: chunk });
   }
 
-  /** 可转后台的调用写输出：进缓冲；在前台时转成 tool:output，转后台之后更新任务的最后一行 */
+  /**
+   * 可转后台的调用写输出：进缓冲；在前台时转成 tool:output，转后台之后更新任务的最后一行（被打断的收尾时写的也算）。处理函数返回
+   * （让出位置）之后写的不收：命令自己放到后台的子进程还占着管道时写得进来，结束的任务的输出不再变，位置才靠得住
+   */
   private write(call: Call, ctx: ToolCallRequest, text: string): void {
     if (!text) return;
     const sent = call.output.end;
@@ -616,15 +624,20 @@ export class BackgroundTasks implements BackgroundTaskService {
       this.stream(ctx, text, sent);
       return;
     }
-    if (record.call !== call) return;
+    if (this.records.get(record.task.id) !== record) return;
     record.task.lastLine = call.output.lastLine;
     record.task.lastOutputAt = call.output.lastAt;
     this.changed(record);
   }
 
-  private yielded(call: Call, fields: Record<string, unknown>): ToolExecutionResult {
-    const tail = tailOf(call.output.text, YIELD_TAIL);
-    return { content: JSON.stringify({ ...fields, ...(tail ? { output: tail } : {}) }) };
+  /** 让出或中止时回的话，带上已有输出的末尾：最多 YIELD_TAIL 字，放不进单条结果的上限时更少 */
+  private yielded(call: Call, ctx: ToolCallRequest, fields: Record<string, unknown>): ToolExecutionResult {
+    const { text } = call.output;
+    const upTo = (chars: number) => {
+      const output = tailOf(text, chars);
+      return JSON.stringify({ ...fields, ...(output ? { output } : {}) });
+    };
+    return { content: largestFitting(0, YIELD_TAIL, upTo, ctx.resultMaxTokens) };
   }
 
   private register(call: Call, spec: RunSpec, at: { turnId: string; callId: string; startedAt: number }): TaskRecord {
