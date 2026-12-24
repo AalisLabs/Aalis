@@ -122,7 +122,7 @@
 - @aalis/plugin-persona：人设卡的 `nick_name` 里不加引号的数字（如 `- 2233`）照写的收下，叫她 2233 她应；只写一个数字、不写成列表的也一样。原先 YAML 把它读成数字，这一项悄悄丢掉。别的类型（如 `true`）写在列表里时记一条警告，写明是第几项。
 - @aalis/plugin-user-relation：`/relation compress` 的回执里，人物一行与事件、实体两行同一写法（「删 N，阈 M」）；原先写成「删 N 个孤儿」，按人物上限淘汰掉的人也说成没有连边的，主人会以为只清了没用的节点。
 - @aalis/plugin-asr-whisper-cpp：转写超时被停下的，报错写明是音频转码还是语音识别、超过了多少秒、要更久改哪一项（`timeoutMs`）。原先写的是「失败」加子进程 stderr 的末尾，多半是加载模型的日志，看着像模型或安装坏了。
-- @aalis/plugin-webui-client：从表格、文档软件里复制一段粘进输入框，进来的是文字；原先剪贴板里带着这一段的图时，只变成一张图片附件，文字没进来。复制的图片与文件照旧成为附件。
+- @aalis/plugin-webui-client：从表格、文档软件里复制一段粘进输入框，进来的是文字；原先剪贴板里带着这一段的图时，只变成一张图片附件，文字没进来。复制的图片与文件照旧成为附件，剪贴板里没有纯文字的也是。
 - @aalis/plugin-flow-control：把回复后冷却（`cooldownSeconds`）调小或关掉，已经在冷却的群从下一条消息起就按新的算；原先要等旧的时长走完，设过 600 秒、回过一句之后改回 0，这个群还要十分钟才理人。调大、打开也按上次回复的时刻算。
 - @aalis/plugin-user-relation：查关系图的工具，`session_scope` 写成 `*`、`auto`、`current` 或一类会话（如 `onebot:group`）时当场说清它只认一个会话 id 或 `global`、别的写在 `sessions` 里。原先写 `*` 或一类会话时先请人批一次，四种写法都回「共 0 条」，她会照着说查过了、没有。
 - @aalis/plugin-memory-history：`recent_messages` 的 `sessions` 点到当前会话的 id、或写 `*`（全部）时，它的消息照样取，与写 `current` 一样不受 `excludeCurrentSession` 影响。原先回「搜的这些会话最近没有消息」，她会当成这里真的没人说过话；与别的会话一起点时，当前会话的几条不给，也不说。给她看的工具说明按 `excludeCurrentSession` 写明不写 `sessions` 时含不含本会话。

@@ -191,9 +191,10 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   const onPaste = (event: ClipboardEvent) => {
     const { clipboardData } = event;
     if (clipboardData.files.length === 0) return;
-    // 表格、文档软件复制一段时，除了文字还附一张它的图：HTML 里有字的照文字粘贴。网页上复制的图片，HTML 里只有一个 img；复制的文件没有 HTML
+    // 表格、文档软件复制一段时，除了文字还附一张它的图：HTML 里有字的照文字粘贴。网页上复制的图片，HTML 里只有一个 img；复制的文件没有 HTML。
+    // 浏览器粘进来的是纯文字，它是空的就没有文字可粘，照样收图
     const html = new DOMParser().parseFromString(clipboardData.getData('text/html'), 'text/html');
-    if (html.body.textContent?.trim()) return;
+    if (html.body.textContent?.trim() && clipboardData.getData('text/plain').trim()) return;
     event.preventDefault();
     add(clipboardData.files);
   };

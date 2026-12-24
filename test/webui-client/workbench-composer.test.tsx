@@ -179,6 +179,7 @@ describe('输入框', () => {
     ['网页上的图片', '', '<meta charset="utf-8"><img src="https://example.com/a.png" alt="图">', true],
     ['网页上的图片（带地址）', 'https://example.com/a.png', '<p>&nbsp;<img src="https://example.com/a.png"></p>', true],
     ['文件', 'image.png', '', true],
+    ['带说明的图，没有纯文字', '\n', '<figure><img src="x"><figcaption>图一</figcaption></figure>', true],
   ])('粘贴%s：剪贴板里带着一张图', async (_, plain, html, attached) => {
     stubViewport(1440);
     app = await renderApp('/s/s1', session);
