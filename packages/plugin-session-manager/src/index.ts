@@ -1308,8 +1308,8 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * memory:clear 清成了消息历史的，给清到的会话记下此刻。取清完时的不取开始时的：清空期间收到的由 agent 按住、放开才进历史，据它
-   * 补旧消息的一方不会把它们当成漏收的再补一份
+   * memory:clear 清成了消息历史的，给清到的会话记下此刻。取清完时的不取开始时的：清空期间收到的等清完才进历史，据它补旧消息的
+   * 一方不会把它们当成漏收的再补一份
    */
   markCleared(data: HookContextMap['memory:clear']): void {
     if (!historyCleared(data)) return;

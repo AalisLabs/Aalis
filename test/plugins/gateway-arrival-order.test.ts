@@ -412,6 +412,133 @@ describe('网关按先后', () => {
     await said;
   });
 
+  /** 清消息历史（不给会话即全部会话），做到交回的函数调了为止 */
+  const clearing = (s: Awaited<ReturnType<typeof setup>>, sessionId?: string) => {
+    const held = deferred();
+    const done = s.host.gateway.use.clearing(sessionId, async () => {
+      await held.promise;
+      return true;
+    });
+    return () => {
+      held.resolve();
+      return done;
+    };
+  };
+
+  it('收下时打上收到的时刻；在指令相位里处理掉的标上 takenAsCommand，之后的相位里挡下的、交给 agent 的不标', async () => {
+    const { host, consume, send } = await setup();
+    const seen: IncomingMessage[] = [];
+    host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
+      seen.push(message);
+      await next();
+    });
+    host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      if (message.content !== '不回') await next();
+    });
+    consume('/指令');
+    const before = Date.now();
+    for (const content of ['/指令', '不回', '甲']) await send(content);
+    expect(seen.map(({ content, takenAsCommand }) => [content, takenAsCommand])).toEqual([
+      ['/指令', true],
+      ['不回', undefined],
+      ['甲', undefined],
+    ]);
+    for (const { receivedAt } of seen) expect(receivedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it('过指令相位时 agent 不在、派发时它回来了：先记下再交，这时开始清、没清成的等清完；到的时候记过的只记一次', async () => {
+    const { host, calls, holdAt, send, withdraw } = await setup();
+    withdraw();
+    const gate = holdAt('inbound:trigger', '甲');
+    const first = send('甲');
+    await gate.reached;
+    const recorded = deferred();
+    host.provide.use(agent, {
+      idle: async () => {},
+      arrive: async ({ content }: IncomingMessage) => {
+        calls.push(`arrive:${content}`);
+        await recorded.promise;
+      },
+      handleMessage: async ({ content }: IncomingMessage) => void calls.push(`handle:${content}`),
+    } as never);
+    gate.release();
+    await tick();
+    expect(calls).toEqual(['arrive:甲']);
+    const cleared = deferred();
+    const clearing = host.gateway.use.clearing(ROOM, async () => {
+      await cleared.promise;
+      return false;
+    });
+    recorded.resolve();
+    await tick();
+    expect(calls).toEqual(['arrive:甲']);
+    cleared.resolve();
+    await Promise.all([first, clearing]);
+    await send('乙');
+    expect(calls).toEqual(['arrive:甲', 'handle:甲', 'arrive:乙', 'handle:乙']);
+  });
+
+  it('派发的途中 agent 回来，不论在哪一拍：交给它的先记下过', async () => {
+    for (let beat = 0; beat < 30; beat++) {
+      const { host, calls, holdAt, send, withdraw } = await setup();
+      withdraw();
+      const gate = holdAt('inbound:dispatch', '甲');
+      const first = send('甲');
+      await gate.reached;
+      gate.release();
+      for (let i = 0; i < beat; i++) await Promise.resolve();
+      host.provide.use(agent, {
+        arrive: async ({ content }: IncomingMessage) => void calls.push(`arrive:${content}`),
+        handleMessage: async ({ content }: IncomingMessage) => void calls.push(`handle:${content}`),
+      } as never);
+      await first;
+      expect([[], ['arrive:甲', 'handle:甲']], `第 ${beat} 拍`).toContainEqual(calls);
+    }
+  });
+
+  it('正在清消息历史时到的：叠着的几次都清完才记', async () => {
+    const s = await setup();
+    const [one, other] = [clearing(s, ROOM), clearing(s)];
+    const said = s.send('<甲>');
+    await tick();
+    await one();
+    await tick();
+    expect(s.calls).toEqual([]);
+    await other();
+    await said;
+    expect(s.calls).toEqual(['arrive:<甲>', 'handle:<甲>']);
+  });
+
+  it('排在一条指令后面的，指令做完时正在清消息历史：也等清完才记', async () => {
+    const s = await setup();
+    const running = deferred();
+    s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
+      if (message.content !== '<指令>') return next();
+      await running.promise;
+    });
+    void s.send('<指令>');
+    const said = s.send('<甲>');
+    await tick();
+    const finish = clearing(s);
+    running.resolve();
+    await tick();
+    expect(s.calls).toEqual([]);
+    await finish();
+    await said;
+    expect(s.calls).toEqual(['arrive:<甲>', 'handle:<甲>']);
+  });
+
+  it('等消息历史清完的途中会话开始删了：不记、不交', async () => {
+    const s = await setup();
+    const finish = clearing(s);
+    const said = s.send('<甲>');
+    await tick();
+    s.retire();
+    await finish();
+    await said;
+    expect(s.calls).toEqual([]);
+  });
+
   it('网关重载时还在判定里的一条：重载之后到的话照样等它判完', async () => {
     const s = await setup();
     const held = s.holdAt('inbound:trigger', '<甲>');

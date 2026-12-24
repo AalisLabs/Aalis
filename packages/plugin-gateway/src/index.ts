@@ -173,6 +173,11 @@ function runGateway({
   /** 正在清这个会话的消息历史的一次；没有在清时没有 */
   const clearOf = (sessionId: string) => [...clears].find(clear => covers(clear.sessionId, sessionId));
 
+  /** 没有在清这个会话的消息历史时兑现，叠着的几次都等 */
+  const cleared = async (sessionId: string) => {
+    for (let clear = clearOf(sessionId); clear; clear = clearOf(sessionId)) await clear.done;
+  };
+
   /** 留着的注入里能交的，按到达的先后交出：网关与 agent 都在，它的会话没有正在清消息历史 */
   function admit(): void {
     if (!inbound.deliver) return;
@@ -216,8 +221,8 @@ function runGateway({
 
   /**
    * 清消息历史（契约见 api-gateway 的 clearing）。早不早按发起清空的那条指令的到达序号认，不是由入站发起的取此刻。状态按宿主记，
-   * 期间网关重载过也由接着的那次激活放行；这里只等清理做完，不等哪一条注入：它们等清空，清空不等它们。会话管理在时同时经它的
-   * clearing：往历史里补写旧消息的一方经 betweenClears 等整次清空
+   * 期间网关重载过也由接着的那次激活放行；这里只等清理做完，不等哪一条入站：它们等清空（见 {@link cleared}），清空不等它们。会话管理在时
+   * 同时经它的 clearing：往历史里补写旧消息的一方、agent 停下时的收尾经 betweenClears 与整次清空错开
    */
   async function clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void> {
     const before = processing.getStore() ?? inbound.arrivals + 1;
@@ -275,7 +280,7 @@ function runGateway({
    *   4. inbound:dispatch — 默认动作：调用 agent.handleMessage（plugin-gateway 提供）
    *
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
-   * 指令相位放行、会话没删过时，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
+   * 指令相位放行、会话没删过时，等在清的消息历史清完，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
    * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）；那时 agent 不在、派发时它回来了的，派发之前补交一次。
    * 等收录之前按会话排队，没收录的在收尾时交出位置。arrive 等前一条的 placed，dispatch 等前一条的 handed（见 {@link InLine}）。前一条还在判定时，后到的
    * 可以记下和判定，交给 agent 的次序仍与聊天记录一致。排队的指令经 preceding 等前面的都判完、agent 那里这个会话也空了再执行。
@@ -364,8 +369,8 @@ function runGateway({
           );
           return;
         }
-        // 过了指令相位：等前面的都定了位置再交给 agent 记下这一条（群里的话一到就进聊天记录），记完再判要不要回。会话删除之前的
-        // 一代不记、不再往下走
+        // 过了指令相位：等前面的都定了位置、在清的清完，再交给 agent 记下这一条（群里的话一到就进聊天记录），记完再判要不要回。清着时
+        // 先记下的（agent 不在时由影子归档记）会被一起清掉。会话删除之前的一代不记、不再往下走
         if (phase === INBOUND_PHASE.COMMAND) {
           await before?.placed;
           await arrive();
@@ -384,9 +389,9 @@ function runGateway({
       const t0 = performance.now();
       const reachedEnd = await hooks.use.run(INBOUND_PHASE.DISPATCH, data, async () => {
         const gone = () => stale(INBOUND_PHASE.DISPATCH);
-        // 正在清这个会话的消息历史：清完再交，后到的跟着等。agent 清到一半才回来的没有按住会话，不等的话她回了话又被清掉。agent 不在的
-        // 不在这里等：注入留着，人说的话当场回兜底的那句
-        while (agent.present && clearOf(message.sessionId)) await clearOf(message.sessionId)!.done;
+        // 判定期间才开始清的：清完再交，后到的跟着等。agent 不一定按着这个会话（清到一半才回来，或清空还在等补写的一步），不等的话她
+        // 回了话又被清掉
+        await cleared(message.sessionId);
         // 过指令相位时 agent 不在、这时回来了：先记下再交，后到的才排在它后面
         if (!arrived && agent.present) {
           await arrive();

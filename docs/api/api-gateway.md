@@ -100,12 +100,12 @@ function windowDirSegments(window: { platform: string; type: string; targetId: s
 interface GatewayService {
   ingressMessage(message: IncomingMessage): Promise<void>;     // 主动注入入站，这条输入落定时返回；带 source 的在 agent 不在时留到它回来再交，gateway 在这期间停下过的等它也回来，期间都不返回。收下时打上到达序号 arrival 与收到的时刻 receivedAt
   dispatchOutbound(message: OutgoingMessage): Promise<void>;   // 出站派发
-  clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;   // 清消息历史时留住带 source 的注入
+  clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;   // 清消息历史时，这期间到的输入等清完
   placed(sessionId: string): Promise<void>;                    // 此刻之前到这个会话的入站都定了位置时落定
 }
 ```
 
-`clearing` 由发起清理的一方在清消息历史时调（第一方是 plugin-commands 的 `/clear`），包着整条清理；`sessionId` 不给即全部会话，`clear` 交回消息历史清成了没有（[api-memory](./api-memory.md) 的 `historyCleared`），它抛的错照样交给调用方、算没清成。清完之前，这些会话带 `source` 的注入都先留着、不交给 agent；清成了的，比发起清空的那条入站早到的放掉、不再交，其余的与没清成的按到达的先后照常交。在处理入站时调的按那条入站认早晚，不在的把调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，往历史里补写旧消息的一方（[api-session-manager](./api-session-manager.md) 的 `betweenClears`）也等这整次清空做完。人说的话也等清完才交给 agent（agent 不在时照旧当场回一句兜底的），后到的跟在它后面。在跑的一轮与已交给 agent 的由 agent 的 `clearing`（[api-agent](./api-agent.md)）停下、按住，两样都要调。删会话不用经它：删掉的会话按代号认。
+`clearing` 由发起清理的一方在清消息历史时调（第一方是 plugin-commands 的 `/clear`），包着整条清理；`sessionId` 不给即全部会话，`clear` 交回消息历史清成了没有（[api-memory](./api-memory.md) 的 `historyCleared`），它抛的错照样交给调用方、算没清成。从调用到清完，这些会话里到的输入（除了指令相位里处理掉的）都先不往历史里写，清完再照到达的先后记、判、交给 agent，agent 在不在都一样；调用时已经在判的，判完也等清完才交。带 `source` 的注入清成了的，比发起清空的那条入站早到的放掉、不再交，走到哪一步的都一样；没清成的照常交。在处理入站时调的按那条入站认早晚，不在的把调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，整次清空包在它的 `clearing` 里（[api-session-manager](./api-session-manager.md)）：往历史里补写旧消息的一方、agent 停下时还在写的收尾（它的 `betweenClears`）据此与清空错开。在跑的一轮与已交给 agent 的由 agent 的 `clearing`（[api-agent](./api-agent.md)）停下、按住，两样都要调。删会话不用经它：删掉的会话按代号认。
 
 `placed` 由往历史里补写旧消息的一方（第一方是 plugin-adapter-onebot 补漏收的消息）写之前调：此刻之前到这个会话的各条入站，记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在），才落定，先收到的才排得到补的前面。前面的指令跑多久、清空按住多久就等多久；不能在 `betweenClears` 的那一步里等：清空等那一步做完，按住的等清空。
 
