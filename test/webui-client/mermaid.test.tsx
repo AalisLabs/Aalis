@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { BUILTIN_THEMES } from '../../packages/api-webui/src/index.js';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
 import { serveMermaid } from './mermaid-frame.js';
 
@@ -158,6 +159,33 @@ describe('图自带的东西不进页面', () => {
 const words = (svg: Element) =>
   [...svg.querySelectorAll('text, foreignObject')].map(label => label.textContent.trim()).filter(Boolean);
 
+/** 生成的样式里，选择器列着它的头一条规则填什么颜色 */
+const filled = (css: string, selector: string) =>
+  new RegExp(`${selector.replaceAll('.', '\\.')}[^{}]*\\{[^}]*?fill:([^;!}]+)`).exec(css)?.[1].trim() ?? '';
+/** `#rrggbb` 或 `rgba(...)` 的四项 */
+const channels = (color: string) =>
+  color.startsWith('#')
+    ? [1, 3, 5].map(at => Number.parseInt(color.slice(at, at + 2), 16)).concat(1)
+    : (color.match(/[\d.]+/g) ?? []).map(Number);
+/** 半透明的 top 叠在不透明的 under 上 */
+function over(top: string, under: string): string {
+  const [front, back] = [channels(top), channels(under)];
+  const mixed = [0, 1, 2].map(n => front[n] * front[3] + back[n] * (1 - front[3]));
+  return `rgba(${mixed.join(',')},1)`;
+}
+/** 两种不透明的颜色的对比度，照 WCAG 2 */
+function contrast(a: string, b: string): number {
+  const [light, dark] = [a, b]
+    .map(color => {
+      const [red, green, blue] = channels(color)
+        .map(value => value / 255)
+        .map(value => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    })
+    .sort((p, q) => q - p);
+  return (light + 0.05) / (dark + 0.05);
+}
+
 describe('画好的图片', () => {
   it.each<[string, string, string[]]>([
     ['流程图', 'flowchart TD\n  A[开始<br>第二行] --> B{继续吗}\n  B -->|是| C((好))', ['开始', '第二行', '是', '好']],
@@ -204,6 +232,34 @@ describe('画好的图片', () => {
 
     const gantt = picture(await draw('gantt\n  section 一\n  画图 :done, a1, 2026-01-01, 3d'));
     expect(gantt.querySelector('style')?.textContent).toMatch(/\.done3\{[^}]*fill:#00000b;/);
+  });
+
+  it.each(Object.entries(BUILTIN_THEMES))('甘特图各处的字在内置主题下都看得清：%s', async (_id, { colors }) => {
+    const root = document.documentElement;
+    for (const [token, color] of Object.entries(colors)) root.style.setProperty(token, color);
+    onTestFinished(() => root.removeAttribute('style'));
+    const css = picture(
+      await draw(
+        'gantt\n  excludes weekends\n  section 一\n  稿子 :crit, a1, 2026-01-01, 6d\n  截止 :vert, v1, 2026-01-06, 0d',
+      ),
+    ).querySelector('style')?.textContent as string;
+    /** 样式里这个选择器的填充，半透明的叠在 under 上 */
+    const fill = (selector: string, under: string) => over(filled(css, selector), under);
+    const bg = colors['--color-bg'];
+    const outside = fill('.taskTextOutsideRight', bg);
+    // 隔一节衬一层两成的白
+    const contrasts = [bg, over('rgba(255,255,255,.2)', bg)].flatMap(page => [
+      ['排除的日子上，放不进条里的名字', contrast(outside, fill('.exclude-range', page))],
+      ['关键任务', contrast(fill('.taskText0', page), fill('.crit0', page))],
+      ...['.task0', '.done0', '.crit0', '.exclude-range'].map(under => [
+        `带链接的任务，在 ${under} 上`,
+        contrast(fill('.taskText.clickable', page), fill(under, page)),
+      ]),
+    ]);
+    contrasts.push(['竖线标记', contrast(fill('.vertText', bg), bg)]);
+    expect(contrasts.filter(([, value]) => !(Number(value) >= 4.5))).toEqual([]);
+    // 关键任务的条是出错的浅底与边
+    expect(css).toContain(`.crit3{stroke:${colors['--color-danger-text']};fill:${colors['--color-danger-subtle']};`);
   });
 
   it.each([

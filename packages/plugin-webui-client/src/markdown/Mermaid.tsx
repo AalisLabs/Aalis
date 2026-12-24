@@ -55,8 +55,13 @@ const THEME_TOKENS = {
   textColor: '--color-text',
   noteBkgColor: '--color-bg-side',
   noteTextColor: '--color-text',
-  // 甘特图已完成的几条、饼图上的字与描边：缺省的浅灰与黑色只合浅色主题
+  // 甘特图已完成的、关键的几条，排除的日子，竖线标记，带链接的任务的字，与饼图上的字与描边：缺省的是写死的颜色，只合浅色主题
   doneTaskBkgColor: '--color-bg-side',
+  critBkgColor: '--color-danger-subtle',
+  critBorderColor: '--color-danger-text',
+  excludeBkgColor: '--color-fill-2',
+  vertLineColor: '--color-accent-text',
+  taskTextClickableColor: '--color-text',
   pieSectionTextColor: '--color-bg',
   pieStrokeColor: '--color-bg',
   pieOuterStrokeColor: '--color-bg',
