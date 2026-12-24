@@ -15,6 +15,8 @@ describe('浏览器存储', () => {
     writeStored('panels', { left: false });
     expect(localStorage.getItem('aalis.panels')).toBe('{"left":false}');
     expect(readStored('panels')).toEqual({ left: false });
+    writeStored('panels', undefined);
+    expect(localStorage).toHaveLength(0);
   });
 
   it('存在本标签页的（tab）进 sessionStorage，同一个键与本浏览器的互不相干', () => {

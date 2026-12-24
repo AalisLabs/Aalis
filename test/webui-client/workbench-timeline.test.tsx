@@ -53,9 +53,8 @@ import { serveMermaid } from './mermaid-frame.js';
 
 const mermaid = {
   mix: () => '',
-  initialize: vi.fn(),
-  parse: vi.fn(async () => true),
-  render: vi.fn(async () => ({ svg: '<svg></svg>' })),
+  parse: vi.fn(async () => ({ config: {} })),
+  render: vi.fn(async () => '<svg></svg>'),
 };
 serveMermaid(frame => Object.assign(frame, { mermaid }));
 

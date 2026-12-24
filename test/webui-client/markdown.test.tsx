@@ -16,9 +16,8 @@ import { serveMermaid } from './mermaid-frame.js';
 
 const mermaid = {
   mix: () => '',
-  initialize: vi.fn(),
-  parse: vi.fn(async () => true),
-  render: vi.fn(async () => ({ svg: '<svg><text>图</text></svg>' })),
+  parse: vi.fn(async () => ({ config: {} })),
+  render: vi.fn(async (..._: unknown[]) => '<svg><text>图</text></svg>'),
 };
 serveMermaid(frame => Object.assign(frame, { mermaid }));
 
@@ -167,12 +166,12 @@ describe('Markdown', () => {
   it('Mermaid 用严格安全级别，颜色取自主题令牌，画好的当图片显示；渲染失败时显示原文与原因', async () => {
     show('```mermaid\ngraph TD; A-->B\n```');
     expect(await screen.findByRole('img', { name: 'graph TD; A-->B' })).toBeTruthy();
-    const [config] = mermaid.initialize.mock.calls.at(-1) as [Record<string, unknown>];
+    const [, config] = mermaid.render.mock.calls.at(-1) as [string, Record<string, unknown>];
     const dompurifyConfig = { FORBID_TAGS: ['style', 'img'] };
     expect(config).toMatchObject({
       securityLevel: 'strict',
       dompurifyConfig,
-      secure: ['dompurifyConfig'],
+      secure: ['dompurifyConfig', 'theme', 'themeVariables', 'themeCSS'],
       theme: 'base',
     });
     expect(config.themeVariables).toBeTypeOf('object');
@@ -397,19 +396,19 @@ describe('Markdown', () => {
     expect(screen.queryByText(/图没能画出来/)).toBeNull();
     expect(screen.getByText('graph TD; A-->B')).toBeTruthy();
 
-    mermaid.parse.mockResolvedValue(true);
+    mermaid.parse.mockResolvedValue({ config: {} });
     rerender(<Markdown text={'```mermaid\ngraph TD; A-->B\n```'} />);
     expect(await screen.findByRole('img', { name: 'graph TD; A-->B' })).toBeTruthy();
   });
 
   it.each(['画好了', '画坏了'])('画到一半又接着输出：旧的%s也不换上', async how => {
-    const drawing = deferred<{ svg: string }>();
+    const drawing = deferred<string>();
     mermaid.render.mockClear();
     mermaid.render.mockReturnValueOnce(drawing.promise);
     const { rerender } = render(<Markdown text={'```mermaid\ngraph TD; A-->B\n```'} />);
     await vi.waitFor(() => expect(mermaid.render).toHaveBeenCalled());
     rerender(<Markdown text={'```mermaid\ngraph TD; A-->B-->'} streaming />);
-    if (how === '画好了') drawing.resolve({ svg: '<svg></svg>' });
+    if (how === '画好了') drawing.resolve('<svg></svg>');
     else drawing.reject(new Error('旧的'));
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(screen.queryByRole('img')).toBeNull();

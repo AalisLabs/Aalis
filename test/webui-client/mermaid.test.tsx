@@ -1,33 +1,23 @@
 // @vitest-environment jsdom
-import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { BUILTIN_THEMES } from '../../packages/api-webui/src/index.js';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
-import { serveMermaid } from './mermaid-frame.js';
+import { bundleFrame, client, serveMermaid } from './mermaid-frame.js';
 
 // ════════════════════════════════════════════════════════════
 // Mermaid 图（画图的脚本打包成一份，跑在画图的框架里，里面是真的 Mermaid）：图的源码不可信，自带的样式、链接与图片地址都不进页面，画的途中也不进；画好的
 // 当一张图片显示，合 XML 的写法，带着图里的字、大小与页面的字体，替代文字是源码。
 // jsdom 不排版，也没有 Mermaid 在框架里用的几样：补上量尺寸的几个方法、规整样式的样式表与认不认 MathML 看的那个类；要画布的图
-// （思维导图、架构图）画不了
+// （思维导图、架构图）画不了。看不清的字怎样换见 test/e2e-webui/mermaid.test.ts
 // ════════════════════════════════════════════════════════════
 
-const CLIENT = `${import.meta.dirname}/../../packages/plugin-webui-client/`;
-const client = createRequire(`${CLIENT}package.json`);
-/** 画图的脚本，用 Vite 带的 esbuild 打包：它在 jsdom 里跑不了，另起一个进程 */
-const FRAME_SCRIPT = execFileSync(
-  process.execPath,
-  [
-    createRequire(client.resolve('vite')).resolve('esbuild/bin/esbuild'),
-    `${CLIENT}src/markdown/mermaid-frame.ts`,
-    '--bundle',
-    '--format=iife',
-    '--log-level=error',
-  ],
-  { encoding: 'utf-8', maxBuffer: 2 ** 26 },
-);
+const FRAME_SCRIPT = bundleFrame();
+/** 量过宽的 HTML 标签里写着的字 */
+const measured: string[] = [];
+/** 每画一次，交给画图脚本的图底与正文色 */
+const drawnOn: string[][] = [];
 
 /** 真的浏览器把给它的样式规整一遍，这里原样交回 */
 class PlainStyleSheet {
@@ -51,14 +41,29 @@ serveMermaid(frame => {
   });
   Object.assign(view.SVGElement.prototype, {
     getBBox: () => ({ x: 0, y: 0, width: 40, height: 20 }),
-    getComputedTextLength: () => 40,
+    getScreenCTM: () => ({ a: 1 }),
+    getComputedTextLength(this: SVGElement) {
+      return this.textContent.length * 8;
+    },
   });
+  const { getBoundingClientRect } = view.Element.prototype;
+  view.HTMLElement.prototype.getBoundingClientRect = function () {
+    measured.push(this.textContent);
+    return getBoundingClientRect.call(this);
+  };
   // 架构图量字用
   view.HTMLCanvasElement.prototype.getContext = (() =>
     new Proxy({}, { get: () => () => ({ width: 40 }) })) as unknown as HTMLCanvasElement['getContext'];
   const script = view.document.createElement('script');
   script.textContent = FRAME_SCRIPT;
   view.document.body.append(script);
+  type Render = (chart: string, config: unknown, paper: string, ink: string) => Promise<string>;
+  const { mermaid } = view as unknown as { mermaid: { render: Render } };
+  const { render } = mermaid;
+  mermaid.render = (chart, config, paper, ink) => {
+    drawnOn.push([paper, ink]);
+    return render(chart, config, paper, ink);
+  };
 });
 
 const FONT = '"占位黑体", sans-serif';
@@ -91,9 +96,11 @@ async function draw(chart: string) {
 /** 图片的地址里的 SVG，照浏览器读图片那样按 XML 解析 */
 function picture(view: Element) {
   expect(view.querySelector('.markdown-mermaid-error')?.textContent).toBeUndefined();
-  const src = view.querySelector('.markdown-mermaid > img')?.getAttribute('src') ?? '';
+  const src = view.querySelector('img')?.getAttribute('src') ?? '';
   expect(src).toMatch(/^data:image\/svg\+xml,/);
   const xml = decodeURIComponent(src.slice(src.indexOf(',') + 1));
+  // 画图的脚本拿来代替尖括号与 & 的，都换回来了
+  expect(xml).not.toMatch(/[\ufdd0-\ufdd2]/);
   const parsed = new DOMParser().parseFromString(xml, 'image/svg+xml');
   expect(parsed.querySelector('parsererror')?.textContent).toBeUndefined();
   return parsed.documentElement;
@@ -172,6 +179,14 @@ const words = (svg: Element) =>
 /** 生成的样式里，选择器列着它的头一条规则填什么颜色；另给了 property 的取那一项 */
 const filled = (css: string, selector: string, property = 'fill') =>
   new RegExp(`${selector.replaceAll('.', '\\.')}[^{}]*\\{[^}]*?${property}:([^;!}]+)`).exec(css)?.[1].trim() ?? '';
+/** 生成的样式里，最后一条选得中这个元素、又写了这一项的规则给的值；没有时是写在它属性上的 */
+const styled = ({ css }: { css: string }, element: Element, property: string) =>
+  [...css.matchAll(/(#chart[^{}]*)\{([^{}]*)\}/g)]
+    .filter(([, selector]) => element.matches(selector))
+    .map(([, , body]) => new RegExp(`(?:^|;)${property}:([^;!]+)`).exec(body)?.[1])
+    .findLast(Boolean) ??
+  element.getAttribute(property) ??
+  '';
 /** 红、绿、蓝与不透明度。Mermaid 缺省的颜色里只有这两个写成名字 */
 function channels(color: string): number[] {
   const { style } = new Option();
@@ -265,6 +280,9 @@ describe('画好的图片', () => {
         'gantt\n  excludes weekends\n  section 一\n  稿子 :crit, a1, 2026-01-01, 6d\n  截止 :vert, v1, 2026-01-06, 0d',
       ),
     ).querySelector('style')?.textContent as string;
+    // 刻度线跟着字色走，当图片显示时没有页面的字色
+    expect(css).toMatch(/#chart\{color:[^}]+\}/);
+    expect(channels(filled(css, '#chart', 'color'))).toEqual(channels(colors['--color-text']));
     /** 样式里这个选择器的填充，半透明的叠在 under 上 */
     const fill = (selector: string, under: string) => over(filled(css, selector), under);
     const bg = colors['--color-bg'];
@@ -273,16 +291,20 @@ describe('画好的图片', () => {
     const contrasts = [bg, over('rgba(255,255,255,.2)', bg)].flatMap(page => [
       ['排除的日子上，放不进条里的名字', contrast(outside, fill('.exclude-range', page))],
       ['关键任务', contrast(fill('.taskText0', page), fill('.crit0', page))],
+      ['进行中的任务', contrast(fill('.taskText0', page), fill('.active0', page))],
       ...['.task0', '.done0', '.crit0', '.exclude-range'].map(under => [
         `带链接的任务，在 ${under} 上`,
         contrast(fill('.taskText.clickable', page), fill(under, page)),
       ]),
     ]);
     contrasts.push(['竖线标记', contrast(fill('.vertText', bg), bg)]);
+    contrasts.push(['进行中的任务的边', contrast(filled(css, '.active0', 'stroke'), bg)]);
     expect(contrasts.filter(([, value]) => !(Number(value) >= 4.5))).toEqual([]);
     // 关键任务的条是出错的浅底与边
     expect(channels(filled(css, '.crit3', 'stroke'))).toEqual(channels(colors['--color-danger-text']));
     expect(channels(filled(css, '.crit3'))).toEqual(channels(colors['--color-danger-subtle']));
+    // 进行中的是主色的
+    expect(channels(filled(css, '.active3'))).toEqual(channels(colors['--color-accent-subtle']));
   });
 
   it('主题里的颜色不带百分号、带正号也画得出', async () => {
@@ -309,12 +331,56 @@ describe('画好的图片', () => {
       contrast(filled(css, `.section-${branch} text`), filled(css, `.section-${branch} rect`)),
     ]);
 
-  it.each(['default', 'dark', 'forest', 'neutral'])('图自己选了 Mermaid 的主题 %s，分支上的字照样看得清', async own => {
-    for (const theme of [BUILTIN_THEMES['aalis-dark'], BUILTIN_THEMES['aalis-light']]) {
-      wear(theme);
-      const { css } = await look(MINDMAP.replace('config:', `config:\n  theme: ${own}`));
-      expect(onBranches(css).filter(([, value]) => !(Number(value) >= 4.5))).toEqual([]);
-    }
+  it.each([
+    ['主题', { theme: 'neutral' }],
+    [
+      '几种颜色',
+      { theme: 'base', themeVariables: { primaryColor: '#ff6666', primaryTextColor: '#fff', lineColor: '#333' } },
+    ],
+    ['认不得的颜色', { themeVariables: { tertiaryColor: 'none', primaryColor: 'oklch(0.7 0.1 200)' } }],
+    ['样式', { themeCSS: '.node rect { fill: red }' }],
+  ])('图自己选的配色不作数：%s', async (_what, config) => {
+    const FLOW = 'flowchart TD\n  A[甲] -->|线| B[乙]';
+    const drawn = (chart: string) => draw(chart).then(view => picture(view).outerHTML);
+    expect(await drawn(`%%{init: ${JSON.stringify(config)}}%%\n${FLOW}`)).toBe(await drawn(FLOW));
+    const front = MINDMAP.replace('config:', `config: ${JSON.stringify({ layout: 'dagre', ...config })}`).replace(
+      '  layout: dagre\n',
+      '',
+    );
+    expect((await look(front)).css).toBe((await look(MINDMAP)).css);
+  });
+
+  const [DARK, LIGHT] = [BUILTIN_THEMES['aalis-dark'], BUILTIN_THEMES['calm-light']];
+  it.each([
+    ['深色主题下没写颜色的', DARK, ''],
+    ['深色主题下写了浅底的', DARK, '  style A fill:#e1f5fe'],
+    ['浅色主题下写了深底的', BUILTIN_THEMES['brand-light'], '  style A fill:#1a237e'],
+  ])('用界面的颜色画，透出界面的底，写了的颜色照写的：%s', async (_what, theme, style) => {
+    wear(theme);
+    drawnOn.length = 0;
+    const { svg, css } = await look(`flowchart TD\n  A[甲] -->|线| B[乙]\n${style}`);
+    const [paper, ink] = (['--color-bg', '--color-text'] as const).map(token => channels(theme.colors[token]));
+    expect(svg.getAttribute('style')).not.toContain('background');
+    expect(channels(filled(css, '#chart', 'color'))).toEqual(ink);
+    expect(drawnOn.map(pair => pair.map(channels))).toEqual([[paper, ink]]);
+    // 线上的字垫的底，Mermaid 分深浅推
+    expect(contrast(filled(css, '.edgeLabel', 'background-color'), theme.colors['--color-bg'])).toBeLessThan(1.3);
+    if (style) expect(svg.querySelector('.node rect')?.getAttribute('style')).toContain(style.split('style A ')[1]);
+  });
+
+  it('几张图一起画，各用各的配置', async () => {
+    const charts = [false, true, false].map(
+      outside =>
+        `---\nconfig:\n  xyChart:\n    showDataLabel: true\n    showDataLabelOutsideBar: ${outside}\n---\nxychart-beta\n  x-axis [a]\n  bar [8]`,
+    );
+    const text = charts.map(chart => `\`\`\`mermaid\n${chart}\n\`\`\``).join('\n\n');
+    const view = render(<Markdown text={text} />).container;
+    await vi.waitFor(() => expect(view.querySelectorAll('.markdown-mermaid > img')).toHaveLength(3), 20_000);
+    const inks = [...view.querySelectorAll('.markdown-mermaid')].map(each =>
+      channels(picture(each).querySelector('.plot text')?.getAttribute('fill') ?? ''),
+    );
+    const [inside, outside] = (['--color-bg', '--color-text'] as const).map(token => channels(LIGHT.colors[token]));
+    expect(inks).toEqual([inside, outside, inside]);
   });
 
   it.each(Object.entries(BUILTIN_THEMES))('分支、分组与圈在内置主题下都看得清：%s', async (_id, theme) => {
@@ -352,6 +418,14 @@ describe('画好的图片', () => {
     const architecture = await look('architecture-beta\n  group a(cloud)[A]\n  service b(server)[B] in a');
     shapes.push(['架构图的分组', contrast(filled(architecture.css, '.node-bkg', 'stroke'), bg)]);
 
+    // 各行的底由框的底推，深色主题下往暗里推
+    const entity = await look('erDiagram\n  A {\n    string 甲\n    string 乙\n  }');
+    const rows = entity.svg.querySelectorAll('[class*=row-rect] path[fill]:not([fill=none])');
+    expect(rows.length).toBeGreaterThanOrEqual(2);
+    for (const row of rows) {
+      texts.push(['实体关系图的一行', contrast(colors['--color-text'], row.getAttribute('fill') ?? '')]);
+    }
+
     // 深色主题下子图的边比图底亮，浅色主题下比图底暗
     const flowchart = await look('flowchart TD\n  subgraph S\n    A\n  end');
     const edge = filled(flowchart.css, '.cluster rect', 'stroke');
@@ -382,14 +456,6 @@ describe('画好的图片', () => {
       return String(channels(ink));
     });
     expect(new Set(inks).size).toBe(plots.length);
-    for (const across of ['', ' horizontal']) {
-      const outside = await look(
-        `---\nconfig:\n  xyChart:\n    showDataLabel: true\n    showDataLabelOutsideBar: true\n---\nxychart-beta${across}\n  x-axis [a, b]\n  bar [1, 2]`,
-      );
-      const label = outside.svg.querySelector('.plot text') as Element;
-      const rule = [...outside.css.matchAll(/([^{}]+)\{fill:([^;}]+);?\}/g)].findLast(([, at]) => label.matches(at));
-      texts.push([`写在柱外的数${across}`, contrast(rule?.[2] ?? painted(label), bg)]);
-    }
     expect(channels(painted(chart.svg.querySelector('.background')))).toEqual(channels(bg));
     for (const label of chart.svg.querySelectorAll(':is(.chart-title, .bottom-axis, .left-axis) text')) {
       texts.push([`坐标图的 ${label.textContent}`, contrast(painted(label), bg)]);
@@ -419,13 +485,83 @@ describe('画好的图片', () => {
     const boxes = events.svg.querySelectorAll('.em-box rect');
     expect(boxes).toHaveLength(5);
     for (const box of boxes) {
-      // 框里的字没有另定颜色，是缺省的黑色
-      texts.push(['框里的字', contrast('#000000', painted(box))]);
       shapes.push(['框', Math.max(contrast(painted(box), under), contrast(painted(box, 'stroke'), under))]);
     }
 
     expect(texts.filter(([, value]) => !(value >= 4.5))).toEqual([]);
     expect(shapes.filter(([, value]) => !(value >= 1.5))).toEqual([]);
+  });
+
+  it.each(Object.entries(BUILTIN_THEMES))('框与线的边在内置主题下都看得出：%s', async (_id, theme) => {
+    wear(theme);
+    const bg = theme.colors['--color-bg'];
+    const edges: [string, number][] = [];
+    /** 图里选得中的各处的边 */
+    const edge = async (what: string, chart: string, selector: string) => {
+      const drawn = await look(chart);
+      const parts = drawn.svg.querySelectorAll(selector);
+      expect(parts.length, what).toBeGreaterThan(0);
+      for (const part of parts) edges.push([what, contrast(over(styled(drawn, part, 'stroke'), bg), bg)]);
+    };
+    await edge('流程图的分组', 'flowchart TD\n  subgraph S\n    A\n  end', '.cluster rect');
+    await edge('类图的命名空间', 'classDiagram\n  namespace N {\n    class A\n  }', '.cluster rect');
+    const sequence = 'sequenceDiagram\n  A->>+B: 好\n  Note over A: 注\n  B-\\\\A: 回\n  deactivate B';
+    await edge('时序图的备注', sequence, 'rect.note');
+    await edge('时序图里正在处理的一段', sequence, '.activation0');
+    await edge('时序图的半边箭头', sequence, ':is([id$=stickTopArrowHead], [id$=stickBottomArrowHead]) path');
+    await edge('方块图的分组', 'block-beta\n  block:g\n    a["甲"]\n  end', '.composite');
+    await edge(
+      'C4 图的关系',
+      'C4Context\n  Person(a, "人")\n  System_Boundary(b, "界") {\n    System(s, "系统")\n  }\n  Rel(a, s, "用")',
+      '[stroke="#444444"]',
+    );
+    // 提交图里挑拣来的提交：圆是正文的颜色，里面有图标
+    const git = await look(
+      'gitGraph\n  commit\n  branch b\n  commit id: "二"\n  checkout main\n  commit\n  cherry-pick id: "二"',
+    );
+    const icons = git.svg.querySelectorAll('.commit-cherry-pick:is([fill], [stroke])');
+    expect(icons).toHaveLength(4);
+    for (const icon of icons) {
+      const part = styled(git, icon, icon.matches('line') ? 'stroke' : 'fill');
+      edges.push(['挑拣的图标', contrast(part, theme.colors['--color-text'])]);
+    }
+    expect(edges.filter(([, value]) => !(value >= 1.5))).toEqual([]);
+  });
+
+  it('时序图的编号与它底下的圆分得开，次要的字偏中灰的主题里也是', async () => {
+    wear({ ...DARK, colors: { ...DARK.colors, '--color-text-2': '#808080' } });
+    const numbered = await look('sequenceDiagram\n  autonumber\n  A->>B: 好');
+    const [number, dot] = ['.sequenceNumber', '[id$="-sequencenumber"]'].map(part =>
+      styled(numbered, numbered.svg.querySelector(part) as Element, 'fill'),
+    );
+    expect(contrast(number, dot)).toBeGreaterThan(4.5);
+  });
+
+  it('C4 图各种框上的白字看得清', async () => {
+    const boxes = [
+      'Component',
+      'Component_Ext',
+      'ComponentDb',
+      'ComponentDb_Ext',
+      'ComponentQueue',
+      'ComponentQueue_Ext',
+    ];
+    const outside = ['Container', 'System'].flatMap(kind => ['_Ext', 'Db_Ext', 'Queue_Ext'].map(shape => kind + shape));
+    const lines = [...boxes, ...outside].map((kind, n) => `  ${kind}(c${n}, "框", "TS", "说明")`);
+    const svg = picture(await draw(`C4Component\n${lines.join('\n')}`));
+    const fills = [...svg.querySelectorAll('.person-man > :first-child')].map(box => box.getAttribute('fill') ?? '');
+    expect(fills).toHaveLength(lines.length);
+    expect(fills.filter(fill => contrast('#ffffff', fill) < 4)).toEqual([]);
+  });
+
+  it.each([
+    ['写在柱里的', false, '--color-bg'],
+    ['写在柱外的', true, '--color-text'],
+  ] as const)('坐标图的数与底分得开：%s', async (_what, outside, token) => {
+    const config = `---\nconfig:\n  xyChart:\n    showDataLabel: true\n    showDataLabelOutsideBar: ${outside}\n---\n`;
+    const svg = picture(await draw(`${config}xychart-beta\n  x-axis [a, b]\n  y-axis 0 --> 10\n  bar [8, 6]`));
+    const colors = [...svg.querySelectorAll('.plot text')].map(label => channels(label.getAttribute('fill') ?? ''));
+    expect(colors).toEqual([1, 2].map(() => channels(LIGHT.colors[token])));
   });
 
   it.each([
@@ -434,6 +570,10 @@ describe('画好的图片', () => {
     ['箭头', 'A["a -> b"]', 'a -> b'],
     ['加粗', 'A["<b>标题</b>"]', '标题'],
     ['写成编号的引号与括号', 'A["说 #quot;好#quot; f#40;x#41;"]', '说 "好" f(x)'],
+    // 不带分号的 &sect、&times 这些，HTML 也当成符号
+    ['网址的参数', 'A["/list?page=1&section=2&timestamp=3"]', '/list?page=1&section=2&timestamp=3'],
+    ['写成实体的', 'A["a &lt; b &amp;&amp; c"]', 'a < b && c'],
+    ['讲实体怎么写的', 'A["小于号写成 &amp;lt; 的"]', '小于号写成 &lt; 的'],
   ])('图里的字与写的一样：%s', async (_what, line, shown) => {
     expect(words(picture(await draw(`flowchart TD\n  ${line}`)))).toContain(shown);
   });
@@ -454,24 +594,104 @@ describe('画好的图片', () => {
     ['图片', 'flowchart TD\n  A["甲<img src=\'https://a.example/x.png\'>"]', "甲<img src='https://a.example/x.png'>"],
     ['属性里还有小于号', 'flowchart TD\n  A["<Button title=\'a<b\'>"]', "<Button title='a<b'>"],
     ['图标', 'flowchart TD\n  A["<svg><path/></svg>甲"]', '<svg><path/></svg>甲'],
+    ['不收尾的双尖括号后面有引号', 'flowchart TD\n  A["<b 甲"]', '<b 甲'],
     ['两对尖括号', 'flowchart TD\n  A["<<interface>> 仓库"]', '<<interface>> 仓库'],
     ['颜色后面的字', 'flowchart TD\n  A["<span style=\'color:red\'>i<n</span>"]', 'i<n'],
     ['状态图', 'stateDiagram-v2\n  s1: 余额<下限 或 x<y', '余额<下限 或 x<y'],
+    [
+      '时序图，字写进 HTML 的',
+      '%%{init: {"sequence": {"textPlacement": "fo"}}}%%\nsequenceDiagram\n  participant A as i<n',
+      'i<n',
+    ],
     ['状态图的线', 'stateDiagram-v2\n  A --> B : <<timeout>>', '<<timeout>>'],
     ['类图的线', 'classDiagram\n  A ..> B : <<use>>', '<<use>>'],
     ['类图的成员', 'classDiagram\n  class A {\n    +styles:Map<String,Rule>\n  }', '+styles:Map<String,Rule>'],
+    ['类图的成员，减号与反斜杠', 'classDiagram\n  class A {\n    -at(x) List<\\-1>\n  }', '-at(x) : List<\\-1>'],
+    ['类图的成员，开头是反斜杠', 'classDiagram\n  class A {\n    \\_x<y\n  }', '\\_x<y'],
     ['时序图的消息', 'sequenceDiagram\n  A->>B: style:a<b', 'style:a<b'],
     ['实体关系图的线', 'erDiagram\n  A ||--o{ B : "a<b"', 'a<b'],
+    ['实体关系图的说明里有反斜杠', 'erDiagram\n  A {\n    string b "a<b \\d\\-\\d"\n  }', 'a<b \\d\\-\\d'],
     ['看板', 'kanban\n  待办["a<b"]', 'a<b'],
+    ['状态图的说明，开头是反斜杠', 'stateDiagram-v2\n  s1 : \\+?\\d<3', '\\+?\\d<3'],
     ['桑基图，后面是数', 'sankey-beta\n\nAge <18,Total,30', 'Age <18\n30'],
     ['桑基图，带引号', 'sankey-beta\n\n"<100ms, OK",Total,30', '<100ms, OK\n30'],
   ])('小于号照写的显示，不丢字：%s', async (_what, chart, shown) => {
     expect(words(picture(await draw(chart)))).toContain(shown);
   });
 
+  it('行末的反斜杠不当成换行', async () => {
+    const chart = '%%{init: {"htmlLabels": false}}%%\nerDiagram\n  A {\n    string b "C:\\temp\\<br>D:\\x"\n  }';
+    expect(words(picture(await draw(chart))).join('|')).toContain('C:\\temp\\');
+  });
+
+  it.each([
+    ['用 HTML 写字的', true, 'br', 1],
+    ['不用的', false, '.row', 2],
+  ])('行末多打了两个空格的照样分行：%s', async (_what, htmlLabels, mark, count) => {
+    const chart = `%%{init: {"htmlLabels": ${htmlLabels}}}%%\nflowchart TD\n  A["\`甲  \n乙\`"]`;
+    expect(picture(await draw(chart)).querySelectorAll(`.node ${mark}`)).toHaveLength(count);
+  });
+
+  it('框的大小照写的字量', async () => {
+    measured.length = 0;
+    await draw('flowchart TD\n  A["i<n && n>0"]');
+    expect(measured).toContain('i<n && n>0');
+  });
+
+  it.each([
+    '余额 > 0',
+    'List<String>',
+    'p->next',
+    'a <b> c',
+    '<b>x',
+    'A<-->B',
+    '小于号写成 &lt; 的',
+    '用 `npm i` 装',
+    '~~旧的~~ 新的',
+    '见 [说明](x)',
+    '见 www.a.example',
+    'https://a.example/x?b=1',
+    'me@a.example <you@a.example>',
+    'C:\\_tmp\\*.log 与 \\d{3}\\-\\d{4}',
+    '\\*甲\\* 不是斜体',
+    '\\+86\\d{11}',
+  ])('不用 HTML 写字的图里照写的显示：%s', async text => {
+    const flow = `%%{init: {"htmlLabels": false}}%%\nflowchart TD\n  A["${text.replace('&', '&amp;')}"]`;
+    // 折行与标签两边多出或少掉的空格不算
+    const bare = (shown: string) => shown.replace(/\s/g, '');
+    expect(words(picture(await draw(flow))).map(bare)).toEqual([bare(text)]);
+    if (text.includes('&')) return;
+    // 架构图的名字不净化就交给排版
+    const architecture = picture(await draw(`architecture-beta\n  service a(server)["${text}"]`));
+    expect(bare(architecture.textContent)).toContain(bare(text));
+  });
+
+  it.each([
+    ['网址', 'https://a.example/x/list?page=0&section=2&timestamp=3&limit=20&offset=40&order=desc&key=v'],
+    ['箭头', '第一步->第二步->第三步->又一步->再一步->最后一步->完->了'],
+    ['泛型', 'Map<String,List<Map<String,List<Integer>>>>'],
+  ])('按字折行的图里，折过的照写的显示：%s', async (_what, text) => {
+    // 开头多几个字，折的地方就挪几个字
+    for (let n = 0; n < 8; n++) {
+      const shown = 'x'.repeat(n) + text;
+      const flow = picture(await draw(`%%{init: {"htmlLabels": false}}%%\nflowchart TD\n  A["${shown}"]`));
+      const lines = [...flow.querySelectorAll('.node .text-outer-tspan')].map(line => line.textContent);
+      expect(lines.length).toBeGreaterThan(1);
+      expect(lines.join('')).toBe(shown);
+      const events = picture(await draw(`eventmodeling\n\ntf 01 ui A { url: "${shown}" }`));
+      expect(events.querySelector('.em-box')?.textContent.replace(/-?\n|\s/g, '')).toContain(shown);
+    }
+  });
+
   it.each([
     ['换行', 'A["一<br>二<BR/>三"]', '一<br>二<br>三'],
     ['带属性的', 'A["<span style="color:red">红</span><b>粗</b>"]', '<span style="color:red">红</span><b>粗</b>'],
+    [
+      '属性里还有引号的',
+      `A["<span style="font-family:'Courier New'">码</span>"]`,
+      // 外面的双引号换成了单引号，浏览器读到里面的单引号就收尾
+      '<span style="font-family:">码</span>',
+    ],
     ['套着的', 'A["<b>粗<i>斜</i></b>"]', '<b>粗<i>斜</i></b>'],
     ['没有收尾的是字', 'A["SELECT * FROM <table>"]', 'SELECT * FROM &lt;table&gt;'],
     ['只有收尾的是字', 'A["写到 </div>"]', '写到 &lt;/div&gt;'],
@@ -545,8 +765,8 @@ describe('画好的图片', () => {
     expect(svg.querySelector('.katex-error')?.getAttribute('style')).toBe('color:inherit');
   });
 
-  it('画图的脚本改的净化与 Mermaid 用的是同一份', () => {
-    expect(client.resolve('dompurify')).toBe(createRequire(client.resolve('mermaid')).resolve('dompurify'));
+  it.each(['dompurify', 'marked'])('画图的脚本改的 %s 与 Mermaid 用的是同一份', name => {
+    expect(client.resolve(name)).toBe(createRequire(client.resolve('mermaid')).resolve(name));
   });
 
   const [IMAGE, SCRIPT] = ["<img src='x' onerror='alert(1)'>", '<script>alert(1)</script>'];

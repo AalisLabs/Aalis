@@ -43,6 +43,7 @@
     "katex": "^0.16.44",
     "khroma": "^2.1.0",
     "lucide-react": "^1.7.0",
+    "marked": "^16.3.0",
     "mermaid": "^11.15.0",
     "micromark-core-commonmark": "^2.0.3",
     "micromark-util-types": "^2.0.2",

@@ -21,9 +21,8 @@ let served = true;
 serveMermaid(frame => {
   const mermaid = {
     mix: () => '',
-    initialize: () => {},
-    parse: async () => true,
-    render: async () => ({ svg: '<svg><text>图</text></svg>' }),
+    parse: async () => ({ config: {} }),
+    render: async () => '<svg><text>图</text></svg>',
   };
   if (served) Object.assign(frame, { mermaid });
 });
