@@ -6253,7 +6253,7 @@ describe('回合控制', () => {
     expect(rangeCalls).toEqual([]);
   });
 
-  it('范围预览等待期间阻止发送、压缩、单轮回滚与撤销和第二次范围操作', async () => {
+  it('范围预览等待期间阻止发送、接着做、压缩、单轮回滚与撤销和第二次范围操作', async () => {
     const { server, sm, rangeCalls, holdRange } = await setup();
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -6264,7 +6264,8 @@ describe('回合控制', () => {
     await vi.waitFor(() => expect(rangeCalls).toEqual(['preview']));
     const blocked = await c.fail('turn/send', { sessionId: s.id, content: 'late' });
     expect(blocked.data?.code).toBe('conflict');
-    expect(blocked.message).toBe('范围回滚正在进行');
+    expect(blocked.message).toBe('回滚正在进行');
+    expect((await c.fail('turn/resume', { sessionId: s.id })).message).toBe('回滚正在进行');
     expect((await c.fail('session/compress', { sessionId: s.id })).data?.code).toBe('conflict');
     expect((await c.fail('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'chat' })).data?.code).toBe(
       'conflict',
@@ -6422,6 +6423,8 @@ describe('回合控制', () => {
     ] as const) {
       expect((await c.fail(method, params)).data?.code, method).toBe('unsupported');
     }
+    // 网关与 agent 都不在时先说网关
+    expect((await c.fail('turn/resume', { sessionId: s.id })).message).toBe('没有消息网关，消息发不出去');
     expect(inbound).toEqual([]);
     // 没有检查点服务：快照不带能回滚的回合，checkpoint:changed 也不推、不去取
     const sub = await c.subscribe(s.id);

@@ -4,7 +4,7 @@ import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 输入框里按 Tab 补全指令名：光标前的文字是某条指令写法的开头时才补。候选是会话服务 commands/list 给的（前缀加名字，分组指令的
-// 各级空格隔开，被压住的层写成名字加短 hash），加终端自己处理的三条指令；没有会话时只有后者。只有一个对得上补成它加一个空格；
+// 各级空格隔开，被压住的层写成名字加短 hash），加终端自己处理的两条指令；没有会话时只有后者。只有一个对得上补成它加一个空格；
 // 几个对得上补到它们共同的开头，已经是时在输入行下面列出它们，不改输入；对不上时撤下候选，输入不变。
 // 实例是照会话协议回应的替身，终端是假 TTY
 // ════════════════════════════════════════════════════════════
@@ -118,9 +118,7 @@ describe('输入框的 Tab 补全指令名', () => {
     const term = await setup();
     await term.type('/');
     await term.tab();
-    expect(term.below()).toBe(
-      '/continue  /help  /history  /memory clear  /memory list  /new  /ping  /ping_a1b2c3  /resume',
-    );
+    expect(term.below()).toBe('/help  /history  /memory clear  /memory list  /new  /ping  /ping_a1b2c3  /resume');
   });
 
   it('一个都对不上：输入不变，不列出', async () => {
@@ -181,10 +179,10 @@ describe('输入框的 Tab 补全指令名', () => {
 
   it('终端自己的指令也补得出；还没有会话时只有它们，不向实例取', async () => {
     const term = await setup(undefined, { session: false });
-    await term.type('/con');
+    await term.type('/res');
     await term.tab();
     await term.type('x');
-    expect(term.input()).toBe('/continue x');
+    expect(term.input()).toBe('/resume x');
     expect(term.instance.called('commands/list')).toEqual([]);
   });
 

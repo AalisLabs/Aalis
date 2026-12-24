@@ -53,7 +53,9 @@ export default definePlugin({
 | `/shutdown` | — | 关闭应用：先把「正在关闭应用…」发到发指令的会话（适配器交回投递回执的，等回执结算，最多 90 秒；发没发成都照常关机），再经宿主的 `host-shutdown` 服务关机（与 Ctrl+C 同一条停机，受停机的等待上限管）。宿主不提供时回报失败。注入的 `/shutdown` 也先发这一句，同样发到指令所在的会话、按它的平台出站 | 只有 owner |
 | `/restart` | — | 重启应用：与 `/shutdown` 一样先把「正在重启应用…」发到发指令的会话、等回执结算（最多 90 秒），再经宿主的 `host-restart` 服务重启。宿主不提供时回报失败。注入的 `/restart` 也先发这一句，平台的取法同 `/shutdown` | 只有 owner |
 
-`/model`、`/stop`、`/bg` 由 plugin-agent 注册，`/tools` 由 plugin-tool-system 注册，`/authority`、`/level`、`/perm` 由 plugin-authority 注册，详见各自页面。
+`/model`、`/stop`、`/bg` 由 plugin-agent 注册，`/continue` 由 plugin-session-server 注册，`/tools` 由 plugin-tool-system 注册，`/authority`、`/level`、`/perm` 由 plugin-authority 注册，详见各自页面。
+
+第一方的指令都留在敲它的那个会话里：不新建会话，也不换到别的会话。终端客户端的 `/new`、`/resume` 是客户端自己的，不是登记的指令（见[终端](../guide/terminal.md)）。
 
 单条指令的等级与确认可在 plugin-authority 配置中按能力键 `command:<点路径>`（如 `command:clear.all`）覆盖，见 plugin-authority 文档。
 
@@ -75,7 +77,7 @@ export default definePlugin({
 
 ## 先后
 
-一个会话里的指令与消息按到的先后处理。指令默认排队：网关在 `inbound:command` 相位里认出它，先等这个会话里排在它前面的都处理完（判完要不要回；交给了 agent 的，在跑的一轮与排着的输入开的几轮都结束）才执行，要确认的也到这时才问；它执行完之前后到的照常记进聊天记录、照常判，但不交给 agent，不插进在跑的一轮，也不跟着前面的输入一起开轮。所以一轮在跑时敲的 `/mode` 等这一轮结束才改，回复在这一轮之后；排着的 `/clear` 执行时清掉那时聊天记录里已有的，等着的期间说的、不用回的闲聊也在内；要回的那些清完照常处理。等的期间会话被删了的不执行、不回话。第一方不排队的有 `/stop`、`/bg` 与 `/skills`（声明 `immediate`，见 [api-commands 的「先后」](../api/api-commands.md#先后)）：`/stop` 要停的正是前面在跑的一轮，`/bg` 要转的是那一轮里在跑的调用，`/skills` 带了后面的话时要接着走（见下文「接着走」）。登记指令的插件（agent 登记的有 `/stop`、`/bg`、`/model`、`/persona`）或本插件重载时敲的，网关等宿主落定再认（见 [plugin-gateway 的「有插件在关或在起时」](./plugin-gateway.md#有插件在关或在起时)）；停用着的，没有谁登记它，当普通的话往下走。意图确认的回复不是指令，到了当场认，问出之前收到的不算。
+一个会话里的指令与消息按到的先后处理。指令默认排队：网关在 `inbound:command` 相位里认出它，先等这个会话里排在它前面的都处理完（判完要不要回；交给了 agent 的，在跑的一轮与排着的输入开的几轮都结束）才执行，要确认的也到这时才问；它执行完之前后到的照常记进聊天记录、照常判，但不交给 agent，不插进在跑的一轮，也不跟着前面的输入一起开轮。所以一轮在跑时敲的 `/mode` 等这一轮结束才改，回复在这一轮之后；排着的 `/clear` 执行时清掉那时聊天记录里已有的，等着的期间说的、不用回的闲聊也在内；要回的那些清完照常处理。等的期间会话被删了的不执行、不回话。第一方不排队的有 `/stop`、`/bg`、`/continue` 与 `/skills`（声明 `immediate`，见 [api-commands 的「先后」](../api/api-commands.md#先后)）：`/stop` 要停的正是前面在跑的一轮，`/bg` 要转的是那一轮里在跑的调用，`/continue` 在有一轮在跑时当场说在跑，`/skills` 带了后面的话时要接着走（见下文「接着走」）。登记指令的插件（agent 登记的有 `/stop`、`/bg`、`/model`、`/persona`）或本插件重载时敲的，网关等宿主落定再认（见 [plugin-gateway 的「有插件在关或在起时」](./plugin-gateway.md#有插件在关或在起时)）；停用着的，没有谁登记它，当普通的话往下走。意图确认的回复不是指令，到了当场认，问出之前收到的不算。
 
 ## 接着走
 

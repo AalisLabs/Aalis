@@ -193,7 +193,7 @@ export const SessionSummarySchema = z.object({
   running: z.boolean(),
   /** 最近一轮出错 */
   error: z.boolean(),
-  /** 最近一轮被打断、现在没在跑：可以 turn/resume 接着做 */
+  /** 最近一轮被打断、那之后没清过消息历史、现在没在跑：可以 turn/resume 接着做 */
   interrupted: z.boolean(),
   /** 只用于「我的」区：她最近一次开口晚于 owner 上次看过（session/markSeen）；房间恒为 false */
   unread: z.boolean(),
@@ -1214,8 +1214,8 @@ export const sessionMethods = {
   /** 工具调用达到上限后继续 */
   'turn/continue': { params: SessionTargetSchema, result: EmptySchema },
   /**
-   * 接着做被打断的最近一轮：以那一轮的事实（它的人、平台与类别）开一轮，不按发起请求的连接算。最近一轮没有被打断、正在跑、
-   * 或上一次接着做还没落定时回 conflict。交出就回，进展经条目推送
+   * 接着做被打断的最近一轮：以那一轮的事实（它的人、平台与类别）开一轮，不按发起请求的连接算。正在跑、上一次接着做还没
+   * 落定、最近一轮没有被打断或那之后清过消息历史时回 conflict。交出就回，进展经条目推送
    */
   'turn/resume': { params: SessionTargetSchema, result: EmptySchema },
   'turn/abort': { params: TurnAbortParamsSchema, result: EmptySchema },

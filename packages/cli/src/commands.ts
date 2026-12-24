@@ -1,6 +1,6 @@
 // ════════════════════════════════════════════════════════════
-// 终端客户端自己处理的三条指令：/new 另起会话，/resume 列出「我的」区的会话或接回其中一个，/continue 请当前会话接着做被打断的
-// 那一轮。一行以这三个词开头才由客户端处理，其余斜杠指令照原样发给实例；实例以后登记同名的指令会被这里挡住
+// 终端客户端自己处理的两条指令：/new 另起会话，/resume 列出「我的」区的会话或接回其中一个。一行以这两个词开头才由客户端处理，
+// 其余斜杠指令照原样发给实例；实例以后登记同名的指令会被这里挡住
 // ════════════════════════════════════════════════════════════
 
 import type { SessionSummary } from '@aalis/api-session-protocol';
@@ -11,18 +11,13 @@ import { sanitizeInline } from './fold.js';
 import { t } from './texts.js';
 import type { Localize } from './tui.js';
 
-/** /new 与 /continue；/resume 不带参数是列出，带一个是接回（编号或会话 id）；参数不对的写用法 */
-export type LocalCommand =
-  | { name: 'new' }
-  | { name: 'continue' }
-  | { name: 'resume'; target?: string }
-  | { name: 'usage' };
+/** /new；/resume 不带参数是列出，带一个是接回（编号或会话 id）；参数不对的写用法 */
+export type LocalCommand = { name: 'new' } | { name: 'resume'; target?: string } | { name: 'usage' };
 
 /** 这一行是客户端自己的指令时交回它 */
 export function parseLocal(line: string): LocalCommand | undefined {
   const [word, ...args] = line.match(/\S+/g) ?? [];
   if (word === '/new') return args.length === 0 ? { name: 'new' } : { name: 'usage' };
-  if (word === '/continue') return args.length === 0 ? { name: 'continue' } : { name: 'usage' };
   if (word === '/resume') return args.length <= 1 ? { name: 'resume', target: args[0] } : { name: 'usage' };
   return undefined;
 }

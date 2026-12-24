@@ -460,7 +460,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     if (!text.trim()) return;
     this.history.push(text);
     if (this.history.length > 100) this.history.shift();
-    // /new、/resume、/continue 由客户端处理，别的斜杠指令同样原样发出，由实例的指令服务处理；与发出的行排在同一队里，换了会话之后
+    // /new、/resume 由客户端处理，别的斜杠指令同样原样发出，由实例的指令服务处理；与发出的行排在同一队里，换了会话之后
     // 的话发到新会话。一行没发出去不挡后面的行
     const command = parseLocal(text);
     const previous = this.refusal;
@@ -515,19 +515,10 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   /**
-   * 客户端换会话时先清空聊天区，订上之后画快照里的条目。接着做发给当前会话，还没有会话时写用法。指令失败时在聊天区写明原因。
+   * 客户端换会话时先清空聊天区，订上之后画快照里的条目。指令失败时在聊天区写明原因。
    */
   private async local(command: LocalCommand): Promise<void> {
-    const { view } = this.deps;
     if (command.name === 'usage') return this.usage();
-    if (command.name === 'continue') {
-      const sessionId = view.current();
-      if (sessionId === undefined) return this.usage();
-      await view
-        .request('turn/resume', { sessionId })
-        .catch(err => this.systemLine(t('continueFailed', { reason: this.reasonOf(err) })));
-      return;
-    }
     if (command.name === 'new') return this.switchSession(undefined);
     if (command.target === undefined) return this.listSessions();
     // 纯数字是最近一次列出的编号，别的是会话 id
@@ -955,7 +946,6 @@ const exitOnSigterm = (): void => process.exit(143);
 const LOCAL_COMMANDS: Array<[string, TextRef]> = [
   ['/new', t('helpNew')],
   ['/resume', t('helpResume')],
-  ['/continue', t('helpContinue')],
 ];
 
 /** 帮助页：各节的标题与「按键、作用」行，末尾一节是提示 */

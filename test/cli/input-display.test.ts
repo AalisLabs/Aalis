@@ -304,7 +304,7 @@ it('排队的会话切换完成时撤下原会话的指令候选，保留正在�
   expect(s.frame()).toContain('/hist');
 });
 
-const LOCAL_CANDIDATES = '/continue  /new  /resume';
+const LOCAL_CANDIDATES = '/new  /resume';
 async function showLocalCandidates(s: Awaited<ReturnType<typeof open>>) {
   await s.type('/');
   await s.key('tab');
@@ -376,9 +376,9 @@ it('浏览历史时排队的会话切换完成，向下翻不带回原会话草�
 
 it('没有会话时，40 列的本地指令用法保留接回会话的参数和各条说明', async () => {
   const s = await openEnglish(24);
-  await s.say('/continue');
+  await s.say('/new x');
   const usage = s.frame().replace(/\s|│/g, '');
-  for (const line of [`/new ${en.helpNew}`, `/resume ${en.helpResume}`, `/continue ${en.helpContinue}`])
+  for (const line of [`/new ${en.helpNew}`, `/resume ${en.helpResume}`])
     expect(usage).toContain(line.replace(/\s/g, ''));
 });
 
@@ -410,7 +410,7 @@ it('40 列下最近一轮被打断时，恢复指令完整显示在续行', asyn
   });
   const s = await open(instance, 24, 40);
   await s.say('/resume s1');
-  expect(s.frame()).toMatch(/◆ System │ 这一轮被打断。输入\n +│ \/continue 接着做/);
+  expect(s.frame()).toMatch(/◆ System │ 这一轮被打断。用指令\n +│ continue 接着做/);
 });
 
 it('40 列下发送失败的原因按可用宽度折行，保留换行和末尾', async () => {

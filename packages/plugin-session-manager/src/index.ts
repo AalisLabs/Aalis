@@ -842,13 +842,18 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * memory:clear 清成了消息历史的，给清到的会话记下此刻。取清完时的不取开始时的：清空期间收到的等清完才进历史，据它补旧消息的
-   * 一方不会把它们当成漏收的再补一份
+   * memory:clear 清成了消息历史的，给清到的会话记下此刻，去掉被打断的那一轮的事实（没有可接着做的了）。取清完时的不取开始时的：
+   * 清空期间收到的等清完才进历史，据它补旧消息的一方不会把它们当成漏收的再补一份
    */
   markCleared(data: HookContextMap['memory:clear']): void {
     if (!historyCleared(data)) return;
-    for (const session of this.sessions.values())
-      if (data.scope === 'all' || session.id === data.sessionId) session.historyClearedAt = Date.now();
+    for (const session of this.sessions.values()) {
+      if (data.scope !== 'all' && session.id !== data.sessionId) continue;
+      session.historyClearedAt = Date.now();
+      if (!session.lastTurn?.origin) continue;
+      delete session.lastTurn.origin;
+      void this.caps.events.use.emit('session:updated', session);
+    }
     this.markDirty();
   }
 

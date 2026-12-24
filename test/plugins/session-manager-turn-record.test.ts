@@ -255,6 +255,37 @@ describe('被打断的一轮：带原因与这一轮的事实（origin），供�
     expect(sm.getSession(session.id)?.lastTurn).toEqual({ outcome: 'replied', endedAt: expect.any(Number) });
   });
 
+  it('清掉消息历史之后去掉 origin，别的照留，推出 session:updated；别的会话、没清成的、只清别的类型的不动', async () => {
+    const { app, sm, turn, updates } = await setup();
+    const sessions = [await sm.createSession({ name: '<甲>' }), await sm.createSession({ name: '<乙>' })];
+    const [a, b] = sessions.map(({ id }) => id);
+    for (const id of [a, b]) await turn(id, 'interrupted', '<断网>', [said(id, member)]);
+    const origins = () => [a, b].map(id => sm.getSession(id)?.lastTurn?.origin !== undefined);
+    const { hooks: hook } = app.bind({ hooks });
+    const clear = async (data: Omit<HookContextMap['memory:clear'], 'results'>, success = true) => {
+      updates.length = 0;
+      const run: HookContextMap['memory:clear'] = { ...data, results: [] };
+      await hook.use.run('memory:clear', run, async () => {
+        run.results.push({ source: 'memory', type: 'context', success, message: '<消息历史>' });
+      });
+      return updates.map(({ id }) => id);
+    };
+    expect(await clear({ scope: 'session', sessionId: a }, false)).toEqual([]);
+    expect(await clear({ scope: 'session', sessionId: a, types: ['image'] })).toEqual([]);
+    expect(origins()).toEqual([true, true]);
+
+    expect(await clear({ scope: 'session', sessionId: a })).toEqual([a]);
+    expect(origins()).toEqual([false, true]);
+    expect(sm.getSession(a)?.lastTurn).toStrictEqual({
+      outcome: 'interrupted',
+      endedAt: expect.any(Number),
+      error: '<断网>',
+    });
+    // 没有它可去的不推
+    expect(await clear({ scope: 'all' })).toEqual([b]);
+    expect(origins()).toEqual([false, false]);
+  });
+
   it('落盘再读回原样在；origin 的形状不对时整个 lastTurn 丢掉', async () => {
     const { app, sm, mem, turn } = await setup();
     const session = await sm.createSession({ name: '<会话>' });

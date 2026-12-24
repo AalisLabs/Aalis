@@ -197,8 +197,8 @@ describe('第一方指令的描述：第一句就是摘要', () => {
 });
 
 describe('字典里提到指令不写死前缀', () => {
-  // 指令前缀由 commandPrefix 配置：拿得到指令服务的句子写 {prefix}，拿不到的写指令名。终端自己处理的 /new、/resume、
-  // /continue 不是登记的指令，不在此列
+  // 指令前缀由 commandPrefix 配置：拿得到指令服务的句子写 {prefix}，拿不到的写指令名。终端自己处理的 /new、/resume
+  // 不是登记的指令，不在此列
   const names = [...new Set(found.flatMap(({ name }) => name?.split('.')[0] ?? []))];
   const typed = new RegExp(`(?<![\\w./:}*-])/(?:${names.join('|')})(?![\\w/-])`);
 

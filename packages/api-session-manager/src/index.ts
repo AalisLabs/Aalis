@@ -188,7 +188,7 @@ export interface SessionInfo {
    * 最近结束的一轮：结局（取值同 api-agent 的 agent:turn:after；被拦下、没有结局的一轮记为 silent，上一轮以 aborted、interrupted
    * 结束的不改）、结束时间，结局为 error 或 interrupted 时带 agent 给的一句原因（字符串或文字对象，交给模型的取 source）。结局为 interrupted 时另带
    * origin：这一轮的事实（由这一轮的输入经 api-authority 的 originTurnOf 拼出：平台、发言者、人、来源与发起它的那一轮），续做的
-   * 一轮据此按这一轮算。每一轮结束时由 session-manager 写入，不收调用方传值
+   * 一轮据此按这一轮算；清了消息历史就去掉，有它才有可接着做的。每一轮结束时由 session-manager 写入，不收调用方传值
    */
   lastTurn?: {
     outcome: 'replied' | 'silent' | 'aborted' | 'interrupted' | 'error';

@@ -203,8 +203,8 @@ export function createSessions(deps: SessionDeps) {
     const below = descendantsOf(info);
     const tokens = tokensOf([info, ...below]);
     const running = deps.isRunning(info.id);
-    // 最近一轮被打断、现在没在跑：可以接着做
-    const interrupted = info.lastTurn?.outcome === 'interrupted' && !running;
+    // 最近一轮被打断、那之后没清过消息历史、现在没在跑：可以接着做
+    const interrupted = info.lastTurn?.origin !== undefined && !running;
     const reason = info.status === 'error' || interrupted ? info.lastTurn?.error : undefined;
     const place = placeOf(root);
     return {

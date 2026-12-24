@@ -245,7 +245,9 @@ function childState(
 ): { text: string; tone?: 'attention' | 'running' | 'error' | 'inactive' } | undefined {
   if (active(session)) return { text: tr('running'), tone: 'running' };
   if (session.error) return { text: session.reason ?? tr('error'), tone: 'error' };
-  if (session.interrupted) return { text: session.reason ?? tr('turnInterrupted'), tone: 'attention' };
+  // 不看 interrupted：它说的是能不能接着做，清过消息历史的不能，那一轮照旧是被打断的
+  if (session.lastTurn?.outcome === 'interrupted')
+    return { text: session.reason ?? tr('turnInterrupted'), tone: 'attention' };
   if (session.lastTurn?.outcome === 'aborted') return { text: tr('stopped'), tone: 'inactive' };
   return session.lastTurn && { text: tr('done') };
 }

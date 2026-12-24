@@ -35,7 +35,7 @@ import { getSenderLabel, type IncomingMessage, saidToSelf, wasAddressed, without
 import { approvalHandlers, createApprovals } from './approvals.js';
 import { createBackground } from './background.js';
 import { createChanges } from './changes.js';
-import { createSessionServer } from './connection.js';
+import { createSessionServer, ProtocolError } from './connection.js';
 import { listDirs } from './dirs.js';
 import { createFileHandles } from './files.js';
 import type { IsOwner } from './history.js';
@@ -54,7 +54,7 @@ import { createTurnControl } from './turns.js';
 // 登记与取消登记（目录经触及服务判）、工作区附加目录的增删（经触及服务）与设置（会话设置的管理面：各插件声明的按会话字段与
 // 会话之上的各层），设置、工作区或宿主配置文档变了推 session/config/changed，列本机文件夹给界面选目录，另记「我的」区的已读时间；
 // 订阅一个会话时给出快照，之后把 agent、工具与存档的事件拼成条目推送；条目里她发出的文件给本服务签发的下载句柄，
-// 传输层经 resolveFile 核验之后下发；回合控制转给 agent、网关、检查点、压缩与待办，发来的附件先存成会话附件。检查点记下的改动
+// 传输层经 resolveFile 核验之后下发；回合控制转给 agent、网关、检查点、压缩与待办，接着做被打断的一轮另登记成指令 /continue，发来的附件先存成会话附件。检查点记下的改动
 // 列成会话改过的文件，一个文件改动前后的差异按行求。后台任务登记投影成列表与增量，
 // 取输出、停止与按会话树全部停止转给它与 agent。握手给出功能位（发送、回滚、压缩、会话设置、登记工作区、改动各看对话、检查点、
 // 压缩、会话设置、触及服务、检查点在不在），服务上下线时推 features/changed。帧里的文字对象按全局层的语言渲染（见 connection.ts）。
@@ -98,11 +98,11 @@ const uses = {
   compression: optional(compression),
   /** 计划的快照与清空 */
   todoList: optional(todoList),
-  /** 输入框的指令菜单；缺席时 commands/list 回 unsupported */
+  /** 输入框的指令菜单，缺席时 commands/list 回 unsupported；指令 /continue 登记给它 */
   commands: optional(commands),
   /** 开轮时问这一轮的回复经不经结构化输出：经的话她说的话在成为回复之前带 pending；缺席时都不经 */
   persona: optional(persona),
-  /** 说话人与审批的应答人是不是 owner；缺席时都不是 */
+  /** 说话人、审批的应答人与敲 /continue 的人是不是 owner；缺席时都不是 */
   authority: optional(authority),
   /** 工具卡与审批卡的展示按工具定义上声明的展示种类取；缺席时都走通用卡 */
   tools: optional(tools),
@@ -244,6 +244,18 @@ async function run(caps: Caps): Promise<void> {
     runningBackground: sessions.runningBackground,
     ownerPrompt: timeline.ownerPrompt,
   });
+  // /continue 同界面的「继续」，不排队：在跑的当场说在跑。接不上、不能用时把原因当回话
+  caps.commands.use
+    .command('continue', t('continueDescription'), { policy: { level: 0, confirm: false }, immediate: true })
+    .action(({ session }) => {
+      try {
+        control.resume(session.sessionId, session.people);
+        return t('resumed');
+      } catch (err) {
+        if (err instanceof ProtocolError) return err.text;
+        throw err;
+      }
+    });
   const background = createBackground({
     tasks: caps.backgroundTasks,
     agent: caps.agent,

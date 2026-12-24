@@ -110,7 +110,7 @@ interface SessionSummary {
   lastReplyAt?: number;       // 她最近一次开口（回合结局为 replied）
   running: boolean;           // 有回合在跑
   error: boolean;             // 最近一轮出错
-  interrupted: boolean;       // 最近一轮被打断、现在没在跑：可以 turn/resume 接着做
+  interrupted: boolean;       // 最近一轮被打断、那之后没清过消息历史、现在没在跑：可以 turn/resume 接着做
   unread: boolean;            // 只用于「我的」区，房间恒为 false
   archived: boolean;
   background: number;         // 在跑的后台工作数，见下文
@@ -325,7 +325,7 @@ interface ApprovalSettlement {
 |---|---|---|
 | `turn/send` | `{ sessionId, content, attachments?, answering? }` | `{}`；以连接的身份发一条入站消息，网关收下就回，回合的进展经条目推送。文字去掉首尾空白；只有附件、没写文字的照常发出，两者都空（含只有空白）的不合参数。`answering` 是发的人看着的那张卡（`{ approvalId, contentHash }`，同 `approval/respond`）：只有文字、是应答词（「同意」「这一轮都同意」，见 api-approval 的 `answerWordOf`）的，轮到交出时就是这条连接对那张卡的应答、不发出，那张已经结算的回 `approval-settled`、不应答别的卡，应答被拒时回的错误同 `approval/respond`；不带 `answering` 的应答词照普通消息发出 |
 | `turn/continue` | `{ sessionId }` | `{}`；工具调用达到上限后请她接着做 |
-| `turn/resume` | `{ sessionId }` | `{}`；接着做被打断的最近一轮（摘要的 `interrupted` 为真时可用），交出就回，进展经条目推送。注入的是一条宿主通知（种类 `turn-resume`，来源 `session-server:resume`），带被打断的那一轮的事实（api-session-manager 的 `lastTurn.origin`）：续的那一轮的人、平台与类别都随那一轮，不随发起请求的连接。与 `turn/send` 排在同一队里，轮到时才核：最近一轮没有被打断（含没有记下事实的）、这个会话有回合在跑、上一次接着做的那一条还没落定（续的那一轮还没结束，也没在入站相位被挡下）时回 `conflict` |
+| `turn/resume` | `{ sessionId }` | `{}`；接着做被打断的最近一轮（摘要的 `interrupted` 为真时可用），交出就回，进展经条目推送。注入的是一条宿主通知（种类 `turn-resume`，来源 `session-server:resume`），带被打断的那一轮的事实（api-session-manager 的 `lastTurn.origin`）：续的那一轮的人、平台与类别都随那一轮，不随发起请求的连接。与 `turn/send` 排在同一队里，轮到时才核：这个会话有回合在跑、上一次接着做的那一条还没落定（续的那一轮还没结束，也没在入站相位被挡下）、最近一轮没有被打断（含没有记下事实的）、那之后清过消息历史时回 `conflict` |
 | `turn/abort` | `{ sessionId, turnId? }` | `{}`；停下这个会话在跑的一轮（排着的随即开下一轮），带 `turnId` 时只在那一轮还在跑时停，对不上回 `expected-turn-mismatch` |
 | `session/compress` | `{ sessionId }` | `{}`；调压缩服务，压完才回，进度以 `compress` 通知推送；压缩做完后（不管是这个方法还是后台发起的）推最新用量。没压成（摘要模型不在或失败、期间会话被清空或历史被改动）回 `internalError`，错误信息写明原因，压缩通知同样写明失败；同一会话经本服务发起的压缩尚未完成时再次请求，直接回 `conflict`，时间线上没有新的通知 |
 | `turn/rewind/preview` | `{ sessionId, turnId, scope }` | `{ revision, turnIds, fileCount, messageCount, complete }`：范围回滚的预览，这一段是从这一轮的第一条消息到会话末尾（见 [api-checkpoint](./api-checkpoint.md) 的 `previewRange`）。执行时要交回的修订号、牵涉的回合、牵涉的回合改过的文件数、这一段的消息条数、能不能执行 |

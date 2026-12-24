@@ -2,13 +2,14 @@
 // 回合控制：发消息、工具调用达到上限后继续、接着做被打断的一轮、停止、手动压缩、回滚与撤销回滚、清空待办，与输入框的指令菜单。
 // 消息以连接的身份（传输层认证出的平台与用户）发进入站事件，经网关进 agent，与平台适配器收到的消息走同一条路；网关不在时
 // 没人收，回 unsupported、不发。只有文字、是应答词（「同意」「这一轮都同意」）、带着发的人看着的那张卡的，轮到它交出时经这条
-// 连接应答那张卡、不发。接着做被打断的一轮不按连接的身份，按那一轮的事实注入。附件先存成会话附件（api-media 的
+// 连接应答那张卡、不发。接着做被打断的一轮不按连接的身份，按那一轮的事实注入（指令 /continue 也经它）。附件先存成会话附件（api-media 的
 // sessionAttachments），消息里带存储地址，与适配器落盘后交出的同一个形状。停止、压缩、回滚与撤销回滚、清空待办转给对应的服务，
 // 服务不在回 unsupported。指令菜单按这条连接的身份向指令服务取（与这条连接发来的指令同一个身份），服务不在回 unsupported。
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
 import { answerWordOf } from '@aalis/api-approval';
+import type { TurnPeople } from '@aalis/api-authority';
 import type { CheckpointService } from '@aalis/api-checkpoint';
 import type { CommandService } from '@aalis/api-commands';
 import type { Events } from '@aalis/api-events';
@@ -20,7 +21,13 @@ import type { SessionInfo } from '@aalis/api-session-manager';
 import { RPC_ERROR_CODES, type SessionMethodParams, type SessionPeer } from '@aalis/api-session-protocol';
 import type { TodoListService } from '@aalis/api-todo-list';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import type { IncomingMessage, Message, MessageAttachment } from '@aalis/schema-message';
+import {
+  type IncomingMessage,
+  type Message,
+  type MessageAttachment,
+  onePerson,
+  sameIdentity,
+} from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { respondOn } from './approvals.js';
 import { failure, type MethodHandlers, ProtocolError, type ServerConnection } from './connection.js';
@@ -72,8 +79,8 @@ type TurnHandlers = Pick<
   | 'commands/list'
 >;
 
-/** rewound 等在做的回滚与撤销都做完 */
-export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandlers; rewound(): Promise<unknown> } {
+/** resume 接着做被打断的最近一轮，rewound 等在做的回滚与撤销都做完 */
+export function createTurnControl(deps: TurnControlDeps) {
   const { events, requireSession } = deps;
 
   /**
@@ -104,7 +111,7 @@ export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandle
   const rewinding = new Map<string, Promise<unknown>>();
   const compressing = new Set<string>();
   const ensureNotRewinding = (sessionId: string) => {
-    if (rewinding.has(sessionId)) throw failure('conflict', t('rangeBusy'));
+    if (rewinding.has(sessionId)) throw failure('conflict', t('rewindBusy'));
   };
 
   /**
@@ -167,34 +174,36 @@ export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandle
 
   /**
    * 接着做被打断的最近一轮：以会话记下的那一轮的事实（lastTurn.origin）注入一条宿主通知，续的那一轮的人、平台与类别都随被打断的
-   * 那一轮，不随发起请求的连接。与发消息排在同一队里，轮到时才核会话、网关、agent 与状态，核完当场登记，连点两下只有一次交出；交出就回，
-   * 不等续的那一轮跑完。交出之后网关报的错只记告警（请求已经回了）
+   * 那一轮，不随发起的人。给了 sender（发起的人）的按它判能不能用，同 /stop：恰好一个人，在被打断的那一轮的人里或是 owner。接不上、
+   * 不能用时抛错；核完当场登记，连着两次只有一次交出；交出就返回，不等续的那一轮跑完，之后网关报的错只记告警
    */
-  function resume(sessionId: string) {
+  function resume(sessionId: string, sender?: TurnPeople): void {
+    deps.signal.throwIfAborted();
     ensureNotRewinding(sessionId);
-    return inOrder(sending, sessionId, async () => async () => {
-      deps.signal.throwIfAborted();
-      ensureNotRewinding(sessionId);
-      const { lastTurn } = requireSession(sessionId);
-      if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
-      // agent 不在时网关只把这条通知记进历史，会话里什么都不说：点的人当场知道接不上
-      if (!deps.agent.present) throw failure('unsupported', t('noAgentToResume'));
-      const origin = lastTurn?.outcome === 'interrupted' ? lastTurn.origin : undefined;
-      if (!origin) throw failure('conflict', t('notInterrupted'));
-      if (deps.isRunning(sessionId) || resuming.has(sessionId)) throw failure('conflict', t('resumeBusy'));
-      resuming.add(sessionId);
-      deps.gateway.use
-        .ingressMessage({
-          content: RESUME_PROMPT,
-          sessionId,
-          platform: origin.platform,
-          source: 'session-server:resume',
-          fromTurn: origin,
-          hostNotice: { kind: 'turn-resume', text: t('resumeNotice') },
-        })
-        .catch(err => deps.logger.warn(`接着做被打断的一轮出错（session=${sessionId}）:`, err))
-        .finally(() => resuming.delete(sessionId));
-    });
+    const { lastTurn } = requireSession(sessionId);
+    if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
+    // agent 不在时网关只把这条通知记进历史，会话里什么都不说：发起的人当场知道接不上
+    if (!deps.agent.present) throw failure('unsupported', t('noAgentToResume'));
+    if (deps.isRunning(sessionId) || resuming.has(sessionId)) throw failure('conflict', t('resumeBusy'));
+    const origin = lastTurn?.origin;
+    if (!origin) throw failure('conflict', t('notInterrupted'));
+    if (sender) {
+      const by = onePerson(sender);
+      const allowed = by && (origin.people.some(who => sameIdentity(who, by)) || deps.isOwner(by.platform, by.userId));
+      if (!allowed) throw failure('forbidden', t('resumeDenied'));
+    }
+    resuming.add(sessionId);
+    deps.gateway.use
+      .ingressMessage({
+        content: RESUME_PROMPT,
+        sessionId,
+        platform: origin.platform,
+        source: 'session-server:resume',
+        fromTurn: origin,
+        hostNotice: { kind: 'turn-resume', text: t('resumeNotice') },
+      })
+      .catch(err => deps.logger.warn(`接着做被打断的一轮出错（session=${sessionId}）:`, err))
+      .finally(() => resuming.delete(sessionId));
   }
 
   /** 检查点与写回本机文件的凭据：按发起的那条连接（入口平台与身份）此刻能改的范围；检查点不在回 unsupported */
@@ -241,8 +250,9 @@ export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandle
       await send(conn, { sessionId, content: CONTINUE_PROMPT });
       return {};
     },
+    // 与发消息排在同一队里，轮到时才核
     'turn/resume': async ({ sessionId }) => {
-      await resume(sessionId);
+      await inOrder(sending, sessionId, async () => async () => resume(sessionId));
       return {};
     },
     'turn/abort': ({ sessionId, turnId }, conn) => {
@@ -319,5 +329,5 @@ export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandle
       };
     },
   };
-  return { handlers, rewound: () => Promise.allSettled(rewinding.values()) };
+  return { handlers, resume, rewound: () => Promise.allSettled(rewinding.values()) };
 }
