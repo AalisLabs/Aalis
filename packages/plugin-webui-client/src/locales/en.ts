@@ -668,7 +668,7 @@ export default defineLocale<Source>()({
   rewound: 'Rewound: {changes, list}',
   rewindNothing: 'This turn has no changes to rewind',
   rewindConflicts:
-    '{count, plural, one {# file was} other {# files were}} changed afterwards and left as is: {paths, list}',
+    '{count, plural, one {# file was} other {# files were}} changed afterwards and left as is: {paths, list}. To get an older version back, ask the assistant to list the older versions and restore it.',
   rewindErrors: '{count, plural, one {# change} other {# changes}} couldn’t be rewound: {items, list}',
   rewindLeftover: '{path} ({reason})',
   rewindUndo: 'Undo file rewind',

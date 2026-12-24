@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -167,15 +168,105 @@ describe('列出旧版本', () => {
 
   it('网页回滚换掉的内容列得出，撤销回滚之后不再列', async () => {
     disk.put('a', '一');
-    const id = await turn(() => disk.files.write('a', '二'));
+    disk.put('b', '改名的');
+    const id = await turn(() => disk.files.write('a', '二').then(() => disk.files.move('b', 'c')));
     expect((await rollback(id)).errors).toEqual([]);
     expect(await list('a')).toEqual(['a=二', 'a=一']);
     const undone = await version('a', '二');
     expect(undone.id).toBe(`${id}/undo/0.bin`);
     await disk.svc.undoRollback('s', id, disk.credential);
+    expect(readdirSync(await disk.storage.resolveLocalPath(`data:/checkpoints/s/${id}`))).not.toContain('undo');
     expect(await list('a')).toEqual(['a=一']);
     await turn(() => expect(restore('a', undone)).rejects.toThrow('没有这一份旧版本'));
     expect(read('a')).toBe('二');
+  });
+
+  /** 一轮改了 names 各处再回滚，之后人又改了 a；交回撤销 */
+  async function rolledThenEdited(...names: string[]) {
+    for (const name of names) disk.put(name, '原来的');
+    const id = await turn(async () => {
+      for (const name of names) await disk.files.write(name, `她改的 ${name}`);
+    });
+    await rollback(id);
+    disk.put('a', '手改的');
+    return { id, undo: () => disk.svc.undoRollback('s', id, disk.credential) };
+  }
+
+  it('撤销时没撤成、之后又被改过的一处：回滚换掉的那一份照样列得出，写明现在的改过；撤成了的不再列', async () => {
+    const { id, undo } = await rolledThenEdited('a', 'b');
+    const kept = await version('a', '她改的 a');
+    expect((await undo()).conflicts).toEqual([disk.at('a')]);
+    expect(await list('a')).toEqual(['a=她改的 a', 'a=原来的']);
+    expect(await list('b')).toEqual(['b=原来的']);
+    expect(readdirSync(await disk.storage.resolveLocalPath(`data:/checkpoints/s/${id}/undo/blobs`))).toHaveLength(1);
+    expect(await changed('a', kept)).toBe(true);
+    expect(read('a')).toBe('她改的 a');
+    expect((await disk.svc.turns('s')).find(({ turnId }) => turnId === id)).toMatchObject({ files: true, undo: false });
+  });
+
+  it('撤销时有一处之后又被改过、另一处写不了，好了再撤销一次：改过的那一处换掉的那一份还在', async () => {
+    const { undo } = await rolledThenEdited('a', 'd/x');
+    chmodSync(disk.at('d'), 0o555);
+    expect(await undo()).toMatchObject({ conflicts: [disk.at('a')], errors: [{ path: disk.at('d/x') }] });
+    chmodSync(disk.at('d'), 0o755);
+    expect((await undo()).errors).toEqual([]);
+    expect(await list('a')).toEqual(['a=她改的 a', 'a=原来的']);
+    expect(await list('d/x')).toEqual(['d/x=原来的']);
+  });
+
+  it.each([
+    [['a', 'b']],
+    [['b', 'a']],
+  ])('没撤成的那一份留着，再回滚、再撤销这一轮：它还是那一份，新换掉的另存（依次改 %j）', async names => {
+    const { id, undo } = await rolledThenEdited(...names);
+    await undo();
+    expect((await rollback(id)).conflicts).toEqual([disk.at('a')]);
+    expect(await list('a')).toEqual(['a=她改的 a', 'a=原来的']);
+    expect(await list('b')).toEqual(['b=她改的 b', 'b=原来的']);
+    expect(await undo()).toMatchObject({ conflicts: [], errors: [] });
+    expect(read('b')).toBe('她改的 b');
+    expect(await list('a')).toEqual(['a=她改的 a', 'a=原来的']);
+    expect(await list('b')).toEqual(['b=原来的']);
+  });
+
+  it('撤销时重新删掉的，回滚时建回来那一次不再列', async () => {
+    disk.put('a', '原来的');
+    disk.put('删掉的', '原来的');
+    const id = await turn(() => disk.files.write('a', '她改的').then(() => disk.files.delete('删掉的')));
+    await rollback(id);
+    disk.put('a', '手改的');
+    expect((await disk.svc.undoRollback('s', id, disk.credential)).conflicts).toEqual([disk.at('a')]);
+    expect(await list('删掉的')).toEqual(['删掉的=原来的']);
+  });
+
+  describe('撤销时有的改名改回去了、有的没有：写现在的名字，改名前后的都列得出', () => {
+    /** 一轮改了 d/x、给 d 改了名、改了 g/y，再回滚；做 act 之后撤销一次，交回报错的各处 */
+    async function halfUndone(act: () => void) {
+      disk.put('d/x', '原来的');
+      disk.put('g/y', '原来的');
+      const id = await turn(async () => {
+        await disk.files.write('d/x', '她改的');
+        await disk.files.move('d', 'e');
+        await disk.files.write('g/y', '她改的');
+      });
+      await rollback(id);
+      act();
+      const { errors } = await disk.svc.undoRollback('s', id, disk.credential);
+      return errors.map(({ path }) => relative(path));
+    }
+
+    it('改回去了，另一处写不了', async () => {
+      expect(await halfUndone(() => chmodSync(disk.at('g'), 0o555))).toEqual(['g/y']);
+      chmodSync(disk.at('g'), 0o755);
+      expect(read('e/x')).toBe('她改的');
+      expect([await list('e/x'), await movedTo('d/x')]).toEqual([['d/x=原来的'], 'e/x']);
+    });
+
+    it('要改回去的名字上有了别的东西，没改回去', async () => {
+      expect(await halfUndone(() => disk.put('e', '手放的'))).toEqual(['e/x']);
+      expect(read('d/x')).toBe('原来的');
+      expect(await list('d/x')).toEqual(['d/x=她改的', 'd/x=原来的']);
+    });
   });
 
   it('撤销没做成、留着再撤一次的，回滚换掉的内容照样列得出', async () => {

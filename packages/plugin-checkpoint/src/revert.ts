@@ -14,7 +14,7 @@ import type { RollbackResult } from '@aalis/api-checkpoint';
 import { stagedName } from '@aalis/api-reach';
 import type { LocalFiles, LocalItem } from '@aalis/api-storage';
 import { sameText, TextError, textOf } from '@aalis/schema-i18n';
-import { type Item, isEmptied, type PathStates, placesOf } from './ledger.js';
+import { type FileChange, type Item, isEmptied, type PathStates, placesOf, stamp } from './ledger.js';
 import { isInside, isSame, kindOf, look, onDisk, stateOf, unchanged } from './path-state.js';
 import { PathTree } from './path-tree.js';
 import { t } from './texts.js';
@@ -26,6 +26,18 @@ export interface Recorded {
   after: PathStates;
 }
 
+/** 撤掉一份记录（{@link revert}）之后 */
+interface Reverted {
+  /**
+   * 没做成的（写不了、看不了，不算之后又被改过的与备份不在了的）那几样，照此刻在哪、什么样子记，之后可以再撤一次；都做成了的没有
+   */
+  rest?: Recorded;
+  /** 用完了的备份：写回了的（那里本来就是它的也算）与已经不在了的 */
+  used: Set<string>;
+  /** 移了哪几样，按先后 */
+  moved: FileChange[];
+}
+
 /** 原有的一样 */
 type Original = Item & { home: string };
 const isOriginal = (item: Item): item is Original => item.home !== undefined;
@@ -35,8 +47,8 @@ const isOriginal = (item: Item): item is Original => item.home !== undefined;
  * 进 errors，它们与放着它们的目录都不动，因此没回去的，原因进 errors。撤要一阵：动到每一处之前再看一眼，比过之后又被改过的同样不动。
  * backups 读一份备份，不在了的交回 undefined；max 是备份的大小上限：超过它的盖掉就没有了。
  *
- * 交回没做成的（写不了、看不了，不算之后又被改过的与备份不在了的）那几样，照此刻在哪、什么样子记，之后可以再撤一次；都做成了的没有。again 是还会照
- * 它再撤一次：上级目录因此没移回去的，要回到它里面的也留到那时，替它另建一个，它就再也回不去了。不会再撤的，另建一个写回去
+ * again 是没做成的还会再撤一次：上级目录因此没移回去的，要回到它里面的也留到那时，替它另建一个，它就再也回不去了。不会再撤的，另建一个写
+ * 回去
  */
 export async function revert(
   { items: recorded, after }: Recorded,
@@ -44,7 +56,7 @@ export async function revert(
   backups: { read: (blob: string) => Promise<Buffer | undefined>; max: number },
   { restored, deleted, errors, conflicts }: RollbackResult,
   again: boolean,
-): Promise<Recorded | undefined> {
+): Promise<Reverted> {
   const looks = new Map<string, Promise<LocalItem | undefined>>();
   /** 动手之前看的，一处只看一次 */
   const glance = (path: string) => {
@@ -72,10 +84,15 @@ export async function revert(
     const reason = textOf(err);
     if (!errors.some(error => error.path === path && sameText(error.reason, reason))) errors.push({ path, reason });
   };
+  const used: Reverted['used'] = new Set();
+  const moved: Reverted['moved'] = [];
   /** 读一份备份，写在 path 用。不在了的报出来：再撤一次也回不来，不算没做成 */
   const backup = async (path: string, blob: string) => {
     const content = await backups.read(blob);
-    if (!content) report(path, new TextError(t('backupGone')));
+    if (!content) {
+      used.add(blob);
+      report(path, new TextError(t('backupGone')));
+    }
     return content;
   };
   /** 有一步没做成的 */
@@ -233,8 +250,9 @@ export async function revert(
     places.add(dir, made);
   };
   const move = async (from: string, to: string) => {
-    const moved = await view.move(from, to);
-    relocate(from, moved.to);
+    const { to: toPath } = await view.move(from, to);
+    moved.push({ at: stamp(), path: from, action: 'rename', toPath });
+    relocate(from, toPath);
   };
 
   /** 正在送回去的，与已经回去了的 */
@@ -283,11 +301,14 @@ export async function revert(
     const mode = modeOf.get(item);
     const now = await look(view, path);
     if (now && late(path, now)) return false;
-    const same = now && kindOf(now) === 'file' && now.mode === mode && now.size === content.length;
-    if (same && content.equals((await view.readFile(path)) as Buffer)) return false;
-    touch(path);
-    await view.writeFile(path, content, { mode });
-    return true;
+    const like = now && kindOf(now) === 'file' && now.mode === mode && now.size === content.length;
+    const same = like && content.equals((await view.readFile(path)) as Buffer);
+    if (!same) {
+      touch(path);
+      await view.writeFile(path, content, { mode });
+    }
+    used.add(item.blob!);
+    return !same;
   };
   /** 自己那里或原处里面有之后改过的，因此没回去的 */
   const stayed: Original[] = [];
@@ -405,7 +426,7 @@ export async function revert(
       errors.push({ path: home, reason: textOf(err) });
     }
   }
-  if (failed.size === 0) return undefined;
+  if (failed.size === 0) return { used, moved };
   // 因为里面有它们而没移回的、空不了的新建目录也留着，下一次一起
   for (const item of stayed) failed.add(item);
   /** 已经在原处，放着它的却还没移走：下一次也留着，那时先让开，不然被带走 */
@@ -414,6 +435,7 @@ export async function revert(
   const rest = items.filter(
     item => failed.has(item) || within(item) || (item.created && item.kind === 'directory' && !item.gone),
   );
+  for (const { blob } of rest) if (blob !== undefined) used.delete(blob);
   const states: PathStates = {};
   for (const path of placesOf(rest)) {
     // 这次没动过的照原来记的比：之后又被改过的，下一次同样不动
@@ -422,5 +444,5 @@ export async function revert(
     const state = ours ? await now().catch(() => undefined) : after[path];
     if (state) states[path] = state;
   }
-  return { items: rest, after: states };
+  return { rest: { items: rest, after: states }, used, moved };
 }

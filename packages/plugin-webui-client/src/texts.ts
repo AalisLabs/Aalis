@@ -649,7 +649,8 @@ const SOURCE = {
   rewindDeletedMessages: '删掉 {count, number} 条消息',
   rewound: '已回滚：{changes, list}',
   rewindNothing: '这一轮没有可以回滚的改动',
-  rewindConflicts: '有 {count, number} 个文件之后又被改过，没有动：{paths, list}',
+  rewindConflicts:
+    '有 {count, number} 个文件之后又被改过，没有动：{paths, list}。要拿回旧的一份，让她列出旧版本、恢复成那一份。',
   rewindErrors: '有 {count, number} 处没能回滚：{items, list}',
   rewindLeftover: '{path}（{reason}）',
   rewindUndo: '撤销文件回滚',

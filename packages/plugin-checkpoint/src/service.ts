@@ -68,14 +68,15 @@ export interface TurnManifest extends Recorded {
   cut?: true;
   /**
    * 上一次回滚记下的撤销：回滚对文件做的改动与回滚完时的样子，备份在回合目录的 undo/blobs/ 下；撤销完删掉，有几处没撤销成时留着那几处。
-   * 回滚时什么都没动的也记（{@link isRolledBack}）。partial 是这一轮的文件有的回滚了、有的没有，rolledAt 是回滚完的时刻
+   * 回滚时什么都没动的也记（{@link isRolledBack}）。partial 是有没回滚成的，rolledAt 是回滚完的时刻。undone 是已经撤销过了，之后又被
+   * 改过的几处没撤成：files 里留着回滚换掉的那几份与两次移动的，给旧版本用
    */
-  undo?: Recorded & { files: FileChange[]; rolledAt: number; partial?: true };
+  undo?: Recorded & { files: FileChange[]; rolledAt: number; partial?: true; undone?: true };
 }
 
 /**
- * 文件回滚过、还没撤销的。回滚时什么都没动的（建的目录里还有之后一轮的）记录是空的，只给 {@link afterRollbacks} 看：没有可撤销的，照样能
- * 再回滚
+ * 文件回滚过、还没撤销的。回滚时什么都没动的（建的目录里还有之后一轮的）记录是空的，只给 {@link afterRollbacks} 看；撤销过的也是空的：都
+ * 没有可撤销的，照样能再回滚
  */
 const isRolledBack = ({ undo }: TurnManifest): boolean => undo !== undefined && undo.items.length > 0;
 
@@ -928,21 +929,30 @@ export class CheckpointServiceImpl implements CheckpointService {
   private async undoTurn(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult> {
     const manifest = await this.getManifest(sessionId, turnId);
     if (!manifest?.undo || !isRolledBack(manifest)) return rollbackResult([{ path: '', reason: t('noUndo') }]);
+    const { undo } = manifest;
     const undoDir = joinUri(this.turnDir(sessionId, turnId), 'undo');
     const result = rollbackResult();
-    // 撤销不记：没有撤销的撤销。没做成的留着，之后再撤销一次；做成了的去掉，不然下一次都成了「之后又被改过」
-    const rest = await this.revertFiles(manifest.undo, undoDir, credential, result);
-    if (rest) manifest.undo = { ...manifest.undo, ...rest, partial: true };
+    // 撤销不记：没有撤销的撤销。没撤成的都留着，做成了的去掉，不然下一次都成了「之后又被改过」。写不了、看不了的之后再撤销一次；之后又被
+    // 改过的再撤多少次也不动，留在能撤销里，这一轮就再也不能回滚：只留回滚换掉的那一份
+    const { rest, used, moved } = await this.revertFiles(undo, undoDir, credential, result);
+    // 旧版本照改名跟着文件走：回滚时移的与撤销时移的都留着
+    const files = undo.files
+      .map(change => (change.saved && used.has(change.saved.blob) ? { ...change, saved: undefined } : change))
+      .filter(({ saved, toPath }) => saved || toPath !== undefined)
+      .concat(moved);
+    if (rest) manifest.undo = { ...undo, ...rest, files, partial: true };
+    else if (files.some(({ saved }) => saved))
+      manifest.undo = { files, items: [], after: undo.after, rolledAt: undo.rolledAt, undone: true };
     else delete manifest.undo;
     try {
       await this.writeManifest(manifest);
       this._emitChanged(sessionId);
-      if (!rest)
-        await this.storage.delete(undoDir).catch(err => {
-          if (!isStorageNotFound(err)) {
-            this.logger.warn(`checkpoint 删撤销记录的备份失败 ${undoDir}: ${(err as Error).message}`);
-          }
-        });
+      const spent = manifest.undo ? [...used].map(blob => joinUri(undoDir, `blobs/${blob}`)) : [undoDir];
+      await Promise.all(spent.map(uri => this.storage.delete(uri))).catch(err => {
+        if (!isStorageNotFound(err)) {
+          this.logger.warn(`checkpoint 删撤销记录的备份失败 ${undoDir}: ${(err as Error).message}`);
+        }
+      });
     } catch (err) {
       result.errors.push({ path: '', reason: t('undoNotCleared', { error: textOf(err) }) });
     }
@@ -1009,6 +1019,9 @@ export class CheckpointServiceImpl implements CheckpointService {
   ): Promise<void> {
     const turnDir = this.turnDir(manifest.sessionId, manifest.turnId);
     const undo = recording(joinUri(turnDir, 'undo'), new Ledger(true));
+    // 上一次撤销没撤成、留着的几份还在那里：接着往后存
+    const kept = manifest.undo?.files ?? [];
+    undo.blobIndex = Math.max(0, ...kept.map(({ saved }) => (saved ? Number.parseInt(saved.blob, 10) + 1 : 0)));
     const told = result.errors.length + result.conflicts.length;
     if (await this.missed(manifest)) result.errors.push({ path: '', reason: t('missedFiles') });
     // 直接交给视图，不靠它到服务表里找检查点：停用、停机时登记先撤，之后写回的就记不下、撤销不了
@@ -1016,12 +1029,12 @@ export class CheckpointServiceImpl implements CheckpointService {
       .filter(({ startedAt }) => startedAt < manifest.startedAt)
       .sort((a, b) => a.startedAt - b.startedAt);
     const record = afterRollbacks(manifest, earlier);
-    const rest = await this.revertFiles(record, turnDir, credential, result, this.recordInto(undo));
+    const { rest } = await this.revertFiles(record, turnDir, credential, result, this.recordInto(undo));
     const { files, items } = undo.ledger;
     if (rest && items.length === 0) return;
     const partial = result.errors.length + result.conflicts.length > told;
     const { settledAt: rolledAt, after } = await this.settle(undo);
-    manifest.undo = { files, items, after, rolledAt, ...(partial && { partial }) };
+    manifest.undo = { files: [...kept, ...files], items, after, rolledAt, ...(partial && { partial }) };
     try {
       await this.writeManifest(manifest);
       this._emitChanged(manifest.sessionId);
@@ -1031,7 +1044,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 撤掉一份记录里的改动（{@link revert}），交回没做成的；备份在 dir 下。写回按回滚方此刻能改的范围：经 credential 开的本机文件视图比与写，
+   * 撤掉一份记录里的改动（{@link revert}）；备份在 dir 下。写回按回滚方此刻能改的范围：经 credential 开的本机文件视图比与写，
    * 写不了的照实报错，不另开后门；它做的改动交给 mutated 记，没给的是撤销，没做成的之后还可以再撤一次。没给凭据、开不出视图（存储不支持时
    * 开视图的调用就抛）的，每一条报进 errors，什么都不动
    */
@@ -1041,7 +1054,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     credential: ReachCredential | undefined,
     result: RollbackResult,
     mutated?: MutationRecorder,
-  ): Promise<Recorded | undefined> {
+  ): ReturnType<typeof revert> {
     let view: LocalFiles | undefined;
     let reason: string | TextRef = t('noCredential');
     try {
@@ -1051,7 +1064,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
     if (!view) {
       for (const { home, at } of record.items) result.errors.push({ path: home ?? at, reason });
-      return record;
+      return { rest: record, used: new Set(), moved: [] };
     }
     const read = async (blob: string) => {
       try {

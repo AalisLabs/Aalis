@@ -443,6 +443,16 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
     expect(await undoable()).toEqual(['t1']);
   });
 
+  it('撤销时有一处之后又被改过、没撤成的一轮算撤销过：再回滚后面一轮，它建的目录留着', async () => {
+    disk.put('a', 'a0');
+    await disk.chat('t1', () => disk.files.mkdir('d').then(() => disk.files.write('a', 'a1')));
+    await disk.chat('t2', () => disk.files.write('d/x', 'x'));
+    await disk.rollbackTurn('t1');
+    disk.put('a', '手改的');
+    expect((await disk.undoTurn('t1')).conflicts).toEqual(['a']);
+    expect(await disk.rollbackTurn('t2')).toEqual({ tree: { a: '手改的', 'd/': null }, ...none });
+  });
+
   it('时钟往回拨过之后，目录改名的一轮单独回滚，下一轮在改过的名下新建，再单独回滚：新建的删掉，原来的不动', async () => {
     disk.put('d/x', '原有的');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);

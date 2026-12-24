@@ -1022,7 +1022,9 @@ describe('时间线', () => {
       await toasts.findByText('有 3 处没能撤销：/w/a.ts（被占用）、/w/e.ts（没有权限）、撤销记录没清掉')
     ).closest('.toast') as HTMLElement;
     expect(within(failed).getByRole('link', { name: '查看日志' }).getAttribute('href')).toContain('zz-checkpoints');
-    const changed = toasts.getByText(/有 1 个文件之后又被改过，没有动：\/w\/d\.ts/).closest('.toast') as HTMLElement;
+    const changed = toasts
+      .getByText(/有 1 个文件之后又被改过，没有动：\/w\/d\.ts。要拿回旧的一份/)
+      .closest('.toast') as HTMLElement;
     expect(within(changed).queryByRole('link', { name: '查看日志' })).toBeNull();
   });
 

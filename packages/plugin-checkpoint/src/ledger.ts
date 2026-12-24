@@ -69,7 +69,7 @@ export interface FileChange {
 
 let latest = 0;
 /** 此刻（毫秒），一个进程里一次比一次晚：各份记录的改动合在一起按它排，同一毫秒里做的、时钟往回拨过的也分得出先后 */
-function stamp(): number {
+export function stamp(): number {
   latest = Math.max(Date.now(), latest + 1);
   return latest;
 }
@@ -121,11 +121,11 @@ function movesOf(items: readonly Item[]): (path: string) => string {
   return path => moved.get(path) ?? spread(path).at(-1)!;
 }
 
-/** 一轮的记录；undo 是单独回滚过它的撤销记录，rolledAt 是回滚完的时刻 */
+/** 一轮的记录；undo 是单独回滚过它的撤销记录，rolledAt 是回滚完的时刻，undone 是已经撤销过了 */
 interface Turn {
   startedAt: number;
   items: Item[];
-  undo?: { rolledAt: number; items: Item[] };
+  undo?: { rolledAt: number; items: Item[]; undone?: true };
 }
 
 /**
@@ -144,7 +144,8 @@ export function afterRollbacks(
     undone.reduce((at, { rolledAt, moved }) => (rolledAt <= startedAt ? at : moved(at)), path);
   /** 没撤完的各处，那几轮之前有没有：几轮都动过的照最早的 */
   const left = new Map<string, { was: boolean; mode?: number }>();
-  for (const { startedAt, items, undo } of earlier) {
+  for (const { startedAt, items, undo: record } of earlier) {
+    const undo = record?.undone ? undefined : record;
     const homes = items.map(({ home }) => home && now(home, startedAt));
     if (undo) {
       undone.push({ rolledAt: undo.rolledAt, moved: movesOf(undo.items) });
