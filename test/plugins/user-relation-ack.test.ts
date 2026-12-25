@@ -12,7 +12,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
-import userRelationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import userRelationPlugin, { type RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import type { EvictionConfig } from '../../packages/plugin-user-relation/src/utils.js';
 import { localize, resolveText } from '../../packages/schema-i18n/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
@@ -20,7 +20,6 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
-import { makeService } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -486,42 +485,6 @@ describe('/relation consolidation-status 按会话的语言', () => {
       `最近一次整理：2026/10/29 06:05:03（触发方式：API 调用）\n${COUNTED}，重复事件候选 0（合并 13），模型通过 9 否决 10 摘要重写 11`,
     ]);
   });
-});
-
-it.each([
-  'forget-me',
-  'compress',
-  'maintain',
-])('/relation %s 读图之后换了记忆服务：改的仍是读到的那份图', async command => {
-  const graphs = await Promise.all([makeService(), makeService()]);
-  for (const { service } of graphs) await service.observePerson('onebot', '30001');
-  const [first, second] = graphs;
-  let selected = first.mem;
-  const store = new RelationStore({ list: () => [{ selected: true, use: selected }] } as never, silentLogger());
-  const load = store.loadAll.bind(store);
-  vi.spyOn(store, 'loadAll').mockImplementationOnce(async () => {
-    const graph = await load();
-    selected = second.mem;
-    return graph;
-  });
-  const registry = new CommandRegistry(silentLogger(), ref(), ref());
-  registry.setExecutionGuard(async () => ({ ok: true }));
-  registerRelationCommands(
-    {
-      commands: registry,
-      gateway: ref(),
-      llm: ref(),
-      logger: silentLogger(),
-      authority: ref(),
-      inRange: (graph: unknown) => graph,
-    } as never,
-    new RelationService(store, silentLogger()),
-    { eviction: { maxPersons: 0, maxEvents: 0, maxEntities: 0, maxEdges: 0 } } as never,
-  );
-  const people = [{ platform: 'onebot', userId: '30001' }];
-  await registry.run('relation', { sessionId: GROUP, platform: 'onebot', people, args: [command], raw: '' });
-  const left = await Promise.all(graphs.map(async ({ service }) => (await service.loadAll()).persons.length));
-  expect(left).toEqual([0, 1]);
 });
 
 describe('/relation cleanup', () => {

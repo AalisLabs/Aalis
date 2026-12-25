@@ -44,6 +44,7 @@ import { WellKnownMetadataKeys } from '../../packages/schema-message/src/index.j
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { fieldsPlugin } from '../fixtures/session-settings.js';
 import { lastSaid } from '../fixtures/turn-input.js';
+import { addPersonEventEdge, addPersonPersonEdge, createEvent, observePerson } from '../fixtures/user-relation.js';
 import {
   aria,
   attentionRows,
@@ -437,16 +438,16 @@ const relationPages = definePlugin({
   uses: { webui: webuiServer, memory, logger },
   async apply({ webui, memory, logger }) {
     const service = new RelationService(new RelationStore(memory, silentLogger()), silentLogger());
-    const alice = await service.observePerson('onebot', 'u1', 'Alice');
-    const bob = await service.observePerson('onebot', 'u2', 'Bob');
-    const event = await service.createEvent({
+    const alice = await observePerson(service, 'onebot', 'u1', 'Alice');
+    const bob = await observePerson(service, 'onebot', 'u2', 'Bob');
+    const event = await createEvent(service, {
       title: '周末爬山',
       category: 'collaboration',
       sessionScope: 'global',
       evidence: [],
     });
-    await service.addPersonEventEdge({ fromPersonId: alice.id, toEventId: event.id, role: 'initiator', evidence: [] });
-    await service.addPersonPersonEdge({ fromPersonId: alice.id, toPersonId: bob.id, relationType: 'friend' });
+    await addPersonEventEdge(service, { fromPersonId: alice.id, toEventId: event.id, role: 'initiator', evidence: [] });
+    await addPersonPersonEdge(service, { fromPersonId: alice.id, toPersonId: bob.id, relationType: 'friend' });
     registerRelationPages(webui.use, service, logger.use, 90);
   },
 });

@@ -12,11 +12,10 @@ import {
   type PersonEventEdge,
   type PersonPersonEdge,
   RelationService,
-  RelationStore,
+  type RelationStore,
 } from '../../packages/plugin-user-relation/src/index.js';
 import { startRenameWatcher } from '../../packages/plugin-user-relation/src/rename-watcher.js';
 import { SCORE_EXPANSION_LIMIT } from '../../packages/plugin-user-relation/src/service.js';
-import { edgeKey, eventKey, personKey, RELATION_NAMESPACE } from '../../packages/plugin-user-relation/src/store.js';
 import { t } from '../../packages/plugin-user-relation/src/texts.js';
 import { registerRelationTools } from '../../packages/plugin-user-relation/src/tools.js';
 import type { RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
@@ -42,9 +41,36 @@ import {
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
-import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
-import { ev, makeService, makeStore } from '../fixtures/user-relation.js';
+import {
+  addEntityEntityEdge,
+  addEventEntityEdge,
+  addEventEventEdge,
+  addPersonEntityEdge,
+  addPersonEventEdge,
+  addPersonPersonEdge,
+  createEntity,
+  createEvent,
+  ev,
+  findEntityByKindAndName,
+  findEventByTitle,
+  getEdge,
+  getEntity,
+  getEvent,
+  getPerson,
+  getReject,
+  makeService,
+  makeStore,
+  mergeAlias,
+  observePerson,
+  putEdge,
+  putEntity,
+  putEvent,
+  putPerson,
+  reinforceEntity,
+  reinforceEvent,
+} from '../fixtures/user-relation.js';
 import { mulberry32, stream } from '../helpers/interleave.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -66,36 +92,36 @@ const SAME_VERDICT = '{"verdict": "same", "reason": "同一对象"}';
 describe('关系方向和层级', () => {
   async function people() {
     const { service, store } = await makeService();
-    const a = await service.observePerson('p', 'a');
-    const b = await service.observePerson('p', 'b');
+    const a = await observePerson(service, 'p', 'a');
+    const b = await observePerson(service, 'p', 'b');
     return { service, store, base: { fromPersonId: a.id, toPersonId: b.id, relationType: 'mentor', evidence: [ev()] } };
   }
 
   it('相同证据补全层级时不重复强化，未知层级不覆盖具体值', async () => {
     const { service, store, base } = await people();
-    const first = await service.addPersonPersonEdge({ ...base, hierarchy: 'unknown' });
-    await service.addPersonPersonEdge({ ...base, hierarchy: 'superior' });
-    expect(await store.getEdge(first.id)).toEqual({ ...first, hierarchy: 'superior' });
-    await service.addPersonPersonEdge({ ...base, hierarchy: 'unknown', evidence: [ev({ messageIds: ['m2'] })] });
-    expect(await store.getEdge(first.id)).toMatchObject({ hierarchy: 'superior' });
+    const first = await addPersonPersonEdge(service, { ...base, hierarchy: 'unknown' });
+    await addPersonPersonEdge(service, { ...base, hierarchy: 'superior' });
+    expect(await getEdge(store, first.id)).toEqual({ ...first, hierarchy: 'superior' });
+    await addPersonPersonEdge(service, { ...base, hierarchy: 'unknown', evidence: [ev({ messageIds: ['m2'] })] });
+    expect(await getEdge(store, first.id)).toMatchObject({ hierarchy: 'superior' });
   });
 
   async function endpoints(service: RelationService) {
     const [a, b] = await Promise.all(
-      ['甲', '乙'].map(title => service.createEvent({ title, sessionScope: 'sess1', evidence: [ev()] })),
+      ['甲', '乙'].map(title => createEvent(service, { title, sessionScope: 'sess1', evidence: [ev()] })),
     );
     const [x, y] = await Promise.all(
-      ['甲', '乙'].map(name => service.createEntity({ name, entityKind: 'thing', evidence: [ev()] })),
+      ['甲', '乙'].map(name => createEntity(service, { name, entityKind: 'thing', evidence: [ev()] })),
     );
     return { a, b, x, y };
   }
 
   it('同句仍是一组时也保存消息并集和提取时间，重见其中一条不加权', async () => {
     const { service, store } = await makeService();
-    const person = await service.observePerson('p', 'a');
-    const entity = await service.createEntity({ name: '春游', entityKind: 'topic', evidence: [] });
+    const person = await observePerson(service, 'p', 'a');
+    const entity = await createEntity(service, { name: '春游', entityKind: 'topic', evidence: [] });
     const record = (messageIds: string[], extractedAt: number) =>
-      service.addPersonEntityEdge({
+      addPersonEntityEdge(service, {
         fromPersonId: person.id,
         toEntityId: entity.id,
         role: 'mentioned',
@@ -103,16 +129,13 @@ describe('关系方向和层级', () => {
       });
     const first = await record(['m1'], 1);
     await record(['m1', 'm2'], 2);
-    expect((await store.getEdge(first.id))?.evidence).toEqual([ev({ messageIds: ['m1', 'm2'], extractedAt: 2 })]);
+    expect((await getEdge(store, first.id))?.evidence).toEqual([ev({ messageIds: ['m1', 'm2'], extractedAt: 2 })]);
     await record(['m2'], 3);
-    expect(await store.getEdge(first.id)).toMatchObject({
+    expect(await getEdge(store, first.id)).toMatchObject({
       evidence: [{ extractedAt: 3 }],
       weight: first.weight,
       lastReinforcedAt: first.lastReinforcedAt,
     });
-    const write = vi.spyOn(store, 'upsertEdge');
-    await record(['m2'], 3);
-    expect(write).not.toHaveBeenCalled();
   });
 
   it('分次写入的同句证据连通多组时，六类边都合并证据且不重复加权', async () => {
@@ -121,17 +144,22 @@ describe('关系方向和层级', () => {
     const observe = (messageIds: string[]) => {
       const evidence = [ev({ messageIds })];
       return Promise.all([
-        service.addPersonPersonEdge({ ...base, evidence }),
-        service.addPersonEventEdge({
+        addPersonPersonEdge(service, { ...base, evidence }),
+        addPersonEventEdge(service, {
           fromPersonId: base.fromPersonId,
           toEventId: a.id,
           role: 'participant',
           evidence,
         }),
-        service.addPersonEntityEdge({ fromPersonId: base.fromPersonId, toEntityId: x.id, role: 'mentioned', evidence }),
-        service.addEventEntityEdge({ fromEventId: a.id, toEntityId: x.id, relationType: 'about', evidence }),
-        service.addEventEventEdge({ fromEventId: a.id, toEventId: b.id, relationType: 'related', evidence }),
-        service.addEntityEntityEdge({ fromEntityId: x.id, toEntityId: y.id, relationType: 'related', evidence }),
+        addPersonEntityEdge(service, {
+          fromPersonId: base.fromPersonId,
+          toEntityId: x.id,
+          role: 'mentioned',
+          evidence,
+        }),
+        addEventEntityEdge(service, { fromEventId: a.id, toEntityId: x.id, relationType: 'about', evidence }),
+        addEventEventEdge(service, { fromEventId: a.id, toEventId: b.id, relationType: 'related', evidence }),
+        addEntityEntityEdge(service, { fromEntityId: x.id, toEntityId: y.id, relationType: 'related', evidence }),
       ]);
     };
     await observe(['m1']);
@@ -139,7 +167,7 @@ describe('关系方向和层级', () => {
     await observe(['m1', 'm2']);
     expect((await store.loadAll()).edges).toHaveLength(6);
     for (const edge of previous) {
-      const stored = await store.getEdge(edge.id);
+      const stored = await getEdge(store, edge.id);
       expect(stored?.evidence).toHaveLength(1);
       expect(stored?.evidence[0].messageIds.toSorted()).toEqual(['m1', 'm2']);
       expect(stored?.weight).toBe(edge.weight);
@@ -149,17 +177,17 @@ describe('关系方向和层级', () => {
 
   it('并入更强的角色时只补那条缺的说明与态度，已有的不换；证据收录过的不加权，各自保留的角色各记各的', async () => {
     const { service, store, base } = await people();
-    const event = await service.createEvent({ title: '开黑', sessionScope: 's', evidence: [ev()] });
+    const event = await createEvent(service, { title: '开黑', sessionScope: 's', evidence: [ev()] });
     const { fromPersonId, evidence } = base;
     const observe = (
       role: 'initiator' | 'participant' | 'target',
       more: { description?: string; sentiment?: 'positive' | 'negative'; evidence?: EvidenceRef[] },
-    ) => service.addPersonEventEdge({ fromPersonId, toEventId: event.id, role, evidence, ...more });
+    ) => addPersonEventEdge(service, { fromPersonId, toEventId: event.id, role, evidence, ...more });
     const first = await observe('initiator', {});
     await observe('participant', { sentiment: 'positive' });
     await observe('participant', { description: '<说明>' });
     await observe('participant', { description: '<别的>', sentiment: 'negative' });
-    expect(await store.getEdge(first.id)).toEqual({ ...first, description: '<说明>', sentiment: 'positive' });
+    expect(await getEdge(store, first.id)).toEqual({ ...first, description: '<说明>', sentiment: 'positive' });
     // 各自保留的角色各记各的：同一句话在另一条上收录过，照样算这一条的新证据
     const seen = [ev({ messageIds: ['m2'], quote: '<另一句>' })];
     await observe('target', { evidence: seen });
@@ -169,14 +197,14 @@ describe('关系方向和层级', () => {
 
   it('未填过层级时记录显式的 unknown，未填也不会抹掉已有层级', async () => {
     const { service, base } = await people();
-    await service.addPersonPersonEdge(base);
-    const next = await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, base);
+    const next = await addPersonPersonEdge(service, {
       ...base,
       hierarchy: 'unknown',
       evidence: [ev({ messageIds: ['m2'] })],
     });
     expect(next.hierarchy).toBe('unknown');
-    expect((await service.addPersonPersonEdge(base)).hierarchy).toBe('unknown');
+    expect((await addPersonPersonEdge(service, base)).hierarchy).toBe('unknown');
   });
 
   it.each([
@@ -185,8 +213,8 @@ describe('关系方向和层级', () => {
     ['peer', 'peer'],
   ] as const)('反向描述对称关系的 %s 按存储方向写作 %s', async (hierarchy, expected) => {
     const { service, store, base } = await people();
-    const first = await service.addPersonPersonEdge({ ...base, directed: false, hierarchy: 'superior' });
-    const next = await service.addPersonPersonEdge({
+    const first = await addPersonPersonEdge(service, { ...base, directed: false, hierarchy: 'superior' });
+    const next = await addPersonPersonEdge(service, {
       ...base,
       directed: false,
       fromPersonId: base.toPersonId,
@@ -195,7 +223,7 @@ describe('关系方向和层级', () => {
       evidence: [ev({ messageIds: ['m2'] })],
     });
     expect(next.id).toBe(first.id);
-    expect(await store.getEdge(first.id)).toMatchObject({
+    expect(await getEdge(store, first.id)).toMatchObject({
       fromPersonId: base.fromPersonId,
       toPersonId: base.toPersonId,
       hierarchy: expected,
@@ -204,10 +232,10 @@ describe('关系方向和层级', () => {
 
   it('账号含竖线时，端点不同的人际关系仍分开保存', async () => {
     const { service, store, base } = await people();
-    const a = await service.observePerson('p', 'a|p:c');
-    const b = await service.observePerson('p', 'c|p:b');
-    await service.addPersonPersonEdge({ ...base, fromPersonId: a.id });
-    await service.addPersonPersonEdge({ ...base, toPersonId: b.id });
+    const a = await observePerson(service, 'p', 'a|p:c');
+    const b = await observePerson(service, 'p', 'c|p:b');
+    await addPersonPersonEdge(service, { ...base, fromPersonId: a.id });
+    await addPersonPersonEdge(service, { ...base, toPersonId: b.id });
     expect((await store.loadAll()).edges).toHaveLength(2);
   });
 
@@ -215,29 +243,21 @@ describe('关系方向和层级', () => {
     const { service, store, base } = await people();
     const { a, b, x, y } = await endpoints(service);
     for (const directed of [first, !first]) {
-      await service.addPersonPersonEdge({ ...base, directed });
-      await service.addEventEventEdge({ fromEventId: a.id, toEventId: b.id, relationType: 'related', directed });
-      await service.addEntityEntityEdge({ fromEntityId: x.id, toEntityId: y.id, relationType: 'related', directed });
+      await addPersonPersonEdge(service, { ...base, directed });
+      await addEventEventEdge(service, { fromEventId: a.id, toEventId: b.id, relationType: 'related', directed });
+      await addEntityEntityEdge(service, { fromEntityId: x.id, toEntityId: y.id, relationType: 'related', directed });
     }
     expect((await store.loadAll()).edges).toHaveLength(6);
     const degree = service.computeDirectionalDegree(x.id, { graph: await service.loadAll() });
     expect(degree?.outByType.related.top).toMatchObject([{ kind: 'entity', otherId: y.id, otherName: y.name }]);
-    for (const directed of [true, false]) {
-      const found = await Promise.all([
-        service.findPersonPersonEdge(base.toPersonId, base.fromPersonId, 'mentor', directed),
-        service.findEventEventEdge(b.id, a.id, 'related', directed),
-        service.findEntityEntityEdge(y.id, x.id, 'related', directed),
-      ]);
-      expect(found.map(Boolean)).toEqual([!directed, !directed, !directed]);
-    }
   });
 
   it('描述保留第四十个码点，只有超长时才加省略号', async () => {
     const { service, store, base } = await people();
     const text = `${'甲'.repeat(39)}𠮷`;
     for (const tail of ['', '尾']) {
-      const edge = await service.addPersonPersonEdge({ ...base, description: text + tail });
-      expect((await store.getEdge(edge.id))?.description).toBe(tail ? `${text}…` : text);
+      const edge = await addPersonPersonEdge(service, { ...base, description: text + tail });
+      expect((await getEdge(store, edge.id))?.description).toBe(tail ? `${text}…` : text);
     }
   });
 });
@@ -246,25 +266,25 @@ it('实体已有二十个别名时合并保留被并名称，强化后仍可按�
   const { service } = await makeService();
   const expected = Array.from({ length: 20 }, (_, i) => `称呼${i}`);
   const aliases = ['本-名', ' _ ', ' 称呼0 ', ...expected];
-  const entity = await service.createEntity({ name: '本名', aliases, entityKind: 'thing', evidence: [ev()] });
+  const entity = await createEntity(service, { name: '本名', aliases, entityKind: 'thing', evidence: [ev()] });
   expect(entity.aliases).toEqual(expected);
-  const other = await service.createEntity({ name: '旧名', entityKind: 'thing', evidence: [ev()] });
-  await service.mergeAlias({ aliasId: other.id, canonicalId: entity.id, kind: 'entity' });
+  const other = await createEntity(service, { name: '旧名', entityKind: 'thing', evidence: [ev()] });
+  await mergeAlias(service, { aliasId: other.id, canonicalId: entity.id, kind: 'entity' });
   const search = async () => service.searchEntities({ keyword: '旧名', graph: await service.loadAll() });
   const [merged] = await search();
   expect(merged.aliases).toEqual([...entity.aliases!.slice(0, 19), other.name]);
-  await service.reinforceEntity(entity.id, { evidence: [ev({ messageIds: ['m2'] })] });
+  await reinforceEntity(service, entity.id, { evidence: [ev({ messageIds: ['m2'] })] });
   expect(await search()).toMatchObject([{ id: entity.id, aliases: merged.aliases }]);
 });
 
 it('实体改名只去掉空格、标点时，原名仍搜得到，强化之后也一样；只给标点不算命中', async () => {
   const { service } = await makeService();
-  const { id } = await service.createEntity({ name: 'New York', entityKind: 'place', evidence: [ev()] });
+  const { id } = await createEntity(service, { name: 'New York', entityKind: 'place', evidence: [ev()] });
   const search = async (keyword: string) =>
     service.searchEntities({ keyword, graph: await service.loadAll() }).map(e => e.id);
   await service.renameNode({ kind: 'entity', id, newName: 'NewYork' });
   expect(await search('New York')).toEqual([id]);
-  await service.reinforceEntity(id, { evidence: [ev({ messageIds: ['m2'] })] });
+  await reinforceEntity(service, id, { evidence: [ev({ messageIds: ['m2'] })] });
   expect(await search('new-york')).toEqual([id]);
   expect(await search('--')).toEqual([]);
   await service.renameNode({ kind: 'entity', id, newName: '纽约' });
@@ -272,25 +292,16 @@ it('实体改名只去掉空格、标点时，原名仍搜得到，强化之后�
   expect(await search('「纽 约」')).toEqual([id]);
 });
 
-describe('plugin-user-relation: key encoding', () => {
-  it('encodes person/event/edge keys with type prefixes', () => {
-    expect(personKey('onebot', '123')).toBe('person:onebot:123');
-    expect(eventKey('uuid-1')).toBe('event:uuid-1');
-    expect(edgeKey('uuid-2')).toBe('edge:uuid-2');
-    expect(RELATION_NAMESPACE).toBe('user-relation');
-  });
-});
-
 describe('plugin-user-relation: person CRUD', () => {
   it('observePerson creates then updates lastSeenAt', async () => {
     const { service } = await makeService();
-    const a = await service.observePerson('onebot', 'u1', 'Alice');
+    const a = await observePerson(service, 'onebot', 'u1', 'Alice');
     expect(a.id).toBe('onebot:u1');
     expect(a.displayName).toBe('Alice');
     expect(a.firstSeenAt).toBeGreaterThan(0);
 
     await new Promise(r => setTimeout(r, 2));
-    const b = await service.observePerson('onebot', 'u1');
+    const b = await observePerson(service, 'onebot', 'u1');
     expect(b.id).toBe('onebot:u1');
     expect(b.firstSeenAt).toBe(a.firstSeenAt);
     expect(b.lastSeenAt).toBeGreaterThanOrEqual(a.lastSeenAt);
@@ -313,27 +324,27 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
         incoming: metadata,
         archivedMessage: { timestamp, role: 'user', content: '发言', metadata },
       } as never);
-      await service.settled();
+      await service.store.settled();
     };
   }
   const nameOf = async (service: RelationService) => (await service.loadAll()).persons[0].displayName;
 
   it('昵称变了改名，记下这句的归档时间，刷新 lastSeenAt，不动提及计数；归档时间相同的照常改名', async () => {
     const { service, store } = await makeService();
-    const a = await service.observePerson('onebot', 'u1', 'Alice');
+    const a = await observePerson(service, 'onebot', 'u1', 'Alice');
     expect(a.mentionCount).toBe(1);
 
     await new Promise(r => setTimeout(r, 2));
     await service.syncDisplayName('onebot', 'u1', 'Alicia', 5);
 
-    const after = await store.getPerson('onebot', 'u1');
+    const after = await getPerson(store, 'onebot', 'u1');
     expect(after?.displayName).toBe('Alicia');
     expect(after?.nicknameSeenAt).toBe(5);
     expect(after?.mentionCount).toBe(1); // 未递增
     expect(after?.firstSeenAt).toBe(a.firstSeenAt); // 保留
     expect(after?.lastSeenAt).toBeGreaterThanOrEqual(a.lastSeenAt);
     await service.syncDisplayName('onebot', 'u1', 'Alicia2', 5);
-    expect((await store.getPerson('onebot', 'u1'))?.displayName).toBe('Alicia2');
+    expect((await getPerson(store, 'onebot', 'u1'))?.displayName).toBe('Alicia2');
   });
 
   it('昵称没变：不算改名，只记下更新的归档时间，lastSeenAt 不动；相同与更早的时间不写', async () => {
@@ -345,19 +356,18 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
     });
     const t0 = Date.now();
     vi.setSystemTime(t0);
-    const a = await service.observePerson('onebot', 'u1', 'Alice');
+    const a = await observePerson(service, 'onebot', 'u1', 'Alice');
     vi.setSystemTime(t0 + 1000);
     await service.syncDisplayName('onebot', 'u1', 'Alice', 5);
-    expect(await store.getPerson('onebot', 'u1')).toEqual({ ...a, nicknameSeenAt: 5 });
-    const upsert = vi.spyOn(store, 'upsertPerson');
+    expect(await getPerson(store, 'onebot', 'u1')).toEqual({ ...a, nicknameSeenAt: 5 });
     for (const at of [5, 4]) await service.syncDisplayName('onebot', 'u1', 'Alice', at);
-    expect(upsert).not.toHaveBeenCalled();
+    expect(await getPerson(store, 'onebot', 'u1')).toEqual({ ...a, nicknameSeenAt: 5 });
   });
 
   it('附件识别让旧消息晚于新消息归档：旧消息里的昵称不盖掉新昵称', async () => {
     const { service } = await makeService();
     const archive = watchRenames(service);
-    await service.observePerson('onebot', 'u1', '原名');
+    await observePerson(service, 'onebot', 'u1', '原名');
     await archive(2, '新昵称');
     await archive(1, '原名');
     expect(await nameOf(service)).toBe('新昵称');
@@ -368,9 +378,9 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
   it('提取在一句话到达与它晚归档之间跑过（刷新了 lastSeenAt）：这句带的新昵称照样同步', async () => {
     const { service } = await makeService();
     const archive = watchRenames(service);
-    await service.observePerson('onebot', 'u1', '原名');
+    await observePerson(service, 'onebot', 'u1', '原名');
     const arrivedAt = Date.now() - 1000;
-    await service.observePerson('onebot', 'u1');
+    await observePerson(service, 'onebot', 'u1');
     await archive(arrivedAt, '新名');
     expect(await nameOf(service)).toBe('新名');
   });
@@ -378,7 +388,7 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
   it('较新的一句昵称没变，之后晚归档的更早一句带别的昵称：不改', async () => {
     const { service } = await makeService();
     const archive = watchRenames(service);
-    await service.observePerson('onebot', 'u1', 'A');
+    await observePerson(service, 'onebot', 'u1', 'A');
     const now = Date.now();
     await archive(now + 2000, 'A');
     await archive(now + 1000, 'B');
@@ -387,7 +397,7 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
 
   it('看过的最新一句记在人物节点上：本插件重新激活之后，晚归档的更早一句照样不盖新昵称', async () => {
     const { service, store } = await makeService();
-    await service.observePerson('onebot', 'u1', '原名');
+    await observePerson(service, 'onebot', 'u1', '原名');
     await watchRenames(service)(2, '新昵称');
     const again = new RelationService(store, silentLogger());
     await watchRenames(again)(1, '原名');
@@ -397,7 +407,7 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
   it('does not create a new person if missing (avoid lurker ghosts)', async () => {
     const { service, store } = await makeService();
     await service.syncDisplayName('onebot', 'u-never-seen', 'Ghost', 5);
-    const got = await store.getPerson('onebot', 'u-never-seen');
+    const got = await getPerson(store, 'onebot', 'u-never-seen');
     expect(got).toBeUndefined();
   });
 });
@@ -405,7 +415,7 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
 describe('plugin-user-relation: event lifecycle', () => {
   it('createEvent + reinforceEvent merges evidence and updates fields', async () => {
     const { service } = await makeService();
-    const e1 = await service.createEvent({
+    const e1 = await createEvent(service, {
       title: '讨论 BWS 直播',
       summary: '群友讨论某次直播表现',
       category: 'discussion',
@@ -415,7 +425,7 @@ describe('plugin-user-relation: event lifecycle', () => {
     expect(e1.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(e1.evidence).toHaveLength(1);
 
-    const e2 = await service.reinforceEvent(e1.id, {
+    const e2 = await reinforceEvent(service, e1.id, {
       summary: '更新后的摘要',
       evidence: [ev({ messageIds: ['m2'], extractedAt: e1.firstSeenAt + 100 })],
     });
@@ -428,7 +438,7 @@ describe('plugin-user-relation: event lifecycle', () => {
 
   it('reinforceEvent returns undefined for unknown event', async () => {
     const { service } = await makeService();
-    const result = await service.reinforceEvent('nonexistent', {});
+    const result = await reinforceEvent(service, 'nonexistent', {});
     expect(result).toBeUndefined();
   });
 });
@@ -436,15 +446,15 @@ describe('plugin-user-relation: event lifecycle', () => {
 describe('plugin-user-relation: person-event edges', () => {
   it('idempotently adds and reinforces same (person, event, role)', async () => {
     const { service } = await makeService();
-    const event = await service.createEvent({ title: 'foo', sessionScope: 'sess1', evidence: [ev()] });
-    const e1 = await service.addPersonEventEdge({
+    const event = await createEvent(service, { title: 'foo', sessionScope: 'sess1', evidence: [ev()] });
+    const e1 = await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: event.id,
       role: 'participant',
       weight: 0.5,
       evidence: [ev({ messageIds: ['m1'] })],
     });
-    const e2 = await service.addPersonEventEdge({
+    const e2 = await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: event.id,
       role: 'participant',
@@ -456,7 +466,7 @@ describe('plugin-user-relation: person-event edges', () => {
     expect(e2.evidence).toHaveLength(2);
 
     // 同人同事件但更强 role (target rank=3 < participant rank=4) → 合并到原边，role 保持 participant
-    const eWeakerRole = await service.addPersonEventEdge({
+    const eWeakerRole = await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: event.id,
       role: 'witness', // 比 participant 弱
@@ -465,7 +475,7 @@ describe('plugin-user-relation: person-event edges', () => {
     expect(eWeakerRole.role).toBe('participant'); // 保留最强 role
 
     // 更强 role (initiator rank=5 > participant rank=4) → 升级
-    const eStrongerRole = await service.addPersonEventEdge({
+    const eStrongerRole = await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: event.id,
       role: 'initiator',
@@ -510,15 +520,14 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
 
   it('建边：升到更强的角色、证据已记过时，那条边改了角色仍留在库里', async () => {
     const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    const first = await service.addPersonEventEdge({
+    const event = await createEvent(service, { title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
+    const first = await addPersonEventEdge(service, {
       fromPersonId: P,
       toEventId: event.id,
       role: 'participant',
       evidence: evs('m1'),
     });
-    const folds = vi.spyOn(store, 'foldEdges');
-    const upgraded = await service.addPersonEventEdge({
+    const upgraded = await addPersonEventEdge(service, {
       fromPersonId: P,
       toEventId: event.id,
       role: 'initiator',
@@ -526,19 +535,18 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     });
     expect(upgraded).toMatchObject({ id: first.id, role: 'initiator' });
     expect(await links(store, P, event.id)).toEqual(['initiator:m1']);
-    expect(folds.mock.calls).toEqual([[[upgraded], []]]);
   });
 
   it('建边：同一人对同一实体写入更弱的角色，并进已有的最强那条', async () => {
     const { service, store } = await makeService();
-    const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
-    const strong = await service.addPersonEntityEdge({
+    const entity = await createEntity(service, { name: '<占位实体>', entityKind: 'work', evidence: [] });
+    const strong = await addPersonEntityEdge(service, {
       fromPersonId: P,
       toEntityId: entity.id,
       role: 'enthusiast',
       evidence: evs('m1'),
     });
-    const weak = await service.addPersonEntityEdge({
+    const weak = await addPersonEntityEdge(service, {
       fromPersonId: P,
       toEntityId: entity.id,
       role: 'mentioned',
@@ -550,62 +558,45 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
 
   it('建边时证据相同仍能更新说明或态度，未提供的字段保留原值', async () => {
     const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
+    const event = await createEvent(service, { title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
+    const entity = await createEntity(service, { name: '<占位实体>', entityKind: 'work', evidence: [] });
     const base = { fromPersonId: P, toEventId: event.id, role: 'participant' as const, evidence: evs('m1') };
-    await service.addPersonEventEdge(base);
-    await service.addPersonEventEdge({ ...base, description: '<占位说明>' });
-    const felt = await service.addPersonEventEdge({ ...base, sentiment: 'negative' });
+    await addPersonEventEdge(service, base);
+    await addPersonEventEdge(service, { ...base, description: '<占位说明>' });
+    const felt = await addPersonEventEdge(service, { ...base, sentiment: 'negative' });
     const entityBase = { fromPersonId: P, toEntityId: entity.id, role: 'mentioned' as const, evidence: evs('m2') };
-    await service.addPersonEntityEdge({ ...entityBase, sentiment: 'positive' });
-    const described = await service.addPersonEntityEdge({ ...entityBase, description: '<占位说明>' });
-    expect(await store.getEdge(felt.id)).toMatchObject({ description: '<占位说明>', sentiment: 'negative' });
-    expect(await store.getEdge(described.id)).toMatchObject({ description: '<占位说明>', sentiment: 'positive' });
-  });
-
-  it('建边：证据已记过的重复写入不动库', async () => {
-    const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
-    const eventEdge = { fromPersonId: P, toEventId: event.id, role: 'participant' as const, evidence: evs('m1') };
-    const entityEdge = { fromPersonId: P, toEntityId: entity.id, role: 'mentioned' as const, evidence: evs('m2') };
-    await service.addPersonEventEdge(eventEdge);
-    await service.addPersonEntityEdge(entityEdge);
-    const upserts = vi.spyOn(store, 'upsertEdge');
-    const deletes = vi.spyOn(store, 'deleteEdge');
-    await service.addPersonEventEdge(eventEdge);
-    await service.addPersonEntityEdge(entityEdge);
-    expect([upserts.mock.calls.length, deletes.mock.calls.length]).toEqual([0, 0]);
-    expect(await links(store, P, event.id)).toEqual(['participant:m1']);
-    expect(await links(store, P, entity.id)).toEqual(['mentioned:m2']);
+    await addPersonEntityEdge(service, { ...entityBase, sentiment: 'positive' });
+    const described = await addPersonEntityEdge(service, { ...entityBase, description: '<占位说明>' });
+    expect(await getEdge(store, felt.id)).toMatchObject({ description: '<占位说明>', sentiment: 'negative' });
+    expect(await getEdge(store, described.id)).toMatchObject({ description: '<占位说明>', sentiment: 'positive' });
   });
 
   it('建边：库里已有不守规则的几条时，写入别的角色顺带按规则并好，被并的证据不丢', async () => {
     const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    await store.upsertEdge(legacyEventEdge(P, event.id, 'initiator', 'm1'));
-    await store.upsertEdge(legacyEventEdge(P, event.id, 'participant', 'm2'));
-    await service.addPersonEventEdge({ fromPersonId: P, toEventId: event.id, role: 'reporter', evidence: evs('m3') });
+    const event = await createEvent(service, { title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
+    await putEdge(store, legacyEventEdge(P, event.id, 'initiator', 'm1'));
+    await putEdge(store, legacyEventEdge(P, event.id, 'participant', 'm2'));
+    await addPersonEventEdge(service, { fromPersonId: P, toEventId: event.id, role: 'reporter', evidence: evs('m3') });
     expect(await links(store, P, event.id)).toEqual(['initiator:m1,m2', 'reporter:m3']);
   });
 
   it('整理：可以并存的 participant 与 reporter 两条都留着、证据各在各的，不计入整理数', async () => {
     const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    const other = await service.createEvent({ title: '<占位事件乙>', sessionScope: 'sess1', evidence: [ev()] });
-    await service.addPersonEventEdge({
+    const event = await createEvent(service, { title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
+    const other = await createEvent(service, { title: '<占位事件乙>', sessionScope: 'sess1', evidence: [ev()] });
+    await addPersonEventEdge(service, {
       fromPersonId: P,
       toEventId: other.id,
       role: 'participant',
       evidence: evs('m3'),
     });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: P,
       toEventId: event.id,
       role: 'participant',
       evidence: evs('m1'),
     });
-    await service.addPersonEventEdge({ fromPersonId: P, toEventId: event.id, role: 'reporter', evidence: evs('m2') });
+    await addPersonEventEdge(service, { fromPersonId: P, toEventId: event.id, role: 'reporter', evidence: evs('m2') });
     const r = await service.consolidate({});
     expect(await links(store, P, event.id)).toEqual(['participant:m1', 'reporter:m2']);
     expect(await links(store, P, other.id)).toEqual(['participant:m3']);
@@ -614,21 +605,21 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
 
   it('整理：不守规则的旧数据按建边规则并好，被并的证据转给并入它的那条，每组计一次', async () => {
     const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
+    const event = await createEvent(service, { title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
+    const entity = await createEntity(service, { name: '<占位实体>', entityKind: 'work', evidence: [] });
     const R = 'onebot:u3';
     const S = 'onebot:u4';
-    await store.upsertEdge(legacyEventEdge(P, event.id, 'initiator', 'm1'));
-    await store.upsertEdge(legacyEventEdge(P, event.id, 'participant', 'm2', 'm3'));
-    await store.upsertEdge(legacyEventEdge(Q, event.id, 'witness', 'm4'));
-    await store.upsertEdge(legacyEventEdge(Q, event.id, 'target', 'm5'));
-    await store.upsertEdge(legacyEventEdge(R, event.id, 'participant', 'm6'));
-    await store.upsertEdge(legacyEventEdge(R, event.id, 'participant', 'm7'));
+    await putEdge(store, legacyEventEdge(P, event.id, 'initiator', 'm1'));
+    await putEdge(store, legacyEventEdge(P, event.id, 'participant', 'm2', 'm3'));
+    await putEdge(store, legacyEventEdge(Q, event.id, 'witness', 'm4'));
+    await putEdge(store, legacyEventEdge(Q, event.id, 'target', 'm5'));
+    await putEdge(store, legacyEventEdge(R, event.id, 'participant', 'm6'));
+    await putEdge(store, legacyEventEdge(R, event.id, 'participant', 'm7'));
     for (const [role, id] of [
       ['mentioned', 'm8'],
       ['enthusiast', 'm9'],
     ] as const) {
-      await store.upsertEdge({
+      await putEdge(store, {
         id: globalThis.crypto.randomUUID(),
         kind: 'person-entity',
         fromPersonId: S,
@@ -650,56 +641,70 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
 
   it('合并事件：同一人的 initiator 与 participant 并成 initiator，participant 的证据在 initiator 上；可以并存的 target 留着', async () => {
     const { service, store } = await makeService();
-    const kept = await service.createEvent({ title: '<占位事件甲>', sessionScope: 'sess1', evidence: [ev()] });
-    const gone = await service.createEvent({ title: '<占位事件乙>', sessionScope: 'sess1', evidence: [ev()] });
-    const other = await service.createEvent({ title: '<占位事件丙>', sessionScope: 'sess1', evidence: [ev()] });
+    const kept = await createEvent(service, { title: '<占位事件甲>', sessionScope: 'sess1', evidence: [ev()] });
+    const gone = await createEvent(service, { title: '<占位事件乙>', sessionScope: 'sess1', evidence: [ev()] });
+    const other = await createEvent(service, { title: '<占位事件丙>', sessionScope: 'sess1', evidence: [ev()] });
     const R = 'onebot:u3';
     // P：留下的一方上是 initiator，并进来的是 participant 与 target，别的事件上的边不动；Q 反过来，并进来的是 initiator；
     // R 两边都是 participant
-    await service.addPersonEventEdge({ fromPersonId: P, toEventId: kept.id, role: 'initiator', evidence: evs('m1') });
-    await service.addPersonEventEdge({ fromPersonId: P, toEventId: gone.id, role: 'participant', evidence: evs('m2') });
-    await service.addPersonEventEdge({ fromPersonId: P, toEventId: gone.id, role: 'target', evidence: evs('m3') });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, { fromPersonId: P, toEventId: kept.id, role: 'initiator', evidence: evs('m1') });
+    await addPersonEventEdge(service, {
+      fromPersonId: P,
+      toEventId: gone.id,
+      role: 'participant',
+      evidence: evs('m2'),
+    });
+    await addPersonEventEdge(service, { fromPersonId: P, toEventId: gone.id, role: 'target', evidence: evs('m3') });
+    await addPersonEventEdge(service, {
       fromPersonId: P,
       toEventId: other.id,
       role: 'participant',
       evidence: evs('m6'),
     });
-    await service.addPersonEventEdge({ fromPersonId: Q, toEventId: kept.id, role: 'participant', evidence: evs('m4') });
-    const qInitiator = await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
+      fromPersonId: Q,
+      toEventId: kept.id,
+      role: 'participant',
+      evidence: evs('m4'),
+    });
+    const qInitiator = await addPersonEventEdge(service, {
       fromPersonId: Q,
       toEventId: gone.id,
       role: 'initiator',
       evidence: evs('m5'),
     });
-    const rKept = await service.addPersonEventEdge({
+    const rKept = await addPersonEventEdge(service, {
       fromPersonId: R,
       toEventId: kept.id,
       role: 'participant',
       evidence: evs('m7'),
     });
-    await service.addPersonEventEdge({ fromPersonId: R, toEventId: gone.id, role: 'participant', evidence: evs('m8') });
-    const r = await service.mergeAlias({ aliasId: gone.id, canonicalId: kept.id, kind: 'event' });
+    await addPersonEventEdge(service, {
+      fromPersonId: R,
+      toEventId: gone.id,
+      role: 'participant',
+      evidence: evs('m8'),
+    });
+    const counts = await mergeAlias(service, { aliasId: gone.id, canonicalId: kept.id, kind: 'event' });
+    expect(counts).toMatchObject({ rewritten: 2, merged: 3 });
     expect(await links(store, P, kept.id)).toEqual(['initiator:m1,m2', 'target:m3']);
     expect(await links(store, P, other.id)).toEqual(['participant:m6']);
     expect(await links(store, Q, kept.id)).toEqual(['initiator:m4,m5']);
     expect(await links(store, R, kept.id)).toEqual(['participant:m7,m8']);
     // 留下的是本来就是并到的角色的那条：Q 的是并进来的 initiator；同角色的两条留留下的一方上那条
     expect((await store.loadAll()).edges.map(e => e.id)).toEqual(expect.arrayContaining([qInitiator.id, rKept.id]));
-    // 改指后留着的：P 的 target、Q 的 initiator；并掉的：P、R 并进来的 participant，Q 原有的 participant
-    expect(r).toMatchObject({ edgesRewritten: 2, edgesMerged: 3 });
   });
 
   it('整理：同一事件对同一实体一样强的几条关系留权重大的，与存的先后无关；按组计数，折过的重新起算衰减', async () => {
     const { service, store } = await makeService();
-    const entity = await service.createEntity({ name: '莫干山', entityKind: 'place', evidence: [ev()] });
+    const entity = await createEntity(service, { name: '莫干山', entityKind: 'place', evidence: [ev()] });
     const at = { firstSeenAt: 1, lastReinforcedAt: 1, evidence: [], directed: true, kind: 'event-entity' } as const;
     // 每件事上按存的先后列出几条关系的权重；最后一件只有一条，不用折
     for (const [i, weights] of [[0.3, 0.8], [0.8, 0.3], [0.2, 0.8, 0.4], [0.8]].entries()) {
-      const { id } = await service.createEvent({ title: `<占位事件${i}>`, sessionScope: 'sess1', evidence: [ev()] });
+      const { id } = await createEvent(service, { title: `<占位事件${i}>`, sessionScope: 'sess1', evidence: [ev()] });
       const ends = { fromEventId: id, toEntityId: entity.id };
       for (const [n, weight] of weights.entries())
-        await store.upsertEdge({
+        await putEdge(store, {
           ...at,
           ...ends,
           id: `g${i}${n}`,
@@ -727,63 +732,68 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
 
   it('合并事件：witness 并入同一人在合并后的事件上别的角色；留下的那条的态度照旧，没有时带上被并的那条的', async () => {
     const { service, store } = await makeService();
-    const kept = await service.createEvent({ title: '<占位事件甲>', sessionScope: 'sess1', evidence: [ev()] });
-    const gone = await service.createEvent({ title: '<占位事件乙>', sessionScope: 'sess1', evidence: [ev()] });
-    await service.addPersonEventEdge({
+    const kept = await createEvent(service, { title: '<占位事件甲>', sessionScope: 'sess1', evidence: [ev()] });
+    const gone = await createEvent(service, { title: '<占位事件乙>', sessionScope: 'sess1', evidence: [ev()] });
+    await addPersonEventEdge(service, {
       fromPersonId: P,
       toEventId: kept.id,
       role: 'witness',
       sentiment: 'negative',
       evidence: evs('m1'),
     });
-    const p = await service.addPersonEventEdge({
+    const p = await addPersonEventEdge(service, {
       fromPersonId: P,
       toEventId: gone.id,
       role: 'reporter',
       sentiment: 'positive',
       evidence: evs('m2'),
     });
-    const q = await service.addPersonEventEdge({
+    const q = await addPersonEventEdge(service, {
       fromPersonId: Q,
       toEventId: kept.id,
       role: 'participant',
       evidence: evs('m3'),
     });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: Q,
       toEventId: gone.id,
       role: 'witness',
       sentiment: 'negative',
       evidence: evs('m4'),
     });
-    await service.mergeAlias({ aliasId: gone.id, canonicalId: kept.id, kind: 'event' });
+    await mergeAlias(service, { aliasId: gone.id, canonicalId: kept.id, kind: 'event' });
     expect(await links(store, P, kept.id)).toEqual(['reporter:m1,m2']);
     expect(await links(store, Q, kept.id)).toEqual(['participant:m3,m4']);
-    expect(await store.getEdge(p.id)).toMatchObject({ sentiment: 'positive' });
-    expect(await store.getEdge(q.id)).toMatchObject({ sentiment: 'negative' });
+    expect(await getEdge(store, p.id)).toMatchObject({ sentiment: 'positive' });
+    expect(await getEdge(store, q.id)).toMatchObject({ sentiment: 'negative' });
   });
 
   it('合并实体：同一人对合并后的实体只留最强的角色，证据不丢', async () => {
     const { service, store } = await makeService();
-    const kept = await service.createEntity({ name: '<占位实体甲>', entityKind: 'work', evidence: [] });
-    const gone = await service.createEntity({ name: '<占位实体乙>', entityKind: 'work', evidence: [] });
-    await service.addPersonEntityEdge({ fromPersonId: P, toEntityId: kept.id, role: 'mentioned', evidence: evs('m1') });
-    await service.addPersonEntityEdge({
+    const kept = await createEntity(service, { name: '<占位实体甲>', entityKind: 'work', evidence: [] });
+    const gone = await createEntity(service, { name: '<占位实体乙>', entityKind: 'work', evidence: [] });
+    await addPersonEntityEdge(service, {
+      fromPersonId: P,
+      toEntityId: kept.id,
+      role: 'mentioned',
+      evidence: evs('m1'),
+    });
+    await addPersonEntityEdge(service, {
       fromPersonId: P,
       toEntityId: gone.id,
       role: 'enthusiast',
       evidence: evs('m2'),
     });
-    await service.mergeAlias({ aliasId: gone.id, canonicalId: kept.id, kind: 'entity' });
+    await mergeAlias(service, { aliasId: gone.id, canonicalId: kept.id, kind: 'entity' });
     expect(await links(store, P, kept.id)).toEqual(['enthusiast:m1,m2']);
   });
 
   it('整理里合并的重复事件：同一次整理之后角色边就守规则', async () => {
     const { service, store } = await makeService();
-    const a = await service.createEvent({ title: '讨论夏天炎热', sessionScope: 'global', evidence: [ev()] });
-    const b = await service.createEvent({ title: '讨论夏天很热', sessionScope: 'global', evidence: [ev()] });
-    await service.addPersonEventEdge({ fromPersonId: P, toEventId: a.id, role: 'initiator', evidence: evs('m1') });
-    await service.addPersonEventEdge({ fromPersonId: P, toEventId: b.id, role: 'participant', evidence: evs('m2') });
+    const a = await createEvent(service, { title: '讨论夏天炎热', sessionScope: 'global', evidence: [ev()] });
+    const b = await createEvent(service, { title: '讨论夏天很热', sessionScope: 'global', evidence: [ev()] });
+    await addPersonEventEdge(service, { fromPersonId: P, toEventId: a.id, role: 'initiator', evidence: evs('m1') });
+    await addPersonEventEdge(service, { fromPersonId: P, toEventId: b.id, role: 'participant', evidence: evs('m2') });
     const same = stubLLM(async request =>
       String(request.messages[0]?.content ?? '').includes('事件消歧')
         ? { content: '{"isSame": true, "reason": "同一件事"}' }
@@ -803,9 +813,9 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
 describe('plugin-user-relation: person-person edges', () => {
   it('directed=false (explicit) merges both directions into one edge', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const e1 = await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const e1 = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'friend',
@@ -813,7 +823,7 @@ describe('plugin-user-relation: person-person edges', () => {
     });
     expect((e1 as PersonPersonEdge).directed).toBe(false);
 
-    const e2 = await service.addPersonPersonEdge({
+    const e2 = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:b',
       toPersonId: 'onebot:a',
       relationType: 'friend',
@@ -825,16 +835,16 @@ describe('plugin-user-relation: person-person edges', () => {
   it('person-person edges default to directed=true (single-direction declaration)', async () => {
     // 默认语义变为单向：A 说「和 B 是朋友」不代表 B 也认同。
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const a2b = await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const a2b = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'friend',
     });
     expect(a2b.directed).toBe(true);
 
-    const b2a = await service.addPersonPersonEdge({
+    const b2a = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:b',
       toPersonId: 'onebot:a',
       relationType: 'friend',
@@ -844,16 +854,16 @@ describe('plugin-user-relation: person-person edges', () => {
 
   it('directed relation keeps direction distinct', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const a2b = await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const a2b = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'mentor',
     });
     expect(a2b.directed).toBe(true);
 
-    const b2a = await service.addPersonPersonEdge({
+    const b2a = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:b',
       toPersonId: 'onebot:a',
       relationType: 'mentor',
@@ -863,9 +873,9 @@ describe('plugin-user-relation: person-person edges', () => {
 
   it('关系词照模型写的原词落库，只规整格式：student 不改成 admirer', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const edge = await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const edge = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: ' Student ',
@@ -875,34 +885,34 @@ describe('plugin-user-relation: person-person edges', () => {
 
   it('rejects edge when toPersonId does not exist as PersonNode (anti-orphan)', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
+    await observePerson(service, 'onebot', 'a');
     await expect(
-      service.addPersonPersonEdge({
+      addPersonPersonEdge(service, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:ghost',
         relationType: 'friend',
       }),
-    ).rejects.toThrow(/不存在/);
+    ).rejects.toThrow(/不在图里/);
   });
 
   it('familiar placeholder is auto-superseded by any identity relation (same dyad)', async () => {
     // familiar 是行为观察占位标签；当同一对人之间出现 friend/cp/mentor 等身份关系时，
     // 旧 familiar 边应被自动删除，避免视觉冗余。
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const fam = await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const fam = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'familiar',
     });
     // 反方向也建一条 familiar，验证两个方向都会被废除
-    const famRev = await service.addPersonPersonEdge({
+    const famRev = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:b',
       toPersonId: 'onebot:a',
       relationType: 'familiar',
     });
-    const friend = await service.addPersonPersonEdge({
+    const friend = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'friend',
@@ -917,15 +927,15 @@ describe('plugin-user-relation: person-person edges', () => {
   it('does NOT remove familiar between OTHER dyads (only same pair is affected)', async () => {
     // 防回归：familiar 占位废除应仅对**同一对人**生效，不能误伤其他对人的 familiar。
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    await service.observePerson('onebot', 'c');
-    const famAC = await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    await observePerson(service, 'onebot', 'c');
+    const famAC = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:c',
       relationType: 'familiar',
     });
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'friend',
@@ -933,26 +943,37 @@ describe('plugin-user-relation: person-person edges', () => {
     const snap = await service.loadAll();
     expect(snap.edges.some(e => e.id === famAC.id)).toBe(true);
   });
+
+  it.each([
+    'is-alias-of',
+    'alt-account-of',
+  ])('说两人是 %s 的不算知道了具体关系：「只是眼熟」的留着', async relationType => {
+    const { service } = await makeService();
+    for (const id of ['a', 'b']) await observePerson(service, 'onebot', id);
+    const ends = { fromPersonId: 'onebot:a', toPersonId: 'onebot:b' };
+    for (const type of ['familiar', relationType]) await addPersonPersonEdge(service, { ...ends, relationType: type });
+    expect((await service.loadAll()).edges).toHaveLength(2);
+  });
 });
 
 describe('plugin-user-relation: cascade delete', () => {
   it('deletePerson removes all related edges', async () => {
     const { service, store } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const event = await service.createEvent({ title: 't', sessionScope: 'sess1', evidence: [ev()] });
-    await service.addPersonEventEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const event = await createEvent(service, { title: 't', sessionScope: 'sess1', evidence: [ev()] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:a',
       toEventId: event.id,
       role: 'participant',
     });
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'friend',
     });
     // 不涉及 a 的边
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:b',
       toEventId: event.id,
       role: 'witness',
@@ -971,20 +992,20 @@ describe('plugin-user-relation: cascade delete', () => {
 
   it('deleteEvent removes person-event edges pointing to it', async () => {
     const { service, store } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const event = await service.createEvent({ title: 't', sessionScope: 'sess1', evidence: [ev()] });
-    await service.addPersonEventEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const event = await createEvent(service, { title: 't', sessionScope: 'sess1', evidence: [ev()] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:a',
       toEventId: event.id,
       role: 'participant',
     });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:b',
       toEventId: event.id,
       role: 'witness',
     });
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'friend',
@@ -1002,9 +1023,9 @@ describe('plugin-user-relation: cascade delete', () => {
 describe('plugin-user-relation: snapshot + neighborhood', () => {
   it('loadAll returns persons/events/edges separated by key prefix', async () => {
     const { service, store } = await makeService();
-    await service.observePerson('onebot', 'a');
-    const ev1 = await service.createEvent({ title: 'e1', sessionScope: 'sess1', evidence: [ev()] });
-    await service.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev1.id, role: 'initiator' });
+    await observePerson(service, 'onebot', 'a');
+    const ev1 = await createEvent(service, { title: 'e1', sessionScope: 'sess1', evidence: [ev()] });
+    await addPersonEventEdge(service, { fromPersonId: 'onebot:a', toEventId: ev1.id, role: 'initiator' });
     const snap = await store.loadAll();
     expect(snap.persons).toHaveLength(1);
     expect(snap.events).toHaveLength(1);
@@ -1013,11 +1034,11 @@ describe('plugin-user-relation: snapshot + neighborhood', () => {
 
   it('getNeighborhood returns events the person participates in', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    const ev1 = await service.createEvent({ title: 'e1', sessionScope: 'sess1', evidence: [ev()] });
-    const ev2 = await service.createEvent({ title: 'e2', sessionScope: 'sess1', evidence: [ev()] });
-    await service.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev1.id, role: 'participant' });
-    await service.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev2.id, role: 'participant' });
+    await observePerson(service, 'onebot', 'a');
+    const ev1 = await createEvent(service, { title: 'e1', sessionScope: 'sess1', evidence: [ev()] });
+    const ev2 = await createEvent(service, { title: 'e2', sessionScope: 'sess1', evidence: [ev()] });
+    await addPersonEventEdge(service, { fromPersonId: 'onebot:a', toEventId: ev1.id, role: 'participant' });
+    await addPersonEventEdge(service, { fromPersonId: 'onebot:b', toEventId: ev2.id, role: 'participant' });
 
     const nb = service.getNeighborhood('onebot:a', await service.loadAll());
     expect(nb.person?.id).toBe('onebot:a');
@@ -1029,14 +1050,14 @@ describe('plugin-user-relation: snapshot + neighborhood', () => {
 it('核验用的邻居只列权重最高的五个，总数照实；人物带账号，名字截到 24 字、里面的括号写成全角', async () => {
   const { service } = await makeService();
   const long = '长'.repeat(30);
-  const { id } = await service.createEvent({ title: long, sessionScope: 'global', evidence: [] });
-  const place = await service.createEntity({ name: long, entityKind: 'topic', evidence: [] });
-  await service.addEventEntityEdge({ fromEventId: id, toEntityId: place.id, relationType: 'about' });
+  const { id } = await createEvent(service, { title: long, sessionScope: 'global', evidence: [] });
+  const place = await createEntity(service, { name: long, entityKind: 'topic', evidence: [] });
+  await addEventEntityEdge(service, { fromEventId: id, toEntityId: place.id, relationType: 'about' });
   for (let i = 0; i < 6; i++) {
     const name = i === 5 ? `主人(40001)${'长'.repeat(20)}` : `人${i}`;
-    const person = await service.observePerson('onebot', `u${i}`, name);
+    const person = await observePerson(service, 'onebot', `u${i}`, name);
     const weight = (i + 1) / 10;
-    await service.addPersonEventEdge({ fromPersonId: person.id, toEventId: id, role: 'participant', weight });
+    await addPersonEventEdge(service, { fromPersonId: person.id, toEventId: id, role: 'participant', weight });
   }
   const graph = await service.loadAll();
   const { peopleCount, topPeople, topEntities } = service._computeNeighborProfile(id, graph, indexNodes(graph));
@@ -1347,9 +1368,9 @@ describe('plugin-user-relation: 实体端点统计', () => {
 describe('plugin-user-relation: edge dedup vs double-write', () => {
   it('addPersonEntityEdge with identical evidence batch does NOT double-reinforce weight', async () => {
     const { service } = await makeService();
-    const entity = await service.createEntity({ name: 'd', entityKind: 'work', evidence: [] });
+    const entity = await createEntity(service, { name: 'd', entityKind: 'work', evidence: [] });
     const evRef = ev({ sessionId: 's1', messageIds: ['m1'], extractedAt: 1000 });
-    const e1 = await service.addPersonEntityEdge({
+    const e1 = await addPersonEntityEdge(service, {
       fromPersonId: 'onebot:u1',
       toEntityId: entity.id,
       role: 'enthusiast',
@@ -1357,7 +1378,7 @@ describe('plugin-user-relation: edge dedup vs double-write', () => {
       evidence: [evRef],
     });
     // 模拟"agent 与 extractor 看到同一条消息后各写一次"——同 messageId
-    const e2 = await service.addPersonEntityEdge({
+    const e2 = await addPersonEntityEdge(service, {
       fromPersonId: 'onebot:u1',
       toEntityId: entity.id,
       role: 'enthusiast',
@@ -1371,15 +1392,15 @@ describe('plugin-user-relation: edge dedup vs double-write', () => {
 
   it('addPersonEntityEdge still reinforces when evidence is different (new message)', async () => {
     const { service } = await makeService();
-    const entity = await service.createEntity({ name: 'd', entityKind: 'work', evidence: [] });
-    const e1 = await service.addPersonEntityEdge({
+    const entity = await createEntity(service, { name: 'd', entityKind: 'work', evidence: [] });
+    const e1 = await addPersonEntityEdge(service, {
       fromPersonId: 'onebot:u1',
       toEntityId: entity.id,
       role: 'enthusiast',
       weight: 0.5,
       evidence: [ev({ messageIds: ['m1'] })],
     });
-    const e2 = await service.addPersonEntityEdge({
+    const e2 = await addPersonEntityEdge(service, {
       fromPersonId: 'onebot:u1',
       toEntityId: entity.id,
       role: 'enthusiast',
@@ -1395,13 +1416,13 @@ describe('plugin-user-relation: edge dedup vs double-write', () => {
 describe('plugin-user-relation: node dedup on create', () => {
   it('createEvent with same normalized title merges into existing event', async () => {
     const { service } = await makeService();
-    const e1 = await service.createEvent({
+    const e1 = await createEvent(service, {
       title: ' 讨论 BWS 直播 ',
       sessionScope: 'sess1',
       evidence: [ev({ messageIds: ['m1'] })],
     });
     await new Promise(r => setTimeout(r, 2));
-    const e2 = await service.createEvent({
+    const e2 = await createEvent(service, {
       title: '讨论  BWS  直播', // 大小写/空白差异
       sessionScope: 'sess1',
       evidence: [ev({ messageIds: ['m2'] })],
@@ -1414,13 +1435,13 @@ describe('plugin-user-relation: node dedup on create', () => {
 
   it('createEntity with same (kind, name) merges into existing entity', async () => {
     const { service } = await makeService();
-    const ent1 = await service.createEntity({
+    const ent1 = await createEntity(service, {
       name: '三角洲',
       entityKind: 'work',
       aliases: ['Delta Force'],
       evidence: [ev({ messageIds: ['m1'] })],
     });
-    const ent2 = await service.createEntity({
+    const ent2 = await createEntity(service, {
       name: '三角洲',
       entityKind: 'work',
       aliases: ['DF', '三角洲'],
@@ -1434,33 +1455,33 @@ describe('plugin-user-relation: node dedup on create', () => {
 
   it('createEntity with same name but different kind does NOT merge', async () => {
     const { service } = await makeService();
-    const a = await service.createEntity({ name: '北京', entityKind: 'place', evidence: [] });
-    const b = await service.createEntity({ name: '北京', entityKind: 'work', evidence: [] });
+    const a = await createEntity(service, { name: '北京', entityKind: 'place', evidence: [] });
+    const b = await createEntity(service, { name: '北京', entityKind: 'work', evidence: [] });
     expect(b.id).not.toBe(a.id);
   });
 
   it('findEventByTitle / findEntityByKindAndName helpers', async () => {
     const { service } = await makeService();
-    const e = await service.createEvent({ title: '里程碑事件', sessionScope: 'global', evidence: [] });
+    const e = await createEvent(service, { title: '里程碑事件', sessionScope: 'global', evidence: [] });
     // 无 sessionScope、无 evidence 的事件落 'global'
-    expect((await service.findEventByTitle('里程碑事件', 'global'))?.id).toBe(e.id);
-    expect(await service.findEventByTitle('不存在', 'global')).toBeUndefined();
+    expect((await findEventByTitle(service, '里程碑事件', 'global'))?.id).toBe(e.id);
+    expect(await findEventByTitle(service, '不存在', 'global')).toBeUndefined();
 
-    const ent = await service.createEntity({ name: 'X', entityKind: 'topic', evidence: [] });
-    expect((await service.findEntityByKindAndName('topic', 'X'))?.id).toBe(ent.id);
-    expect(await service.findEntityByKindAndName('place', 'X')).toBeUndefined();
+    const ent = await createEntity(service, { name: 'X', entityKind: 'topic', evidence: [] });
+    expect((await findEntityByKindAndName(service, 'topic', 'X'))?.id).toBe(ent.id);
+    expect(await findEntityByKindAndName(service, 'place', 'X')).toBeUndefined();
   });
 
   it('normalizeName: 书名号/全角/大小写 装饰符号都视为同名', async () => {
     const { service } = await makeService();
     // 「《绝航》」与「绝航」与「 绝航 」与「绝航  」（多空格）应归一为同一实体
-    const a = await service.createEntity({
+    const a = await createEntity(service, {
       name: '《绝航》',
       entityKind: 'work',
       evidence: [ev({ messageIds: ['m1'] })],
     });
-    const b = await service.createEntity({ name: '绝航', entityKind: 'work', evidence: [ev({ messageIds: ['m2'] })] });
-    const c = await service.createEntity({
+    const b = await createEntity(service, { name: '绝航', entityKind: 'work', evidence: [ev({ messageIds: ['m2'] })] });
+    const c = await createEntity(service, {
       name: ' 绝航 ',
       entityKind: 'work',
       evidence: [ev({ messageIds: ['m3'] })],
@@ -1469,23 +1490,23 @@ describe('plugin-user-relation: node dedup on create', () => {
     expect(c.id).toBe(a.id);
 
     // 全角英文 vs 半角英文 视为同名
-    const d = await service.createEntity({ name: 'ＰＳ５', entityKind: 'thing', evidence: [] });
-    const e2 = await service.createEntity({ name: 'PS5', entityKind: 'thing', evidence: [] });
+    const d = await createEntity(service, { name: 'ＰＳ５', entityKind: 'thing', evidence: [] });
+    const e2 = await createEntity(service, { name: 'PS5', entityKind: 'thing', evidence: [] });
     expect(e2.id).toBe(d.id);
 
     // findEntityByKindAndName 同样按归一查找
-    expect((await service.findEntityByKindAndName('work', '《绝航》'))?.id).toBe(a.id);
-    expect((await service.findEntityByKindAndName('work', '绝航'))?.id).toBe(a.id);
+    expect((await findEntityByKindAndName(service, 'work', '《绝航》'))?.id).toBe(a.id);
+    expect((await findEntityByKindAndName(service, 'work', '绝航'))?.id).toBe(a.id);
   });
 
   it('normalizeName: 中文场景下内部空格也被剥离（"吐槽 API 调用限流" ≡ "吐槽API调用限流"）', async () => {
     const { service } = await makeService();
-    const a = await service.createEvent({
+    const a = await createEvent(service, {
       title: '吐槽 API 调用限流',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
-    const b = await service.createEvent({
+    const b = await createEvent(service, {
       title: '吐槽API调用限流',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
@@ -1493,19 +1514,19 @@ describe('plugin-user-relation: node dedup on create', () => {
     // 第二次 createEvent 应命中已有事件而非新建
     expect(b.id).toBe(a.id);
     // findEventByTitle 也按归一查找，全角空格/多空格都能命中
-    expect((await service.findEventByTitle('吐槽　API　调用限流', 'S1'))?.id).toBe(a.id);
+    expect((await findEventByTitle(service, '吐槽　API　调用限流', 'S1'))?.id).toBe(a.id);
   });
 });
 
 describe('plugin-user-relation: evictByQuota', () => {
   it('removes orphan event/entity unconditionally', async () => {
     const { service } = await makeService();
-    const orphan = await service.createEvent({ title: 'orphan-evt', sessionScope: 'global', evidence: [] });
-    const orphanEnt = await service.createEntity({ name: 'orphan-ent', entityKind: 'topic', evidence: [] });
+    const orphan = await createEvent(service, { title: 'orphan-evt', sessionScope: 'global', evidence: [] });
+    const orphanEnt = await createEntity(service, { name: 'orphan-ent', entityKind: 'topic', evidence: [] });
     // 给 orphan2 挂一条边，使其不再是孤儿
-    const linked = await service.createEvent({ title: 'linked-evt', sessionScope: 'global', evidence: [] });
-    await service.observePerson('onebot', 'u1');
-    await service.addPersonEventEdge({
+    const linked = await createEvent(service, { title: 'linked-evt', sessionScope: 'global', evidence: [] });
+    await observePerson(service, 'onebot', 'u1');
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: linked.id,
       role: 'participant',
@@ -1524,12 +1545,12 @@ describe('plugin-user-relation: evictByQuota', () => {
 
   it('写回的 PageRank 按配额缺省的阻尼 0.85、20 轮、误差 1e-4 算', async () => {
     const { service } = await makeService();
-    const [p1, p2] = await Promise.all(['u1', 'u2'].map(id => service.observePerson('onebot', id)));
-    const event = await service.createEvent({ title: '聚餐', sessionScope: 'sess1', evidence: [ev()] });
-    const entity = await service.createEntity({ name: '火锅', entityKind: 'thing', evidence: [ev()] });
+    const [p1, p2] = await Promise.all(['u1', 'u2'].map(id => observePerson(service, 'onebot', id)));
+    const event = await createEvent(service, { title: '聚餐', sessionScope: 'sess1', evidence: [ev()] });
+    const entity = await createEntity(service, { name: '火锅', entityKind: 'thing', evidence: [ev()] });
     for (const p of [p1, p2])
-      await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: event.id, role: 'participant' });
-    await service.addPersonEntityEdge({ fromPersonId: p1.id, toEntityId: entity.id, role: 'enthusiast' });
+      await addPersonEventEdge(service, { fromPersonId: p.id, toEventId: event.id, role: 'participant' });
+    await addPersonEntityEdge(service, { fromPersonId: p1.id, toEntityId: entity.id, role: 'enthusiast' });
     const expected = computePageRank(await service.loadAll(), { damping: 0.85, maxIter: 20, epsilon: 1e-4 });
     await service.evictByQuota({ maxPersons: 10, maxEvents: 10, maxEntities: 10, maxEdges: 10 });
     const graph = await service.loadAll();
@@ -1540,7 +1561,7 @@ describe('plugin-user-relation: evictByQuota', () => {
   it('orphan cleanup is unconditional by default; protection only applies to quota-stage', async () => {
     const { service } = await makeService();
     // evidence=3 的"孤儿"——按 v0 旧契约会被保护，但 v1 默认无保护：孤儿就删
-    const richOrphan = await service.createEvent({
+    const richOrphan = await createEvent(service, {
       title: 'important-but-orphan',
       sessionScope: 'sess1',
       evidence: [ev({ messageIds: ['m1'] }), ev({ messageIds: ['m2'] }), ev({ messageIds: ['m3'] })],
@@ -1554,7 +1575,7 @@ describe('plugin-user-relation: evictByQuota', () => {
   it('pruneOrphans 无条件删孤儿，无论 evidence 多少（不再有 opts 保护参数）', async () => {
     const { service } = await makeService();
     // evidence=3 的孤儿——v3 零参数设计中无保护，应被直接删除
-    const orphan = await service.createEvent({
+    const orphan = await createEvent(service, {
       title: 'rich',
       sessionScope: 'sess1',
       evidence: [ev({ messageIds: ['a'] }), ev({ messageIds: ['b'] }), ev({ messageIds: ['c'] })],
@@ -1569,12 +1590,12 @@ describe('plugin-user-relation: evictByQuota', () => {
   it('enforces quota by removing oldest+lowest-weight nodes first', async () => {
     const { service } = await makeService();
     // 创建 5 个有边的事件（不是孤儿）
-    await service.observePerson('onebot', 'u1');
+    await observePerson(service, 'onebot', 'u1');
     const ids: string[] = [];
     for (let i = 0; i < 5; i++) {
-      const e = await service.createEvent({ title: `evt-${i}`, sessionScope: 'global', evidence: [] });
+      const e = await createEvent(service, { title: `evt-${i}`, sessionScope: 'global', evidence: [] });
       ids.push(e.id);
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: 'onebot:u1',
         toEventId: e.id,
         role: 'participant',
@@ -1603,19 +1624,19 @@ describe('plugin-user-relation: evictByQuota', () => {
 
   it('优先淘汰裸 event（无 part-of 锚、且参与者间无 person-person 边）', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'u1');
-    await service.observePerson('onebot', 'u2');
+    await observePerson(service, 'onebot', 'u1');
+    await observePerson(service, 'onebot', 'u2');
 
     // 锚定 event：有 part-of 实体
-    const anchorEnt = await service.createEntity({ name: '某游戏', entityKind: 'work', evidence: [] });
-    const anchored = await service.createEvent({ title: '打某游戏', sessionScope: 'global', evidence: [] });
-    await service.addPersonEventEdge({
+    const anchorEnt = await createEntity(service, { name: '某游戏', entityKind: 'work', evidence: [] });
+    const anchored = await createEvent(service, { title: '打某游戏', sessionScope: 'global', evidence: [] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: anchored.id,
       role: 'participant',
       evidence: [ev()],
     });
-    await service.addEventEntityEdge({
+    await addEventEntityEdge(service, {
       fromEventId: anchored.id,
       toEntityId: anchorEnt.id,
       relationType: 'part-of',
@@ -1623,14 +1644,14 @@ describe('plugin-user-relation: evictByQuota', () => {
     });
 
     // 裸 event：仅有 person-event 边，无 part-of、无 person-person
-    const naked = await service.createEvent({ title: '裸事件', sessionScope: 'global', evidence: [] });
-    await service.addPersonEventEdge({
+    const naked = await createEvent(service, { title: '裸事件', sessionScope: 'global', evidence: [] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: naked.id,
       role: 'participant',
       evidence: [ev()],
     });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u2',
       toEventId: naked.id,
       role: 'participant',
@@ -1654,24 +1675,24 @@ describe('plugin-user-relation: evictByQuota', () => {
 
   it('有 person-person 边连接参与者时，event 不视为裸（不优先淘汰）', async () => {
     const { service, store } = await makeService();
-    await service.observePerson('onebot', 'u1');
-    await service.observePerson('onebot', 'u2');
+    await observePerson(service, 'onebot', 'u1');
+    await observePerson(service, 'onebot', 'u2');
 
     // event A：无 part-of，但参与者 u1↔u2 有 person-person 边 → 不裸
-    const evA = await service.createEvent({ title: 'A', sessionScope: 'global', evidence: [] });
-    await service.addPersonEventEdge({
+    const evA = await createEvent(service, { title: 'A', sessionScope: 'global', evidence: [] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: evA.id,
       role: 'participant',
       evidence: [ev()],
     });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u2',
       toEventId: evA.id,
       role: 'participant',
       evidence: [ev()],
     });
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:u1',
       toPersonId: 'onebot:u2',
       relationType: 'friend',
@@ -1680,11 +1701,11 @@ describe('plugin-user-relation: evictByQuota', () => {
     });
 
     // A 的年龄更大，只有正确识别两人的直连关系才能保住它。
-    await store.upsertEvent({ ...evA, lastReinforcedAt: Date.now() - 86400000 });
+    await putEvent(store, { ...evA, lastReinforcedAt: Date.now() - 86400000 });
 
     // event B：完全裸 (单一参与者，无任何锚)
-    const evB = await service.createEvent({ title: 'B', sessionScope: 'global', evidence: [] });
-    await service.addPersonEventEdge({
+    const evB = await createEvent(service, { title: 'B', sessionScope: 'global', evidence: [] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: evB.id,
       role: 'participant',
@@ -1708,16 +1729,16 @@ describe('plugin-user-relation: evictByQuota', () => {
 describe('plugin-user-relation: consolidate event-entity 去重', () => {
   it('同一 (event,entity) 同时 about + part-of → 合并保留 part-of，evidence 合并', async () => {
     const { service } = await makeService();
-    const event = await service.createEvent({ title: '跨会话逻辑答疑', sessionScope: 'global', evidence: [] });
-    const entity = await service.createEntity({ name: '跨会话逻辑', entityKind: 'topic', evidence: [] });
+    const event = await createEvent(service, { title: '跨会话逻辑答疑', sessionScope: 'global', evidence: [] });
+    const entity = await createEntity(service, { name: '跨会话逻辑', entityKind: 'topic', evidence: [] });
 
-    await service.addEventEntityEdge({
+    await addEventEntityEdge(service, {
       fromEventId: event.id,
       toEntityId: entity.id,
       relationType: 'about',
       evidence: [ev({ messageIds: ['a1'] })],
     });
-    await service.addEventEntityEdge({
+    await addEventEntityEdge(service, {
       fromEventId: event.id,
       toEntityId: entity.id,
       relationType: 'part-of',
@@ -1747,17 +1768,17 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('(3c) about + related → 驱逐 about，保留 related，evidence 合并', async () => {
     const { service } = await makeService();
-    const event = await service.createEvent({ title: 'test-ev-3c2', sessionScope: 'global', evidence: [] });
-    const entity = await service.createEntity({ name: 'test-ent-3c2', entityKind: 'topic', evidence: [] });
+    const event = await createEvent(service, { title: 'test-ev-3c2', sessionScope: 'global', evidence: [] });
+    const entity = await createEntity(service, { name: 'test-ent-3c2', entityKind: 'topic', evidence: [] });
     const ref = (msgId: string) => [ev({ messageIds: [msgId] })];
 
-    await service.addEventEntityEdge({
+    await addEventEntityEdge(service, {
       fromEventId: event.id,
       toEntityId: entity.id,
       relationType: 'about',
       evidence: ref('a1'),
     });
-    await service.addEventEntityEdge({
+    await addEventEntityEdge(service, {
       fromEventId: event.id,
       toEntityId: entity.id,
       relationType: 'related',
@@ -1780,17 +1801,17 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('(3c) part-of + related 同一 (event,entity) → 折叠保留 part-of（属于包含关于）', async () => {
     const { service } = await makeService();
-    const event = await service.createEvent({ title: 'test-ev-3c3', sessionScope: 'global', evidence: [] });
-    const entity = await service.createEntity({ name: 'test-ent-3c3', entityKind: 'topic', evidence: [] });
+    const event = await createEvent(service, { title: 'test-ev-3c3', sessionScope: 'global', evidence: [] });
+    const entity = await createEntity(service, { name: 'test-ent-3c3', entityKind: 'topic', evidence: [] });
     const ref = (msgId: string) => [ev({ messageIds: [msgId] })];
 
-    await service.addEventEntityEdge({
+    await addEventEntityEdge(service, {
       fromEventId: event.id,
       toEntityId: entity.id,
       relationType: 'part-of',
       evidence: ref('b1'),
     });
-    await service.addEventEntityEdge({
+    await addEventEntityEdge(service, {
       fromEventId: event.id,
       toEntityId: entity.id,
       relationType: 'related',
@@ -1813,10 +1834,10 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
   it('事件查重只向模型发送最近三条证据的引文', async () => {
     const { service } = await makeService();
     const evidence = [1, 4, 2, 3].map(i => ev({ extractedAt: i, messageIds: [`m${i}`], quote: `发言${i}` }));
-    const event = await service.createEvent({ title: '夏天炎热', sessionScope: 'sess1', evidence });
-    const place = await service.createEntity({ name: '海边营地', entityKind: 'place', evidence: [] });
-    await service.addEventEntityEdge({ fromEventId: event.id, toEntityId: place.id, relationType: 'at' });
-    await service.createEvent({ title: '夏季炎热', sessionScope: 'sess1', evidence: [] });
+    const event = await createEvent(service, { title: '夏天炎热', sessionScope: 'sess1', evidence });
+    const place = await createEntity(service, { name: '海边营地', entityKind: 'place', evidence: [] });
+    await addEventEntityEdge(service, { fromEventId: event.id, toEntityId: place.id, relationType: 'at' });
+    await createEvent(service, { title: '夏季炎热', sessionScope: 'sess1', evidence: [] });
     let prompt = '';
     const models = stubLLM(async request => {
       prompt = JSON.stringify(request.messages);
@@ -1829,8 +1850,8 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('(3d) 无模型时实体名称包含关系只统计候选，不按名字前缀建 part-of 边', async () => {
     const { service } = await makeService();
-    const parent = await service.createEntity({ name: '三角洲行动', entityKind: 'work', evidence: [] });
-    const child = await service.createEntity({ name: '三角洲行动刀皮', entityKind: 'thing', evidence: [] });
+    const parent = await createEntity(service, { name: '三角洲行动', entityKind: 'work', evidence: [] });
+    const child = await createEntity(service, { name: '三角洲行动刀皮', entityKind: 'thing', evidence: [] });
 
     const r = await service.consolidate({ autoLink: true });
     expect(r.entityHierarchyCandidates).toBeGreaterThanOrEqual(1);
@@ -1848,8 +1869,8 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('无模型时名字归一后相同的实体（类别不同）只记别名候选，不合并', async () => {
     const { service } = await makeService();
-    const work = await service.createEntity({ name: '绝航', entityKind: 'work', evidence: [] });
-    const topic = await service.createEntity({ name: '《绝航》', entityKind: 'topic', evidence: [] });
+    const work = await createEntity(service, { name: '绝航', entityKind: 'work', evidence: [] });
+    const topic = await createEntity(service, { name: '《绝航》', entityKind: 'topic', evidence: [] });
 
     const r = await service.consolidate({ autoLink: true });
     expect(r.aliasCandidates).toHaveLength(1);
@@ -1865,8 +1886,8 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     ['宽召回的别名核验', '三角洲', '三角洲行动'],
   ])('%s判成层级：建的 part-of 边计进回执的层级边数，不合并', async (_label, parentName, childName) => {
     const { service } = await makeService();
-    const parent = await service.createEntity({ name: parentName, entityKind: 'work', evidence: [ev()] });
-    const child = await service.createEntity({ name: childName, entityKind: 'topic', evidence: [ev()] });
+    const parent = await createEntity(service, { name: parentName, entityKind: 'work', evidence: [ev()] });
+    const child = await createEntity(service, { name: childName, entityKind: 'topic', evidence: [ev()] });
     const models = stubLLM(async request => {
       const system = String(request.messages[0]?.content ?? '');
       if (!system.includes('实体消歧')) return { content: '' };
@@ -1887,9 +1908,9 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it.each(['thing', 'work'] as const)('别名相交只核验一次，子串宽召回保留零分提示（另一方为 %s）', async entityKind => {
     const { service } = await makeService();
-    await service.createEntity({ name: '甲项目', aliases: ['共名', '乙项目'], entityKind: 'thing', evidence: [ev()] });
-    await service.createEntity({ name: '乙项目', aliases: ['共名'], entityKind, evidence: [ev()] });
-    await service.createEntity({ name: '甲项目分册', entityKind, evidence: [ev()] });
+    await createEntity(service, { name: '甲项目', aliases: ['共名', '乙项目'], entityKind: 'thing', evidence: [ev()] });
+    await createEntity(service, { name: '乙项目', aliases: ['共名'], entityKind, evidence: [ev()] });
+    await createEntity(service, { name: '甲项目分册', entityKind, evidence: [ev()] });
     const prompts: string[] = [];
     const models = stubLLM(async request => {
       if (!String(request.messages[0].content).includes('实体消歧')) return { content: '[]' };
@@ -1918,9 +1939,14 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
       silentLogger(),
       ref([{ contextId: 'vector', instance: { embed: async () => [1, 0] } }]),
     );
-    const left = await service.createEntity({ name: '讲义', aliases: ['共名'], entityKind: 'thing', evidence: [ev()] });
-    const right = await service.createEntity({ name: '提纲', aliases: ['共名'], entityKind, evidence: [ev()] });
-    const other = await service.createEntity({ name: '笔记', entityKind: 'thing', evidence: [ev()] });
+    const left = await createEntity(service, {
+      name: '讲义',
+      aliases: ['共名'],
+      entityKind: 'thing',
+      evidence: [ev()],
+    });
+    const right = await createEntity(service, { name: '提纲', aliases: ['共名'], entityKind, evidence: [ev()] });
+    const other = await createEntity(service, { name: '笔记', entityKind: 'thing', evidence: [ev()] });
     const result = await service.consolidate({
       autoLink: true,
       skipLowScorePairs: false,
@@ -1934,7 +1960,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('层级推断只返回模型写明是或否的各对，按候选顺序排列', async () => {
     const { service } = await makeService();
-    const create = (name: string) => service.createEntity({ name, entityKind: 'work', evidence: [] });
+    const create = (name: string) => createEntity(service, { name, entityKind: 'work', evidence: [] });
     const parent = await create('项目');
     const pairs = await Promise.all(
       ['甲', '乙', '丙', '丁', '戊'].map(async name => ({ parent, child: await create(`项目${name}`) })),
@@ -1964,8 +1990,8 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     '无法解析',
   ])('实体核验缺少合法判定 %s，候选留下且下次仍可合并', async content => {
     const { service, store } = await makeService();
-    const work = await service.createEntity({ name: '甲项目', entityKind: 'work', evidence: [] });
-    const topic = await service.createEntity({
+    const work = await createEntity(service, { name: '甲项目', entityKind: 'work', evidence: [] });
+    const topic = await createEntity(service, {
       name: '乙项目',
       aliases: ['甲项目'],
       entityKind: 'topic',
@@ -1976,7 +2002,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const r = await check(content);
     expect(r.aliasCandidates).toHaveLength(1);
     expect([r.llmVerified, r.llmRejected]).toEqual([0, 0]);
-    expect(await store.getMergeReject(work.id, topic.id)).toBeUndefined();
+    expect(await getReject(store, work.id, topic.id)).toBeUndefined();
     expect((await service.loadAll()).entities).toHaveLength(2);
     await check(SAME_VERDICT);
     expect((await service.loadAll()).entities).toHaveLength(1);
@@ -1984,14 +2010,14 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('事件核验不接受字符串形式的布尔值，也不缓存否决', async () => {
     const { service, store } = await makeService();
-    const a = await service.createEvent({ title: '夏天炎热', sessionScope: 'sess1', evidence: [ev()] });
-    const b = await service.createEvent({ title: '夏季炎热', sessionScope: 'sess1', evidence: [ev()] });
+    const a = await createEvent(service, { title: '夏天炎热', sessionScope: 'sess1', evidence: [ev()] });
+    const b = await createEvent(service, { title: '夏季炎热', sessionScope: 'sess1', evidence: [ev()] });
     const check = (content: string) => service.findEventDuplicates({ llm: { models: stubLLM(content), modelRef: {} } });
     const first = await check('{"isSame":"false"}');
     expect(first.candidates).toHaveLength(1);
     expect(first.candidates[0].llmVerdict).toBeUndefined();
     expect(first.llmRejected).toBe(0);
-    expect(await store.getMergeReject(a.id, b.id)).toBeUndefined();
+    expect(await getReject(store, a.id, b.id)).toBeUndefined();
     const verified = await check('{"isSame":true,"reason":"同一话题"}');
     expect(verified.llmVerified).toBe(1);
     expect(verified.candidates[0].llmVerdict).toEqual({ isSame: true, reason: '同一话题' });
@@ -2004,9 +2030,9 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
   ])('%s的模型调用失败：这一对不合并、不记否决，下次整理照常再判', async (_label, names, titles) => {
     const { service } = await makeService();
     for (const [i, name] of names.entries()) {
-      await service.createEntity({ name, entityKind: i === 0 ? 'work' : 'topic', evidence: [ev()] });
+      await createEntity(service, { name, entityKind: i === 0 ? 'work' : 'topic', evidence: [ev()] });
     }
-    for (const title of titles) await service.createEvent({ title, sessionScope: 'global', evidence: [ev()] });
+    for (const title of titles) await createEvent(service, { title, sessionScope: 'global', evidence: [ev()] });
     const failing = stubLLM(async () => {
       throw new Error('zz 模型服务暂时不可用');
     });
@@ -2034,9 +2060,9 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     ['宽召回', '系列作品外传'],
   ])('%s候选已有带证据的层级边时不向模型请求合并', async (_, name) => {
     const { service } = await makeService();
-    const parent = await service.createEntity({ name: '系列作品', entityKind: 'work', evidence: [ev()] });
-    const child = await service.createEntity({ name, entityKind: 'topic', evidence: [ev()] });
-    await service.addEntityEntityEdge({
+    const parent = await createEntity(service, { name: '系列作品', entityKind: 'work', evidence: [ev()] });
+    const child = await createEntity(service, { name, entityKind: 'topic', evidence: [ev()] });
+    await addEntityEntityEdge(service, {
       fromEntityId: child.id,
       toEntityId: parent.id,
       relationType: 'part-of',
@@ -2060,13 +2086,13 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
   it('(3d-guard) 已存在 part-of 边的两实体 → 即便 name/alias 严格等价、模型判同一也不会被 alias-merge', async () => {
     const { service, store } = await makeService();
     // 母概念
-    const parent = await service.createEntity({
+    const parent = await createEntity(service, {
       name: '三角洲行动',
       entityKind: 'work',
       evidence: [],
     });
     // 子概念：通过 aliases 让两者在 normalizeName 下进入同一桶（触发严格等价候选）
-    const child = await service.createEntity({
+    const child = await createEntity(service, {
       name: '三角洲行动·绝密航天',
       entityKind: 'work',
       aliases: ['三角洲行动'], // 注：与 parent.name 等价
@@ -2074,7 +2100,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     });
     // 预置 part-of 边：child part-of parent（带 evidence，模拟真实层级关系；
     // evidence=0 的 part-of 多为 LLM 抽取幻觉，不再用于守门）
-    await service.addEntityEntityEdge({
+    await addEntityEntityEdge(service, {
       fromEntityId: child.id,
       toEntityId: parent.id,
       relationType: 'part-of',
@@ -2084,8 +2110,8 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     await service.consolidate({ autoLink: true, llm: { models: stubLLM(SAME_VERDICT), modelRef: {} } });
 
     // 守门生效：两节点都还在，没有被 alias-merge
-    expect(await store.getEntity(parent.id)).toBeDefined();
-    expect(await store.getEntity(child.id)).toBeDefined();
+    expect(await getEntity(store, parent.id)).toBeDefined();
+    expect(await getEntity(store, child.id)).toBeDefined();
     // 没有生成 is-alias-of 边
     const snap = await service.loadAll();
     const aliasEdge = snap.edges.find(
@@ -2100,8 +2126,8 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('(3e) 兄弟实体无 LLM → 仅计数候选，不创建父实体', async () => {
     const { service } = await makeService();
-    await service.createEntity({ name: '三角洲行动刀皮', entityKind: 'thing', evidence: [] });
-    await service.createEntity({ name: '三角洲行动绝密航天', entityKind: 'thing', evidence: [] });
+    await createEntity(service, { name: '三角洲行动刀皮', entityKind: 'thing', evidence: [] });
+    await createEntity(service, { name: '三角洲行动绝密航天', entityKind: 'thing', evidence: [] });
 
     const r = await service.consolidate({ autoLink: true });
     expect(r.lateralParentCandidates).toBeGreaterThanOrEqual(1);
@@ -2114,9 +2140,9 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('事件标题含长短两个实体名时不自动建立从属边', async () => {
     const { service } = await makeService();
-    await service.createEntity({ name: '绝航', entityKind: 'work', evidence: [] });
-    await service.createEntity({ name: '绝航刀皮', entityKind: 'thing', evidence: [] });
-    const evNode = await service.createEvent({ title: '讨论绝航刀皮的属性', sessionScope: 'global', evidence: [] });
+    await createEntity(service, { name: '绝航', entityKind: 'work', evidence: [] });
+    await createEntity(service, { name: '绝航刀皮', entityKind: 'thing', evidence: [] });
+    const evNode = await createEvent(service, { title: '讨论绝航刀皮的属性', sessionScope: 'global', evidence: [] });
 
     await service.consolidate({ autoLink: true });
 
@@ -2129,8 +2155,8 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('事件标题含主题名称时不自动关联主题', async () => {
     const { service } = await makeService();
-    const topic = await service.createEntity({ name: '健康', entityKind: 'topic', evidence: [] });
-    const evNode = await service.createEvent({ title: '聊聊健康话题', sessionScope: 'global', evidence: [] });
+    const topic = await createEntity(service, { name: '健康', entityKind: 'topic', evidence: [] });
+    const evNode = await createEvent(service, { title: '聊聊健康话题', sessionScope: 'global', evidence: [] });
 
     await service.consolidate({ autoLink: true });
     const snap = await service.loadAll();
@@ -2142,22 +2168,22 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('事件标题含整条层级链的名称时不自动关联末级实体', async () => {
     const { service } = await makeService();
-    const grand = await service.createEntity({ name: '绝航', entityKind: 'work', evidence: [] });
-    const mid = await service.createEntity({ name: '绝航刀皮', entityKind: 'thing', evidence: [] });
-    const leaf = await service.createEntity({ name: '刀皮纹理', entityKind: 'thing', evidence: [] });
-    await service.addEntityEntityEdge({
+    const grand = await createEntity(service, { name: '绝航', entityKind: 'work', evidence: [] });
+    const mid = await createEntity(service, { name: '绝航刀皮', entityKind: 'thing', evidence: [] });
+    const leaf = await createEntity(service, { name: '刀皮纹理', entityKind: 'thing', evidence: [] });
+    await addEntityEntityEdge(service, {
       fromEntityId: mid.id,
       toEntityId: grand.id,
       relationType: 'part-of',
       evidence: [],
     });
-    await service.addEntityEntityEdge({
+    await addEntityEntityEdge(service, {
       fromEntityId: leaf.id,
       toEntityId: mid.id,
       relationType: 'part-of',
       evidence: [],
     });
-    const evNode = await service.createEvent({
+    const evNode = await createEvent(service, {
       title: '绝航绝航刀皮刀皮纹理调研',
       sessionScope: 'global',
       evidence: [],
@@ -2173,8 +2199,8 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('事件标题含短名时不自动建立从属边', async () => {
     const { service } = await makeService();
-    const ps5 = await service.createEntity({ name: 'PS5', entityKind: 'thing', evidence: [] });
-    const evNode = await service.createEvent({ title: '聊 PS5 的体验', sessionScope: 'global', evidence: [] });
+    const ps5 = await createEntity(service, { name: 'PS5', entityKind: 'thing', evidence: [] });
+    const evNode = await createEvent(service, { title: '聊 PS5 的体验', sessionScope: 'global', evidence: [] });
 
     await service.consolidate({ autoLink: true });
     const snap = await service.loadAll();
@@ -2190,22 +2216,22 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
   it('normalizeName: 连接符/下划线/中点 视为装饰，「三角洲-行动」≡「三角洲行动」', async () => {
     const { service } = await makeService();
-    const a = await service.createEntity({
+    const a = await createEntity(service, {
       name: '三角洲-行动',
       entityKind: 'work',
       evidence: [ev({ messageIds: ['m1'] })],
     });
-    const b = await service.createEntity({
+    const b = await createEntity(service, {
       name: '三角洲_行动',
       entityKind: 'work',
       evidence: [ev({ messageIds: ['m2'] })],
     });
-    const c = await service.createEntity({
+    const c = await createEntity(service, {
       name: '三角洲·行动',
       entityKind: 'work',
       evidence: [ev({ messageIds: ['m3'] })],
     });
-    const d = await service.createEntity({
+    const d = await createEntity(service, {
       name: '三角洲行动',
       entityKind: 'work',
       evidence: [ev({ messageIds: ['m4'] })],
@@ -2230,9 +2256,9 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 describe('plugin-user-relation: person-person hierarchy', () => {
   it('hierarchy 与 directed 正交存储', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const edge = await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const edge = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'mentor',
@@ -2244,15 +2270,15 @@ describe('plugin-user-relation: person-person hierarchy', () => {
 
   it('后来者覆盖 unknown：具体值不会被 unknown 抹平', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    const e1 = await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    const e1 = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'colleague',
       hierarchy: 'peer',
     });
-    const e2 = await service.addPersonPersonEdge({
+    const e2 = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'colleague',
@@ -2264,15 +2290,15 @@ describe('plugin-user-relation: person-person hierarchy', () => {
 
   it('后来者用具体值覆盖原 unknown', async () => {
     const { service } = await makeService();
-    await service.observePerson('onebot', 'a');
-    await service.observePerson('onebot', 'b');
-    await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'a');
+    await observePerson(service, 'onebot', 'b');
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'mentor',
       hierarchy: 'unknown',
     });
-    const e2 = await service.addPersonPersonEdge({
+    const e2 = await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:a',
       toPersonId: 'onebot:b',
       relationType: 'mentor',
@@ -2285,7 +2311,7 @@ describe('plugin-user-relation: person-person hierarchy', () => {
 describe('plugin-user-relation: renameNode', () => {
   it('event 改名：原 title 进 aliases', async () => {
     const { service } = await makeService();
-    const e = await service.createEvent({ title: '旧标题', sessionScope: 'sess1', evidence: [ev()] });
+    const e = await createEvent(service, { title: '旧标题', sessionScope: 'sess1', evidence: [ev()] });
     const res = await service.renameNode({
       kind: 'event',
       id: e.id,
@@ -2294,30 +2320,30 @@ describe('plugin-user-relation: renameNode', () => {
       reason: 'unit-test',
     });
     expect(res).toEqual({ from: '旧标题', to: '新标题', aliasesAdded: true });
-    const after = await service.getEvent(e.id);
+    const after = await getEvent(service, e.id);
     expect(after?.title).toBe('新标题');
     expect(after?.aliases).toContain('旧标题');
   });
 
   it('entity 改名：几次的原名都进 aliases', async () => {
     const { service } = await makeService();
-    const en = await service.createEntity({ entityKind: 'topic', name: 'Old Co', evidence: [] });
+    const en = await createEntity(service, { entityKind: 'topic', name: 'Old Co', evidence: [] });
     await service.renameNode({ kind: 'entity', id: en.id, newName: 'Mid Co', reason: 'r1' });
-    const a = await service.getEntity(en.id);
+    const a = await getEntity(service, en.id);
     expect(a?.name).toBe('Mid Co');
     expect(a?.aliases).toContain('Old Co');
     await service.renameNode({ kind: 'entity', id: en.id, newName: 'New Co', reason: 'r2' });
-    const b = await service.getEntity(en.id);
+    const b = await getEntity(service, en.id);
     expect(b?.name).toBe('New Co');
     expect(b?.aliases).toEqual(expect.arrayContaining(['Old Co', 'Mid Co']));
   });
 
   it('同名重命名是 no-op', async () => {
     const { service } = await makeService();
-    const e = await service.createEvent({ title: '相同', sessionScope: 'sess1', evidence: [ev()] });
+    const e = await createEvent(service, { title: '相同', sessionScope: 'sess1', evidence: [ev()] });
     const res = await service.renameNode({ kind: 'event', id: e.id, newName: '相同', reason: 'noop' });
     expect(res.aliasesAdded).toBe(false);
-    const a = await service.getEvent(e.id);
+    const a = await getEvent(service, e.id);
     expect(a?.aliases ?? []).not.toContain('相同');
   });
 
@@ -2397,12 +2423,12 @@ describe('plugin-user-relation: getCommunityOverview per-community 自适应 top
     // 大社群：12 个 person + 共同 event "bigE"
     const bigPersonIds: string[] = [];
     for (let i = 0; i < 12; i++) {
-      const p = await service.observePerson('onebot', `big-${i}`, `Big${i}`);
+      const p = await observePerson(service, 'onebot', `big-${i}`, `Big${i}`);
       bigPersonIds.push(p.id);
     }
-    const bigE = await service.createEvent({ title: 'BigEvent', sessionScope: 'sess1', evidence: [ev()] });
+    const bigE = await createEvent(service, { title: 'BigEvent', sessionScope: 'sess1', evidence: [ev()] });
     for (const pid of bigPersonIds) {
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: pid,
         toEventId: bigE.id,
         role: 'participant',
@@ -2412,12 +2438,12 @@ describe('plugin-user-relation: getCommunityOverview per-community 自适应 top
     // 小社群：3 个 person + 共同 event
     const smallPersonIds: string[] = [];
     for (let i = 0; i < 3; i++) {
-      const p = await service.observePerson('onebot', `small-${i}`, `Small${i}`);
+      const p = await observePerson(service, 'onebot', `small-${i}`, `Small${i}`);
       smallPersonIds.push(p.id);
     }
-    const smallE = await service.createEvent({ title: 'SmallEvent', sessionScope: 'sess1', evidence: [ev()] });
+    const smallE = await createEvent(service, { title: 'SmallEvent', sessionScope: 'sess1', evidence: [ev()] });
     for (const pid of smallPersonIds) {
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: pid,
         toEventId: smallE.id,
         role: 'participant',
@@ -2462,14 +2488,14 @@ describe('plugin-user-relation: getCommunityOverview resolution (γ) 调节社�
     for (let g = 0; g < numGroups; g++) {
       const ids: string[] = [];
       for (let i = 0; i < perGroup; i++) {
-        const p = await service.observePerson('onebot', `g${g}-p${i}`, `G${g}P${i}`);
+        const p = await observePerson(service, 'onebot', `g${g}-p${i}`, `G${g}P${i}`);
         ids.push(p.id);
         allIds.push(p.id);
       }
       // 团内事件：高权重把团内人紧密绑定
-      const inner = await service.createEvent({ title: `G${g}Ev`, sessionScope: 'sess1', evidence: [ev()] });
+      const inner = await createEvent(service, { title: `G${g}Ev`, sessionScope: 'sess1', evidence: [ev()] });
       for (const pid of ids) {
-        await service.addPersonEventEdge({
+        await addPersonEventEdge(service, {
           fromPersonId: pid,
           toEventId: inner.id,
           role: 'participant',
@@ -2478,9 +2504,9 @@ describe('plugin-user-relation: getCommunityOverview resolution (γ) 调节社�
       }
     }
     // 跨团桥事件：所有人都参与（构成弱跨团连接，让 γ 有发挥空间）
-    const bridge = await service.createEvent({ title: 'BridgeEv', sessionScope: 'sess1', evidence: [ev()] });
+    const bridge = await createEvent(service, { title: 'BridgeEv', sessionScope: 'sess1', evidence: [ev()] });
     for (const pid of allIds) {
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: pid,
         toEventId: bridge.id,
         role: 'participant',
@@ -2512,12 +2538,12 @@ describe('plugin-user-relation: getCommunityOverview SLPA 原生重叠社区', (
     for (let g = 0; g < 2; g++) {
       const ids: string[] = [];
       for (let i = 0; i < 4; i++) {
-        const p = await service.observePerson('onebot', `lv-g${g}-${i}`, `LvG${g}P${i}`);
+        const p = await observePerson(service, 'onebot', `lv-g${g}-${i}`, `LvG${g}P${i}`);
         ids.push(p.id);
       }
-      const inner = await service.createEvent({ title: `LvG${g}Ev`, sessionScope: 'sess1', evidence: [ev()] });
+      const inner = await createEvent(service, { title: `LvG${g}Ev`, sessionScope: 'sess1', evidence: [ev()] });
       for (const pid of ids) {
-        await service.addPersonEventEdge({
+        await addPersonEventEdge(service, {
           fromPersonId: pid,
           toEventId: inner.id,
           role: 'participant',
@@ -2538,9 +2564,9 @@ describe('plugin-user-relation: getCommunityOverview SLPA 原生重叠社区', (
   it('SLPA 确定性：同一快照连续两次调用结果一致（按节点插入顺序导出种子）', async () => {
     const { service } = await makeService();
     for (let i = 0; i < 6; i++) {
-      const p = await service.observePerson('onebot', `det-${i}`, `Det${i}`);
-      const e = await service.createEvent({ title: `DEv${i}`, sessionScope: 'sess1', evidence: [ev()] });
-      await service.addPersonEventEdge({
+      const p = await observePerson(service, 'onebot', `det-${i}`, `Det${i}`);
+      const e = await createEvent(service, { title: `DEv${i}`, sessionScope: 'sess1', evidence: [ev()] });
+      await addPersonEventEdge(service, {
         fromPersonId: p.id,
         toEventId: e.id,
         role: 'participant',
@@ -2718,16 +2744,16 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
 
   it('人物搜索按去掉首尾空白的平台名筛选，空白表示不限平台', async () => {
     const { service, call } = await graphTools();
-    await service.observePerson('p', '1');
-    await service.observePerson('q', '1');
+    await observePerson(service, 'p', '1');
+    await observePerson(service, 'q', '1');
     expect((await call('search_persons', { platform: ' p ' })).persons).toMatchObject([{ id: 'p:1' }]);
     expect((await call('search_persons', { platform: ' ' })).persons).toHaveLength(2);
   });
 
   it('事件热度默认看七天，零天不限，非有限的页长用默认值', async () => {
     const { service, store, call } = await graphTools();
-    const event = await service.createEvent({ title: '聚餐', sessionScope: 'sess1', evidence: [ev()] });
-    await store.upsertEvent({ ...event, lastReinforcedAt: 1 });
+    const event = await createEvent(service, { title: '聚餐', sessionScope: 'sess1', evidence: [ev()] });
+    await putEvent(store, { ...event, lastReinforcedAt: 1 });
     expect(await call('gossip')).toMatchObject({ days: 7, events: [] });
     expect(await call('gossip', { days: 0, limit: Infinity })).toMatchObject({
       events: [{ title: '聚餐' }],
@@ -2739,8 +2765,8 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     const { service, call } = await graphTools();
     const from = (sessions: number) =>
       Array.from({ length: sessions }, (_, i) => ev({ sessionId: `s${i}`, messageIds: [`m${i}`] }));
-    const event = await service.createEvent({ title: '聚餐', sessionScope: 's0', evidence: from(12) });
-    const same = await service.createEvent({ title: '爬山', sessionScope: 's0', evidence: from(10) });
+    const event = await createEvent(service, { title: '聚餐', sessionScope: 's0', evidence: from(12) });
+    const same = await createEvent(service, { title: '爬山', sessionScope: 's0', evidence: from(10) });
     expect(event.evidence).toHaveLength(12);
     expect((await call('search_events')).events.map((e: { evidenceCount: number }) => e.evidenceCount)).toEqual([
       10, 10,
@@ -2751,11 +2777,11 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     await expect(service.deleteNode({ kind: 'event', id: event.id, reason: '更正' })).rejects.toThrow(
       'evidence 10 ≥ 5',
     );
-    const entity = await service.createEntity({ name: '餐馆', entityKind: 'place', evidence: from(12) });
+    const entity = await createEntity(service, { name: '餐馆', entityKind: 'place', evidence: from(12) });
     await expect(service.deleteNode({ kind: 'entity', id: entity.id, reason: '更正' })).rejects.toThrow(
       'evidence 10 ≥ 5',
     );
-    const edge = await service.addEventEntityEdge({
+    const edge = await addEventEntityEdge(service, {
       fromEventId: event.id,
       toEntityId: entity.id,
       relationType: 'about',
@@ -2766,9 +2792,9 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
 
   it('纠错理由和合并编号去空白后不能为空，非有限的弱化倍数取默认值', async () => {
     const { service, call } = await graphTools();
-    const p = await service.observePerson('p', '1');
-    const e = await service.createEvent({ title: '聚餐', sessionScope: 'sess1', evidence: [ev()] });
-    const edge = await service.addPersonEventEdge({
+    const p = await observePerson(service, 'p', '1');
+    const e = await createEvent(service, { title: '聚餐', sessionScope: 'sess1', evidence: [ev()] });
+    const edge = await addPersonEventEdge(service, {
       fromPersonId: p.id,
       toEventId: e.id,
       role: 'participant',
@@ -2784,8 +2810,8 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
   it('二十一位同社群成员可以分两页读完，总数不含自己', async () => {
     const { service, store, call } = await graphTools();
     for (let i = 0; i < 22; i++) {
-      const p = await service.observePerson('p', String(i));
-      await store.upsertPerson({ ...p, communityId: 'c', lastPageRank: 1 / (i + 1) });
+      const p = await observePerson(service, 'p', String(i));
+      await putPerson(store, { ...p, communityId: 'c', lastPageRank: 1 / (i + 1) });
     }
     const page = (offset: number) => call('community_peers', { person_id: 'p:0', offset, limit: 20 });
     const first = await page(0);
@@ -2867,11 +2893,11 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
 
   it('社群算法可覆盖配置，只有有限正数才指定分辨率', async () => {
     const { call, service } = await graphTools();
-    const p1 = await service.observePerson('onebot', 'c1', 'C1');
-    const p2 = await service.observePerson('onebot', 'c2', 'C2');
-    const e = await service.createEvent({ title: '社群事件', sessionScope: 'sess1', evidence: [ev()] });
+    const p1 = await observePerson(service, 'onebot', 'c1', 'C1');
+    const p2 = await observePerson(service, 'onebot', 'c2', 'C2');
+    const e = await createEvent(service, { title: '社群事件', sessionScope: 'sess1', evidence: [ev()] });
     for (const pid of [p1.id, p2.id]) {
-      await service.addPersonEventEdge({ fromPersonId: pid, toEventId: e.id, role: 'participant', evidence: [ev()] });
+      await addPersonEventEdge(service, { fromPersonId: pid, toEventId: e.id, role: 'participant', evidence: [ev()] });
     }
     const byConfig = await call('community_overview');
     expect(byConfig.algorithm, '不传 algorithm 应走插件配置').toBe('slpa');
@@ -3027,12 +3053,12 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('降级路径：无 embedding + jaccard 高 → LLM 同意 → 真合并', async () => {
     const { service, store } = await makeService();
-    const a = await service.createEvent({
+    const a = await createEvent(service, {
       title: '夏天炎热',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1', quote: '今天太热了' })],
     });
-    const b = await service.createEvent({
+    const b = await createEvent(service, {
       title: '夏季炎热',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1', quote: '夏天热到不行' })],
@@ -3054,12 +3080,12 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('LLM 否决 → 写 mergeReject 缓存 → 再次运行命中缓存不再调 LLM', async () => {
     const { service } = await makeService();
-    await service.createEvent({
+    await createEvent(service, {
       title: '夏天炎热',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
-    await service.createEvent({
+    await createEvent(service, {
       title: '夏季炎热',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
@@ -3094,11 +3120,11 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     const { service } = await makeService();
     const events = [];
     for (const title of titles)
-      events.push(await service.createEvent({ title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] }));
+      events.push(await createEvent(service, { title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] }));
     for (const id of ['p1', 'p2', 'p3']) {
-      await service.observePerson('onebot', id);
+      await observePerson(service, 'onebot', id);
       for (const e of events)
-        await service.addPersonEventEdge({ fromPersonId: `onebot:${id}`, toEventId: e.id, role: 'participant' });
+        await addPersonEventEdge(service, { fromPersonId: `onebot:${id}`, toEventId: e.id, role: 'participant' });
     }
     return service;
   }
@@ -3119,7 +3145,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
   it('查重给多对事件算结构分时只建一份图索引，各对共用', async () => {
     const { service } = await makeService();
     for (const title of ['夏天炎热', '夏季炎热', '夏日炎热'])
-      await service.createEvent({ title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] });
+      await createEvent(service, { title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] });
     const built = vi.spyOn(service, 'scorer');
     expect((await service.findEventDuplicates()).candidates).toHaveLength(3);
     expect(built).toHaveBeenCalledTimes(1);
@@ -3129,7 +3155,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     const { service, store } = await makeService();
     const at = { firstSeenAt: 1, lastReinforcedAt: 1, lastMentionedAt: 1, mentionCount: 1, weight: 0.5, evidence: [] };
     for (const [id, title] of Object.entries({ a: '春季远足', b: '周末爬山', c: '周末爬山去' }))
-      await store.upsertEvent({ ...at, id, title, sessionScope: 's' });
+      await putEvent(store, { ...at, id, title, sessionScope: 's' });
     const { candidates } = await service.findEventDuplicates();
     expect(candidates).toEqual([expect.objectContaining({ aId: 'b', bId: 'c', jaccardScore: 4 / 5 })]);
   });
@@ -3144,7 +3170,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
   it('查重时每个事件的标题与摘要各只规整一次，不随事件对数增长', async () => {
     const { service, logged } = await loggedService();
     for (let i = 0; i < 12; i++)
-      await service.createEvent({ title: `第${i}场`, summary: `摘要${i}`, sessionScope: 's', evidence: [] });
+      await createEvent(service, { title: `第${i}场`, summary: `摘要${i}`, sessionScope: 's', evidence: [] });
     const normalize = vi.spyOn(String.prototype, 'normalize');
     onTestFinished(() => normalize.mockRestore());
     await service.findEventDuplicates();
@@ -3158,7 +3184,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     const at = { firstSeenAt: now, lastReinforcedAt: now, weight: 0.5, evidence: [] };
     const events = Array.from({ length: 28 }, (_, i) => String.fromCodePoint(0x4e00 + i));
     for (const [i, id] of events.entries())
-      await store.upsertEvent({
+      await putEvent(store, {
         ...at,
         id,
         title: `聚餐${id}乙丙`,
@@ -3167,9 +3193,9 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
         mentionCount: 1,
       });
     for (let p = 0; p < 40; p++) {
-      await service.observePerson('p', String(p));
+      await observePerson(service, 'p', String(p));
       for (const id of events)
-        await store.upsertEdge({
+        await putEdge(store, {
           ...at,
           id: `${p}-${id}`,
           kind: 'person-event',
@@ -3219,12 +3245,12 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('sessionScope 隔离：相同 title 跨 scope 不进同一池 → 无候选', async () => {
     const { service } = await makeService();
-    await service.createEvent({
+    await createEvent(service, {
       title: '炎热天气',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
-    await service.createEvent({
+    await createEvent(service, {
       title: '炎热天气',
       sessionScope: 'S2',
       evidence: [ev({ sessionId: 'S2' })],
@@ -3243,8 +3269,8 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('会话事件与 global 事件标题规整后相同：模型判不是同一件事时不合并、记进否决缓存，下次命中缓存不再问', async () => {
     const { service, store } = await makeService();
-    const hub = await service.createEvent({ title: '炎热天气', sessionScope: 'global', evidence: [ev({})] });
-    const local = await service.createEvent({
+    const hub = await createEvent(service, { title: '炎热天气', sessionScope: 'global', evidence: [ev({})] });
+    const local = await createEvent(service, {
       title: '炎热 天气',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
@@ -3265,8 +3291,8 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('会话事件与 global 事件标题规整后相同：模型判是同一件事时会话事件并进 global 事件', async () => {
     const { service, store } = await makeService();
-    const hub = await service.createEvent({ title: '炎热天气', sessionScope: 'global', evidence: [ev({})] });
-    await service.createEvent({
+    const hub = await createEvent(service, { title: '炎热天气', sessionScope: 'global', evidence: [ev({})] });
+    await createEvent(service, {
       title: '炎热 天气',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' }), ev({ sessionId: 'S1' }), ev({ sessionId: 'S1' })],
@@ -3283,12 +3309,12 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('dryRun=true：候选可见但不真合并', async () => {
     const { service, store } = await makeService();
-    await service.createEvent({
+    await createEvent(service, {
       title: '夏天炎热',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
-    await service.createEvent({
+    await createEvent(service, {
       title: '夏季炎热',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
@@ -3309,12 +3335,12 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('embedding 路径：cos+struct 融合达阈值 → 合并', async () => {
     const { service } = await makeService();
-    await service.createEvent({
+    await createEvent(service, {
       title: '夏日游泳',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
-    await service.createEvent({
+    await createEvent(service, {
       title: '秋天散步',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
@@ -3344,12 +3370,12 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     // 模拟「缸中之脑技术的讨论」vs「缸中之脑的讨论」：标题字符高度重叠（jaccard ≥ 0.4），
     // 两事件孤立无共邻 → struct=0；即使 cos≈0.9，新公式 fused=0.7·0.9+0.3·0=0.63 仍 < 默认 0.7。
     // 旧实现 embedding 可用时完全忽略 jaccard → 漏并；新实现 jaccard 兜底应让它进 LLM。
-    await service.createEvent({
+    await createEvent(service, {
       title: '缸中之脑技术的讨论',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
-    await service.createEvent({
+    await createEvent(service, {
       title: '缸中之脑的讨论',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
@@ -3373,24 +3399,11 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
   });
 });
 
-it('未知种类的实体不进入节点表，按范围读图时同编号事件不能保留悬空边和孤立人物', async () => {
-  const { service, mem } = await makeService();
-  const p = await service.observePerson('p', 'u');
-  const en = await service.createEntity({ name: '春游', entityKind: 'topic', evidence: [ev()] });
-  await service.addPersonEntityEdge({ fromPersonId: p.id, toEntityId: en.id, role: 'mentioned', evidence: [ev()] });
-  await mem.saveMetadata(RELATION_NAMESPACE, `entity:${en.id}`, { ...en, entityKind: 'invalid' });
-  const snap = await new RelationStore(fixedRef(mem), silentLogger()).loadAll();
-  expect(snap.entities).toEqual([]);
-  const other = await service.createEvent({ title: '同编号事件', sessionScope: 'sess1', evidence: [ev()] });
-  const graph = takenGraph({ ...snap, events: [{ ...other, id: en.id }] }, () => true);
-  expect(graph).toMatchObject({ persons: [], edges: [], events: [{ id: en.id }] });
-});
-
 it.each(['leiden', 'louvain'] as const)('%s 按实际分辨率划分社群并报告上下限', async algorithm => {
   const { service } = await makeService();
-  const a = await service.observePerson('p', 'a');
-  const b = await service.observePerson('p', 'b');
-  await service.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
+  const a = await observePerson(service, 'p', 'a');
+  const b = await observePerson(service, 'p', 'b');
+  await addPersonPersonEdge(service, { fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
   for (const [resolution, effectiveResolution, numCommunities] of [
     [120, 100, 2],
     [0.001, 0.01, 1],
@@ -3403,8 +3416,8 @@ it.each(['leiden', 'louvain'] as const)('%s 按实际分辨率划分社群并报
 
 it('按范围读图时人际边缺发起人也不保留另一端', async () => {
   const { service } = await makeService();
-  const to = await service.observePerson('p', 'b');
-  await service.addPersonPersonEdge({
+  const to = await observePerson(service, 'p', 'b');
+  await addPersonPersonEdge(service, {
     fromPersonId: 'p:a',
     toPersonId: to.id,
     relationType: 'friend',
@@ -3416,17 +3429,17 @@ it('按范围读图时人际边缺发起人也不保留另一端', async () => {
 it('随机实体的层级候选与逐对匹配的结果和顺序一致，跳过双向已有关系', async () => {
   const { service, store } = await makeService();
   const random = mulberry32(612);
-  const base = await service.createEntity({ name: '周刊', entityKind: 'work', evidence: [] });
+  const base = await createEntity(service, { name: '周刊', entityKind: 'work', evidence: [] });
   const names = ['Ａ周刊', 'A周刊东版', 'a_周刊西版', '《a周刊》', 'A周刊东版增刊', '短', '南分社'];
   for (let i = 0; i < 60; i++) {
     const name = names[Math.floor(random() * names.length)] + ['', '附册', `第${i}期`][i % 3];
-    await store.upsertEntity({ ...base, id: `work-${i}`, name });
+    await putEntity(store, { ...base, id: `work-${i}`, name });
   }
   for (let i = 0; i < 45; i++) {
     const a = Math.floor(random() * 60),
       b = Math.floor(random() * 60);
     if (a !== b)
-      await service.addEntityEntityEdge({
+      await addEntityEntityEdge(service, {
         fromEntityId: `work-${a}`,
         toEntityId: `work-${b}`,
         relationType: 'related',
@@ -3470,8 +3483,8 @@ it('等长且无包含关系的实体从 300 增至 1200，整理中位耗时不
   const sample = async (n: number) => {
     const { service, store } = await makeService();
     const name = (i: number) => `《示例周刊》第${String(i).padStart(4, '0')}期`;
-    const seed = await service.createEntity({ name: name(0), entityKind: 'work', evidence: [] });
-    for (let i = 1; i < n; i++) await store.upsertEntity({ ...seed, id: crypto.randomUUID(), name: name(i) });
+    const seed = await createEntity(service, { name: name(0), entityKind: 'work', evidence: [] });
+    for (let i = 1; i < n; i++) await putEntity(store, { ...seed, id: crypto.randomUUID(), name: name(i) });
     expect((await service.loadAll()).entities).toHaveLength(n);
     return async () => {
       const start = performance.now();

@@ -12,12 +12,13 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfilePlugin from '../../packages/plugin-user-profile/src/index.js';
-import userRelationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import userRelationPlugin, { RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { observePerson } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -152,7 +153,7 @@ describe('作用到整个实例或别的会话的指令只给 owner', () => {
     const { run, mem } = await boot();
     // 每次另起一份，读到的是库里的
     const stored = () => new RelationStore(fixedRef(mem), silentLogger());
-    await new RelationService(stored(), silentLogger()).observePerson('onebot', '30002', '<名字>');
+    await observePerson(stored(), 'onebot', '30002', '<名字>');
     await run(MEMBER, 'relation cleanup all');
     expect(await run(OWNER, 'relation cleanup all', false)).toBe(
       '操作已取消：/relation cleanup all 没有得到发出者确认',

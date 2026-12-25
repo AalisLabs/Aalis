@@ -2,7 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { SCORE_EXPANSION_LIMIT } from '../../packages/plugin-user-relation/src/service.js';
 import type { RelationEdge, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import { edgeEndpoints } from '../../packages/plugin-user-relation/src/utils.js';
-import { makeService } from '../fixtures/user-relation.js';
+import {
+  addEventEventEdge,
+  addPersonEntityEdge,
+  addPersonEventEdge,
+  addPersonPersonEdge,
+  createEntity,
+  createEvent,
+  getEdge,
+  makeService,
+  observePerson,
+  putEdge,
+} from '../fixtures/user-relation.js';
 
 async function setup() {
   return (await makeService()).service;
@@ -12,9 +23,9 @@ describe('plugin-user-relation: 多层遍历', () => {
   describe('traverseSubgraph', () => {
     it('深度为零时只返回起点', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a', 'A');
-      await svc.observePerson('onebot', 'b', 'B');
-      await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a', 'A');
+      await observePerson(svc, 'onebot', 'b', 'B');
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
@@ -33,15 +44,15 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('depth=1 包含直接邻居人与事件', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a', 'A');
-      await svc.observePerson('onebot', 'b', 'B');
-      const ev = await svc.createEvent({ title: 'E', sessionScope: 'global', evidence: [] });
-      await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a', 'A');
+      await observePerson(svc, 'onebot', 'b', 'B');
+      const ev = await createEvent(svc, { title: 'E', sessionScope: 'global', evidence: [] });
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
       });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
+      await addPersonEventEdge(svc, { fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
       const sub = svc.traverseSubgraph({
         startNodeIds: ['onebot:a'],
         maxDepth: 1,
@@ -56,13 +67,13 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('depth=2 可触达同事件的其他参与者', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      await svc.observePerson('onebot', 'c');
-      const ev = await svc.createEvent({ title: 'E', sessionScope: 'global', evidence: [] });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:c', toEventId: ev.id, role: 'participant' });
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      await observePerson(svc, 'onebot', 'c');
+      const ev = await createEvent(svc, { title: 'E', sessionScope: 'global', evidence: [] });
+      await addPersonEventEdge(svc, { fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
+      await addPersonEventEdge(svc, { fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
+      await addPersonEventEdge(svc, { fromPersonId: 'onebot:c', toEventId: ev.id, role: 'participant' });
       const sub = svc.traverseSubgraph({
         startNodeIds: ['onebot:a'],
         maxDepth: 2,
@@ -76,24 +87,24 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('maxBreadth 按 weight 降序截断邻居', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
+      await observePerson(svc, 'onebot', 'a');
       for (const u of ['b', 'c', 'd', 'e']) {
-        await svc.observePerson('onebot', u);
+        await observePerson(svc, 'onebot', u);
       }
       // 故意造不同 weight
-      await svc.addPersonPersonEdge({
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
         weight: 0.9,
       });
-      await svc.addPersonPersonEdge({
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:c',
         relationType: 'friend',
         weight: 0.1,
       });
-      await svc.addPersonPersonEdge({
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:d',
         relationType: 'friend',
@@ -114,9 +125,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('对循环图不会无限展开（visited 去重）', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
@@ -287,7 +298,7 @@ describe('plugin-user-relation: 多层遍历', () => {
   describe('findPath', () => {
     it('起点=终点 → 单节点路径', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
+      await observePerson(svc, 'onebot', 'a');
       const r = svc.findPath('onebot:a', 'onebot:a', 3, await svc.loadAll());
       expect(r).not.toBeNull();
       expect(r?.edges).toEqual([]);
@@ -296,9 +307,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('直接好友 → 1 边路径', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
@@ -309,10 +320,10 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     async function eventPath(depth: number) {
       const svc = await setup();
-      const ev = await svc.createEvent({ title: 'E', sessionScope: 'global', evidence: [] });
+      const ev = await createEvent(svc, { title: 'E', sessionScope: 'global', evidence: [] });
       for (const userId of ['a', 'b']) {
-        const p = await svc.observePerson('onebot', userId);
-        await svc.addPersonEventEdge({ fromPersonId: p.id, toEventId: ev.id, role: 'participant' });
+        const p = await observePerson(svc, 'onebot', userId);
+        await addPersonEventEdge(svc, { fromPersonId: p.id, toEventId: ev.id, role: 'participant' });
       }
       return svc.findPath('onebot:a', 'onebot:b', depth, await svc.loadAll());
     }
@@ -330,8 +341,8 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('无连通 → null', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
       const r = svc.findPath('onebot:a', 'onebot:b', 5, await svc.loadAll());
       expect(r).toBeNull();
     });
@@ -340,7 +351,7 @@ describe('plugin-user-relation: 多层遍历', () => {
   describe('scoreBetween', () => {
     it('同节点 → score=1', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
+      await observePerson(svc, 'onebot', 'a');
       const r = svc.scoreBetween('onebot:a', 'onebot:a', { graph: await svc.loadAll() });
       expect(r.score).toBe(1);
       expect(r.shortestLength).toBe(0);
@@ -348,9 +359,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('实体与人物的连接可双向查找，任一端点缺失的边不参与评分', async () => {
       const svc = await setup();
-      const a = await svc.observePerson('p', 'a');
-      const b = await svc.createEntity({ name: '茶馆', entityKind: 'place', evidence: [] });
-      await svc.addPersonEntityEdge({ fromPersonId: a.id, toEntityId: b.id, role: 'owner' });
+      const a = await observePerson(svc, 'p', 'a');
+      const b = await createEntity(svc, { name: '茶馆', entityKind: 'place', evidence: [] });
+      await addPersonEntityEdge(svc, { fromPersonId: a.id, toEntityId: b.id, role: 'owner' });
       const snapshot = await svc.loadAll();
       for (const [from, to] of [
         [a.id, b.id],
@@ -369,9 +380,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('共同邻居排除单边邻居、缺失的第三方和自环中的端点', async () => {
       const svc = await setup();
-      const [a, b, c] = await Promise.all(['a', 'b', 'c'].map(id => svc.observePerson('p', id)));
-      const direct = await svc.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
-      await svc.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: c.id, relationType: 'friend' });
+      const [a, b, c] = await Promise.all(['a', 'b', 'c'].map(id => observePerson(svc, 'p', id)));
+      const direct = await addPersonPersonEdge(svc, { fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
+      await addPersonPersonEdge(svc, { fromPersonId: a.id, toPersonId: c.id, relationType: 'friend' });
       const stored = await svc.loadAll();
       const edges = [
         ...stored.edges,
@@ -394,9 +405,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('直接好友 → directlyConnected=true，score>0', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
@@ -411,15 +422,15 @@ describe('plugin-user-relation: 多层遍历', () => {
     it('多条间接路径累加 > 单条路径', async () => {
       const buildPair = async (withSecondBridge: boolean) => {
         const svc = await setup();
-        await svc.observePerson('onebot', 'a');
-        await svc.observePerson('onebot', 'b');
-        const ev1 = await svc.createEvent({ title: 'E1', sessionScope: 'global', evidence: [] });
-        await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev1.id, role: 'participant' });
-        await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev1.id, role: 'participant' });
+        await observePerson(svc, 'onebot', 'a');
+        await observePerson(svc, 'onebot', 'b');
+        const ev1 = await createEvent(svc, { title: 'E1', sessionScope: 'global', evidence: [] });
+        await addPersonEventEdge(svc, { fromPersonId: 'onebot:a', toEventId: ev1.id, role: 'participant' });
+        await addPersonEventEdge(svc, { fromPersonId: 'onebot:b', toEventId: ev1.id, role: 'participant' });
         if (withSecondBridge) {
-          const ev2 = await svc.createEvent({ title: 'E2', sessionScope: 'global', evidence: [] });
-          await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev2.id, role: 'participant' });
-          await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev2.id, role: 'participant' });
+          const ev2 = await createEvent(svc, { title: 'E2', sessionScope: 'global', evidence: [] });
+          await addPersonEventEdge(svc, { fromPersonId: 'onebot:a', toEventId: ev2.id, role: 'participant' });
+          await addPersonEventEdge(svc, { fromPersonId: 'onebot:b', toEventId: ev2.id, role: 'participant' });
         }
         return svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       };
@@ -431,7 +442,7 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('解释路径只给贡献最高的几条，从高到低，同分的先找到在前；条数照全部路径计', async () => {
       const svc = await setup();
-      for (const id of ['a', 'b', '1', '2', '3', '4']) await svc.observePerson('onebot', id);
+      for (const id of ['a', 'b', '1', '2', '3', '4']) await observePerson(svc, 'onebot', id);
       for (const [via, weight] of [
         ['1', 0.4],
         ['2', 0.9],
@@ -439,7 +450,7 @@ describe('plugin-user-relation: 多层遍历', () => {
         ['4', 0.6],
       ] as const)
         for (const end of ['a', 'b'])
-          await svc.addPersonPersonEdge({
+          await addPersonPersonEdge(svc, {
             fromPersonId: `onebot:${end}`,
             toPersonId: `onebot:${via}`,
             relationType: 'friend',
@@ -462,21 +473,21 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('同一张图上评多对节点共用一份图索引：评分时不再读图，各对的结果与逐对调 scoreBetween 相同，前面的评分不影响后面的', async () => {
       const svc = await setup();
-      for (const id of ['a', 'b', 'c', 'd', 'e']) await svc.observePerson('onebot', id);
+      for (const id of ['a', 'b', 'c', 'd', 'e']) await observePerson(svc, 'onebot', id);
       for (const [title, members] of [
         ['E1', 'abc'],
         ['E2', 'bcd'],
         ['E3', 'ae'],
       ]) {
-        const event = await svc.createEvent({ title, sessionScope: 'global', evidence: [] });
+        const event = await createEvent(svc, { title, sessionScope: 'global', evidence: [] });
         for (const m of members)
-          await svc.addPersonEventEdge({ fromPersonId: `onebot:${m}`, toEventId: event.id, role: 'participant' });
+          await addPersonEventEdge(svc, { fromPersonId: `onebot:${m}`, toEventId: event.id, role: 'participant' });
       }
-      const tea = await svc.createEntity({ name: '茶馆', entityKind: 'place', evidence: [] });
+      const tea = await createEntity(svc, { name: '茶馆', entityKind: 'place', evidence: [] });
       for (const m of 'de')
-        await svc.addPersonEntityEdge({ fromPersonId: `onebot:${m}`, toEntityId: tea.id, role: 'owner' });
-      await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:d', relationType: 'admirer' });
-      await svc.addPersonPersonEdge({
+        await addPersonEntityEdge(svc, { fromPersonId: `onebot:${m}`, toEntityId: tea.id, role: 'owner' });
+      await addPersonPersonEdge(svc, { fromPersonId: 'onebot:a', toPersonId: 'onebot:d', relationType: 'admirer' });
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:b',
         toPersonId: 'onebot:e',
         relationType: 'friend',
@@ -508,9 +519,9 @@ describe('plugin-user-relation: 多层遍历', () => {
     it('路径扩展到上限就停：短的路径先算完，写明只看了部分路径，分数只算已找到的', async () => {
       const svc = await setup();
       const ring = ['1', '2', '3', '4', '5'];
-      for (const id of ['a', 'b', ...ring]) await svc.observePerson('onebot', id);
+      for (const id of ['a', 'b', ...ring]) await observePerson(svc, 'onebot', id);
       const link = (from: string, to: string) =>
-        svc.addPersonPersonEdge({
+        addPersonPersonEdge(svc, {
           fromPersonId: `onebot:${from}`,
           toPersonId: `onebot:${to}`,
           relationType: 'friend',
@@ -534,8 +545,8 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('扩展次数不超过上限：一条边、深度 2 要走两步，上限 1 时算没看全，上限 2 时看全', async () => {
       const svc = await setup();
-      for (const id of ['a', 'b']) await svc.observePerson('onebot', id);
-      await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
+      for (const id of ['a', 'b']) await observePerson(svc, 'onebot', id);
+      await addPersonPersonEdge(svc, { fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
       const graph = await svc.loadAll();
       const score = (expansionLimit: number) =>
         svc.scoreBetween('onebot:a', 'onebot:b', { maxDepth: 2, mode: 'directed', graph, expansionLimit });
@@ -581,8 +592,8 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('无连通 → score=0', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
       const r = svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       expect(r.score).toBe(0);
       expect(r.pathsConsidered).toBe(0);
@@ -591,9 +602,9 @@ describe('plugin-user-relation: 多层遍历', () => {
     it('直接连接 boost > 仅间接 2 跳路径（同等其它条件）', async () => {
       const buildDirect = async () => {
         const svc = await setup();
-        await svc.observePerson('onebot', 'a');
-        await svc.observePerson('onebot', 'b');
-        await svc.addPersonPersonEdge({
+        await observePerson(svc, 'onebot', 'a');
+        await observePerson(svc, 'onebot', 'b');
+        await addPersonPersonEdge(svc, {
           fromPersonId: 'onebot:a',
           toPersonId: 'onebot:b',
           relationType: 'friend',
@@ -602,15 +613,15 @@ describe('plugin-user-relation: 多层遍历', () => {
       };
       const buildIndirect = async () => {
         const svc = await setup();
-        await svc.observePerson('onebot', 'a');
-        await svc.observePerson('onebot', 'b');
-        await svc.observePerson('onebot', 'c');
-        await svc.addPersonPersonEdge({
+        await observePerson(svc, 'onebot', 'a');
+        await observePerson(svc, 'onebot', 'b');
+        await observePerson(svc, 'onebot', 'c');
+        await addPersonPersonEdge(svc, {
           fromPersonId: 'onebot:a',
           toPersonId: 'onebot:c',
           relationType: 'friend',
         });
-        await svc.addPersonPersonEdge({
+        await addPersonPersonEdge(svc, {
           fromPersonId: 'onebot:c',
           toPersonId: 'onebot:b',
           relationType: 'friend',
@@ -628,24 +639,24 @@ describe('plugin-user-relation: 多层遍历', () => {
       // 场景1：a/b 通过 1 个 person-person 共同朋友 C 连接（C 只有 a/b 两个邻居 = 度 2）
       const smallDeg = async () => {
         const svc = await setup();
-        await svc.observePerson('onebot', 'a');
-        await svc.observePerson('onebot', 'b');
-        await svc.observePerson('onebot', 'c');
-        await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:c', relationType: 'friend' });
-        await svc.addPersonPersonEdge({ fromPersonId: 'onebot:c', toPersonId: 'onebot:b', relationType: 'friend' });
+        await observePerson(svc, 'onebot', 'a');
+        await observePerson(svc, 'onebot', 'b');
+        await observePerson(svc, 'onebot', 'c');
+        await addPersonPersonEdge(svc, { fromPersonId: 'onebot:a', toPersonId: 'onebot:c', relationType: 'friend' });
+        await addPersonPersonEdge(svc, { fromPersonId: 'onebot:c', toPersonId: 'onebot:b', relationType: 'friend' });
         return svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       };
       // 场景2：a/b 通过 1 个共同事件 E 连接，E 还牵涉 5 个其它人 → E 度 = 7
       const bigDeg = async () => {
         const svc = await setup();
-        await svc.observePerson('onebot', 'a');
-        await svc.observePerson('onebot', 'b');
-        const ev = await svc.createEvent({ title: 'big', sessionScope: 'global', evidence: [] });
-        await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
-        await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
+        await observePerson(svc, 'onebot', 'a');
+        await observePerson(svc, 'onebot', 'b');
+        const ev = await createEvent(svc, { title: 'big', sessionScope: 'global', evidence: [] });
+        await addPersonEventEdge(svc, { fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
+        await addPersonEventEdge(svc, { fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
         for (let i = 0; i < 5; i++) {
-          await svc.observePerson('onebot', `p${i}`);
-          await svc.addPersonEventEdge({ fromPersonId: `onebot:p${i}`, toEventId: ev.id, role: 'participant' });
+          await observePerson(svc, 'onebot', `p${i}`);
+          await addPersonEventEdge(svc, { fromPersonId: `onebot:p${i}`, toEventId: ev.id, role: 'participant' });
         }
         return svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       };
@@ -659,9 +670,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('mode 默认 symmetric，返回 mode 字段', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      await addPersonPersonEdge(svc, { fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
       const r = svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       expect(r.mode).toBe('symmetric');
       expect(r.forwardKatzScore).toBeGreaterThan(0);
@@ -669,10 +680,10 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('directed 模式：admirer A→B 单向声明，score(B,A)=0', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'fan');
-      await svc.observePerson('onebot', 'idol');
+      await observePerson(svc, 'onebot', 'fan');
+      await observePerson(svc, 'onebot', 'idol');
       // 粉丝→偶像：admirer 必须主动方写
-      await svc.addPersonPersonEdge({
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:fan',
         toPersonId: 'onebot:idol',
         relationType: 'admirer',
@@ -689,9 +700,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('symmetric 模式：admirer 单向，但 score(A,B)=score(B,A) 同值', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'fan');
-      await svc.observePerson('onebot', 'idol');
-      await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'fan');
+      await observePerson(svc, 'onebot', 'idol');
+      await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:fan',
         toPersonId: 'onebot:idol',
         relationType: 'admirer',
@@ -709,9 +720,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('directed：仅单方面写 friend（仅 A→B），B 视角看 A 无 katz 路径', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      await addPersonPersonEdge(svc, { fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
       const ba = svc.scoreBetween('onebot:b', 'onebot:a', { mode: 'directed', graph: await svc.loadAll() });
       expect(ba.katzScore).toBe(0);
       expect(ba.shortestLength).toBeNull();
@@ -719,11 +730,11 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('桥型 person-event：参与即对称，两 mode 下都互通', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      const ev = await svc.createEvent({ title: 'meet', sessionScope: 'global', evidence: [] });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      const ev = await createEvent(svc, { title: 'meet', sessionScope: 'global', evidence: [] });
+      await addPersonEventEdge(svc, { fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
+      await addPersonEventEdge(svc, { fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
       const ab = svc.scoreBetween('onebot:a', 'onebot:b', { mode: 'directed', graph: await svc.loadAll() });
       const ba = svc.scoreBetween('onebot:b', 'onebot:a', { mode: 'directed', graph: await svc.loadAll() });
       expect(ab.katzScore).toBeGreaterThan(0);
@@ -734,9 +745,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('topPaths 携带 direction 字段', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      await addPersonPersonEdge(svc, { fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
       const r = svc.scoreBetween('onebot:a', 'onebot:b', { mode: 'symmetric', graph: await svc.loadAll() });
       expect(r.topPaths.length).toBeGreaterThan(0);
       for (const p of r.topPaths) {
@@ -748,8 +759,8 @@ describe('plugin-user-relation: 多层遍历', () => {
   describe('searchEvents', () => {
     it('substring 匹配标题', async () => {
       const svc = await setup();
-      await svc.createEvent({ title: '直播讨论', sessionScope: 'global', evidence: [] });
-      await svc.createEvent({ title: '其他事件', sessionScope: 'global', evidence: [] });
+      await createEvent(svc, { title: '直播讨论', sessionScope: 'global', evidence: [] });
+      await createEvent(svc, { title: '其他事件', sessionScope: 'global', evidence: [] });
       const r = svc.searchEvents({ keyword: '直播', graph: await svc.loadAll() });
       expect(r.length).toBe(1);
       expect(r[0]?.title).toBe('直播讨论');
@@ -757,16 +768,16 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('匹配 summary', async () => {
       const svc = await setup();
-      await svc.createEvent({ title: 'X', summary: '包含 keyword 的描述', sessionScope: 'global', evidence: [] });
+      await createEvent(svc, { title: 'X', summary: '包含 keyword 的描述', sessionScope: 'global', evidence: [] });
       const r = svc.searchEvents({ keyword: 'KEYWORD', graph: await svc.loadAll() });
       expect(r.length).toBe(1);
     });
 
     it('按 lastReinforcedAt 倒序', async () => {
       const svc = await setup();
-      const e1 = await svc.createEvent({ title: '老', sessionScope: 'global', evidence: [] });
+      const e1 = await createEvent(svc, { title: '老', sessionScope: 'global', evidence: [] });
       await new Promise(r => setTimeout(r, 2));
-      const e2 = await svc.createEvent({ title: '新', sessionScope: 'global', evidence: [] });
+      const e2 = await createEvent(svc, { title: '新', sessionScope: 'global', evidence: [] });
       const r = svc.searchEvents({ keyword: '', graph: await svc.loadAll() });
       expect(r[0]?.id).toBe(e2.id);
       expect(r[1]?.id).toBe(e1.id);
@@ -775,7 +786,7 @@ describe('plugin-user-relation: 多层遍历', () => {
     it('limit 限制结果数', async () => {
       const svc = await setup();
       for (let i = 0; i < 5; i++) {
-        await svc.createEvent({ title: `E${i}`, sessionScope: 'global', evidence: [] });
+        await createEvent(svc, { title: `E${i}`, sessionScope: 'global', evidence: [] });
       }
       expect(svc.searchEvents({ limit: 2, graph: await svc.loadAll() })).toHaveLength(2);
       for (const limit of [0, -1]) expect(svc.searchEvents({ limit, graph: await svc.loadAll() })).toHaveLength(5);
@@ -783,9 +794,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('sessionScope 在截断之前过滤：更新的别处事件再多也不挤掉本会话的', async () => {
       const svc = await setup();
-      const mine = await svc.createEvent({ title: '本群', sessionScope: 'S', evidence: [] });
+      const mine = await createEvent(svc, { title: '本群', sessionScope: 'S', evidence: [] });
       await new Promise(r => setTimeout(r, 2));
-      for (let i = 0; i < 3; i++) await svc.createEvent({ title: `别处${i}`, sessionScope: 'T', evidence: [] });
+      for (let i = 0; i < 3; i++) await createEvent(svc, { title: `别处${i}`, sessionScope: 'T', evidence: [] });
       const r = svc.searchEvents({ sessionScope: 'S', limit: 1, graph: await svc.loadAll() });
       expect(r.map(e => e.id)).toEqual([mine.id]);
     });
@@ -800,9 +811,9 @@ describe('plugin-user-relation: 多层遍历', () => {
   describe('getTimeline', () => {
     it('从原事件和后续事件都能查到对方，时间线保留关系的实际方向', async () => {
       const svc = await setup();
-      const first = await svc.createEvent({ title: '吵架', sessionScope: 's', evidence: [] });
-      const next = await svc.createEvent({ title: '和好', sessionScope: 's', evidence: [] });
-      const edge = await svc.addEventEventEdge({
+      const first = await createEvent(svc, { title: '吵架', sessionScope: 's', evidence: [] });
+      const next = await createEvent(svc, { title: '和好', sessionScope: 's', evidence: [] });
+      const edge = await addEventEventEdge(svc, {
         fromEventId: next.id,
         toEventId: first.id,
         relationType: 'follows',
@@ -818,13 +829,13 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('sessionScope 在截断之前过滤：更新的别处事件再多也不挤掉本会话的', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a', 'A');
-      const mine = await svc.createEvent({ title: '本群', sessionScope: 'S', evidence: [] });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: mine.id, role: 'participant' });
+      await observePerson(svc, 'onebot', 'a', 'A');
+      const mine = await createEvent(svc, { title: '本群', sessionScope: 'S', evidence: [] });
+      await addPersonEventEdge(svc, { fromPersonId: 'onebot:a', toEventId: mine.id, role: 'participant' });
       await new Promise(r => setTimeout(r, 2));
       for (let i = 0; i < 3; i++) {
-        const ev = await svc.createEvent({ title: `别处${i}`, sessionScope: 'T', evidence: [] });
-        await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
+        const ev = await createEvent(svc, { title: `别处${i}`, sessionScope: 'T', evidence: [] });
+        await addPersonEventEdge(svc, { fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
       }
       const r = svc.getTimeline({ nodeId: 'onebot:a', sessionScope: 'S', limit: 1, graph: await svc.loadAll() });
       expect(r.map(it => it.event.id)).toEqual([mine.id]);
@@ -832,9 +843,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('sessionScope 下以别处的事件为起点：连着它的边一并去掉，本会话的事件也不经它带出', async () => {
       const svc = await setup();
-      const mine = await svc.createEvent({ title: '本群', sessionScope: 'S', evidence: [] });
-      const elsewhere = await svc.createEvent({ title: '别处', sessionScope: 'T', evidence: [] });
-      await svc.addEventEventEdge({ fromEventId: elsewhere.id, toEventId: mine.id, relationType: 'related' });
+      const mine = await createEvent(svc, { title: '本群', sessionScope: 'S', evidence: [] });
+      const elsewhere = await createEvent(svc, { title: '别处', sessionScope: 'T', evidence: [] });
+      await addEventEventEdge(svc, { fromEventId: elsewhere.id, toEventId: mine.id, relationType: 'related' });
       expect(svc.getTimeline({ nodeId: elsewhere.id, sessionScope: 'S', graph: await svc.loadAll() })).toEqual([]);
       const all = svc.getTimeline({ nodeId: elsewhere.id, graph: await svc.loadAll() });
       expect(all.map(it => it.event.id)).toEqual([mine.id]);
@@ -844,9 +855,9 @@ describe('plugin-user-relation: 多层遍历', () => {
   describe('correctEdge', () => {
     it('weaken 成功降低 weight', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      const e = await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      const e = await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
@@ -860,9 +871,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('strengthen 成功提高 weight 但封顶 1', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      const e = await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      const e = await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
@@ -875,9 +886,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('weight ≥ 0.5 时禁止直接 remove（阶梯保护）', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      const e = await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      const e = await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
@@ -888,9 +899,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('remove 后 store 中边被物理删除（无脏数据）', async () => {
       const { service: svc, store } = await makeService();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      const e = await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      const e = await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',
@@ -898,46 +909,13 @@ describe('plugin-user-relation: 多层遍历', () => {
       });
       const r = await svc.correctEdge({ edgeId: e.id, action: 'remove', reason: '幻觉' });
       expect(r.action).toBe('removed');
-      expect(await store.getEdge(e.id)).toBeUndefined();
-    });
-
-    it('实体之间的别名边禁操作：修边与删边都拒绝', async () => {
-      const { service: svc, store } = await makeService();
-      const a = await svc.createEntity({ name: '绝巴', entityKind: 'work', evidence: [] });
-      const b = await svc.createEntity({ name: '绝密公司上巴谷', entityKind: 'work', evidence: [] });
-      // 直接绕过 addEntityEntityEdge（会触发 mergeAlias 把 alias 边一并 cascade 删掉），
-      // 用 store.upsertEdge 直接落一条 alias 边来测拒绝路径。
-      const now = Date.now();
-      const e = {
-        id: globalThis.crypto.randomUUID(),
-        kind: 'entity-entity' as const,
-        fromEntityId: a.id,
-        toEntityId: b.id,
-        relationType: 'is-alias-of',
-        directed: true,
-        weight: 0.2,
-        firstSeenAt: now,
-        lastReinforcedAt: now,
-        evidence: [],
-      };
-      await store.upsertEdge(e);
-      // 两处拒绝说的是同一个办法，照着做得到：是同一个的并完，边随之没了
-      const refusals = await Promise.all([
-        svc.correctEdge({ edgeId: e.id, action: 'weaken', reason: 'x' }).catch(String),
-        svc.deleteEdgeWithGuard({ edgeId: e.id, reason: 'x' }).catch(String),
-      ]);
-      for (const refusal of refusals) {
-        expect(refusal).toContain('别名边（is-alias-of）不能');
-        expect(refusal).toContain('还没并完，下次整理会接着并。要现在并完，用 user_relation_merge_nodes');
-      }
-      await svc.mergeNodes({ kind: 'entity', canonicalId: b.id, aliasIds: [a.id], reason: '同一个' });
-      expect(await store.getEdge(e.id)).toBeUndefined();
+      expect(await getEdge(store, e.id)).toBeUndefined();
     });
 
     it('图里留着的人物之间的别名边当普通关系：修边与删边照常', async () => {
       const { service: svc, store } = await makeService();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
       const now = Date.now();
       const [alias, alt] = ['is-alias-of', 'alt-account-of'].map(relationType => ({
         id: globalThis.crypto.randomUUID(),
@@ -951,11 +929,11 @@ describe('plugin-user-relation: 多层遍历', () => {
         lastReinforcedAt: now,
         evidence: [],
       }));
-      await store.upsertEdge(alias);
-      await store.upsertEdge(alt);
+      await putEdge(store, alias);
+      await putEdge(store, alt);
       expect((await svc.correctEdge({ edgeId: alias.id, action: 'weaken', reason: 'x' })).action).toBe('weakened');
       await svc.deleteEdgeWithGuard({ edgeId: alt.id, reason: 'x' });
-      expect(await store.getEdge(alt.id)).toBeUndefined();
+      expect(await getEdge(store, alt.id)).toBeUndefined();
     });
 
     it('reason 缺失 / 不存在的 edge → 报错', async () => {
@@ -966,9 +944,9 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('weaken multiplier 越界 → 报错', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      const e = await svc.addPersonPersonEdge({
+      await observePerson(svc, 'onebot', 'a');
+      await observePerson(svc, 'onebot', 'b');
+      const e = await addPersonPersonEdge(svc, {
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
         relationType: 'friend',

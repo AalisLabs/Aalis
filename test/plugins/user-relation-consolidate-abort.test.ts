@@ -19,6 +19,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
+import { putEntity, putEvent } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -81,15 +82,14 @@ afterEach(async () => {
 
 /**
  * 真插件装进 App，存储里放好给的实体与事件，接着发一次 `/relation consolidate --auto-link`（run 是它的回复），整理用的模型由
- * 配置指定。hang 是一直不回的那一步（一种模型调用，或向量化，这时另登记向量化服务；给了 embed 时向量化按它回）；answers 是
- * 其余模型调用的答复，respond 换掉之后的答复。signals 记下一直不回的那一步每次收到的中止信号
+ * 配置指定。hang 是一直不回的那一步（一种模型调用，或向量化，这时另登记向量化服务）；answers 是其余模型调用的
+ * 答复，respond 换掉之后的答复。signals 记下一直不回的那一步每次收到的中止信号
  */
 async function boot(opts: {
   hang: Kind | 'embed';
   answers?: Partial<Record<Kind, string>>;
   entities?: EntityNode[];
   events?: EventNode[];
-  embed?: (text: string, signal: AbortSignal | undefined) => Promise<number[]>;
 }) {
   const hub = new LogHub();
   const warns: string[] = [];
@@ -106,15 +106,7 @@ async function boot(opts: {
       signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
   if (opts.hang === 'embed') {
-    const { embed } = opts;
-    const vectors: EmbeddingService = {
-      modelId: 'zz-embed',
-      embed: (text, options) => {
-        if (!embed) return stall(options?.signal);
-        signals.push(options?.signal);
-        return embed(text, options?.signal);
-      },
-    };
+    const vectors: EmbeddingService = { modelId: 'zz-embed', embed: (_text, options) => stall(options?.signal) };
     await app.plugins.register(
       definePlugin({
         name: 'zz-embedding-host',
@@ -147,11 +139,11 @@ async function boot(opts: {
     consolidationSkipLowScorePairs: false,
   });
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active') throw new Error('关系图插件没有激活');
-  /** 不经插件读写库里的图：每次另起一份存储，读到的是当时库里的 */
+  /** 不经插件读写库里的图：每次另起一份，读到的是当时库里的 */
   const stored = () => new RelationStore(app.bind({ memory }).memory, silentLogger());
   const store = stored();
-  for (const node of opts.entities ?? []) await store.upsertEntity(node);
-  for (const node of opts.events ?? []) await store.upsertEvent(node);
+  for (const node of opts.entities ?? []) await putEntity(store, node);
+  for (const node of opts.events ?? []) await putEvent(store, node);
   const consolidate = () =>
     registry
       .run('relation.consolidate', {
@@ -235,39 +227,6 @@ describe('关系图整理随停用中止', () => {
     expect((await t.loadStored()).entities.map(e => e.summary)).toEqual(['一款战术射击游戏']);
     await t.consolidate();
     expect(rewrites, '写成之后去掉了待重写标记').toEqual(['summary']);
-  });
-
-  it('事件向量预热途中停用：同批已拿到向量的那条写完 hash 与向量之后，指令才回已中止，之后不再有写入', async () => {
-    const order: string[] = [];
-    const upsertVector = RelationStore.prototype.upsertVector;
-    vi.spyOn(RelationStore.prototype, 'upsertVector').mockImplementation(async function (this: RelationStore, ...args) {
-      await upsertVector.apply(this, args);
-      order.push('向量已写');
-    });
-    const t = await boot({
-      hang: 'embed',
-      events: [event('讨论夏天炎热'), event('讨论冬天很冷')],
-      // 第一条的向量恰在中止时回来（照常写回），第二条按中止原因落定
-      embed: (text, signal) =>
-        new Promise<number[]>((resolve, reject) =>
-          signal?.addEventListener(
-            'abort',
-            () => (text.startsWith('讨论夏天') ? resolve([0.1, 0.2]) : reject(signal.reason)),
-            {
-              once: true,
-            },
-          ),
-        ),
-    });
-    const replied = t.run.then(reply => {
-      order.push('指令已回');
-      return reply;
-    });
-    await expect.poll(() => t.signals.length).toBe(2);
-    await t.app.plugins.disable(userRelationPlugin.name);
-    expect(await replied).toBe(ABORTED);
-    await vi.waitFor(() => expect(order).toHaveLength(2));
-    expect(order).toEqual(['向量已写', '指令已回']);
   });
 });
 

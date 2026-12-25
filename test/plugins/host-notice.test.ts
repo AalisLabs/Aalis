@@ -424,7 +424,7 @@ async function setupRelation() {
 
 describe('user-relation extractor：宿主通知不计数、不进抽取窗口', () => {
   it('安全：连续收到宿主通知不触发抽取；真人消息照常计数（对照）', async () => {
-    const { app, calls, extractor } = await setupRelation();
+    const { app, calls } = await setupRelation();
     const emit = looseEmit(app);
     const archivedEvent = (incoming: IncomingMessage, archivedMessage: Message) => ({
       sessionId: ROOM,
@@ -446,7 +446,6 @@ describe('user-relation extractor：宿主通知不计数、不进抽取窗口',
       );
     }
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    await extractor.settled();
   });
 
   it('安全：提取的窗口不含通知正文', async () => {

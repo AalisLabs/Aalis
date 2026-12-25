@@ -136,8 +136,7 @@ export function foldRoleEdges<E extends RoleEdge>(
  * 各类边的"按 role / relationType 区分"的首次建边默认权重表（保守档）。
  *
  * 设计意图：
- *  - 边语义有强弱（initiator 比 witness 重，enthusiast 比 mentioned 重，
- *    is-alias-of 是强声明），第一条 evidence 进来时就该体现差异，
+ *  - 边语义有强弱（initiator 比 witness 重，enthusiast 比 mentioned 重），第一条 evidence 进来时就该体现差异，
  *    不要全部 0.5 一刀切。
  *  - 数值整体偏保守，给后续 `reinforceWeight(prev, 0.1)` 累积留出空间，
  *    避免高初始权 + 频繁 reinforce 把上限榨干（误差被反复放大）。
@@ -206,9 +205,8 @@ const ROLE_DEFAULT_WEIGHT: Record<RelationEdge['kind'], Record<string, number>> 
     about: 0.35,
     related: 0.25,
   },
-  /** entity-entity：is-alias-of 强声明 > part-of 结构 > 其他 */
+  /** entity-entity：part-of 结构 > 其他 */
   'entity-entity': {
-    'is-alias-of': 0.6,
     'part-of': 0.45,
   },
 };
@@ -217,12 +215,6 @@ const ROLE_DEFAULT_WEIGHT: Record<RelationEdge['kind'], Record<string, number>> 
  * 给定边类型 + role/relationType，返回首次建边的默认权重。
  * 未列出的关系词在人际边上取 0.4，其余边取 0.3。
  */
-export function roleDefaultWeight(kind: 'person-event', role: PersonEventEdge['role']): number;
-export function roleDefaultWeight(kind: 'person-entity', role: PersonEntityEdge['role']): number;
-export function roleDefaultWeight(
-  kind: 'person-person' | 'event-event' | 'event-entity' | 'entity-entity',
-  relationType: string,
-): number;
 export function roleDefaultWeight(kind: RelationEdge['kind'], key: string): number {
   const table = ROLE_DEFAULT_WEIGHT[kind];
   if (Object.hasOwn(table, key)) return table[key];
@@ -387,8 +379,8 @@ export function isDirectedEventEventRelation(relationType: string): boolean {
   return DIRECTED_EVENT_EVENT_RELATIONS.has(relationType);
 }
 
-/** entity-entity 边的方向性默认：「part-of / contains / variant-of / is-alias-of」有向；「related / opposite」无向 */
-const DIRECTED_ENTITY_ENTITY_RELATIONS = new Set<string>(['part-of', 'contains', 'variant-of', 'is-alias-of']);
+/** entity-entity 边的方向性默认：「part-of / contains / variant-of」有向；「related / opposite」无向 */
+const DIRECTED_ENTITY_ENTITY_RELATIONS = new Set<string>(['part-of', 'contains', 'variant-of']);
 export function isDirectedEntityEntityRelation(relationType: string): boolean {
   return DIRECTED_ENTITY_ENTITY_RELATIONS.has(relationType);
 }
@@ -410,13 +402,6 @@ export function trimDescription(d: string | undefined): string | undefined {
 //  Alias merge helpers
 // ============================================================
 
-/** 别名合并的标记边：实体之间、事件之间的 is-alias-of。人物之间没有别名 */
-export function isAliasMarkerEdge(
-  e: RelationEdge,
-): e is (EntityEntityEdge | EventEventEdge) & { relationType: 'is-alias-of' } {
-  return (e.kind === 'entity-entity' || e.kind === 'event-event') && e.relationType === 'is-alias-of';
-}
-
 /** 按节点类型和 id 判断边是否引用该节点。 */
 export function edgeReferences(e: RelationEdge, id: string, kind: NodeKind): boolean {
   return edgeEndpoints(e).some((v, i) => v === id && EDGE_ENDPOINT_KINDS[e.kind][i] === kind);
@@ -428,8 +413,13 @@ type RelationIdentity =
   | Pick<EntityEntityEdge, 'kind' | 'fromEntityId' | 'toEntityId' | 'relationType' | 'directed'>
   | Pick<EventEntityEdge, 'kind' | 'fromEventId' | 'toEntityId' | 'relationType' | 'directed'>;
 
+type EdgeEnds =
+  | RelationIdentity
+  | Pick<PersonEventEdge, 'kind' | 'fromPersonId' | 'toEventId'>
+  | Pick<PersonEntityEdge, 'kind' | 'fromPersonId' | 'toEntityId'>;
+
 /** 边的 [from, to] 端点 id（覆盖 6 种 edge kind） */
-export function edgeEndpoints(e: RelationIdentity | RoleEdge): [string, string] {
+export function edgeEndpoints(e: EdgeEnds): [string, string] {
   switch (e.kind) {
     case 'person-event':
       return [e.fromPersonId, e.toEventId];
@@ -614,7 +604,7 @@ export function rewriteEdgeIds(e: RelationEdge, aliasId: string, canonicalId: st
   }
 }
 
-export function isEdgeSelfLoop(e: RelationEdge): boolean {
+export function isEdgeSelfLoop(e: EdgeEnds): boolean {
   const [from, to] = edgeEndpoints(e);
   const [a, b] = EDGE_ENDPOINT_KINDS[e.kind];
   return a === b && from === to;
@@ -629,11 +619,12 @@ export function edgeDedupKey(e: RelationIdentity): string {
   return JSON.stringify([e.kind, ...ends, e.relationType, e.directed]);
 }
 
-export function findEdge<T extends RelationIdentity>(snap: RelationGraphSnapshot, query: T) {
+export function findEdge(edges: Iterable<RelationEdge>, query: RelationIdentity) {
   const key = edgeDedupKey(query);
-  return snap.edges.find(
-    (e): e is Extract<RelationEdge, { kind: T['kind'] }> => e.kind === query.kind && edgeDedupKey(e) === key,
-  );
+  for (const e of edges) {
+    if (e.kind === 'person-event' || e.kind === 'person-entity') continue;
+    if (e.relationType === query.relationType && edgeDedupKey(e) === key) return e;
+  }
 }
 
 /** 合并两条边（同 dedupKey 的，或并到同一角色的角色边）：保留 keeper 的 id 与说明，证据并在一起，权重按强化累加，时间取较新 */

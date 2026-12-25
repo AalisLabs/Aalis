@@ -1,14 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { type MemoryService, type MetadataOp, memory } from '../../packages/api-memory/src/index.js';
-import { App, definePlugin, provide, type ServiceSelection, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
-import userRelationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
-import { registerRelationTools } from '../../packages/plugin-user-relation/src/tools.js';
+import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
-import { recordToolCalls, toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -120,53 +118,5 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
       low: ['user-relation/person:onebot:u1'],
       high: ['user-relation/person:onebot:u2'],
     });
-  });
-
-  it('改名工具查到节点之后换了胜者：改名落在开头查的那一家，另一家同编号的节点不动', async () => {
-    const memories = [new StubMemory(), new StubMemory()];
-    for (const m of memories)
-      m.data.set('user-relation/event:e1', {
-        id: 'e1',
-        title: '比赛',
-        sessionScope: 's',
-        weight: 0.5,
-        evidence: [],
-        firstSeenAt: 1,
-        lastReinforcedAt: 1,
-        lastMentionedAt: 1,
-        mentionCount: 1,
-      });
-    let winner = memories[0];
-    const read = winner.getMetadata.bind(winner);
-    winner.getMetadata = async (ns, key) => {
-      const found = await read(ns, key);
-      winner = memories[1];
-      return found;
-    };
-    const source = {
-      list: () => [{ id: 'm', selected: true, use: winner }],
-    } as unknown as ServiceSelection<MemoryService>;
-    const logger = silentLogger();
-    const tools = recordToolCalls();
-    registerRelationTools(
-      { tools: tools.service, logger, sessionManager: ref(), takenFor: graph => graph },
-      new RelationService(new RelationStore(source, logger), logger),
-      {
-        defaultMaxDepth: 2,
-        defaultMaxBreadth: 8,
-        hardMaxDepth: 4,
-        hardMaxBreadth: 20,
-        searchEventsDefaultLimit: 10,
-        searchEventsHardMaxLimit: 50,
-        findPathDefaultMaxDepth: 4,
-        findPathHardMaxDepth: 6,
-        communityAlgorithm: 'louvain',
-        debug: false,
-      },
-    );
-    const rename = tools.handlers.get('user_relation_rename_node')!;
-    const result = await rename({ node_id: 'e1', new_name: '决赛', reason: '补全' }, toolContext({ sessionId: 's' }));
-    expect(JSON.parse(String(result))).toMatchObject({ ok: true });
-    expect(memories.map(m => m.data.get('user-relation/event:e1')?.title)).toEqual(['决赛', '比赛']);
   });
 });

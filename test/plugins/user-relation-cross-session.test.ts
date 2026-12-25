@@ -32,7 +32,21 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { SAME_PLATFORM, SAME_PLATFORM_CONFIG, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
-import { makeService } from '../fixtures/user-relation.js';
+import {
+  addEventEventEdge,
+  addPersonEntityEdge,
+  addPersonEventEdge,
+  addPersonPersonEdge,
+  createEntity,
+  createEvent,
+  getPerson,
+  makeService,
+  observePerson,
+  putEntity,
+  putEvent,
+  putPerson,
+  reinforceEntity,
+} from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -115,7 +129,7 @@ async function boot({
   // 插件不对外提供服务：图直接写进它用的同一个记忆（存储不带缓存，写入即读到）
   const store = new RelationStore(fixedRef(mem), silentLogger());
   const service = new RelationService(store, silentLogger());
-  await service.observePerson('onebot', 'u1', 'Alice');
+  await observePerson(service, 'onebot', 'u1', 'Alice');
   const inject = async (sessionId = G1) => {
     const messages: Message[] = [
       { role: 'system', content: '人设' },
@@ -132,8 +146,8 @@ async function boot({
 
 /** u1 参与的一件事：事件与参与都记在会话 sessionId */
 async function joined(service: RelationService, title: string, sessionId: string) {
-  const event = await service.createEvent({ title, sessionScope: sessionId, evidence: [ev(sessionId)] });
-  await service.addPersonEventEdge({
+  const event = await createEvent(service, { title, sessionScope: sessionId, evidence: [ev(sessionId)] });
+  await addPersonEventEdge(service, {
     fromPersonId: 'onebot:u1',
     toEventId: event.id,
     role: 'participant',
@@ -155,9 +169,9 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
       ['<没有证据的事>', []],
     ];
     for (const [title, evidence] of events) {
-      const event = await service.createEvent({ title, sessionScope: evidence[0]?.sessionId ?? G1, evidence });
+      const event = await createEvent(service, { title, sessionScope: evidence[0]?.sessionId ?? G1, evidence });
       // 参与记在本群：只看事件自己的证据
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: 'onebot:u1',
         toEventId: event.id,
         role: 'participant',
@@ -171,23 +185,27 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
 
   it('参与、人际关系与关注各按边自己的证据判：事件与实体过得了、边只记在范围外的不出', async () => {
     const { service, inject } = await boot();
-    await service.observePerson('onebot', 'u2', 'Bob');
-    await service.observePerson('onebot', 'u3', 'Carol');
+    await observePerson(service, 'onebot', 'u2', 'Bob');
+    await observePerson(service, 'onebot', 'u3', 'Carol');
     await joined(service, '<群二聚会>', G2);
-    const learnedElsewhere = await service.createEvent({ title: '<群二另一件>', sessionScope: G2, evidence: [ev(G2)] });
-    await service.addPersonEventEdge({
+    const learnedElsewhere = await createEvent(service, {
+      title: '<群二另一件>',
+      sessionScope: G2,
+      evidence: [ev(G2)],
+    });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: learnedElsewhere.id,
       role: 'participant',
       evidence: [ev(X1)],
     });
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:u1',
       toPersonId: 'onebot:u2',
       relationType: 'friend',
       evidence: [ev(PB)],
     });
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:u1',
       toPersonId: 'onebot:u3',
       relationType: 'rival',
@@ -199,8 +217,8 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
       ['<游戏丙>', G1, X1],
     ];
     for (const [name, entityAt, edgeAt] of follows) {
-      const entity = await service.createEntity({ entityKind: 'work', name, evidence: [ev(entityAt)] });
-      await service.addPersonEntityEdge({
+      const entity = await createEntity(service, { entityKind: 'work', name, evidence: [ev(entityAt)] });
+      await addPersonEntityEdge(service, {
         fromPersonId: 'onebot:u1',
         toEntityId: entity.id,
         role: 'enthusiast',
@@ -219,15 +237,15 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
 
   it('连着取不到的事件、实体的边一并不用：只剩这样的参与与关注时不出小节、不注入', async () => {
     const { service, inject } = await boot();
-    const event = await service.createEvent({ title: '<别的平台团建>', sessionScope: X1, evidence: [ev(X1)] });
-    await service.addPersonEventEdge({
+    const event = await createEvent(service, { title: '<别的平台团建>', sessionScope: X1, evidence: [ev(X1)] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: event.id,
       role: 'participant',
       evidence: [ev(G1)],
     });
-    const entity = await service.createEntity({ entityKind: 'work', name: '<游戏乙>', evidence: [ev(X1)] });
-    await service.addPersonEntityEdge({
+    const entity = await createEntity(service, { entityKind: 'work', name: '<游戏乙>', evidence: [ev(X1)] });
+    await addPersonEntityEdge(service, {
       fromPersonId: 'onebot:u1',
       toEntityId: entity.id,
       role: 'enthusiast',
@@ -239,25 +257,25 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
   it('同社群活跃成员只列有取得到的边连着的人：只在范围外的会话里出现过的人不出', async () => {
     const { service, store, inject } = await boot();
     await joined(service, '<本群的事>', G1);
-    await service.observePerson('onebot', 'u2', '<只在别的平台出现的人>');
-    await service.observePerson('onebot', 'u3', '<本群另一个人>');
-    const there = await service.createEvent({ title: '<别的平台的事>', sessionScope: X1, evidence: [ev(X1)] });
-    await service.addPersonEventEdge({
+    await observePerson(service, 'onebot', 'u2', '<只在别的平台出现的人>');
+    await observePerson(service, 'onebot', 'u3', '<本群另一个人>');
+    const there = await createEvent(service, { title: '<别的平台的事>', sessionScope: X1, evidence: [ev(X1)] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u2',
       toEventId: there.id,
       role: 'participant',
       evidence: [ev(X1)],
     });
-    const here = await service.createEvent({ title: '<本群另一件事>', sessionScope: G1, evidence: [ev(G1)] });
-    await service.addPersonEventEdge({
+    const here = await createEvent(service, { title: '<本群另一件事>', sessionScope: G1, evidence: [ev(G1)] });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u3',
       toEventId: here.id,
       role: 'participant',
       evidence: [ev(G1)],
     });
     for (const userId of ['u1', 'u2', 'u3']) {
-      const person = await store.getPerson('onebot', userId);
-      if (person) await store.upsertPerson({ ...person, communityId: 'c0' });
+      const person = await getPerson(store, 'onebot', userId);
+      if (person) await putPerson(store, { ...person, communityId: 'c0' });
     }
     const text = await inject();
     expect(text).toContain('同社群活跃成员');
@@ -269,11 +287,15 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
     const { service, inject } = await boot();
     const here = await joined(service, '<本群分支>', G1);
     const another = await joined(service, '<本群另一支>', G1);
-    const hub = await service.createEvent({ title: '<跨群话题>', sessionScope: 'global', evidence: [ev(G2)] });
-    const farHub = await service.createEvent({ title: '<别处话题>', sessionScope: 'global', evidence: [ev(X1)] });
-    const sibling = await service.createEvent({ title: '<群二分支>', sessionScope: G2, evidence: [ev(G2)] });
-    const farSibling = await service.createEvent({ title: '<别的平台分支>', sessionScope: X1, evidence: [ev(X1)] });
-    const looseSibling = await service.createEvent({ title: '<挂得不明的分支>', sessionScope: G2, evidence: [ev(G2)] });
+    const hub = await createEvent(service, { title: '<跨群话题>', sessionScope: 'global', evidence: [ev(G2)] });
+    const farHub = await createEvent(service, { title: '<别处话题>', sessionScope: 'global', evidence: [ev(X1)] });
+    const sibling = await createEvent(service, { title: '<群二分支>', sessionScope: G2, evidence: [ev(G2)] });
+    const farSibling = await createEvent(service, { title: '<别的平台分支>', sessionScope: X1, evidence: [ev(X1)] });
+    const looseSibling = await createEvent(service, {
+      title: '<挂得不明的分支>',
+      sessionScope: G2,
+      evidence: [ev(G2)],
+    });
     const partOf: Array<[string, string, string]> = [
       [here.id, hub.id, G1],
       [sibling.id, hub.id, G2],
@@ -282,10 +304,10 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
       [another.id, farHub.id, G1],
     ];
     for (const [fromEventId, toEventId, at] of partOf) {
-      await service.addEventEventEdge({ fromEventId, toEventId, relationType: 'part-of', evidence: [ev(at)] });
+      await addEventEventEdge(service, { fromEventId, toEventId, relationType: 'part-of', evidence: [ev(at)] });
     }
     // part-of 是有向边，从话题走不到兄弟事件：兄弟事件经一起参与的 u2 进子图（u1 → 本群分支 → u2 → 兄弟事件）
-    await service.observePerson('onebot', 'u2', 'Bob');
+    await observePerson(service, 'onebot', 'u2', 'Bob');
     const together: Array<[string, string]> = [
       [here.id, G1],
       [sibling.id, G2],
@@ -293,7 +315,7 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
       [looseSibling.id, G2],
     ];
     for (const [toEventId, at] of together) {
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: 'onebot:u2',
         toEventId,
         role: 'participant',
@@ -311,8 +333,8 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
     [10, 10],
   ])('热点按可见证据时间排序，事件与实体上限分别为 %i 和 %i', async (maxGlobalHotEvents, maxGlobalHotEntities) => {
     const { service, store, inject } = await boot({ maxGlobalHotEvents, maxGlobalHotEntities });
-    await service.observePerson('onebot', 'u2', 'Bob');
-    await service.addPersonPersonEdge({
+    await observePerson(service, 'onebot', 'u2', 'Bob');
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:u1',
       toPersonId: 'onebot:u2',
       relationType: 'friend',
@@ -330,11 +352,11 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
     ];
     for (const [kind, name, evidence, lastMentionedAt] of rows) {
       if (kind === 'event') {
-        const event = await service.createEvent({ title: name, sessionScope: evidence[0].sessionId, evidence });
-        await store.upsertEvent({ ...event, lastMentionedAt });
+        const event = await createEvent(service, { title: name, sessionScope: evidence[0].sessionId, evidence });
+        await putEvent(store, { ...event, lastMentionedAt });
       } else {
-        const entity = await service.createEntity({ entityKind: 'topic', name, evidence });
-        await store.upsertEntity({ ...entity, lastMentionedAt });
+        const entity = await createEntity(service, { entityKind: 'topic', name, evidence });
+        await putEntity(store, { ...entity, lastMentionedAt });
       }
     }
     const text = await inject();
@@ -395,13 +417,13 @@ describe('plugin-user-relation：取得到的那部分图', () => {
       ...ev(sessionId, extractedAt),
       messageIds: [`m${extractedAt}`],
     });
-    const person = await service.observePerson('onebot', 'u1');
-    const entity = await service.createEntity({ entityKind: 'work', name: '<游戏>', evidence: [at(G1, 1)] });
+    const person = await observePerson(service, 'onebot', 'u1');
+    const entity = await createEntity(service, { entityKind: 'work', name: '<游戏>', evidence: [at(G1, 1)] });
     const like = (evidence: EvidenceRef[]) =>
-      service.addPersonEntityEdge({ fromPersonId: person.id, toEntityId: entity.id, role: 'enthusiast', evidence });
+      addPersonEntityEdge(service, { fromPersonId: person.id, toEntityId: entity.id, role: 'enthusiast', evidence });
     await like([at(G1, 1)]);
     for (let time = 2; time <= 30; time++) {
-      await service.reinforceEntity(entity.id, { evidence: [at(X1, time)] });
+      await reinforceEntity(service, entity.id, { evidence: [at(X1, time)] });
       await like([at(X1, time)]);
     }
     const graph = takenGraph(await service.loadAll(), sessionId => sessionId === G1);
@@ -551,7 +573,7 @@ async function relationHost(
     ['u5', 'Eve'],
     ['u6', 'Frank'],
   ]) {
-    await service.observePerson('onebot', userId, name);
+    await observePerson(service, 'onebot', userId, name);
   }
   const ids: Record<string, string> = {};
   for (const [title, at, people] of [
@@ -565,10 +587,10 @@ async function relationHost(
     ['别的平台孤立', X1, []],
   ] as const) {
     const evidence = at === undefined ? [] : [ev(at)];
-    const event = await service.createEvent({ title, summary: '周末', sessionScope: at ?? G1, evidence });
+    const event = await createEvent(service, { title, summary: '周末', sessionScope: at ?? G1, evidence });
     ids[title] = event.id;
     for (const userId of people) {
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: `onebot:${userId}`,
         toEventId: event.id,
         role: 'participant',
@@ -576,9 +598,9 @@ async function relationHost(
       });
     }
   }
-  const game = await service.createEntity({ entityKind: 'work', name: '别的平台的游戏', evidence: [ev(X1)] });
+  const game = await createEntity(service, { entityKind: 'work', name: '别的平台的游戏', evidence: [ev(X1)] });
   ids.别的平台的游戏 = game.id;
-  await service.addPersonEntityEdge({
+  await addPersonEntityEdge(service, {
     fromPersonId: 'onebot:u4',
     toEntityId: game.id,
     role: 'enthusiast',
@@ -588,28 +610,28 @@ async function relationHost(
     ['u3', 'u5'],
     ['u1', 'u3'],
   ]) {
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: `onebot:${from}`,
       toPersonId: `onebot:${to}`,
       relationType: 'friend',
       evidence: [ev(X1)],
     });
   }
-  const dinner = await service.createEvent({
+  const dinner = await createEvent(service, {
     title: '本群聚餐',
     summary: '周末',
     sessionScope: G1,
     evidence: [ev(G1)],
   });
-  await service.addPersonEventEdge({
+  await addPersonEventEdge(service, {
     fromPersonId: 'onebot:u4',
     toEventId: dinner.id,
     role: 'participant',
     evidence: [ev(X1)],
   });
   for (const userId of ['u1', 'u2', 'u4']) {
-    const person = await relationStore.getPerson('onebot', userId);
-    if (person) await relationStore.upsertPerson({ ...person, communityId: 'c0' });
+    const person = await getPerson(relationStore, 'onebot', userId);
+    if (person) await putPerson(relationStore, { ...person, communityId: 'c0' });
   }
 
   /** userId 在本群调工具（本群开着关系图分组），交回结果 */
@@ -848,9 +870,9 @@ describe('plugin-user-relation：关系图工具按要搜的会话过取用判�
       ['pd', 'c8', 0.05],
     ];
     for (const [userId, communityId, lastPageRank] of cached) {
-      await service.observePerson('onebot', userId, `<${userId}>`);
-      const person = await relationStore.getPerson('onebot', userId);
-      await relationStore.upsertPerson({ ...person!, communityId, lastPageRank, lastPageRankAt: 1, lastSeenAt: 1 });
+      await observePerson(service, 'onebot', userId, `<${userId}>`);
+      const person = await getPerson(relationStore, 'onebot', userId);
+      await putPerson(relationStore, { ...person!, communityId, lastPageRank, lastPageRankAt: 1, lastSeenAt: 1 });
     }
     for (const [from, to, at] of [
       ['pa', 'pb', X1],
@@ -858,7 +880,7 @@ describe('plugin-user-relation：关系图工具按要搜的会话过取用判�
       ['pb', 'pd', G1],
       ['pc', 'pd', X1],
     ]) {
-      await service.addPersonPersonEdge({
+      await addPersonPersonEdge(service, {
         fromPersonId: `onebot:${from}`,
         toPersonId: `onebot:${to}`,
         relationType: 'friend',
@@ -925,8 +947,8 @@ describe('plugin-user-relation：关系图工具按要搜的会话过取用判�
   it('0 级的群成员：证据只留取得到的，证据条数只数取得到的，事件与实体的 PageRank 在这部分图上现算；owner 搜全部会话时数全部、读节点上记的', async () => {
     const { call, service } = await relationHost();
     const evidence = [ev(G1), { ...ev(X1), messageIds: ['<另一条>'] }];
-    const event = await service.createEvent({ title: '<两边都记了的事>', sessionScope: G1, evidence });
-    const entity = await service.createEntity({ entityKind: 'work', name: '<两边都记了的东西>', evidence });
+    const event = await createEvent(service, { title: '<两边都记了的事>', sessionScope: G1, evidence });
+    const entity = await createEntity(service, { entityKind: 'work', name: '<两边都记了的东西>', evidence });
     const counted = async (userId: string, where = {}) => {
       const { events: found } = JSON.parse(
         await call(userId, 'user_relation_search_events', { keyword: '两边都记了', ...where }),
@@ -951,9 +973,9 @@ describe('plugin-user-relation：关系图工具按要搜的会话过取用判�
       messageIds: [`m${extractedAt}`],
       quote: `<第 ${extractedAt} 句>`,
     });
-    const entity = await service.createEntity({ entityKind: 'work', name: '<常提的东西>', evidence: [] });
-    for (let i = 0; i < 12; i++) await service.reinforceEntity(entity.id, { evidence: [at(`<别处 ${i}>`, 1 + i)] });
-    for (let i = 0; i < 30; i++) await service.reinforceEntity(entity.id, { evidence: [at(G1, 100 + i)] });
+    const entity = await createEntity(service, { entityKind: 'work', name: '<常提的东西>', evidence: [] });
+    for (let i = 0; i < 12; i++) await reinforceEntity(service, entity.id, { evidence: [at(`<别处 ${i}>`, 1 + i)] });
+    for (let i = 0; i < 30; i++) await reinforceEntity(service, entity.id, { evidence: [at(G1, 100 + i)] });
     const { evidenceCount } = JSON.parse(await call('20001', 'user_relation_node_score', { node_id: entity.id }));
     expect(evidenceCount).toBe(10);
   });

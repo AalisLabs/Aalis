@@ -14,7 +14,7 @@
 
 import type { Events } from '@aalis/api-events';
 import { type ChatResponse, LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
-import { type MemoryService, readSince, visibleText } from '@aalis/api-memory';
+import { readSince, visibleText } from '@aalis/api-memory';
 import type { PersonaService } from '@aalis/api-persona';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
 import type { Message } from '@aalis/schema-message';
@@ -28,7 +28,20 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { hasSeveralJsonObjects, parseLLMJsonObject } from '@aalis/util-json-repair';
-import { type RelationService, timeSlice } from './service.js';
+import {
+  addEdge,
+  addEntity,
+  addEvent,
+  addLink,
+  addPerson,
+  findEntity,
+  findEvent,
+  type Graph,
+  matchName,
+  reinforceEntity,
+  reinforceEvent,
+} from './graph.js';
+import type { RelationService } from './service.js';
 import type {
   EntityNode,
   EventNode,
@@ -246,9 +259,9 @@ function nodeNameKey(scope: string, name: string, refKey: string) {
 
 // 按编号复用的节点以编号为准。按名字创建的节点按服务的去重规则归组。
 // 两种引用混用且主名相交时，查明按名字创建会命中哪个编号，避免把同名的不同节点当成一个。
-async function groupReferences<T extends { refKey: string; id?: string; nameKey: string }>(
+function groupReferences<T extends { refKey: string; id?: string; nameKey: string }>(
   rows: T[],
-  findByName: (row: T) => Promise<{ id: string } | undefined>,
+  findByName: (row: T) => { id: string } | undefined,
 ) {
   const byName = new Map<string, string | null>();
   for (const row of rows) if (row.id) byName.set(row.nameKey, null);
@@ -257,7 +270,7 @@ async function groupReferences<T extends { refKey: string; id?: string; nameKey:
   for (const row of rows) {
     let key = row.id ? `id:${row.id}` : byName.get(row.nameKey);
     if (key === null) {
-      const node = await findByName(row);
+      const node = findByName(row);
       key = node ? `id:${node.id}` : row.nameKey;
       byName.set(row.nameKey, key);
     }
@@ -275,8 +288,6 @@ async function groupReferences<T extends { refKey: string; id?: string; nameKey:
 
 export class RelationExtractor {
   private readonly sessions = new Map<string, SessionBatches>();
-  /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
-  private readonly running = new Set<Promise<void>>();
   /** 提取之后的维护（孤儿清理，或整理与淘汰）在跑：整张图同一时刻只跑一份 */
   private maintaining = false;
   /** 上一次提取取不到模型：连着取不到的只告警第一次 */
@@ -325,11 +336,6 @@ export class RelationExtractor {
     });
   }
 
-  /** 等在途的提取都落定（等待期间开始的也等）：本插件关闭时由清理调 */
-  async settled(): Promise<void> {
-    while (this.running.size > 0) await Promise.all(this.running);
-  }
-
   /**
    * 提取到最新的批尾。成功的下一次从批尾之后起（同一会话的时间戳是唯一的整数毫秒），
    * 失败的留着、下一批到时一起重跑；跑的时候又满了一批的，跑完立刻补。停用、停机时中止的不算失败、不告警，之后也不再补
@@ -339,28 +345,19 @@ export class RelationExtractor {
     batches.fresh = false;
     batches.running = true;
     const { signal } = this.caps.lifecycle.use;
-    // 原会话删掉再以同一编号新建时，批次对象也不同。队列里的每次实际写入都要核对。
-    const work = this.service
-      .withGraph(
-        async memory => {
-          try {
-            const done = await this.extractWindow(memory, sessionId, batches.since, end);
-            return done || this.service.cleared;
-          } catch (err) {
-            if (this.service.cleared) return true;
-            if (!signal.aborted) {
-              this.caps.logger.use.warn(
-                `[user-relation] 提取失败 session=${sessionId}，留到下一批: ${stringifyErr(err)}`,
-              );
-            }
-            return false;
-          }
-        },
-        false,
-        () => this.sessions.get(sessionId) !== batches,
-      )
+    const logger = this.caps.logger.use;
+    const { store } = this.service;
+    const { clears } = store;
+    // 图清空过的，清空之前的话不能又冒出来；会话删掉了的，它的话也不再记
+    const dropped = () => store.clears !== clears || this.sessions.get(sessionId) !== batches;
+    void this.extractWindow(sessionId, batches.since, end, dropped)
+      .catch(err => {
+        if (!signal.aborted)
+          logger.warn(`[user-relation] 提取失败 session=${sessionId}，留到下一批: ${stringifyErr(err)}`);
+        return false;
+      })
       .then(done => {
-        if (done) {
+        if (done || dropped()) {
           batches.since = Math.max(batches.since, end + 1);
           batches.ends = batches.ends.filter(e => e > end);
         }
@@ -368,16 +365,21 @@ export class RelationExtractor {
         if (this.sessions.get(sessionId) === batches && batches.fresh && batches.ends.length > 0 && !signal.aborted)
           this.run(sessionId, batches);
       });
-    this.running.add(work);
-    void work.then(() => this.running.delete(work));
   }
 
   /**
    * 提取一个窗口：时间戳从 since 到 end 的对话，开头带 since 之前的 {@link LEAD_MESSAGES} 条只作上文。交回 true 是这一批提取成了
-   * （窗口里没有可提取的内容、没有可用模型或模型明确返回空结果也算）。重试后仍无法通过解析和校验时返回 false。模型调用出错时抛出异常。
+   * （窗口里没有可提取的内容、没有可用模型或模型明确返回空结果也算），重试后输出仍解析不了、校验不过时交回 false，模型调用出错时
+   * 抛错。等模型的时候 dropped 成了真的，这一批不写
    */
-  private async extractWindow(memory: MemoryService, sessionId: string, since: number, end: number): Promise<boolean> {
-    const read = await readSince(memory, sessionId, { since, lead: LEAD_MESSAGES, keep: isDialogue });
+  private async extractWindow(
+    sessionId: string,
+    since: number,
+    end: number,
+    dropped: () => boolean = () => false,
+  ): Promise<boolean> {
+    const { store } = this.service;
+    const read = await readSince(store.memory, sessionId, { since, lead: LEAD_MESSAGES, keep: isDialogue });
     const history = read.window.filter(m => (m.timestamp ?? 0) <= end);
     const userMsgs = history.filter(m => isPersonSpeech(m) && hasMessageId(m));
     if (userMsgs.length === 0) {
@@ -394,11 +396,10 @@ export class RelationExtractor {
     this.modelMissing = false;
 
     const platform = inferPlatform(userMsgs);
-    // 候选、邻居与写入守卫的「图里已有的人」都从这一份里取
     const snapshot = await this.service.loadAll();
     const { candidateEvents, candidateEntities } = this.pickCandidates(snapshot, userMsgs);
     const senders = collectSenders(userMsgs);
-    const { graphPersons, senderNeighbors } = this.pickSenderNeighbors(snapshot, senders);
+    const senderNeighbors = this.pickSenderNeighbors(snapshot, senders);
     // 一次提取的系统提示只写一个名字，按这个会话取
     const botName =
       (this.caps.persona.present ? this.caps.persona.use.getPersonaName({ sessionId, platform }) : '') ||
@@ -450,21 +451,18 @@ export class RelationExtractor {
       return true;
     }
 
-    await this.service.withGraph(async () => {
-      if (this.service.cleared) return;
-      await this.applyExtraction(result.value, {
-        sessionId,
-        platform,
-        history,
-        graphPersons,
-      });
-    }, true);
-    // 维护是整张图的事，不跑在这个会话的提取里：会话删掉不让它停在半路，只随清空关系图与本插件停用而停。别的会话提取完起的
-    // 那一份没跑完时不再起：同一批候选会各问一遍模型。这一批写下的，那一份淘汰时读得到，赶不上的留给下一次提取
-    if (this.service.cleared || !this.cfg.evictionEnabled || this.maintaining) return true;
+    const { value } = result;
+    const written = await store.update(graph => {
+      if (dropped()) return false;
+      this.applyExtraction(graph, value, { sessionId, platform, history, known: snapshot.persons });
+      return true;
+    });
+    // 维护是整张图的事，别的会话提取完起的那一份没跑完时不再起：同一批候选会各问一遍模型。这一批写下的，那一份淘汰时读得到，赶不上的
+    // 留给下一次提取
+    if (!written || !this.cfg.evictionEnabled || this.maintaining) return true;
     this.maintaining = true;
     try {
-      await this.service.detached(() => this.maintain());
+      await this.maintain();
     } finally {
       this.maintaining = false;
     }
@@ -531,9 +529,7 @@ export class RelationExtractor {
   private pickSenderNeighbors(snapshot: RelationGraphSnapshot, senders: Senders) {
     const limit = this.cfg.senderNeighborhoodEdgeLimit;
     const senderNeighbors: SenderNeighborhood[] = [];
-    if (!limit || limit <= 0 || !senders.size) {
-      return { graphPersons: new Map(snapshot.persons.map(p => [p.id, p])), senderNeighbors };
-    }
+    if (!limit || limit <= 0 || !senders.size) return senderNeighbors;
     const { person: personById, event: eventById, entity: entityById } = indexNodes(snapshot);
 
     for (const [key, { platform, nickname }] of senders) {
@@ -544,21 +540,22 @@ export class RelationExtractor {
       const top = edges.sort((a, b) => b.weight - a.weight).slice(0, limit);
       senderNeighbors.push({ personId: key, nickname, edges: top, eventById, entityById, personById });
     }
-    return { graphPersons: personById, senderNeighbors };
+    return senderNeighbors;
   }
 
   /** 把 LLM 输出落到关系图中 */
-  private async applyExtraction(
+  private applyExtraction(
+    graph: Graph,
     parsed: LLMExtraction,
     ctxInfo: {
       sessionId: string;
       platform: string;
       /** 这次的窗口（不含只作上文的上一批末尾）：证据认的消息 id、发言的人都只从这里取 */
       history: Message[];
-      /** 提取开始时的人物，写回前按建档时刻核对同一账号是否仍是这份档案 */
-      graphPersons: Map<string, PersonNode>;
+      /** 开始提取时图里的人 */
+      known: readonly PersonNode[];
     },
-  ): Promise<void> {
+  ): void {
     const messages = new Map<string, { sender?: string; content: string; spoken: string }>();
     for (const m of ctxInfo.history) {
       const sid = metaString(m, WellKnownMetadataKeys.MessageId);
@@ -572,14 +569,15 @@ export class RelationExtractor {
         spoken: Object.hasOwn(m.metadata!, key) ? (metaString(m, key) ?? '') : content,
       });
     }
+    const logger = this.caps.logger.use;
     const debugSkip = (label: string, reason: string) => {
-      this.caps.logger.use.debug(`[user-relation] 丢弃 ${label}: ${reason}`);
+      logger.debug(`[user-relation] 丢弃 ${label}: ${reason}`);
     };
     const now = Date.now();
     // ── 写入守卫：人物只认确定的事实——窗口里说话的人（真人，与带账号的她自己）、存档记下的被 @ 的账号（按那条消息的平台）、
-    //    本轮快照里图中已有的人。模型凭空写出的人（自指的占位、编的账号、只在别人话里提到名字的人）连同他的边一起丢掉，
+    //    图里已有的人。模型凭空写出的人（自指的占位、编的账号、只在别人话里提到名字的人）连同他的边一起丢掉，
     //    不看名字，也不看此刻登记了哪些平台
-    const allowedPersons = new Set(ctxInfo.graphPersons.keys());
+    const allowedPersons = new Set(graph.person.keys());
     // 各人在这批里自己说的、带昵称的最晚一句（窗口按时间升序，后一句盖前一句）：给他写上名字时，名字取这一句的昵称、时间取它的
     // 时间戳，两样出自同一句
     const latestNickname = new Map<string, { nickname: string; at?: number }>();
@@ -596,19 +594,8 @@ export class RelationExtractor {
         allowedPersons.add(identityKey(msgPlatform, mentioned));
       }
     }
-    // 只重读模型引用过的人，先丢弃指向失效人物的边，再按有效边判断哪些节点需要建。
-    const participants = new Set<string>();
-    for (const e of [...(parsed.personEventEdges ?? []), ...(parsed.personEntityEdges ?? [])]) {
-      participants.add(identityKey(e.personPlatform, e.personUserId));
-    }
-    for (const e of parsed.personPersonEdges ?? []) {
-      participants.add(identityKey(e.fromPlatform, e.fromUserId));
-      participants.add(identityKey(e.toPlatform, e.toUserId));
-    }
-    for (const id of participants) {
-      const person = ctxInfo.graphPersons.get(id);
-      if (person && !(await this.service.livePerson(person))) allowedPersons.delete(id);
-    }
+    // 等模型的时候删掉的人（如 `/relation forget-me`）不再建回来
+    for (const { id } of ctxInfo.known) if (!graph.person.has(id)) allowedPersons.delete(id);
     const isOutsider = (platform?: string, userId?: string): boolean =>
       !platform || !userId || !allowedPersons.has(identityKey(platform, userId));
     // 聚合计数：模型一次输出常含好几个这样的人物与边，逐条记会刷屏，按类型计数、最多 2 个样本记一行 debug
@@ -693,10 +680,10 @@ export class RelationExtractor {
     for (const e of parsed.events ?? []) {
       const title = e.title.trim();
       if (!e.refKey || !title) continue;
-      const existing = e.existingEventId ? await this.service.getEvent(e.existingEventId) : undefined;
+      const existing = e.existingEventId ? graph.event.get(e.existingEventId) : undefined;
       if (e.existingEventId && !existing) continue;
       const local = existing?.sessionScope === ctxInfo.sessionId || existing?.sessionScope === 'global';
-      const target = local && this.service.matchNodeName(existing, title) ? existing : undefined;
+      const target = local && matchName(existing, title, logger) ? existing : undefined;
       eventRows.push({
         ...e,
         title,
@@ -707,7 +694,7 @@ export class RelationExtractor {
         relatedId: local && !target ? existing.id : undefined,
       });
     }
-    const events = await groupReferences(eventRows, e => this.service.findEventByTitle(e.title, ctxInfo.sessionId));
+    const events = groupReferences(eventRows, e => findEvent(graph, e.title, ctxInfo.sessionId));
     const entityRows = [];
     for (const e of parsed.entities ?? []) {
       const name = e.name.trim();
@@ -717,9 +704,14 @@ export class RelationExtractor {
         debugSkip('entity', `refKey=${e.refKey} 的种类无效`);
         continue;
       }
-      const existing = e.existingEntityId ? await this.service.getEntity(e.existingEntityId) : undefined;
+      const existing = e.existingEntityId ? graph.entity.get(e.existingEntityId) : undefined;
       if (e.existingEntityId && !existing) continue;
-      const target = existing && this.service.matchNodeName(existing, name) ? existing : undefined;
+      const target = existing && matchName(existing, name, logger) ? existing : undefined;
+      if (target && target.entityKind !== entityKind) {
+        logger.warn(
+          `[user-relation] 忽略 entityKind 改动：entity=${target.id} name="${target.name}" ${target.entityKind}→${entityKind}`,
+        );
+      }
       entityRows.push({
         ...e,
         name,
@@ -729,7 +721,7 @@ export class RelationExtractor {
         evidence: evidenceOf(e.evidence),
       });
     }
-    const entities = await groupReferences(entityRows, e => this.service.findEntityByKindAndName(e.entityKind, e.name));
+    const entities = groupReferences(entityRows, e => findEntity(graph, e.entityKind, e.name));
     const personEventEdges = (parsed.personEventEdges ?? []).filter(
       (pe): pe is typeof pe & { role: PersonEventRole } => {
         if (events.refs.has(pe.eventRefKey) && PersonEventRoles.some(r => r === pe.role)) return true;
@@ -789,25 +781,23 @@ export class RelationExtractor {
       for (const e of group) summary = e.summary ?? summary;
       return { target: group.find(e => e.id) ?? group[0], summary, evidence: group.flatMap(e => e.evidence) };
     }
-    // 每写一条都在全图里找一遍有没有同样的，每条之间让出。在写入队列里，别的写入照样排着；停用、停机时照样写完这一批，停在半路会留下没有边的节点
-    const breathe = timeSlice(undefined);
     const refToEventId = new Map<string, string>();
     for (const group of events.groups) {
-      await breathe();
       if (!group.some(e => e.existingEventId || referencedEventRefKeys.has(e.refKey))) continue;
       const { target, ...fields } = observation(group);
       let category: EventNode['category'];
       for (const e of group) category = e.category ?? category;
       const input = { ...fields, title: target.title, category };
-      const node = target.id
-        ? await this.service.reinforceEvent(target.id, input)
-        : await this.service.createEvent({ ...input, sessionScope: ctxInfo.sessionId });
-      if (!node) continue;
+      const existing = target.id ? graph.event.get(target.id) : undefined;
+      const node = existing
+        ? reinforceEvent(graph, existing, { ...input, title: matchName(existing, target.title, logger) })
+        : addEvent(graph, { ...input, sessionScope: ctxInfo.sessionId });
       for (const e of group) {
         refToEventId.set(e.refKey, node.id);
         // 本会话或全局的编号指向另一件事时，保留两件事的关联。
         if (e.relatedId) {
-          await this.service.addEventEventEdge({
+          addEdge(graph, {
+            kind: 'event-event',
             fromEventId: node.id,
             toEventId: e.relatedId,
             relationType: 'related',
@@ -819,7 +809,6 @@ export class RelationExtractor {
 
     const refToEntityId = new Map<string, string>();
     for (const group of entities.groups) {
-      await breathe();
       if (!group.some(e => e.existingEntityId || referencedEntityRefKeys.has(e.refKey))) continue;
       const { target, ...fields } = observation(group);
       const { name, entityKind } = target;
@@ -829,20 +818,21 @@ export class RelationExtractor {
         aliases: group.flatMap(e => e.aliases ?? []),
         ...fields,
       };
-      const node = target.id
-        ? await this.service.reinforceEntity(target.id, input)
-        : await this.service.createEntity(input);
-      if (!node) continue;
+      const existing = target.id ? graph.entity.get(target.id) : undefined;
+      const node = existing
+        ? reinforceEntity(graph, existing, { ...input, name: matchName(existing, name, logger) })
+        : addEntity(graph, input);
       for (const e of group) refToEntityId.set(e.refKey, node.id);
     }
 
     // 另一端落库后再写人物。模型可以漏列人物。这批里没说过带昵称的话的人，名字用模型给的、不记时间
-    const observed = new Map<string, PersonNode>();
-    const observe = async (platform: string, userId: string) => {
+    const observed = new Set<string>();
+    const observe = (platform: string, userId: string) => {
       const id = identityKey(platform, userId);
       if (!observed.has(id)) {
         const said = latestNickname.get(id);
-        observed.set(id, await this.service.observePerson(platform, userId, said?.nickname ?? names.get(id), said?.at));
+        observed.add(id);
+        addPerson(graph, platform, userId, said?.nickname ?? names.get(id), said?.at);
       }
       return id;
     };
@@ -852,32 +842,32 @@ export class RelationExtractor {
       evidence: evidenceOf(edge.evidence),
     });
     for (const pe of personEventEdges) {
-      await breathe();
       const eventId = refToEventId.get(pe.eventRefKey);
       if (!eventId) continue;
-      await this.service.addPersonEventEdge({
-        fromPersonId: await observe(pe.personPlatform, pe.personUserId),
+      addEdge(graph, {
+        kind: 'person-event',
+        fromPersonId: observe(pe.personPlatform, pe.personUserId),
         toEventId: eventId,
         role: pe.role,
         ...roleFields(pe),
       });
     }
     for (const pe of personEntityEdges) {
-      await breathe();
       const entityId = refToEntityId.get(pe.entityRefKey);
       if (!entityId) continue;
-      await this.service.addPersonEntityEdge({
-        fromPersonId: await observe(pe.personPlatform, pe.personUserId),
+      addEdge(graph, {
+        kind: 'person-entity',
+        fromPersonId: observe(pe.personPlatform, pe.personUserId),
         toEntityId: entityId,
         role: pe.role,
         ...roleFields(pe),
       });
     }
     for (const pp of personPersonEdges) {
-      await breathe();
-      await this.service.addPersonPersonEdge({
-        fromPersonId: await observe(pp.fromPlatform, pp.fromUserId),
-        toPersonId: await observe(pp.toPlatform, pp.toUserId),
+      addEdge(graph, {
+        kind: 'person-person',
+        fromPersonId: observe(pp.fromPlatform, pp.fromUserId),
+        toPersonId: observe(pp.toPlatform, pp.toUserId),
         relationType: pp.relationType,
         directed: pp.directed,
         hierarchy: pp.hierarchy,
@@ -887,11 +877,11 @@ export class RelationExtractor {
     }
 
     for (const ee of eventEntityEdges) {
-      await breathe();
       const eventId = refToEventId.get(ee.eventRefKey);
       const entityId = refToEntityId.get(ee.entityRefKey);
       if (!eventId || !entityId) continue;
-      await this.service.addEventEntityEdge({
+      addEdge(graph, {
+        kind: 'event-entity',
         fromEventId: eventId,
         toEntityId: entityId,
         relationType: ee.relationType,
@@ -900,41 +890,40 @@ export class RelationExtractor {
       });
     }
 
-    // 别名边放在别的边之后写：合并时这批的边都已在两头，留到下一批再提一次、再并一次，折出来的是一样的。
-    // 合并会删除别名节点，同批中指向它的所有引用随之改指主节点。
+    // 说是同一个的当场并掉，同批中指向被并节点的引用随之改指主节点
     function redirect(refs: Map<string, string>, from: string, to: string) {
       for (const [key, id] of refs) if (id === from) refs.set(key, to);
     }
     for (const ee of eventEventEdges) {
-      await breathe();
       const fromId = refToEventId.get(ee.fromEventRefKey);
       const toId = refToEventId.get(ee.toEventRefKey);
       if (!fromId || !toId || fromId === toId) continue;
-      const written = await this.service.addEventEventEdge({
+      const input = {
+        kind: 'event-event',
         fromEventId: fromId,
         toEventId: toId,
         relationType: ee.relationType,
         directed: ee.directed,
         description: ee.description,
         evidence: evidenceOf(ee.evidence),
-      });
-      if (written.relationType === 'is-alias-of') redirect(refToEventId, fromId, toId);
+      } as const;
+      if (!addLink(graph, input, logger)) redirect(refToEventId, fromId, toId);
     }
 
     for (const ee of entityEntityEdges) {
-      await breathe();
       const fromId = refToEntityId.get(ee.fromEntityRefKey);
       const toId = refToEntityId.get(ee.toEntityRefKey);
       if (!fromId || !toId || fromId === toId) continue;
-      const written = await this.service.addEntityEntityEdge({
+      const input = {
+        kind: 'entity-entity',
         fromEntityId: fromId,
         toEntityId: toId,
         relationType: ee.relationType,
         directed: ee.directed,
         description: ee.description,
         evidence: evidenceOf(ee.evidence),
-      });
-      if (written.relationType === 'is-alias-of') redirect(refToEntityId, fromId, toId);
+      } as const;
+      if (!addLink(graph, input, logger)) redirect(refToEntityId, fromId, toId);
     }
 
     const persons = observed.size;
@@ -954,7 +943,6 @@ export class RelationExtractor {
     }
   }
 
-  // 整理可能调用模型，建图写完就释放写入队列。
   private async maintain(): Promise<void> {
     if (!hasGraphQuota(this.cfg)) {
       try {

@@ -14,7 +14,16 @@ import userRelationPlugin, { RelationService, RelationStore } from '../../packag
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
-import { ev, makeStore } from '../fixtures/user-relation.js';
+import {
+  addEntityEntityEdge,
+  ev,
+  makeStore,
+  mergeAlias,
+  observePerson,
+  putEdge,
+  putEntity,
+  reinforceEntity,
+} from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,9 +39,8 @@ const childNames = (count: number) =>
 const childId = (i: number) => `c${numbered(i)}`;
 /** 父实体 p 与名字包含它的 c000、c001……：彼此之间都没有边，子实体的名字互不包含 */
 async function seed(store: RelationStore, names: string[]) {
-  await store.upsertEntity({ ...at, id: 'p', name: PARENT, entityKind: 'work' });
-  for (const [i, name] of names.entries())
-    await store.upsertEntity({ ...at, id: childId(i), name, entityKind: 'work' });
+  await putEntity(store, { ...at, id: 'p', name: PARENT, entityKind: 'work' });
+  for (const [i, name] of names.entries()) await putEntity(store, { ...at, id: childId(i), name, entityKind: 'work' });
 }
 
 /** 一次提问里各对的子实体候选，按编号的次序 */
@@ -130,10 +138,10 @@ it('/relation maintain：候选多到一次答不完时分批问，判是的都�
   const first = await boot(dir);
   await seed(first.store, names);
   // 有人提到过的才不是孤儿，压缩那一步不删
-  const { id: fromPersonId } = await new RelationService(first.store, silentLogger()).observePerson('test', '10000');
+  const { id: fromPersonId } = await observePerson(first.store, 'test', '10000');
   const mentioned = { ...at, kind: 'person-entity', fromPersonId, role: 'mentioned' } as const;
   for (const id of ['p', ...names.map((_, i) => childId(i))])
-    await first.store.upsertEdge({ ...mentioned, id: `m-${id}`, toEntityId: id });
+    await putEdge(first.store, { ...mentioned, id: `m-${id}`, toEntityId: id });
 
   expect(await first.maintain()).toContain('层级 300 候选/150 边');
   expect(first.asked).toEqual(names);
@@ -196,7 +204,7 @@ describe('分批问', () => {
   it('一批问到一半清空了关系图：照常收尾，不再写入，后面的不再问', async () => {
     const { store, service, warn, rejects } = await world(childNames(HIERARCHY_BATCH * 2 + 1));
     const { asked, options } = judging(async (children, turn) => {
-      if (turn === 2) await store.clearAll(silentLogger());
+      if (turn === 2) await store.clear(silentLogger());
       return verdicts(children);
     });
     await service.consolidate(options);
@@ -216,34 +224,31 @@ it('没有整理模型时只统计候选：不建边、不记否决、不告警'
 describe('判了不从属的记进否决缓存', () => {
   const deny = (children: string[]) => verdicts(children, () => false);
 
-  it('没变的不再问，也不再为这一步重读图；改了名、有了新证据的再问', async () => {
-    const { store, service } = await world(childNames(3));
+  it('没变的不再问；改了名、有了新证据的再问', async () => {
+    const { service } = await world(childNames(3));
     const { asked, options } = judging(deny);
-    const reads = vi.spyOn(store, 'loadAll');
     const round = async () => {
-      reads.mockClear();
       asked.length = 0;
       expect(await service.consolidate(options)).toMatchObject({
         entityHierarchyCandidates: 3,
         entityHierarchyEdgesCreated: 0,
       });
-      return { asked: asked.flat(), reads: reads.mock.calls.length };
+      return asked.flat();
     };
-    // 找没并完的别名边、开头、折叠角色边，问过的另有落笔时与之后各一次
-    expect(await round()).toEqual({ asked: childNames(3), reads: 5 });
-    expect(await round()).toEqual({ asked: [], reads: 3 });
+    expect(await round()).toEqual(childNames(3));
+    expect(await round()).toEqual([]);
     await service.renameNode({ kind: 'entity', id: childId(1), newName: `${PARENT}序章` });
-    expect((await round()).asked).toEqual([`${PARENT}序章`]);
-    await service.reinforceEntity(childId(2), { evidence: [ev()] });
-    expect((await round()).asked).toEqual([childNames(3)[2]]);
-    expect((await round()).asked).toEqual([]);
+    expect(await round()).toEqual([`${PARENT}序章`]);
+    await reinforceEntity(service, childId(2), { evidence: [ev()] });
+    expect(await round()).toEqual([childNames(3)[2]]);
+    expect(await round()).toEqual([]);
   });
 
   it('子实体并进别的实体、删掉之后，它的否决一并删掉', async () => {
     const { service, rejects } = await world(childNames(3));
     await service.consolidate(judging(deny).options);
     expect(await rejects()).toHaveLength(3);
-    await service.mergeAlias({ aliasId: childId(0), canonicalId: childId(1), kind: 'entity' });
+    await mergeAlias(service, { aliasId: childId(0), canonicalId: childId(1), kind: 'entity' });
     expect(await rejects()).toHaveLength(2);
     await service.removeNode('entity', childId(2));
     expect(await rejects()).toHaveLength(1);
@@ -274,7 +279,7 @@ describe('判了不从属的记进否决缓存', () => {
     [
       '连上别的边',
       (service: RelationService) =>
-        service.addEntityEntityEdge({ fromEntityId: 'p', toEntityId: childId(0), relationType: 'related' }),
+        addEntityEntityEdge(service, { fromEntityId: 'p', toEntityId: childId(0), relationType: 'related' }),
     ],
   ])('问的期间%s的一对，判否也不记', async (_, change) => {
     const { service, rejects } = await world(childNames(1));
@@ -324,7 +329,7 @@ describe('判了不从属的记进否决缓存', () => {
     await service.consolidate(linking);
     expect([alias.length, asked.length]).toEqual([1, 1]);
     // 有了新证据，两问都重新问；判是同一个的照常合并
-    await service.reinforceEntity(childId(0), { evidence: [ev()] });
+    await reinforceEntity(service, childId(0), { evidence: [ev()] });
     same = 'same';
     await service.consolidate(linking);
     expect([alias.length, asked.length]).toEqual([2, 1]);

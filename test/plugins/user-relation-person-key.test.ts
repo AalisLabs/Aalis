@@ -8,6 +8,7 @@ import { registerRelationCommands } from '../../packages/plugin-user-relation/sr
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
+import { observePerson } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -55,8 +56,8 @@ async function setup() {
 describe('plugin-user-relation：账号里带冒号的人', () => {
   it('/relation cleanup person 删的是这个人，不是账号只取到第二个冒号之前的另一个人', async () => {
     const { service, run } = await setup();
-    await service.observePerson('zz-chat', '@<账号>:<服务器>', '<甲>');
-    await service.observePerson('zz-chat', '@<账号>', '<乙>');
+    await observePerson(service, 'zz-chat', '@<账号>:<服务器>', '<甲>');
+    await observePerson(service, 'zz-chat', '@<账号>', '<乙>');
     await run('relation.cleanup.person', ['zz-chat:@<账号>:<服务器>']);
     expect((await service.loadAll()).persons.map(p => p.id)).toEqual(['zz-chat:@<账号>']);
   });

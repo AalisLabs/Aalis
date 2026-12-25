@@ -9,7 +9,13 @@ import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { fixedRef } from '../fixtures/service-ref.js';
-import { deferred } from '../helpers/deferred.js';
+import {
+  addPersonEventEdge,
+  addPersonPersonEdge,
+  createEntity,
+  createEvent,
+  observePerson,
+} from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -48,15 +54,15 @@ async function boot(name = 'Alice') {
       apply: ({ webui, logger }) => registerRelationPages(webui.use, service, logger.use, 90),
     }),
   );
-  const alice = await service.observePerson('onebot', 'u1', name);
-  const event = await service.createEvent({
+  const alice = await observePerson(service, 'onebot', 'u1', name);
+  const event = await createEvent(service, {
     title: '周末爬山',
     category: 'collaboration',
     summary: '一起去爬山',
     sessionScope: 's1',
     evidence: [{ sessionId: 's1', messageIds: ['m1'], quote: '周末去爬山吗', extractedAt: 1 }],
   });
-  const edge = await service.addPersonEventEdge({
+  const edge = await addPersonEventEdge(service, {
     fromPersonId: alice.id,
     toEventId: event.id,
     role: 'initiator',
@@ -104,8 +110,8 @@ describe('关系图页', () => {
 
   it('词表之外的关系词原样显示，恰好是 Object 原型上的名字（constructor）也一样', async () => {
     const { pages, service, alice } = await boot();
-    const bob = await service.observePerson('onebot', 'u2', 'Bob');
-    await service.addPersonPersonEdge({ fromPersonId: alice.id, toPersonId: bob.id, relationType: 'constructor' });
+    const bob = await observePerson(service, 'onebot', 'u2', 'Bob');
+    await addPersonPersonEdge(service, { fromPersonId: alice.id, toPersonId: bob.id, relationType: 'constructor' });
     const graph = await pages.data<GraphSource>('user-relation', 'graph');
     expect(graph.edges.find(edge => edge.target === bob.id)?.label).toBe('constructor');
   });
@@ -150,7 +156,7 @@ describe('关系图页', () => {
 describe('关系图原始数据页', () => {
   it('人物、事件、实体三张表；事件类别、实体类型与别名按读者的语言', async () => {
     const { pages, service, alice, event } = await boot();
-    const entity = await service.createEntity({
+    const entity = await createEntity(service, {
       name: '三角洲',
       entityKind: 'work',
       aliases: ['三角洲行动', '三角'],
@@ -180,24 +186,24 @@ describe('关系图原始数据页', () => {
     const { pages, service, alice, event } = await boot();
     const now = vi.spyOn(Date, 'now');
     onTestFinished(() => now.mockRestore());
-    await service.observePerson('onebot', 'u2');
-    await service.createEvent({ title: '聚餐', sessionScope: 's1', evidence: [] });
-    for (const name of ['山', '海']) await service.createEntity({ name, entityKind: 'place', evidence: [] });
+    await observePerson(service, 'onebot', 'u2');
+    await createEvent(service, { title: '聚餐', sessionScope: 's1', evidence: [] });
+    for (const name of ['山', '海']) await createEntity(service, { name, entityKind: 'place', evidence: [] });
     // 照图里的次序再提一遍，越往后越新
     const { persons, events, entities } = await service.loadAll();
     let at = Date.now();
     const later = () => now.mockReturnValue(++at);
     for (const person of persons) {
       later();
-      await service.observePerson(person.platform, person.userId);
+      await observePerson(service, person.platform, person.userId);
     }
     for (const { title } of events) {
       later();
-      await service.createEvent({ title, sessionScope: 's1', evidence: [] });
+      await createEvent(service, { title, sessionScope: 's1', evidence: [] });
     }
     for (const { name } of entities) {
       later();
-      await service.createEntity({ name, entityKind: 'place', evidence: [] });
+      await createEntity(service, { name, entityKind: 'place', evidence: [] });
     }
     const ids = (list: ReadonlyArray<{ id: string }>) => list.map(({ id }) => id);
     expect(ids(persons)).toEqual([alice.id, 'onebot:u2']);
@@ -213,20 +219,14 @@ describe('关系图原始数据页', () => {
   it('来源会话多、留下的证据超过 10 条时，两页的证据条数都显示 10', async () => {
     const { pages, service } = await boot();
     const evidence = Array.from({ length: 12 }, (_, i) => ({ sessionId: `s${i}`, messageIds: ['m'], extractedAt: i }));
-    const event = await service.createEvent({ title: '聚餐', sessionScope: 's0', evidence });
-    await service.createEntity({ name: '餐馆', entityKind: 'place', evidence });
+    const event = await createEvent(service, { title: '聚餐', sessionScope: 's0', evidence });
+    await createEntity(service, { name: '餐馆', entityKind: 'place', evidence });
     for (const table of ['events', 'entities'])
       expect(await pages.data('user-relation-raw', table)).toContainEqual(
         expect.objectContaining({ evidenceCount: 10 }),
       );
     const detail = await pages.data<{ info: unknown[] }>('user-relation', 'nodeDetail', nodeQuery(event.id));
     expect(toSource(detail.info)).toContainEqual({ label: '证据数', value: 10 });
-  });
-
-  it('不展示种类不在声明中的实体', async () => {
-    const { pages, service } = await boot();
-    await service.createEntity({ name: '外来实体', entityKind: 'zz-kind' as never, evidence: [] });
-    expect(await pages.data('user-relation-raw', 'entities')).toEqual([]);
   });
 
   it('删除：连同相关的边，两页都重取；种类不对或已不在的回错误', async () => {
@@ -245,7 +245,7 @@ describe('关系图原始数据页', () => {
     expect((await service.loadAll()).edges).toEqual([]);
     const gone = await pages.act('user-relation-raw', 'deleteEvent', { rowKey: event.id });
     expect(toSource(gone)).toEqual({ status: 500, body: { error: '没有这个事件' } });
-    const place = await service.createEntity({ name: '山', entityKind: 'place', evidence: [] });
+    const place = await createEntity(service, { name: '山', entityKind: 'place', evidence: [] });
     expect(toSource(await pages.act('user-relation-raw', 'deleteEntity', { rowKey: place.id }))).toEqual({
       status: 200,
       body: { message: '已删除 山 及其相关的边' },
@@ -287,8 +287,8 @@ it('图上实体和事件的标签按码点截断，末尾扩展汉字保持完�
   const { pages, service } = await boot();
   const name = `${'甲'.repeat(15)}𠮷`,
     title = `${'乙'.repeat(17)}𠮷`;
-  await service.createEntity({ name: `${name}野`, entityKind: 'place', evidence: [] });
-  await service.createEvent({ title: `${title}野`, sessionScope: 'global', evidence: [] });
+  await createEntity(service, { name: `${name}野`, entityKind: 'place', evidence: [] });
+  await createEvent(service, { title: `${title}野`, sessionScope: 'global', evidence: [] });
   const graph = await pages.data<GraphSource>('user-relation', 'graph');
   expect(graph.nodes.map(node => node.label)).toEqual(expect.arrayContaining([`${name}…`, `${title}…`]));
 });
@@ -311,25 +311,4 @@ it('原始数据页核对人物后切换记忆库，只删核对过的人物和�
     persons: [{ displayName: '乙库姓名' }],
     edges: [expect.anything()],
   });
-});
-
-it('原始数据页核对后到达的同账号写入排在删除之后', async () => {
-  const { host, pages, service, alice } = await boot();
-  const mem = host.services.use.get(memory)!;
-  const get = mem.getMetadata.bind(mem);
-  const read = deferred(),
-    release = deferred();
-  vi.spyOn(mem, 'getMetadata').mockImplementationOnce(async (...args) => {
-    const result = await get(...args);
-    read.resolve();
-    await release.promise;
-    return result;
-  });
-  const removal = pages.act('user-relation-raw', 'deletePerson', { rowKey: alice.id });
-  await read.promise;
-  const added = service.observePerson('onebot', 'u1', '新称呼');
-  release.resolve();
-  expect((await removal).status).toBe(200);
-  await added;
-  expect(await service.loadAll()).toMatchObject({ persons: [{ displayName: '新称呼', mentionCount: 1 }], edges: [] });
 });

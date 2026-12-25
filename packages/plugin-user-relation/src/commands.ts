@@ -123,12 +123,6 @@ export function registerRelationCommands(
   const takenBy = (session: CommandArgv['session'], graph: RelationGraphSnapshot) =>
     authority.present && authority.use.meetsLevel(session.people, 'owner') ? graph : inRange(graph, session.sessionId);
 
-  /** 读图与改写落在同一份图上：指令跑到一半换了记忆服务，也接着用开头那一个 */
-  const onOneGraph =
-    <T>(run: (argv: CommandArgv) => Promise<T>) =>
-    (argv: CommandArgv) =>
-      service.withGraph(() => run(argv));
-
   // ---- show ----
   cmds
     .command('relation.show <kind:string> <id:text>', t('showDescription'), { policy: { level: 0, confirm: false } })
@@ -255,8 +249,8 @@ export function registerRelationCommands(
     .command('relation.cleanup.all', t('cleanupAllDescription'), { policy: { level: 'owner', confirm: true } })
     .action(async () => {
       // 一次批量提交（sqlite/inmemory 原子，mongodb 仅按序遇错即停、可幂等重清），
-      // 不逐节点级联：中途失败会留下半张图（见 service.clearAll 的注释）。
-      const cleared = await service.clearAll(logger);
+      // 不逐节点级联：中途失败会留下半张图（见 RelationStore.clear）。
+      const cleared = await service.store.clear(logger);
       return t('graphCleared', { count: cleared });
     });
 
@@ -446,142 +440,138 @@ export function registerRelationCommands(
     .command('relation.compress', t('compressDescription'), {
       policy: { level: 'owner', confirm: false },
     })
-    .action(
-      onOneGraph(async argv => {
-        const gate = tryAcquireCommand('relation.compress');
-        if (!gate.ok) return busy('compress', gate.elapsedSec);
-        try {
-          const ev = options.eviction;
-          ackBackground(argv.session, t('ackCompress'));
-          const before = await service.loadAll();
-          const result = hasGraphQuota(ev)
-            ? await service.evictByQuota(buildEvictQuota(ev))
-            : await service.pruneOrphans();
-          const { deletedPersons, deletedEvents, deletedEntities } = result;
-          const deletedEdges = 'deletedEdges' in result ? result.deletedEdges : result.deletedDanglingEdges;
-          return textLines([
-            t('compressed'),
-            t('compressedPersons', {
-              before: before.persons.length,
-              after: before.persons.length - deletedPersons,
-              deleted: deletedPersons,
-              max: ev.maxPersons,
-            }),
-            t('compressedEvents', {
-              before: before.events.length,
-              after: before.events.length - deletedEvents,
-              deleted: deletedEvents,
-              max: ev.maxEvents,
-            }),
-            t('compressedEntities', {
-              before: before.entities.length,
-              after: before.entities.length - deletedEntities,
-              deleted: deletedEntities,
-              max: ev.maxEntities,
-            }),
-            t('compressedEdges', {
-              before: before.edges.length,
-              after: before.edges.length - deletedEdges,
-              deleted: deletedEdges,
-              max: ev.maxEdges,
-            }),
-          ]);
-        } finally {
-          releaseCommand('relation.compress');
-        }
-      }),
-    );
+    .action(async argv => {
+      const gate = tryAcquireCommand('relation.compress');
+      if (!gate.ok) return busy('compress', gate.elapsedSec);
+      try {
+        const ev = options.eviction;
+        ackBackground(argv.session, t('ackCompress'));
+        const before = await service.loadAll();
+        const result = hasGraphQuota(ev)
+          ? await service.evictByQuota(buildEvictQuota(ev))
+          : await service.pruneOrphans();
+        const { deletedPersons, deletedEvents, deletedEntities } = result;
+        const deletedEdges = 'deletedEdges' in result ? result.deletedEdges : result.deletedDanglingEdges;
+        return textLines([
+          t('compressed'),
+          t('compressedPersons', {
+            before: before.persons.length,
+            after: before.persons.length - deletedPersons,
+            deleted: deletedPersons,
+            max: ev.maxPersons,
+          }),
+          t('compressedEvents', {
+            before: before.events.length,
+            after: before.events.length - deletedEvents,
+            deleted: deletedEvents,
+            max: ev.maxEvents,
+          }),
+          t('compressedEntities', {
+            before: before.entities.length,
+            after: before.entities.length - deletedEntities,
+            deleted: deletedEntities,
+            max: ev.maxEntities,
+          }),
+          t('compressedEdges', {
+            before: before.edges.length,
+            after: before.edges.length - deletedEdges,
+            deleted: deletedEdges,
+            max: ev.maxEdges,
+          }),
+        ]);
+      } finally {
+        releaseCommand('relation.compress');
+      }
+    });
 
   // ---- maintain（整理 + 压缩 一步完成） ----
   cmds
     .command('relation.maintain', t('maintainDescription'), { policy: { level: 'owner', confirm: false } })
     .option('no-llm', '--no-llm', { description: t('maintainNoLlmOption') })
     .option('no-auto-link', '--no-auto-link', { description: t('maintainNoAutoLinkOption') })
-    .action(
-      onOneGraph(async argv => {
-        const gate = tryAcquireCommand('relation.maintain');
-        if (!gate.ok) return busy('maintain', gate.elapsedSec);
-        try {
-          const ev = options.eviction;
-          const useLlm = argv.options['no-llm'] !== true && !!modelOptions.llm;
-          const autoLink = argv.options['no-auto-link'] !== true && options.consolidateAutoLink;
-          ackBackground(
-            argv.session,
-            t('ackMaintain', { autoLink: autoLink ? 'on' : 'off', llm: useLlm ? 'on' : 'off' }),
-          );
+    .action(async argv => {
+      const gate = tryAcquireCommand('relation.maintain');
+      if (!gate.ok) return busy('maintain', gate.elapsedSec);
+      try {
+        const ev = options.eviction;
+        const useLlm = argv.options['no-llm'] !== true && !!modelOptions.llm;
+        const autoLink = argv.options['no-auto-link'] !== true && options.consolidateAutoLink;
+        ackBackground(
+          argv.session,
+          t('ackMaintain', { autoLink: autoLink ? 'on' : 'off', llm: useLlm ? 'on' : 'off' }),
+        );
 
-          // 顺序：先 consolidate（在原图上合并别名/层级/事件去重）→ 再 evict（在去重后的图上
-          // 跑 PageRank 淘汰），这样 PageRank 看到的入出度更完整、淘汰决策更稳。每个阶段前后各取
-          // 一次图（s0 → s1 为整理，s1 → s2 为压缩），两个阶段的节点/边减量分开计，整理删掉的
-          // 别名节点不算进压缩那一行。
-          const s0 = await service.loadAll();
+        // 顺序：先 consolidate（在原图上合并别名/层级/事件去重）→ 再 evict（在去重后的图上
+        // 跑 PageRank 淘汰），这样 PageRank 看到的入出度更完整、淘汰决策更稳。每个阶段前后各取
+        // 一次图（s0 → s1 为整理，s1 → s2 为压缩），两个阶段的节点/边减量分开计，整理删掉的
+        // 别名节点不算进压缩那一行。
+        const s0 = await service.loadAll();
 
-          // step 1: consolidate
-          const cr = await service.consolidate(buildConsolidateOpts(autoLink, useLlm));
-          const s1 = await service.loadAll();
+        // step 1: consolidate
+        const cr = await service.consolidate(buildConsolidateOpts(autoLink, useLlm));
+        const s1 = await service.loadAll();
 
-          // step 2: compress
-          const useQuota = hasGraphQuota(ev);
-          if (useQuota) {
-            await service.evictByQuota(buildEvictQuota(ev));
-          } else {
-            await service.pruneOrphans();
-          }
-          const s2 = await service.loadAll();
-
-          // 报告：先整理后压缩，每行只反映本阶段的真实减量；整理一行的 LLM 增强是另一句，以「，」相连
-          const consolidated = t('maintainConsolidated', {
-            persons0: s0.persons.length,
-            persons1: s1.persons.length,
-            events0: s0.events.length,
-            events1: s1.events.length,
-            entities0: s0.entities.length,
-            entities1: s1.entities.length,
-            edges0: s0.edges.length,
-            edges1: s1.edges.length,
-            aliasCandidates: cr.aliasCandidates.length,
-            aliasEdges: cr.aliasEdgesCreated,
-            eventEdges: cr.eventEdgesNormalized,
-            hierarchyCandidates: cr.entityHierarchyCandidates,
-            hierarchyEdges: cr.entityHierarchyEdgesCreated,
-            lateralCandidates: cr.lateralParentCandidates,
-            lateralParents: cr.lateralParentsCreated,
-            lateralEdges: cr.lateralEdgesCreated,
-            duplicateCandidates: cr.eventDuplicateCandidates,
-            duplicatesMerged: cr.eventDuplicatesMerged,
-          });
-          const consolidateLine = useLlm
-            ? t('andThen', {
-                head: consolidated,
-                tail: t('consolidateLlm', {
-                  verified: cr.llmVerified ?? 0,
-                  rejected: cr.llmRejected ?? 0,
-                  rewritten: cr.summariesRewritten ?? 0,
-                }),
-              })
-            : consolidated;
-          const sizes = {
-            persons1: s1.persons.length,
-            persons2: s2.persons.length,
-            events1: s1.events.length,
-            events2: s2.events.length,
-            entities1: s1.entities.length,
-            entities2: s2.entities.length,
-            edges1: s1.edges.length,
-            edges2: s2.edges.length,
-          };
-          const compressLine = useQuota ? t('maintainCompressed', sizes) : t('maintainOrphansOnly', sizes);
-          return textLines([
-            t('maintained'),
-            consolidateLine,
-            ...(cr.eventDuplicatesPartial ? [t('duplicatesPartial')] : []),
-            compressLine,
-          ]);
-        } finally {
-          releaseCommand('relation.maintain');
+        // step 2: compress
+        const useQuota = hasGraphQuota(ev);
+        if (useQuota) {
+          await service.evictByQuota(buildEvictQuota(ev));
+        } else {
+          await service.pruneOrphans();
         }
-      }),
-    );
+        const s2 = await service.loadAll();
+
+        // 报告：先整理后压缩，每行只反映本阶段的真实减量；整理一行的 LLM 增强是另一句，以「，」相连
+        const consolidated = t('maintainConsolidated', {
+          persons0: s0.persons.length,
+          persons1: s1.persons.length,
+          events0: s0.events.length,
+          events1: s1.events.length,
+          entities0: s0.entities.length,
+          entities1: s1.entities.length,
+          edges0: s0.edges.length,
+          edges1: s1.edges.length,
+          aliasCandidates: cr.aliasCandidates.length,
+          aliasEdges: cr.aliasEdgesCreated,
+          eventEdges: cr.eventEdgesNormalized,
+          hierarchyCandidates: cr.entityHierarchyCandidates,
+          hierarchyEdges: cr.entityHierarchyEdgesCreated,
+          lateralCandidates: cr.lateralParentCandidates,
+          lateralParents: cr.lateralParentsCreated,
+          lateralEdges: cr.lateralEdgesCreated,
+          duplicateCandidates: cr.eventDuplicateCandidates,
+          duplicatesMerged: cr.eventDuplicatesMerged,
+        });
+        const consolidateLine = useLlm
+          ? t('andThen', {
+              head: consolidated,
+              tail: t('consolidateLlm', {
+                verified: cr.llmVerified ?? 0,
+                rejected: cr.llmRejected ?? 0,
+                rewritten: cr.summariesRewritten ?? 0,
+              }),
+            })
+          : consolidated;
+        const sizes = {
+          persons1: s1.persons.length,
+          persons2: s2.persons.length,
+          events1: s1.events.length,
+          events2: s2.events.length,
+          entities1: s1.entities.length,
+          entities2: s2.entities.length,
+          edges1: s1.edges.length,
+          edges2: s2.edges.length,
+        };
+        const compressLine = useQuota ? t('maintainCompressed', sizes) : t('maintainOrphansOnly', sizes);
+        return textLines([
+          t('maintained'),
+          consolidateLine,
+          ...(cr.eventDuplicatesPartial ? [t('duplicatesPartial')] : []),
+          compressLine,
+        ]);
+      } finally {
+        releaseCommand('relation.maintain');
+      }
+    });
 
   // ---- consolidation-status（查询最近一次 consolidate 运行情况） ----
   cmds

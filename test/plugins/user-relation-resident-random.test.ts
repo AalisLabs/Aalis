@@ -10,13 +10,10 @@ import {
 } from '../../packages/api-memory/src/index.js';
 import { App, type ServiceSelection, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import { RELATION_NAMESPACE, RELATION_VECTOR_NAMESPACE } from '../../packages/plugin-user-relation/src/graph.js';
 import { registerRelationContribution } from '../../packages/plugin-user-relation/src/middleware.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
-import {
-  RELATION_NAMESPACE,
-  RELATION_VECTOR_NAMESPACE,
-  RelationStore,
-} from '../../packages/plugin-user-relation/src/store.js';
+import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
 import type {
   EvidenceRef,
   RelationEdge,
@@ -25,6 +22,16 @@ import type {
 import { takenGraph } from '../../packages/plugin-user-relation/src/utils.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import {
+  addEventEntityEdge,
+  addPersonEntityEdge,
+  addPersonEventEdge,
+  addPersonPersonEdge,
+  createEntity,
+  createEvent,
+  observePerson,
+  putReject,
+} from '../fixtures/user-relation.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { mulberry32, stream } from '../helpers/interleave.js';
 import { macrotask } from '../helpers/plugins-settled.js';
@@ -53,7 +60,7 @@ const evidence = ({ int, pick }: Rng, most = 3): EvidenceRef[] =>
 
 /** 存储留在内存里的否决记录，按键升序 */
 async function rejectsOf(store: RelationStore) {
-  const { rejects } = await (store as unknown as { content(): Promise<{ rejects: Map<string, unknown> }> }).content();
+  const { rejects } = await store.graph();
   return [...rejects].toSorted(([a], [b]) => (a < b ? -1 : 1));
 }
 
@@ -103,10 +110,6 @@ class Backend {
     };
     const handle = wrapMemory(mem, {
       commitMetadata: slow(commit),
-      saveMetadata: slow((namespace: string, key: string, data: Record<string, unknown>) =>
-        commit([{ op: 'put', namespace, key, data }]),
-      ),
-      deleteMetadata: slow((namespace: string, key: string) => commit([{ op: 'del', namespace, key }])),
       getMetadata: slow(async (namespace: string, key: string) => {
         await turns(rng.int(2));
         return mem.getMetadata(namespace, key);
@@ -181,35 +184,34 @@ async function runSequence(seed: number, memories: MemoryService[]) {
   };
   const personId = () => `${PLATFORM}:${int(5)}`;
   const idIn = (list: ReadonlyArray<{ id: string }>) => (list.length ? pick(list).id : 'absent');
-  const later = (run: () => Promise<unknown>) => store.operation(run, true);
   const actions: Array<() => Promise<unknown>> = [
     read,
-    () => service.observePerson(PLATFORM, String(int(5)), chance(0.5) ? `<称呼${int(3)}>` : undefined, int(100)),
-    () => service.createEvent({ title: pick(NAMES), sessionScope: pick(SESSIONS), evidence: evidence(rng) }),
-    () => service.createEntity({ name: pick(NAMES), entityKind: pick(['work', 'thing']), evidence: evidence(rng) }),
+    () => observePerson(service, PLATFORM, String(int(5)), chance(0.5) ? `<称呼${int(3)}>` : undefined, int(100)),
+    () => createEvent(service, { title: pick(NAMES), sessionScope: pick(SESSIONS), evidence: evidence(rng) }),
+    () => createEntity(service, { name: pick(NAMES), entityKind: pick(['work', 'thing']), evidence: evidence(rng) }),
     () =>
-      service.addPersonEventEdge({
+      addPersonEventEdge(service, {
         fromPersonId: personId(),
         toEventId: idIn(known.events),
         role: pick(['participant', 'witness', 'initiator']),
         evidence: evidence(rng),
       }),
     () =>
-      service.addPersonEntityEdge({
+      addPersonEntityEdge(service, {
         fromPersonId: personId(),
         toEntityId: idIn(known.entities),
         role: pick(['mentioned', 'enthusiast']),
         evidence: evidence(rng),
       }),
     () =>
-      service.addPersonPersonEdge({
+      addPersonPersonEdge(service, {
         fromPersonId: personId(),
         toPersonId: personId(),
         relationType: 'friend',
         evidence: evidence(rng),
       }),
     () =>
-      service.addEventEntityEdge({
+      addEventEntityEdge(service, {
         fromEventId: idIn(known.events),
         toEntityId: idIn(known.entities),
         relationType: 'about',
@@ -234,39 +236,22 @@ async function runSequence(seed: number, memories: MemoryService[]) {
         newName: pick(NAMES),
       });
     },
-    // 存库会规整、读不成记录与内嵌向量的几种，逐条写下，或规整好一批写下
-    () => {
-      const entities = known.entities.slice(0, 4).map(node => ({
-        ...node,
-        summary: pick(['半个\ud83d', undefined, '一句话']),
-        weight: chance(0.1) ? Number.NaN : node.weight,
-        ...(chance(0.3) ? { embeddingVector: [1, 2], seen: new Date(0) } : {}),
-      }));
-      return later(async () => {
-        if (chance(0.5)) await store.upsertBatch({ persons: [], events: [], entities: storedValue(entities) });
-        else for (const node of entities) await store.upsertEntity(node);
-      });
-    },
     () =>
-      later(() =>
-        store.saveMergeReject({
-          aId: idIn(known.entities),
-          bId: idIn(known.entities),
-          aEvidenceHash: 'a',
-          bEvidenceHash: 'b',
-          reason: '不同',
-          decidedAt: 1,
-          decidedBy: pick(['wide-recall', 'hierarchy']),
-          kind: 'entity',
-        }),
-      ),
-    // 涉及一个节点的否决记录跟着它删
-    () => later(() => store.deleteMergeRejects(new Set([idIn(known.entities)]))),
+      putReject(store, {
+        aId: idIn(known.entities),
+        bId: idIn(known.entities),
+        aEvidenceHash: 'a',
+        bEvidenceHash: 'b',
+        reason: '不同',
+        decidedAt: 1,
+        decidedBy: pick(['wide-recall', 'hierarchy']),
+        kind: 'entity',
+      }),
     () => service.pruneOrphans(),
     () => service.rewriteWeights({ halfLifeDays: 1, floor: 0.3 }),
     () => service.evictByQuota({ maxPersons: 3, maxEvents: 3, maxEntities: 3, maxEdges: 6, hysteresisPct: 0 }),
     () => service.consolidate({ autoLink: true }),
-    () => service.clearAll(silentLogger()),
+    () => service.store.clear(silentLogger()),
     async () => {
       choice.preferred = 1 - choice.preferred;
     },
@@ -322,112 +307,6 @@ async function onEverySeed(run: (seed: number, memories: MemoryService[]) => Pro
 
 it('随机排开读、写、合并、清理、清空、换家与重载，写入会失败、成批的会只成一部分：每次静下来，两家在内存里的都与从库里重读的逐条相同，交出去的图没有变', async () => {
   await onEverySeed(runSequence);
-}, 3_600_000);
-
-const people = ['0', '1', '2', '3', '4', '5'];
-/** 六个人都提过同一个实体，排名是同一批的 */
-const world = (mem: MemoryService) => {
-  const put = (key: string, data: Record<string, unknown>): MetadataOp => {
-    return { op: 'put', namespace: RELATION_NAMESPACE, key, data: { ...data, firstSeenAt: 1 } };
-  };
-  const seen = { lastMentionedAt: 1, mentionCount: 1, lastPageRank: 0.1, lastPageRankAt: 1 };
-  const weighed = { weight: 0.5, lastReinforcedAt: 1, evidence: [] };
-  const linked = { ...weighed, kind: 'person-entity', role: 'mentioned', toEntityId: 'hub' };
-  return mem.commitMetadata([
-    put('entity:hub', { ...seen, ...weighed, id: 'hub', name: '茶馆', entityKind: 'place' }),
-    ...people.flatMap(userId => {
-      const id = `${PLATFORM}:${userId}`;
-      return [
-        put(`person:${id}`, { ...seen, id, platform: PLATFORM, userId, lastSeenAt: 1 }),
-        put(`edge:e${userId}`, { ...linked, id: `e${userId}`, fromPersonId: id }),
-      ];
-    }),
-  ]);
-};
-
-it('一家在写回排名或清空，途中来回换着用两家：读到的图只有一批排名，另一家里读写删照常、回报删掉的真的删了', async () => {
-  let clock = 1000;
-  const now = vi.spyOn(Date, 'now').mockImplementation(() => ++clock);
-  onTestFinished(() => now.mockRestore());
-  await onEverySeed(async (seed, memories) => {
-    const rng = stream(seed);
-    const { int, chance, pick } = rng;
-    for (const mem of memories) await world(mem);
-    const { backends, choice, service, same } = pair(memories, rng);
-    for (const backend of backends) backend.faulty = false;
-    const problems: string[] = [];
-    const read = async () => {
-      const { persons, entities } = await service.loadAll();
-      const batches = new Set([...persons, ...entities].flatMap(node => node.lastPageRankAt ?? []));
-      if (batches.size > 1) problems.push('读到的图里混着两批排名');
-    };
-    for (let round = 0; round < 6; round++) {
-      const [here, clearing] = [choice.preferred, chance(0.4)];
-      if (chance(0.7)) await read();
-      const work = clearing
-        ? service.clearAll(silentLogger())
-        : service.evictByQuota({ maxEvents: 0, maxEntities: 0, maxEdges: 0 });
-      const [other, userId] = [backends[1 - here], pick(people)];
-      const id = `${PLATFORM}:${userId}`;
-      const stored = () => other.mem.getMetadata(RELATION_NAMESPACE, `person:${id}`);
-      // 换到另一家，又换回来看写到一半的那家
-      for (let i = int(12); i > 0; i--) {
-        choice.preferred = 1 - choice.preferred;
-        await read();
-        await turns(int(2));
-      }
-      choice.preferred = 1 - here;
-      if (!(await service.removeNode('person', id)) || (await stored())) problems.push('另一家里的人没删掉');
-      await service.observePerson(PLATFORM, userId);
-      await service.addPersonEntityEdge({ fromPersonId: id, toEntityId: 'hub', role: 'mentioned' });
-      if (!(await stored())) problems.push('写进另一家的不在库里');
-      await work;
-      // 清空了的那家不经插件拷进一张图，随即读得到
-      if (clearing) await world(backends[here].mem);
-      if (!(await same())) problems.push('内存里的与库里的不同');
-    }
-    return problems;
-  });
-}, 3_600_000);
-
-it('清空可能没清成、可能几次叠着，途中有人删：回报删掉的真的不在了，删的、清的、写的与关闭都收得完', async () => {
-  await onEverySeed(async (seed, [mem, other]) => {
-    const rng = stream(seed);
-    const { int, chance, pick } = rng;
-    await world(mem);
-    const { backends, store, service, same } = pair([mem, other], rng);
-    const reported: string[] = [];
-    const remove = async () => {
-      const userId = pick(people);
-      const keys = [`edge:e${userId}`];
-      if (chance(0.3)) await service.deleteEdgeWithGuard({ edgeId: `e${userId}`, reason: '记错了', by: 'owner' });
-      else if (await service.removeNode('person', `${PLATFORM}:${userId}`)) keys.push(`person:${PLATFORM}:${userId}`);
-      else return;
-      reported.push(...keys);
-    };
-    const works: Promise<unknown>[] = [];
-    for (let i = 4 + int(8); i > 0; i--) {
-      const work = pick([
-        remove,
-        remove,
-        () => service.clearAll(silentLogger()),
-        () => service.observePerson(PLATFORM, 'new'),
-      ])();
-      work.catch(() => {}); // 都起了再一起等
-      works.push(work);
-      await turns(int(4));
-    }
-    works.push(store.close(new Error('正在停用')));
-    let done = false;
-    void Promise.allSettled(works).then(() => (done = true));
-    for (let i = 0; i < 5000 && !done; i++) await macrotask();
-    if (!done) return ['有操作一直收不完'];
-    const left = new Set(await mem.listMetadataKeys(RELATION_NAMESPACE));
-    const problems = reported.filter(key => left.has(key)).map(key => `回报删掉的 ${key} 还在`);
-    for (const backend of backends) backend.faulty = false;
-    if (!(await same())) problems.push('内存里的与库里的不同');
-    return problems;
-  });
 }, 3_600_000);
 
 /** 随机的一张图：六种边都有，端点可能不在、可能指向自己，边权与时间常常相同；各类按 id 升序 */

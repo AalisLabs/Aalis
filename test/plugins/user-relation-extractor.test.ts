@@ -9,10 +9,11 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import type { ExtractorConfig } from '../../packages/plugin-user-relation/src/extractor.js';
 import { EXTRACTOR_CONFIG_DEFAULTS, RelationExtractor } from '../../packages/plugin-user-relation/src/extractor.js';
+import { RELATION_NAMESPACE } from '../../packages/plugin-user-relation/src/graph.js';
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { startRenameWatcher } from '../../packages/plugin-user-relation/src/rename-watcher.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
-import { RELATION_NAMESPACE, RelationStore } from '../../packages/plugin-user-relation/src/store.js';
+import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import {
   buildIncomingContent,
@@ -24,9 +25,22 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fixedRef } from '../fixtures/service-ref.js';
-import { ev, extractNow } from '../fixtures/user-relation.js';
+import {
+  addEntityEntityEdge,
+  addEventEntityEdge,
+  addPersonEntityEdge,
+  addPersonPersonEdge,
+  createEntity,
+  createEvent,
+  ev,
+  extracted,
+  extractNow,
+  getEntity,
+  observePerson,
+  putEntity,
+  putEvent,
+} from '../fixtures/user-relation.js';
 import { deferred } from '../helpers/deferred.js';
-import { busyClock, turnsDuring } from '../helpers/event-loop.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
@@ -197,10 +211,10 @@ describe('plugin-user-relation: extractor', () => {
     [true, 0, true, EMPTY_EXTRACTION],
   ] as const)('清理开关 %s、实体配额 %i 时孤立实体保留 %s，空批次跳过清理', async (evictionEnabled, maxEntities, keep, reply) => {
     const { mem, service, extractor } = await setup(reply, { evictionEnabled, maxEntities });
-    const node = await service.createEntity({ name: '孤立实体', entityKind: 'thing', evidence: [] });
+    const node = await createEntity(service, { name: '孤立实体', entityKind: 'thing', evidence: [] });
     await mem.saveMessage('sess1', line(1));
     await extractNow(extractor, 'sess1');
-    expect(!!(await service.getEntity(node.id))).toBe(keep);
+    expect(!!(await getEntity(service, node.id))).toBe(keep);
   });
 
   it('LLM 输出落到关系图（人物 / 事件 / 人-事件 / 人-人 边）', async () => {
@@ -272,41 +286,6 @@ describe('plugin-user-relation: extractor', () => {
     const ppEdges = snap.edges.filter(e => e.kind === 'person-person');
     expect(ppEdges).toHaveLength(1);
     expect(ppEdges[0].kind === 'person-person' && ppEdges[0].relationType).toBe('friend');
-  });
-
-  // 提取每几条消息就跑一轮，整张图从库里读一遍要几十到几百毫秒
-  it('提取头一轮从库里读一次全图，之后各轮不再读', async () => {
-    const { app, host, mem, service } = await setup(JSON.stringify({ persons: [], events: [], entities: [] }));
-    try {
-      await service.observePerson('onebot', 'a', 'A');
-      for (const m of [mkUserMsg('m1', 'a', '随便说点什么'), mkUserMsg('m2', 'a', '再说一句')]) {
-        await mem.saveMessage('sess-count', m);
-      }
-      let reads = 0;
-      const orig = mem.listMetadata.bind(mem);
-      mem.listMetadata = async (ns: string) => {
-        if (ns === 'user-relation') reads++;
-        return orig(ns);
-      };
-      const extractor = new RelationExtractor(
-        host,
-        service,
-        {
-          ...EXTRACTOR_DEFAULTS,
-          triggerEveryNMessages: 1,
-          senderNeighborhoodEdgeLimit: 100, // 打开邻居采集，否则它自己就跳过了
-          debug: false,
-        },
-        everySession,
-      );
-      extractor.start();
-      await extractNow(extractor, 'sess-count');
-      expect(reads).toBe(1);
-      await extractNow(extractor, 'sess-count');
-      expect(reads).toBe(1);
-    } finally {
-      await app.stop();
-    }
   });
 
   it('evidence 验证：messageId 不在窗口 → evidence 为空（事件仍创建）', async () => {
@@ -399,11 +378,11 @@ describe('plugin-user-relation: extractor', () => {
     const ctx = await setup([reply, reply, { content: EMPTY_EXTRACTION }]);
     const before = await ctx.service.loadAll();
     for (const i of [1, 2, 3]) await say(ctx, 's', line(i));
-    await ctx.extractor.settled();
+    await extracted(ctx.extractor);
     expect(ctx.calls).toHaveLength(2);
     expect(await ctx.service.loadAll()).toEqual(before);
     for (const i of [4, 5, 6]) await say(ctx, 's', line(i));
-    await ctx.extractor.settled();
+    await extracted(ctx.extractor);
     expect(ctx.calls).toHaveLength(3);
     const { window } = sections(ctx.calls[2]);
     for (let i = 1; i <= 6; i++) expect(window).toContain(`<第${i}句>`);
@@ -535,8 +514,8 @@ describe('plugin-user-relation: extractor', () => {
       sentiment: 'positive',
       evidence: [{ quote: '我喜欢三角洲', messageIds: ['s1'] }],
     });
-    const other = await service.observePerson('onebot', 'bob', '乙(40001)\n## 丙');
-    await service.addPersonPersonEdge({
+    const other = await observePerson(service, 'onebot', 'bob', '乙(40001)\n## 丙');
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:alice',
       toPersonId: other.id,
       relationType: 'friend',
@@ -598,7 +577,7 @@ describe('plugin-user-relation: extractor', () => {
       })),
     });
     const { mem, service, extractor } = await setup(llmJson);
-    await service.observePerson('onebot', 'old', '老朋友');
+    await observePerson(service, 'onebot', 'old', '老朋友');
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '今晚玩绝航', 'Alice'));
     await extractNow(extractor, 'sess1');
 
@@ -801,9 +780,13 @@ describe('plugin-user-relation: extractor', () => {
 
   it('整理不按登记的平台删人：人与边都还在', async () => {
     const { service } = await setup('{}');
-    await service.observePerson('onebot', '<占位账号>', '群友');
-    const entity = await service.createEntity({ name: '绝航', entityKind: 'work', evidence: [] });
-    await service.addPersonEntityEdge({ fromPersonId: 'onebot:<占位账号>', toEntityId: entity.id, role: 'enthusiast' });
+    await observePerson(service, 'onebot', '<占位账号>', '群友');
+    const entity = await createEntity(service, { name: '绝航', entityKind: 'work', evidence: [] });
+    await addPersonEntityEdge(service, {
+      fromPersonId: 'onebot:<占位账号>',
+      toEntityId: entity.id,
+      role: 'enthusiast',
+    });
     await service.consolidate({ autoLink: false });
 
     const snap = await service.loadAll();
@@ -876,7 +859,7 @@ describe('plugin-user-relation: extractor', () => {
       ['<别处的事>', 'sessX'],
       ['<存量的事>', 'global'],
     ]) {
-      await service.createEvent({ title, sessionScope, evidence: [] });
+      await createEvent(service, { title, sessionScope, evidence: [] });
     }
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '在吗'));
     await extractNow(extractor, 'sess1');
@@ -931,7 +914,7 @@ describe('plugin-user-relation: extractor 的提取窗口：上一批之后到�
     await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
     for (const i of [4, 5, 6]) await say(ctx, 'sl', line(i));
     await vi.waitFor(() => expect(ctx.calls).toHaveLength(2));
-    await ctx.extractor.settled();
+    await extracted(ctx.extractor);
 
     const { lead, window } = sections(ctx.calls[1]);
     expect(lead).toContain('<她回第2句>');
@@ -1036,7 +1019,7 @@ describe('plugin-user-relation: extractor 的提取窗口：上一批之后到�
     for (const batch of [0, 1, 2]) {
       for (const i of [1, 2, 3]) await say(ctx, 'ss', line(batch * 3 + i));
       await vi.waitFor(() => expect(ctx.calls).toHaveLength(batch + 1));
-      await ctx.extractor.settled();
+      await extracted(ctx.extractor);
     }
 
     const { window } = sections(ctx.calls[2]);
@@ -1065,7 +1048,7 @@ describe('plugin-user-relation: extractor 的提取窗口：上一批之后到�
     });
     const batch = async (i: number) => {
       await say(ctx, 'sn', line(i));
-      await ctx.extractor.settled();
+      await extracted(ctx.extractor);
     };
     const missing = () => ctx.warns.filter(w => w.includes('没有可用的提取模型')).length;
     await batch(1);
@@ -1104,7 +1087,7 @@ describe('plugin-user-relation: extractor 的提取窗口：上一批之后到�
       for (const i of [1, 2, 3]) await say(ctx, 'sx', line(batch * 3 + i));
       await vi.waitFor(() => expect(ctx.calls).toHaveLength(batch + 1));
     }
-    await ctx.extractor.settled();
+    await extracted(ctx.extractor);
 
     const { window } = sections(ctx.calls[2]);
     for (let i = 4; i <= 9; i++) expect(window).toContain(`<第${i}句>`);
@@ -1138,7 +1121,7 @@ describe('plugin-user-relation: extractor 复用已有实体的编号', () => {
       ],
     };
     const { app, mem, store, service, extractor } = await setup(JSON.stringify(extraction));
-    const created = await service.createEntity({
+    const created = await createEntity(service, {
       name: '莫干山',
       entityKind: 'place',
       summary: '浙北的山',
@@ -1146,7 +1129,7 @@ describe('plugin-user-relation: extractor 复用已有实体的编号', () => {
     });
     await service.removeNode('entity', created.id);
     const before = { ...created, id: 'zz-moganshan' };
-    await store.upsertEntity(before);
+    await putEntity(store, before);
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '其实是天目山', 'Alice'));
     await extractNow(extractor, 'sess1');
     await app.stop();
@@ -1156,6 +1139,21 @@ describe('plugin-user-relation: extractor 复用已有实体的编号', () => {
     const tianmu = entities.find(e => e.name === '天目山');
     expect(tianmu?.aliases).toEqual(['天目山竹林步道']);
     expect(tianmu?.summary).toBe('上周六实际徒步地点');
+  });
+
+  it('模型给已有的实体换了类别：照常强化，类别不变，告警写明', async () => {
+    const mention = { refKey: 'r1', existingEntityId: 'zz-moganshan', name: '莫干山', entityKind: 'topic' };
+    const reply = { entities: [{ ...mention, evidence: { messageIds: ['m1'], quote: '去莫干山' } }] };
+    const { app, mem, store, service, extractor, warns } = await setup(JSON.stringify(reply));
+    const created = await createEntity(service, { name: '莫干山', entityKind: 'place', evidence: [] });
+    await service.removeNode('entity', created.id);
+    await putEntity(store, { ...created, id: 'zz-moganshan' });
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '去莫干山', 'Alice'));
+    await extractNow(extractor, 'sess1');
+    const { entities } = await service.loadAll();
+    await app.stop();
+    expect(entities).toMatchObject([{ id: 'zz-moganshan', entityKind: 'place', mentionCount: 2 }]);
+    expect(warns.filter(line => line.includes('忽略 entityKind'))).toHaveLength(1);
   });
 });
 
@@ -1176,7 +1174,7 @@ describe('plugin-user-relation: extractor 复用已有事件的编号', () => {
       entities: [],
     };
     const { app, mem, store, service, extractor } = await setup(JSON.stringify(extraction));
-    const created = await service.createEvent({
+    const created = await createEvent(service, {
       title: '大刘和阿凯吵翻',
       summary: '两人为借钱的事吵翻',
       category: 'conflict',
@@ -1185,7 +1183,7 @@ describe('plugin-user-relation: extractor 复用已有事件的编号', () => {
     });
     await service.removeNode('event', created.id);
     const before = { ...created, id: 'zz-quarrel' };
-    await store.upsertEvent(before);
+    await putEvent(store, before);
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '大刘把钱还了，俩人又好了', 'Alice'));
     await extractNow(extractor, 'sess1');
     await app.stop();
@@ -1273,7 +1271,7 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
     const service = new RelationService(store, silentLogger(), undefined, host.lifecycle.use.signal);
     // 两个同名实体：超出实体配额，整理的严格等价段拿它们去问模型
     for (let i = 0; i < 2; i++) {
-      await store.upsertEntity({
+      await putEntity(store, {
         id: `zz-entity-${i}`,
         entityKind: 'work',
         name: '三角洲行动',
@@ -1343,7 +1341,7 @@ describe('plugin-user-relation: 提取之后的整图维护不随提取会话的
     const service = new RelationService(store, new DefaultLogger('relation', 'warn', hub));
     // 两个同名实体：到了实体配额，整理的严格等价段拿它们去问模型
     for (let i = 0; i < 2; i++) {
-      await store.upsertEntity({
+      await putEntity(store, {
         id: `zz-entity-${i}`,
         entityKind: 'work',
         name: '三角洲行动',
@@ -1387,7 +1385,7 @@ describe('plugin-user-relation: 提取之后的整图维护不随提取会话的
     );
     extractor.start();
     await say({ host, mem }, 'sess-gone', { ...mkUserMsg('m1', 'u1', '今晚打三角洲行动', '甲'), timestamp: 10 });
-    await extractor.settled();
+    await extracted(extractor);
     expect(asked).toBe(1);
     expect(warns).toEqual([]);
     expect(service.getLastConsolidateInfo()?.counts).toMatchObject({ aliasEdgesCreated: 1, llm: { verified: 1 } });
@@ -1397,13 +1395,12 @@ describe('plugin-user-relation: 提取之后的整图维护不随提取会话的
   });
 });
 
-describe('plugin-user-relation: 提取写别名边时触发的合并不随提取会话的删除停在半路，存储报错时留到下一批并完', () => {
+describe('plugin-user-relation: 提取时模型说两个是同一个，当场并掉；存储报错的整批留到下一批', () => {
   /**
    * 图里已有「三角洲」「三角洲行动」两个实体（或两个事件），各连着实体「红狼」；提取写下「三角洲 is-alias-of 三角洲行动」，随即
-   * 把前者并进后者，两条连红狼的边并成一条。cut 时会话在写下并好的边之后、删掉别名之前被删；broken 时写并好的边那一次存储报错，
-   * 再来一批
+   * 把前者并进后者，两条连红狼的边并成一条。broken 时这一次写存储报错，再来一批
    */
-  async function world(kind: 'entity' | 'event', how?: 'cut' | 'broken') {
+  async function world(kind: 'entity' | 'event', how?: 'broken') {
     const evidence = { messageIds: ['m1'], quote: '三角洲就是三角洲行动' };
     const alias = { relationType: 'is-alias-of', directed: true, evidence };
     const extraction =
@@ -1435,14 +1432,14 @@ describe('plugin-user-relation: 提取写别名边时触发的合并不随提取
     };
     const node = (id: string, name: string, as = kind) =>
       as === 'entity'
-        ? ctx.store.upsertEntity({ id, entityKind: 'work', name, aliases: [], ...base })
-        : ctx.store.upsertEvent({ id, title: name, sessionScope: 's', ...base });
+        ? putEntity(ctx.store, { id, entityKind: 'work', name, aliases: [], ...base })
+        : putEvent(ctx.store, { id, title: name, sessionScope: 's', ...base });
     await node('zz-alias', '三角洲');
     await node('zz-canonical', '三角洲行动');
     await node('zz-other', '红狼', 'entity');
     const link = (id: string, messageId: string) =>
       kind === 'entity'
-        ? ctx.service.addEntityEntityEdge({
+        ? addEntityEntityEdge(ctx.service, {
             fromEntityId: id,
             toEntityId: 'zz-other',
             relationType: 'related',
@@ -1450,7 +1447,7 @@ describe('plugin-user-relation: 提取写别名边时触发的合并不随提取
             weight: 0.4,
             evidence: [ev({ messageIds: [messageId] })],
           })
-        : ctx.service.addEventEntityEdge({
+        : addEventEntityEdge(ctx.service, {
             fromEventId: id,
             toEntityId: 'zz-other',
             relationType: 'related',
@@ -1468,15 +1465,14 @@ describe('plugin-user-relation: 提取写别名边时触发的合并不随提取
         throw new Error('存储出错');
       }
       await commit(ops);
-      if (merging && how === 'cut') await ctx.host.events.use.emit('session:deleted', 's');
     });
     const text = '三角洲就是三角洲行动';
     await say(ctx, 's', { ...mkUserMsg('m1', 'a', text, 'Alice'), timestamp: 10 });
-    await ctx.extractor.settled();
+    await extracted(ctx.extractor);
     if (how === 'broken') {
       expect(ctx.warns.filter(line => line.includes('提取失败'))).toHaveLength(1);
       await say(ctx, 's', { ...mkUserMsg('m2', 'a', text, 'Alice'), timestamp: 20 });
-      await ctx.extractor.settled();
+      await extracted(ctx.extractor);
     }
     const graph = await ctx.service.loadAll();
     await ctx.app.stop();
@@ -1486,10 +1482,9 @@ describe('plugin-user-relation: 提取写别名边时触发的合并不随提取
   it.each([
     'entity',
     'event',
-  ] as const)('%s：会话在写下并好的边之后被删的照样并完，存储报错的下一批并完，都与不被打断时一样，别名与旧边都不留，下次整理没有可再并的', async kind => {
-    const whole = await world(kind);
-    const [cut, broken] = [await world(kind, 'cut'), await world(kind, 'broken')];
-    for (const { graph, kept } of [whole, cut, broken]) {
+  ] as const)('%s：别名与旧边都不留；头一次没写成的，图里什么都没变，下一批并完之后与一次写成的一样', async kind => {
+    const [whole, broken] = [await world(kind), await world(kind, 'broken')];
+    for (const { graph, kept } of [whole, broken]) {
       expect([...graph.entities, ...graph.events].map(n => n.id).sort()).toEqual(['zz-canonical', 'zz-other']);
       expect(graph.edges.filter(e => JSON.stringify(e).includes('zz-alias'))).toEqual([]);
       expect(kept?.weight).toBeGreaterThan(0.4);
@@ -1582,7 +1577,7 @@ it('模型未返回时关系提取也只留两批，完成在途批次不会回�
   for (let i = 4; i <= 12; i++) await say(ctx, 's', line(i));
   const warnings = [...ctx.warns];
   hold.resolve();
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   expect(warnings.filter(w => w.includes('丢掉最早'))).toHaveLength(2);
   const { window } = sections(ctx.calls[1]);
   expect(window).not.toContain('<第6句>');
@@ -1594,7 +1589,7 @@ it('删除会话清掉没攒够一批的关系提取进度', async () => {
   for (const i of [1, 2]) await say(ctx, 's', line(i));
   await ctx.host.events.use.emit('session:deleted', 's');
   await say(ctx, 's', line(3));
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   expect(ctx.calls).toHaveLength(0);
 });
 
@@ -1621,7 +1616,7 @@ it('删除会话后丢弃模型迟到的建图结果且不触发配额检查', a
   await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
   await ctx.host.events.use.emit('session:deleted', 's');
   gate.resolve();
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   expect(quota).not.toHaveBeenCalled();
   expect(await ctx.service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
   await ctx.app.stop();
@@ -1633,7 +1628,7 @@ it('几个会话的提取先后写完、都看到超配额：在跑的自动整�
     { triggerEveryNMessages: 1, evictionEnabled: true, consolidateAfterEviction: true, maxEvents: 1 },
   );
   for (const title of ['早先的事件', '又一件'])
-    await ctx.service.createEvent({ title, sessionScope: 'global', evidence: [] });
+    await createEvent(ctx.service, { title, sessionScope: 'global', evidence: [] });
   const entered = deferred(),
     resume = deferred();
   const consolidate = vi.spyOn(ctx.service, 'consolidate').mockImplementationOnce(async () => {
@@ -1648,15 +1643,16 @@ it('几个会话的提取先后写完、都看到超配额：在跑的自动整�
   await say(ctx, 's2', line(2));
   // s2 的提取落定，只剩 s1 停在整理里
   await vi.waitFor(() => expect(ctx.infos.filter(message => message.includes('关系图已更新'))).toHaveLength(2));
-  await vi.waitFor(() => expect((ctx.extractor as unknown as { running: Set<unknown> }).running.size).toBe(1));
+  const { sessions: running } = ctx.extractor as unknown as { sessions: Map<string, { running: boolean }> };
+  await vi.waitFor(() => expect([...running].flatMap(([id, batches]) => (batches.running ? id : []))).toEqual(['s1']));
   expect(consolidate).toHaveBeenCalledTimes(1);
   expect(evict).not.toHaveBeenCalled();
   resume.resolve();
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   expect(evict).toHaveBeenCalledTimes(1);
 
   await say(ctx, 's3', line(3));
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   expect(consolidate).toHaveBeenCalledTimes(2);
   await ctx.app.stop();
 });
@@ -1667,34 +1663,12 @@ it('首批失败后只收到更早的迟到消息，重试窗口仍包含失败�
   });
   for (const i of [3, 1]) {
     await say(ctx, 's', line(i));
-    await ctx.extractor.settled();
+    await extracted(ctx.extractor);
   }
   expect(ctx.calls).toHaveLength(3);
   expect((await ctx.service.loadAll()).events).toMatchObject([
     { title: '测试事件', evidence: [{ messageIds: ['m3'] }] },
   ]);
-  await ctx.app.stop();
-});
-
-it('并发清理孤儿不能删掉正在建图的人物', async () => {
-  const ctx = await setup(eventReply('m1'), { triggerEveryNMessages: 1 });
-  const entered = deferred();
-  const resume = deferred();
-  const create = ctx.service.createEvent.bind(ctx.service);
-  vi.spyOn(ctx.service, 'createEvent').mockImplementationOnce(async input => {
-    entered.resolve();
-    await resume.promise;
-    return create(input);
-  });
-  await say(ctx, 's', line(1));
-  await entered.promise;
-  const cleaning = ctx.service.pruneOrphans();
-  resume.resolve();
-  await Promise.all([cleaning, ctx.extractor.settled()]);
-  const { persons, events, edges } = await ctx.service.loadAll();
-  expect(persons).toHaveLength(1);
-  expect(events).toHaveLength(1);
-  expect(edges).toMatchObject([{ fromPersonId: persons[0].id, toEventId: events[0].id }]);
   await ctx.app.stop();
 });
 
@@ -1732,7 +1706,7 @@ it.each([
   msg.metadata = { ...msg.metadata, [WellKnownMetadataKeys.SpokenContent]: spoken };
   await say(ctx, 's', msg);
   await say(ctx, 's', line(2));
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   const graph = await ctx.service.loadAll();
   await ctx.app.stop();
   expect(sections(ctx.calls[0]).window).toContain(quote);
@@ -1763,7 +1737,7 @@ it('严格自证只丢弃缺少本人发言的人际边，保留合法地点和�
   );
   await say(ctx, 's', line(1));
   await say(ctx, 's', line(2));
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   const graph = await ctx.service.loadAll();
   await ctx.app.stop();
   expect(graph.entities).toMatchObject([{ name: '花园', entityKind: 'place' }]);
@@ -1796,7 +1770,7 @@ it.each([
   );
   await say(ctx, 's', line(1));
   await say(ctx, 's', line(2));
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   const graph = await ctx.service.loadAll();
   await ctx.app.stop();
   expect(ctx.calls).toHaveLength(1);
@@ -1821,8 +1795,8 @@ it('在途提取保留平台已同步的昵称，只给无名人物补名', asyn
     }),
     { triggerEveryNMessages: 2 },
   );
-  await ctx.service.observePerson('onebot', 'a', '原名');
-  await ctx.service.observePerson('onebot', 'b');
+  await observePerson(ctx.service, 'onebot', 'a', '原名');
+  await observePerson(ctx.service, 'onebot', 'b');
   const gate = deferred();
   ctx.hold.promise = gate.promise;
   await say(ctx, 's', line(1));
@@ -1830,7 +1804,7 @@ it('在途提取保留平台已同步的昵称，只给无名人物补名', asyn
   await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
   await ctx.service.syncDisplayName('onebot', 'a', '新昵称', Date.now());
   gate.resolve();
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   const graph = await ctx.service.loadAll();
   await ctx.app.stop();
   expect(graph.edges).toHaveLength(2);
@@ -1857,7 +1831,7 @@ describe('plugin-user-relation: 提取写上的名字与时间（nicknameSeenAt�
     const archive = async (at: number, userId: string, nickname: string | undefined, mentions: string[] = []) => {
       const said = mkUserMsg(`m${at}`, userId, `<${at}>`, nickname);
       await say(ctx, 's', { ...said, metadata: { ...said.metadata, mentions }, timestamp: at });
-      await ctx.service.settled();
+      await ctx.store.settled();
     };
     const nameOfA = async (): Promise<Named> => {
       const a = (await ctx.service.loadAll()).persons.find(p => p.id === 'onebot:a');
@@ -1874,12 +1848,12 @@ describe('plugin-user-relation: 提取写上的名字与时间（nicknameSeenAt�
   const priors = {
     不在图里: async () => {},
     有名字: async (ctx: Started) => {
-      await ctx.service.observePerson('onebot', 'a', '原名');
+      await observePerson(ctx.service, 'onebot', 'a', '原名');
       await ctx.service.syncDisplayName('onebot', 'a', '原名', 40);
     },
-    还没名字: (ctx: Started) => ctx.service.observePerson('onebot', 'a'),
+    还没名字: (ctx: Started) => observePerson(ctx.service, 'onebot', 'a'),
     删过: async (ctx: Started) => {
-      await ctx.service.observePerson('onebot', 'a', '原名');
+      await observePerson(ctx.service, 'onebot', 'a', '原名');
       await ctx.service.syncDisplayName('onebot', 'a', '原名', 40);
       await ctx.service.removeNode('person', 'onebot:a');
     },
@@ -2029,7 +2003,7 @@ it.each([
     { triggerEveryNMessages: 1 },
   );
   await say(ctx, 's', line(1));
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   const graph = await ctx.service.loadAll();
   await ctx.app.stop();
   expect(ctx.calls).toHaveLength(1);
@@ -2054,7 +2028,7 @@ it('关闭严格自证时仍过滤空关系词，多个有效引用只记一次�
   );
   await say(ctx, 's', line(1));
   await say(ctx, 's', line(2));
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   const graph = await ctx.service.loadAll();
   await ctx.app.stop();
   expect(graph.persons).toHaveLength(2);
@@ -2065,7 +2039,7 @@ it('关闭严格自证时仍过滤空关系词，多个有效引用只记一次�
 it('不同引用键落到同一节点时不建立自环，任一端未落库时不写关联边', async () => {
   const replies: ChatResponse[] = [];
   const ctx = await setup(replies, { triggerEveryNMessages: 1 });
-  const event = await ctx.service.createEvent({ title: trip.title, sessionScope: 's', evidence: [] });
+  const event = await createEvent(ctx.service, { title: trip.title, sessionScope: 's', evidence: [] });
   replies.push({
     content: JSON.stringify({
       events: [
@@ -2083,7 +2057,7 @@ it('不同引用键落到同一节点时不建立自环，任一端未落库时�
     }),
   });
   await say(ctx, 's', line(1));
-  await ctx.extractor.settled();
+  await extracted(ctx.extractor);
   const graph = await ctx.service.loadAll();
   const records = await ctx.mem.listMetadata(RELATION_NAMESPACE);
   await ctx.app.stop();
@@ -2091,98 +2065,4 @@ it('不同引用键落到同一节点时不建立自环，任一端未落库时�
   expect(graph.entities).toEqual([]);
   // 读图会过滤缺少端点编号的边，直接核对后端记录。
   expect(records.filter(row => row.key.startsWith('edge:'))).toEqual([]);
-});
-
-// 建图每写一条都要读一遍全图（查重名、查已有的边）：满图上一批几十条，一口气写完要占住进程几秒
-describe('一批建图每条之间让出事件循环', () => {
-  const at = { evidence: { messageIds: ['m1'] } };
-  const reply = JSON.stringify({
-    persons: [
-      { platform: 'onebot', userId: 'a' },
-      { platform: 'onebot', userId: 'b' },
-    ],
-    events: ['v1', 'v2'].map(refKey => ({ refKey, title: `<事件${refKey}>`, ...at })),
-    entities: ['e1', 'e2'].map(refKey => ({ refKey, name: `<实体${refKey}>`, entityKind: 'thing', ...at })),
-    personEventEdges: ['a', 'b'].map(personUserId => ({
-      personPlatform: 'onebot',
-      personUserId,
-      eventRefKey: 'v1',
-      role: 'participant',
-    })),
-    personEntityEdges: ['a', 'b'].map(personUserId => ({
-      personPlatform: 'onebot',
-      personUserId,
-      entityRefKey: 'e1',
-      role: 'mentioned',
-    })),
-    personPersonEdges: [
-      ['a', 'b'],
-      ['b', 'a'],
-    ].map(([fromUserId, toUserId]) => ({
-      fromPlatform: 'onebot',
-      fromUserId,
-      toPlatform: 'onebot',
-      toUserId,
-      relationType: 'friend',
-    })),
-    eventEventEdges: ['related', 'causes'].map(relationType => ({
-      fromEventRefKey: 'v1',
-      toEventRefKey: 'v2',
-      relationType,
-    })),
-    eventEntityEdges: ['v1', 'v2'].map(eventRefKey => ({ eventRefKey, entityRefKey: 'e2', relationType: 'about' })),
-    entityEntityEdges: ['related', 'part-of'].map(relationType => ({
-      fromEntityRefKey: 'e1',
-      toEntityRefKey: 'e2',
-      relationType,
-    })),
-  });
-
-  async function world() {
-    const ctx = await setup(reply);
-    await ctx.mem.saveMessage('s', line(1));
-    await ctx.mem.saveMessage('s', line(2));
-    return ctx;
-  }
-
-  it('写一条就占住满 50 毫秒的，每条之间都让出，一批照样写全', async () => {
-    const { extractor, store } = await world();
-    let turn = 0;
-    const reads: number[] = [];
-    const loadAll = store.loadAll.bind(store);
-    vi.spyOn(store, 'loadAll').mockImplementation((...args) => {
-      reads.push(turn);
-      return loadAll(...args);
-    });
-    busyClock(50);
-    await turnsDuring(
-      () => extractNow(extractor, 's'),
-      now => (turn = now),
-    );
-    expect(reads).toHaveLength(17);
-    expect(new Set(reads).size).toBe(17);
-    const { persons, events: written, entities, edges } = await store.loadAll();
-    expect([persons.length, written.length, entities.length, edges.length]).toEqual([2, 2, 2, 12]);
-  });
-
-  it('让出期间清空了图：停在哪里都不再写入，不告警', async () => {
-    let cleared = 0;
-    for (let at = 1; ; at++) {
-      const { extractor, store, warns } = await world();
-      busyClock(50);
-      let clearing: Promise<number> | undefined;
-      const { turns } = await turnsDuring(
-        () => extractNow(extractor, 's').catch(() => undefined),
-        turn => {
-          if (turn === at) clearing = store.clearAll(silentLogger());
-        },
-      );
-      if (!clearing || turns < at) break;
-      await clearing;
-      cleared++;
-      expect(await store.loadAll(), `第 ${at} 圈`).toEqual({ persons: [], events: [], entities: [], edges: [] });
-      expect(warns).toEqual([]);
-    }
-    expect(cleared).toBeGreaterThan(15);
-  });
 });

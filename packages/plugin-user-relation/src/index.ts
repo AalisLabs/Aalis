@@ -359,11 +359,10 @@ function start(caps: Caps): void {
     consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
     consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
   };
-  const store = new RelationStore(caps.memory, caps.logger.use);
-  // 最先登记、最后做：下面各项清理等的事还要写图
-  caps.lifecycle.use.onDispose(() => store.close(caps.lifecycle.use.signal.reason), '等在途的关系图写入');
-  const service = new RelationService(store, caps.logger.use, caps.embedding, caps.lifecycle.use.signal);
-  caps.lifecycle.use.onDispose(() => service.settled(), '等在途的关系图整理');
+  const { signal } = caps.lifecycle.use;
+  const store = new RelationStore(caps.memory, caps.logger.use, signal);
+  caps.lifecycle.use.onDispose(() => store.settled(), '等在途的关系图写入');
+  const service = new RelationService(store, caps.logger.use, caps.embedding, signal);
 
   // 平台 displayName 同步：与 extractionEnabled 解耦，即便关掉写入提取，
   // 改名也应反映到已存在的 Person 节点（仅同步，不创建新节点）。
@@ -393,8 +392,6 @@ function start(caps: Caps): void {
       sessionId => roomClass(lookup(sessionId), lookup, isOwner) !== 'owner-only',
     );
     extractor.start();
-    // 清理：等在途的提取落定（信号已断，它们停在当前这一步，已经开始的写入写完）
-    caps.lifecycle.use.onDispose(() => extractor.settled(), '等在途的关系图提取');
   }
 
   // ─── 注入、工具与 /relation 指令 ─── 注入按这一轮的会话读 agentInjection，工具与指令各受 toolsEnabled、commandsEnabled 控制
@@ -494,10 +491,7 @@ function start(caps: Caps): void {
       return;
     }
     try {
-      // 经 store 而非直接拿 memory 删：clearAll 走 commitMetadata 一次批量提交
-      // （原子性按后端分档，见 store.clearAll），
-      // 逐条删会在中途失败时留下半张图。
-      const cleared = await store.clearAll(caps.logger.use);
+      const cleared = await store.clear(caps.logger.use);
       caps.logger.use.info(`[user-relation] 关系图已清空 (${cleared} 条)`);
       data.results.push({
         source: 'user-relation',

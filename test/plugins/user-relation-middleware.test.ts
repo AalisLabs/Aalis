@@ -12,6 +12,17 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import {
+  addEventEventEdge,
+  addPersonEntityEdge,
+  addPersonEventEdge,
+  addPersonPersonEdge,
+  createEntity,
+  createEvent,
+  observePerson,
+  putEdge,
+  putPerson,
+} from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
@@ -99,7 +110,7 @@ describe('plugin-user-relation: middleware', () => {
 
   it('构建抛错（如全图读取失败）→ 本轮不注入，组装器记 warn，不看 debug 开关', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
+    await observePerson(service, 'onebot', 'u1', 'Alice');
     vi.spyOn(service, 'loadAll').mockRejectedValue(new Error('关系图读取失败'));
     const warns: unknown[][] = [];
     vi.spyOn(host.logger.use, 'warn').mockImplementation((...args: unknown[]) => {
@@ -117,9 +128,9 @@ describe('plugin-user-relation: middleware', () => {
 
   it('不在会话里的一轮不注入：没有可判取用的会话', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    const ev = await service.createEvent({ title: '讨论直播', sessionScope: 'sess1', evidence: SEEN });
-    await service.addPersonEventEdge({
+    await observePerson(service, 'onebot', 'u1', 'Alice');
+    const ev = await createEvent(service, { title: '讨论直播', sessionScope: 'sess1', evidence: SEEN });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: ev.id,
       role: 'initiator',
@@ -131,7 +142,7 @@ describe('plugin-user-relation: middleware', () => {
 
   it('一轮里允许和拒绝的来源会话都只判一次取用', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
+    await observePerson(service, 'onebot', 'u1', 'Alice');
     for (const [title, sessionId] of [
       ['<一>', 'sess1'],
       ['<二>', 'sess1'],
@@ -139,8 +150,8 @@ describe('plugin-user-relation: middleware', () => {
       ['<四>', 'sess2'],
     ]) {
       const evidence = [{ sessionId, messageIds: ['<消息>'], extractedAt: 1 }];
-      const ev = await service.createEvent({ title, sessionScope: sessionId, evidence });
-      await service.addPersonEventEdge({ fromPersonId: 'onebot:u1', toEventId: ev.id, role: 'participant', evidence });
+      const ev = await createEvent(service, { title, sessionScope: sessionId, evidence });
+      await addPersonEventEdge(service, { fromPersonId: 'onebot:u1', toEventId: ev.id, role: 'participant', evidence });
     }
     const asked: Array<[string, string]> = [];
     const messages = await runMiddleware(host, service, {
@@ -159,8 +170,8 @@ describe('plugin-user-relation: middleware', () => {
 
   it('triggerType=interval → 不注入（focus 不在该用户）', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    await service.createEvent({ title: '事件', sessionScope: 'global', evidence: [] });
+    await observePerson(service, 'onebot', 'u1', 'Alice');
+    await createEvent(service, { title: '事件', sessionScope: 'global', evidence: [] });
     const messages = await runMiddleware(host, service, {
       inputs: [said('u1', 'interval')],
     });
@@ -169,15 +180,15 @@ describe('plugin-user-relation: middleware', () => {
 
   it('用户在关系图中有事件 → 注入摘要 system 块', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
+    await observePerson(service, 'onebot', 'u1', 'Alice');
     const prefix = `${'甲'.repeat(59)}𠀀`;
-    const ev = await service.createEvent({
+    const ev = await createEvent(service, {
       title: '讨论直播',
       summary: `${prefix}尾`,
       sessionScope: 'sess1',
       evidence: SEEN,
     });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: ev.id,
       role: 'initiator',
@@ -196,27 +207,27 @@ describe('plugin-user-relation: middleware', () => {
 
   it('同一事件选本人最近强化的角色，列出其他参与者且按权重排序', async () => {
     const { host, store, service } = await setup();
-    const event = await service.createEvent({ title: '讨论', sessionScope: 'sess1', evidence: SEEN });
-    const preceding = await service.createEvent({ title: '筹备', sessionScope: 'sess1', evidence: SEEN });
-    await service.addEventEventEdge({
+    const event = await createEvent(service, { title: '讨论', sessionScope: 'sess1', evidence: SEEN });
+    const preceding = await createEvent(service, { title: '筹备', sessionScope: 'sess1', evidence: SEEN });
+    await addEventEventEdge(service, {
       fromEventId: preceding.id,
       toEventId: event.id,
       relationType: 'related',
       evidence: SEEN,
     });
-    for (const id of ['u1', 'u2', 'u3']) await service.observePerson('onebot', id);
-    const edge = await service.addPersonEventEdge({
+    for (const id of ['u1', 'u2', 'u3']) await observePerson(service, 'onebot', id);
+    const edge = await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: event.id,
       role: 'reporter',
       evidence: SEEN,
     });
-    await store.upsertEdge({ ...edge, id: 'second', role: 'initiator', lastReinforcedAt: edge.lastReinforcedAt + 1 });
+    await putEdge(store, { ...edge, id: 'second', role: 'initiator', lastReinforcedAt: edge.lastReinforcedAt + 1 });
     for (const [id, weight] of [
       ['u2', 0.2],
       ['u3', 0.9],
     ] as const) {
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: `onebot:${id}`,
         toEventId: event.id,
         role: 'participant',
@@ -238,17 +249,17 @@ describe('plugin-user-relation: middleware', () => {
 
   it('一轮两条点名的输入：两位的子图合在一块里，各人的小节标题注明是谁', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    await service.observePerson('onebot', 'u2', 'Bob');
-    const ev1 = await service.createEvent({ title: '讨论直播', sessionScope: 'sess1', evidence: SEEN });
-    const ev2 = await service.createEvent({ title: '组队开黑', sessionScope: 'sess1', evidence: SEEN });
-    await service.addPersonEventEdge({
+    await observePerson(service, 'onebot', 'u1', 'Alice');
+    await observePerson(service, 'onebot', 'u2', 'Bob');
+    const ev1 = await createEvent(service, { title: '讨论直播', sessionScope: 'sess1', evidence: SEEN });
+    const ev2 = await createEvent(service, { title: '组队开黑', sessionScope: 'sess1', evidence: SEEN });
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: ev1.id,
       role: 'initiator',
       evidence: SEEN,
     });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u2',
       toEventId: ev2.id,
       role: 'initiator',
@@ -268,14 +279,14 @@ describe('plugin-user-relation: middleware', () => {
 
   it('人际关系显示另一方的昵称、账号和重要性', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    const other = await service.observePerson('onebot', 'u2', 'Bob');
-    await new RelationStore(host.memory, silentLogger()).upsertPerson({
+    await observePerson(service, 'onebot', 'u1', 'Alice');
+    const other = await observePerson(service, 'onebot', 'u2', 'Bob');
+    await putPerson(service, {
       ...other,
       lastPageRank: 0.1,
       lastPageRankAt: 1,
     });
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:u1',
       toPersonId: 'onebot:u2',
       relationType: 'friend',
@@ -293,9 +304,9 @@ describe('plugin-user-relation: middleware', () => {
 
   it.each([true, false])('另一端存在为 %s 时只注入完整关系，账号里的冒号保留', async present => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    if (present) await service.observePerson('zz-chat', '@<账号>:<服务器>');
-    await new RelationStore(host.memory, silentLogger()).upsertEdge({
+    await observePerson(service, 'onebot', 'u1', 'Alice');
+    if (present) await observePerson(service, 'zz-chat', '@<账号>:<服务器>');
+    await putEdge(service, {
       id: 'zz-edge',
       kind: 'person-person',
       fromPersonId: 'onebot:u1',
@@ -318,14 +329,14 @@ describe('plugin-user-relation: middleware', () => {
 
   it('实体别名 → 注入显示「（别名：…）」', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    const ent = await service.createEntity({
+    await observePerson(service, 'onebot', 'u1', 'Alice');
+    const ent = await createEntity(service, {
       entityKind: 'work',
       name: '文明6',
       aliases: ['Civ6', 'civ6'],
       evidence: SEEN,
     });
-    await service.addPersonEntityEdge({
+    await addPersonEntityEdge(service, {
       fromPersonId: 'onebot:u1',
       toEntityId: ent.id,
       // 曾写作 `relationType: 'interested-in'` —— 该字段不存在（真名 role），
@@ -344,20 +355,20 @@ describe('plugin-user-relation: middleware', () => {
 
   it('event part-of global hub → 注入「所属跨会话话题」', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    const child = await service.createEvent({ title: '群1 聊直播', sessionScope: 'sess1', evidence: SEEN });
-    const hub = await service.createEvent({
+    await observePerson(service, 'onebot', 'u1', 'Alice');
+    const child = await createEvent(service, { title: '群1 聊直播', sessionScope: 'sess1', evidence: SEEN });
+    const hub = await createEvent(service, {
       title: '直播相关讨论',
       sessionScope: 'global',
       evidence: SEEN,
     });
-    await service.addPersonEventEdge({
+    await addPersonEventEdge(service, {
       fromPersonId: 'onebot:u1',
       toEventId: child.id,
       role: 'participant',
       evidence: SEEN,
     });
-    await service.addEventEventEdge({
+    await addEventEventEdge(service, {
       fromEventId: child.id,
       toEventId: hub.id,
       relationType: 'part-of',
@@ -375,33 +386,33 @@ describe('plugin-user-relation: middleware', () => {
 
   it('共现伙伴附「共同关注」实体', async () => {
     const { host, service } = await setup();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    await service.observePerson('onebot', 'u2', 'Bob');
-    const ent = await service.createEntity({ entityKind: 'work', name: '文明6', evidence: SEEN });
+    await observePerson(service, 'onebot', 'u1', 'Alice');
+    await observePerson(service, 'onebot', 'u2', 'Bob');
+    const ent = await createEntity(service, { entityKind: 'work', name: '文明6', evidence: SEEN });
     // 双方都关注同一 entity（关系不能是 mentioned）
-    await service.addPersonEntityEdge({
+    await addPersonEntityEdge(service, {
       fromPersonId: 'onebot:u1',
       toEntityId: ent.id,
       role: 'enthusiast',
       evidence: SEEN,
     });
-    await service.addPersonEntityEdge({
+    await addPersonEntityEdge(service, {
       fromPersonId: 'onebot:u2',
       toEntityId: ent.id,
       role: 'enthusiast',
       evidence: SEEN,
     });
     // 通过事件共现：u1 + u2 一起参加两次同样事件（共现需≥2）
-    const ev1 = await service.createEvent({ title: '一起开黑', sessionScope: 'sess1', evidence: SEEN });
-    const ev2 = await service.createEvent({ title: '一起复盘', sessionScope: 'sess1', evidence: SEEN });
+    const ev1 = await createEvent(service, { title: '一起开黑', sessionScope: 'sess1', evidence: SEEN });
+    const ev2 = await createEvent(service, { title: '一起复盘', sessionScope: 'sess1', evidence: SEEN });
     for (const ev of [ev1, ev2]) {
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: 'onebot:u1',
         toEventId: ev.id,
         role: 'participant',
         evidence: SEEN,
       });
-      await service.addPersonEventEdge({
+      await addPersonEventEdge(service, {
         fromPersonId: 'onebot:u2',
         toEventId: ev.id,
         role: 'participant',
@@ -429,7 +440,7 @@ describe('plugin-user-relation: middleware 的同社群一节', () => {
     const { host, service } = await setup();
     const store = new RelationStore(host.memory, silentLogger());
     for (let i = 1; i <= 8; i++) {
-      await store.upsertPerson({
+      await putPerson(store, {
         id: `onebot:u${i}`,
         platform: 'onebot',
         userId: `u${i}`,
@@ -447,7 +458,7 @@ describe('plugin-user-relation: middleware 的同社群一节', () => {
       ['u4', 'u5'],
       ['u6', 'u7'],
     ]) {
-      await service.addPersonPersonEdge({
+      await addPersonPersonEdge(service, {
         fromPersonId: `onebot:${from}`,
         toPersonId: `onebot:${to}`,
         relationType: 'friend',
@@ -471,7 +482,7 @@ describe('plugin-user-relation: middleware 的同社群一节', () => {
 
   it('朋友的名字里的换行与括号做不出另一行、另一个账号', async () => {
     const { host, service } = await seedCommunity();
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:u8',
       toPersonId: 'onebot:u6',
       relationType: 'friend',
@@ -485,7 +496,7 @@ describe('plugin-user-relation: middleware 的同社群一节', () => {
 
   it('社群里只有他自己：不出同社群一节，别的小节照出', async () => {
     const { host, service } = await seedCommunity();
-    await service.addPersonPersonEdge({
+    await addPersonPersonEdge(service, {
       fromPersonId: 'onebot:u8',
       toPersonId: 'onebot:u7',
       relationType: 'friend',
@@ -517,15 +528,15 @@ describe('plugin-user-relation: middleware 的同社群一节', () => {
 
 it('同一事件的多个角色只占一个同伴名额，只算一次共现，展示权重最高的角色', async () => {
   const { host, service } = await setup();
-  const a = await service.observePerson('onebot', 'a', '甲');
-  const b = await service.observePerson('onebot', 'b', '乙');
-  const event = await service.createEvent({ title: '春游', sessionScope: 'sess1', evidence: SEEN });
+  const a = await observePerson(service, 'onebot', 'a', '甲');
+  const b = await observePerson(service, 'onebot', 'b', '乙');
+  const event = await createEvent(service, { title: '春游', sessionScope: 'sess1', evidence: SEEN });
   for (const [p, role, weight] of [
     [a, 'participant', 1],
     [b, 'target', 0.2],
     [b, 'initiator', 0.9],
   ] as const)
-    await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: event.id, role, weight, evidence: SEEN });
+    await addPersonEventEdge(service, { fromPersonId: p.id, toEventId: event.id, role, weight, evidence: SEEN });
   const messages = await runMiddleware(host, service, {
     inputs: [said('a', 'direct')],
     maxDepth: 2,

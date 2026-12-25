@@ -11,6 +11,7 @@ import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import { addPersonPersonEdge, observePerson } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -51,18 +52,18 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
   const host = app.bind({ contributions, logger });
   // 插件不对外提供服务：图直接写进它用的同一个记忆（存储不带缓存，写入即读到）
   const service = new RelationService(new RelationStore(app.bind({ memory }).memory, silentLogger()), silentLogger());
-  await service.observePerson('onebot', 'u1', 'Alice');
-  await service.observePerson('onebot', 'u2', 'Bob');
-  await service.observePerson('webui', 'console', 'Owner');
+  await observePerson(service, 'onebot', 'u1', 'Alice');
+  await observePerson(service, 'onebot', 'u2', 'Bob');
+  await observePerson(service, 'webui', 'console', 'Owner');
   // 会话管理的替身对哪个会话都答在能读到的会话里：证据记在哪个会话都取得到
   const evidence = [{ sessionId: GROUP, messageIds: ['<消息>'], extractedAt: 1 }];
-  await service.addPersonPersonEdge({
+  await addPersonPersonEdge(service, {
     fromPersonId: 'onebot:u1',
     toPersonId: 'onebot:u2',
     relationType: 'friend',
     evidence,
   });
-  await service.addPersonPersonEdge({
+  await addPersonPersonEdge(service, {
     fromPersonId: 'webui:console',
     toPersonId: 'onebot:u2',
     relationType: 'friend',
