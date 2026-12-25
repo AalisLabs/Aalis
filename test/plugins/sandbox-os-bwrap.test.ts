@@ -476,7 +476,9 @@ describe.runIf(bwrapRuns)('起之前别的命令把路径换了', () => {
     }
     between = undefined;
     // 程序文件没有读权限的进程，系统不许别的进程经 /proc 看它的根
-    const closed = join(root, 'closed');
+    const closed = join(root, 'closed', 'sleep');
+    mkdirSync(dirname(closed));
+    // 名字照旧：有的系统上几十个命令是同一个程序，按名字认自己是哪一个
     copyFileSync(realpathSync('/bin/sleep'), closed);
     chmodSync(closed, 0o111);
     const launcher = put(
