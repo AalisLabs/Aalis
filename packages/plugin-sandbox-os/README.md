@@ -6,7 +6,7 @@ Aalis 跑命令时，把命令关在系统的沙箱里：只能改允许它改�
 
 ## 要注意
 
-- macOS 与 Windows 上不用另装别的。Windows 要 Windows 11 24H2 起、装了 2026 年 10 月起的系统更新，Aalis 要在登录着的桌面里跑。Linux 上要先装 bubblewrap（Debian、Ubuntu 上是 `apt install bubblewrap`），Ubuntu 24.04 起还要管理员加一条放行，做法见完整说明。
+- macOS 与 Windows 上不用另装别的。Windows 要 Windows 11 24H2 起、装了 2026 年 10 月起的系统更新，Aalis 要在登录着的桌面里跑。Linux 上要先装 bubblewrap（Debian、Ubuntu 上是 `apt install bubblewrap`），Ubuntu 24.04 还要管理员加一条放行，做法见完整说明。
 - 沙箱用不了的时候（没装好、别的系统上），除「全机」档外，每条命令都要你批，批了直接在电脑上跑。用不用得了、为什么，发 `/doctor` 看。
 - 「全机」档的命令不进沙箱。
 - 沙箱里的命令联网时只能上公网，连不上本机的服务和局域网，ssh 和多数数据库客户端也用不了。要用时她会申请在沙箱外跑，由你批。
