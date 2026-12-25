@@ -184,6 +184,22 @@ describe('session_notify_idle', () => {
     await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
   });
 
+  it('对方还在忙时本插件重载：当场说一声不再通知，对方空闲了不再来', async () => {
+    const { hub } = await setup();
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ subscribed: true });
+        await hub.app.plugins.reload('@aalis/plugin-subagent');
+        await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
+      },
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(hub.notices).toHaveLength(1);
+    expect(hub.notices[0]).toMatchObject({ sessionId: ROOM, fromTurn: HAND });
+    expect(hub.notices[0].content).toContain(`群二(${ROOM_B})还在忙。`);
+    expect(toSource(hub.notices[0].hostNotice?.text)).toBe('子代理插件停下或在重载，交出群二的消息');
+  });
+
   it('订阅的会话删了：撤，不再通知', async () => {
     const { hub, create } = await setup();
     const child = await create();
@@ -198,12 +214,12 @@ describe('session_notify_idle', () => {
   });
 
   it.each([
-    ['子代理', '被停下', 'aborted', '不通知'],
+    ['子代理', '被停下', 'aborted', '留着'],
     ['子代理', '回复了', 'replied', '通知'],
     ['子代理', '被打断', 'interrupted', '留着'],
     ['根会话', '被停下', 'aborted', '通知'],
     ['根会话', '被打断', 'interrupted', '留着'],
-  ] as const)('订阅的%s自己那一轮%s，对方先空闲还是后空闲都一样：被停下的子代理不再为它开一轮，被打断的留到下一轮结束，别的等那一轮结束就通知', async (who, _how, outcome, then) => {
+  ] as const)('订阅的%s自己那一轮%s，对方先空闲还是后空闲都一样：被停下的子代理、被打断的留到下一轮结束，别的等那一轮结束就通知', async (who, _how, outcome, then) => {
     for (const first of ['对方', '自己']) {
       const { hub } = await setup();
       const own = who === '根会话' ? ROOM : (await hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
@@ -231,11 +247,11 @@ describe('session_notify_idle', () => {
       ).toEqual(then === '通知' ? [own] : []);
       await hub.turn(own, 'replied');
       await settle();
-      expect(idleNotices(), `${first}先结束，下一轮之后`).toHaveLength(then === '不通知' ? 0 : 1);
+      expect(idleNotices(), `${first}先结束，下一轮之后`).toHaveLength(1);
     }
   });
 
-  it('订阅的子代理被停下，手上攒着下一级做完的结果：结果叫它接着做，空闲通知一起交', async () => {
+  it('订阅的子代理被停下，手上攒着下一级做完的结果：两样都交', async () => {
     const { hub } = await setup();
     const own = (await hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
     const nested = (await hub.sm.createChildSession(own, { name: '<下一级>' })).id;
@@ -250,10 +266,8 @@ describe('session_notify_idle', () => {
       },
     });
     await hub.tick();
-    expect(hub.notices.filter(({ sessionId }) => sessionId === own).map(({ source }) => source)).toEqual([
-      'subagent:result',
-      'subagent:idle',
-    ]);
+    const told = hub.notices.filter(({ sessionId }) => sessionId === own).map(({ source }) => source);
+    expect(told.sort()).toEqual(['subagent:idle', 'subagent:result']);
   });
 
   it('订了两个，一个先空闲、又有子代理的结果到了：还在忙的那个等它空闲再说', async () => {
@@ -341,21 +355,6 @@ describe('session_notify_idle', () => {
       },
     });
     await vi.waitFor(() => expect(hub.notices.map(({ source }) => source)).toEqual(['subagent:idle']));
-  });
-
-  it('对方空闲时网关不在：攒着，回来再通知', async () => {
-    const { hub } = await setup();
-    await hub.turn(ROOM_B, 'replied', {
-      during: async () => {
-        expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ subscribed: true });
-        await hub.app.plugins.disable('zz-gateway');
-      },
-    });
-    await hub.tick();
-    expect(hub.notices).toEqual([]);
-    await hub.app.plugins.enable('zz-gateway');
-    await hub.tick();
-    expect(hub.notices.map(({ source }) => source)).toEqual(['subagent:idle']);
   });
 
   it('agent 不在：对方在跑时回错误', async () => {

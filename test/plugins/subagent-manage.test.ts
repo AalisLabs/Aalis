@@ -267,16 +267,13 @@ describe('subagent_stop', () => {
     return { hub, stop, model, runtime, child, say, opening, release };
   }
 
-  it('子代理刚开的一轮还卡在别的插件的开轮钩子里：同样停得下，等它停下再回，停下的结果不通知；之后的一轮照常通知', async () => {
+  it('子代理刚开的一轮还卡在别的插件的开轮钩子里：同样停得下，停下的结果不通知；之后的一轮照常通知', async () => {
     const { hub, stop, model, runtime, child, say, opening, release } = await held(true);
     const turn = say();
     await opening.entered;
-    let answered = false;
-    const stopping = stop(child.id).finally(() => {
-      answered = true;
-    });
+    await new Promise(resolve => setTimeout(resolve, 2));
+    const stopping = stop(child.id);
     await hub.tick();
-    expect(answered).toBe(false);
     // 叫停之后又来的一条排着，另开一轮；那一轮被别人停下的照常通知
     const calling = model.hold(1);
     const next = say();

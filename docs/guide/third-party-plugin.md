@@ -336,7 +336,7 @@ pnpm 可以直接引用根依赖的范围：
 | 工具注入 | `plugin-todo-list`, `plugin-tool-search` |
 | 指令注入 | `plugin-commands` |
 | WebUI 页面与提示 | `plugin-scheduler`（新建与编辑是带输入的动作）、`plugin-file-reader`（会话面板）、`plugin-doctor`（运行后发出或撤回提示） |
-| `follow` | `plugin-session-manager`（`memory.follow` 会话表跟随记忆后端换人）、`plugin-subagent`（`sessionManager.follow` 按选中的会话管理排子代理的到期定时器） |
+| `follow` | `plugin-session-manager`（`memory.follow` 会话表跟随记忆后端换人）、`plugin-subagent`（`sessionManager.follow` 按选中的会话管理重算各子代理用掉的 token） |
 
 ## 9. 进一步阅读
 

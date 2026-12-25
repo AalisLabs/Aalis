@@ -31,6 +31,7 @@ const SOURCE = {
   maxHopsDescription: '传话和返回的结果通知合算一层，同一轮里等待结果不加层。达到上限后停止传话，等人发言',
   resultNotice: '{names, list}这一轮结束了',
   idleNotice: '{name}空闲下来了',
+  closingNotice: '子代理插件停下或在重载，交出{names, list}的消息',
   typeInvalidTitle: '子代理类型 {file} 没有载入',
   typeInvalidDetail: '改好这个文件，保存后自动重读。原因：{reason}',
   typeBadName: '名字只能用字母、数字、下划线与连字符',

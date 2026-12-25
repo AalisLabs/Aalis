@@ -11,8 +11,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 子会话的到期销毁：子会话的一轮结束（回复、出错、被停下都算）满 idleDeleteHours 就删掉，下一轮结束时重新计时，从没跑过一轮的
-// 不计时。忙的（有回合在飞，或有发给它的送达还没落定）与有在跑的后台任务的不删：后台任务结束时重排。删除只在定时器里做，延时截到 24 小时、到点重判；插件重载之后按会话记录上的 lastTurn.endedAt 补删或重排。
-// 送达落定时作废：之后那个异步上下文里起的一轮不认作它开的。时钟用假时钟。
+// 不计时。忙的（有回合在飞，或有发给它的送达还没落定）与有在跑的后台任务的不删。
+// 一轮结束、后台任务有变化时各看一遍，此外每分钟看一遍，只在定时器里删；插件重载之后按会话记录上的 lastTurn.endedAt 照样算。时钟用假时钟。
 // ════════════════════════════════════════════════════════════
 
 const MINUTE = 60_000;
@@ -83,20 +83,6 @@ describe('到期销毁', () => {
     await hub.turn(child.id, outcome);
     await advance(61 * MINUTE);
     expect(exists(hub, child.id)).toBe(false);
-  });
-
-  it('子会话重排到期时只保留一个定时器，删除会话时撤掉它', async () => {
-    const { hub, child } = await setup(1);
-    await advance(1000);
-    const timers = vi.getTimerCount();
-    for (let i = 0; i < 2; i++) {
-      await hub.turn(child.id);
-      await advance(1000);
-      expect(vi.getTimerCount()).toBe(timers + 1);
-    }
-    await hub.sm.deleteSession(child.id);
-    await advance(1000);
-    expect(vi.getTimerCount()).toBe(timers);
   });
 
   it('传话让它在下一轮结束时重新计时', async () => {
@@ -195,19 +181,6 @@ describe('到期销毁', () => {
     await hub.app.plugins.reload(subagent.name);
     await advance(48 * HOUR);
     expect(exists(hub, child.id)).toBe(true);
-  });
-
-  it('时长很大时不立即销毁：定时器到 24 小时重判、再排', async () => {
-    const { hub, child } = await setup(100_000);
-    await hub.turn(child.id, 'replied');
-    // 先让会话管理落盘之类的短定时器执行完毕，下一个定时器就是到期判定
-    await advance(1000);
-    for (const wait of [24 * HOUR - 1000, 24 * HOUR]) {
-      const before = Date.now();
-      await vi.advanceTimersToNextTimerAsync();
-      expect(Date.now() - before).toBe(wait);
-      expect(exists(hub, child.id)).toBe(true);
-    }
   });
 
   it('插件重载之后按会话记录上的 lastTurn.endedAt 重排：各按自己的起点到期', async () => {

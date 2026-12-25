@@ -492,6 +492,7 @@
 
 ## 未发布
 
+- @aalis/plugin-subagent：改这个插件的任何一项配置、停用它或从市场更新它时，派它的会话还没收到的结果当场交出，几件合成一条；给别的会话传的话还在跑的、订了空闲通知还没等到的，写明之后不再通知、去看对方的会话。自己的子代理在跑的那一轮，重载之后做完了照样交回。`subagent_wait` 与带 `wait` 的 `session_send` 等着时重载，照旧当场回错误，写明没有通知送来的话去看它的会话。原先重载时这些全丢掉，派它的会话一直等不到结果，也没有人告诉它。
 - @aalis/plugin-media：她要回的那一轮识别完之后，这条消息的各份拷贝写回的都是这一轮的描述。没见过的网址从开始取就报「正在识图」「正在识别附件」，取回来才认出以前识别过的也报。读识别用的前文、内联交来的图落盘不再受识别时限约束。
 - @aalis/plugin-media：到达的动图与看图工具看动图用同一种做法：描述不再以「[画面] 」开头；看了帧、识图模型没返回内容的，看图工具也退回整图再识别一次。当图片发来的视频按视频的帧数上限（`video.maxFrames`）抽帧。视频没抽出音轨的一律当成没有音轨，描述照样进缓存。
 - @aalis/plugin-media：描述缓存读完快照才提供媒体服务，第一条消息来时就用得上。快照读不懂的从空的开始，之后照样存；读不出的之后每次存盘前再读一次，读得出就合着存，原先那次运行都不再存。清理时正在识别的，识别完照样进缓存。落过盘、没识别过的网址，识别时从网址取。
@@ -681,7 +682,7 @@
 - @aalis/plugin-flow-control：把回复后冷却（`cooldownSeconds`）调小或关掉，已经在冷却的群从下一条消息起就按新的算；原先要等旧的时长走完，设过 600 秒、回过一句之后改回 0，这个群还要十分钟才理人。调大、打开也按上次回复的时刻算。
 - @aalis/plugin-user-relation：查关系图的工具，`session_scope` 写成 `*`、`auto`、`current` 或一类会话（如 `onebot:group`）时当场说清它只认一个会话 id 或 `global`、别的写在 `sessions` 里。原先写 `*` 或一类会话时先请人批一次，四种写法都回「共 0 条」，她会照着说查过了、没有。
 - @aalis/plugin-memory-history：`recent_messages` 的 `sessions` 点到当前会话的 id、或写 `*`（全部）时，它的消息照样取，与写 `current` 一样不受 `excludeCurrentSession` 影响。原先回「搜的这些会话最近没有消息」，她会当成这里真的没人说过话；与别的会话一起点时，当前会话的几条不给，也不说。给她看的工具说明按 `excludeCurrentSession` 写明不写 `sessions` 时含不含本会话。
-- @aalis/plugin-subagent、@aalis/plugin-gateway：从市场更新这两个插件、不重启而原地换上新代码时，正在跑的子代理与给别的会话传的话做完了照样收到结果，攒着的结果、订的空闲通知、等 agent 回来的提醒也照样来，各一次；用 `subagent_wait` 取走的不再说一遍。原先新代码拿到的是另一份空的记录，这些全丢掉，派它的会话一直等不到。这次更新改了记录的写法的，丢掉更新那一刻在途的几件。
+- @aalis/plugin-gateway：从市场更新这个插件、不重启而原地换上新代码时，等 agent 回来的提醒照样来，各一次。原先新代码拿到的是另一份空的记录，这些全丢掉。这次更新改了记录的写法的，丢掉更新那一刻在途的几件。
 - @aalis/plugin-okx-trading：`okx_place_algo_order` 的计划委托（`trigger`）带了止盈止损时不下单，说明先不带它们下单、成交之后再用 `conditional` 或 `oco` 挂。原先放在请求的外层照发，而 OKX 计划委托的止盈止损要放在 `attachAlgoOrds` 里：回执里看不出没附上，触发后开出的仓位可能没有止损。
 - @aalis/plugin-okx-trading：`baseUrl` 末尾带斜杠时，请求的地址里不再多一个斜杠。原先拼成 `//api/v5/…`，与签名用的路径对不上，查询与下单全都发到错的地址。
 - @aalis/util-openai-compat、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic、@aalis/api-llm：对话请求碰上限速（429，Anthropic 流里报的 `rate_limit_error` 也算）时，等 2、4、8 秒各重发一次，与 5xx 一样；Anthropic 流里报的处理超时（`timeout_error`）与按 504 报的一样重发；OpenAI 兼容的端点应答头已是 200、错误写在流里或正文里的（中转站常这样报），限速与服务端出错都这样办。原先当场报错，隔一两秒就好的一次限速让她这一轮的回复没了。OpenAI 与 DeepSeek 都经 util-openai-compat。429 里写明是额度用完的（OpenAI 的 `insufficient_quota`、`billing_not_active` 与几种花费、用量到顶，Anthropic 的每月花费到顶）照旧当场报，不等不重发；没写明的多等 14 秒再报同一句。重试的两句提示改为「模型请求没成，N 秒后第 n 次重试」与「重试成功」，不再说连接断了又恢复：限速、5xx 时连接没断过。
@@ -701,7 +702,7 @@
 - @aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：`SessionInfo` 加 `historyClearedAt`（最近一次清成消息历史的时刻，随会话落盘，不收调用方传值），`SessionManagerService` 加必需方法 `clearing(sessionId, clear)` 与 `betweenClears(sessionId, step)`：前者包着整次清空，后者在两次清消息历史之间做一步，正在清的等整次清空做完再做，做着时开始的清空等它落定才清；早就在做的一步直接交它的 Promise，正在清的那次不等它，之后的都等。往历史里写旧消息的一方据它们与清空错开。
 - @aalis/plugin-tools、@aalis/api-tools：可转后台的工具返回之后，结束的任务的输出不再变。命令自己放到后台的子进程（命令里写了 `&`、`nohup`）在这次调用结束之后写的字不再收进来，要留日志就让它写进文件。原先照收：任务已经结束，输出还在变长，最后一行与最后输出时间却停着。
 - @aalis/plugin-session-server：agent 停着（停用、在重载）时点「继续」，当场提示没有 agent 服务。原先受理了却没有任何回音，再点报「上一次接着做还没结束」。
-- @aalis/plugin-subagent：「全部停止」或 `subagent_stop` 停下的子代理，停下之前刚结束的后台任务的结束通知这时才到的，只记进它的历史，不再开一轮；有人再叫它时看得到。已经送出、还没开轮的下一级结果留着，到它下一轮结束时再交；它订的空闲通知撤掉。原先它为这些通知又跑起来，那一轮结束时还把派它的会话也叫醒。
+- @aalis/plugin-subagent：「全部停止」或 `subagent_stop` 停下的子代理，停下之前刚结束的后台任务的结束通知这时才到的，只记进它的历史，不再开一轮；有人再叫它时看得到。它订的空闲通知撤掉。原先它为这些通知又跑起来，那一轮结束时还把派它的会话也叫醒。
 - @aalis/plugin-gateway、@aalis/api-gateway（破坏性）、@aalis/plugin-commands：清空消息历史的途中（`/clear`、`/clear all`），这个会话里到的提醒、任务结束的通知、别的会话传来的话先留着，清完再按到达的先后交给她；清成了的，比清空早到的放掉，还没判完要不要开口的也算。原先清到一半网关重载过（如更新它）的、`/clear all` 时别的会话里还没判完的，清空之前的事她仍为它开一轮；清空途中 agent 回来时，后到的先交给了她。只清图片这类不含消息历史的（如 `/clear -t image`）不再压着提醒，原先等清完才交。`GatewayService` 加必需的方法 `clearing(sessionId, clear)`，清消息历史的一方包着整条清理调它；自己实现这个服务的要补上（会话管理在时包着它的 `clearing`），自己发起清空的插件也要经它。
 - @aalis/plugin-gateway：agent 不在时留着的提醒、别的会话传来的话等，会话在这期间清空了消息历史（`/clear`）的，比清空早到的随之放掉。原先 agent 回来仍为它开一轮，说的是清掉之前的事；agent 在时排着的本来就随清空放掉。
 - @aalis/api-gateway、@aalis/plugin-gateway：到点的提醒、后台任务的结束通知、别的会话传来的话等 agent 回来时，网关自己也重载过、停用过的，或钩子、事件插件重载、两者先后停下的，照样留着，两者都回来时交给它，同一个会话里按到达的先后。原先网关重载过之后 agent 再重载，或两者一起停下，排着的这些就丢了，一次性提醒不再来；网关停用时留着的当场放掉。`IncomingMessage.arrival` 随之在网关重载过后接着数，原先从头计。
@@ -721,7 +722,6 @@
 - @aalis/plugin-tools：`background_wait` 一次等几个任务、结果合起来放不进单条工具结果的上限时，各任务的状态都列出来，结果各给开头一段，没给全的写明用 `background_output` 从哪里接着取。原先整份从尾部截掉，排在后面的任务连结束没有都看不到。`background_list` 任务多、最后一行很长时同样各给一段，不再截掉后面的任务。名额满时列出的在跑任务同样；转到后台时带回的已有输出放不下时少给较早的，原先截掉的是最新的几百字。
 - @aalis/plugin-user-relation、@aalis/plugin-user-profile：提取模型把结果拆成几个 JSON 对象（一行一个，或写进一个数组）时，照不合法的回复处理：写明原因重试一次，仍是就留到下一批。原先只收最后一个，前面的人物、关系与事实静静丢掉，这批话算提取过了、不再提取。
 - @aalis/util-json-repair：加 `hasSeveralJsonObjects(raw)`，判断模型的回复里是不是不止一个顶层 JSON 对象；`extractJsonCandidate` 与 `parseLLMJsonObject` 照旧取最后一个。
-- @aalis/plugin-subagent：改这个插件的任何一项配置（它随之重载）时，正在跑的子代理、给别的会话传的话做完了，派它的会话照样收到结果，攒着没交的结果与订的空闲通知也照样来，各一次；「全部停止」之后保持安静、用 `subagent_wait` 取走的不再说、清空或删掉的会话不再收，都与没重载过一样。停用了再启用的也一样，停用期间结束的写明没看到怎样结束、去看它的会话。`subagent_wait` 与带 `wait` 的 `session_send` 等着时重载，照旧当场回错误，结果改为之后以通知送来。原先重载时这些全丢掉，派它的会话一直等不到结果。
 - @aalis/api-network：加 `readCapped(response, maxBytes)`，边读边计地读完应答的正文，超过上限就断开、交回 `undefined`，没有正文时是零字节。取图片给服务商、收发附件、语音识别、文件读取、识图、Office 插图与 `http_request`、`http_download` 的下载都改用它。
 - @aalis/api-llm、@aalis/plugin-adapter-onebot、@aalis/plugin-file-reader、@aalis/plugin-tool-system：下载超过上限或对方回错误状态时，断开正文失败（对方的流已经坏了）的，照样报超限或状态码。原先报的是断开时的那句错，看不出是文件太大还是取不到。
 - @aalis/plugin-webui-client：一段 Markdown 渲染出错时，这一段照原文显示，别处照常。原先整个网页变空白，如她的回复里有嵌套两千层左右的列表时；它留在历史里，这个会话每次打开都是空白。
@@ -730,7 +730,6 @@
 - @aalis/plugin-tool-onebot：五组工具的开关（`groupManagement.enabled` 等）写成不是真假的值时拒绝启动、写明是哪一项，与系统工具的开关一致。原先记一条告警、当成打开：想关掉的一组照样在。
 - @aalis/api-reach、@aalis/plugin-storage-local：macOS 上，文件工具整份写时用的临时文件沙箱里的命令碰不得，名字由 api-reach 的 `stagedName` 给。原先批准写一次 `.envrc`、`.env` 这类受保护的文件，沙箱里在跑的命令能趁临时文件还在时给它另起一个名字，之后不经批准一直改得动它。
 - @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-storage-local：凭据的 `allows` 换成 `permitted`，许的交回判的那个真实路径，不许的交回 `undefined`；本机文件视图按交回的路径读写。原先判的与去碰的各自取一次路径，沙箱里的命令在判的那一瞬间把上级目录换成链接、判完再换回来，文件工具就能不经批准碰到 `.env`、`.git/hooks` 这类受保护的文件。
-- @aalis/plugin-subagent：子代理的结果通知与空闲通知排在别的话后面时，本插件重载过（如改了它的配置）的，开轮时照样按那时的实情重写：已经用 `subagent_wait` 取走、停下、删掉的不再说，一件不剩就不开这一轮。原先重载之后认不出排着的通知，取走过的结果又说一遍、多开一轮。
 - @aalis/plugin-subagent：`/clear` 清了一个会话的消息历史之后，清空之前派出的子代理、给别的会话传的话、订的空闲通知都不再交来。别的会话里的那一轮照旧跑完，要看去读它的会话。原先结果照样交来又开一轮，清掉的内容随它回到刚清空的历史里；连同会话删掉的子代理也来说一句「这一轮被停下了」。
 - @aalis/plugin-trigger-policy：闲置到点时 agent 停用着、正在重载的，跳过这一次，之后照常重排，不算她开过口。原先照样注入，会话里冒出一句「没有 agent 服务」。
 - @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client（破坏性）：图片代理 `GET /api/proxy/image` 只答应前端代码发的请求，要带请求头 `x-aalis-image-proxy`（契约里的 `IMAGE_PROXY_HEADER`），不带的回 403。原先地址写在哪里浏览器都照着去取，带着登录 cookie：内容里的一个地址、同一台机器别的端口上的网页，看一眼就让服务端替写的人发请求。自带前端的 WebUI 里，附件的外站图片改为进了视野由代码取回来再显示；第三方前端把这个地址直接写进 `<img>` 的要照改。
@@ -1078,7 +1077,7 @@
 - @aalis/plugin-custom-tools：tool.yaml 里两个参数名只差大小写（如 `path` 与 `Path`）的不合法，不登记，「需要处理」与写工具的工具写明是哪两个：Windows 的环境变量名不分大小写，两个 `ARG_` 是同一个。原先照常登记，Windows 上两个参数撞成一个变量。
 - @aalis/plugin-subagent：`once` 编排到点时先把 `firedAt` 写进运行历史文件，写成之后才运行；写不进去的（只读、磁盘满）这次不运行、记一条错误，不自动重试，重新保存这个定义或下次激活时按从未触发过补触发。原先先运行、再写记录，写不进去时每次重启都再补触发一次。
 - @aalis/plugin-subagent、@aalis/plugin-session-manager：子代理没开这一轮（消息在网关被挡下、被放掉，或开轮时被别的插件在 `agent:turn:before` 拦下、预算已用完）时，`subagent_wait` 与 `subagent_stop` 回的状态、`session_list` 的 `last` 是 `none`，不沿用上一轮的回复；上一轮被停下或被打断的，之后的消息没开成一轮（包括随它放掉的）仍报 `stopped` 或 `interrupted`，会话记录的 `lastTurn` 也不改成 `silent`，插件重载、宿主重启之后一样。原先报 `completed`。派它的子代理自己最近一轮也被停下或没开成时，停下与没开轮的结果不交给它，原先为此又开一轮；派它的会话最近一轮被打断的，没做完的结果与空闲通知留到它下一轮结束再交，不抢在 owner 点「继续」之前自己跑起来；还没交出去的「没做完」，同一个子代理又有了更后来的结局的、派它的会话自己把那一支停下或删掉的不再交。
-- @aalis/plugin-subagent：agent、会话管理重载（如改了配置）或网关不在时，子代理的结果与空闲通知攒着，回来再交，已经注入、在网关里排到时 agent 不在的也一样。原先丢掉，agent 重载时另往聊天里发一句「没有 agent 服务」。会话管理重载时工作流节点等着的子代理那一轮落定了，运行随即收尾，排着等名额的节点当场失败，原先等到节点超时；工具节点调的 `subagent_wait` 当场回错误，原先宿主进程随之退出。空闲通知写「空闲下来了」，交出时对方又在忙的写明，原先一律写「现在空闲」。
+- @aalis/plugin-subagent：agent 重载（如改了配置）时，子代理的结果与空闲通知由网关留着，它回来再交，已经注入、在网关里排到时 agent 不在的也一样；会话管理或网关正在重载的那一刻做完的，这一份丢掉、日志记一条警告，要看去读那个子代理的会话。原先都丢掉，agent 重载时另往聊天里发一句「没有 agent 服务」。会话管理重载时工作流节点等着的子代理那一轮落定了，运行随即收尾，排着等名额的节点当场失败，原先等到节点超时；工具节点调的 `subagent_wait` 当场返回，原先宿主进程随之退出。空闲通知写「空闲下来了」，交出时对方又在忙的写明，原先一律写「现在空闲」。
 - @aalis/plugin-subagent：`session_notify_idle` 把发给目标、还没落定的送达也算忙：消息已送出、对方的一轮还没开起来时订阅，送达落定、那一轮结束之后才通知。原先这段时间直接回 `idle: true`。对方还没空闲时再订一次只通知一次，原先订几次通知几次。
 - @aalis/plugin-custom-skills：`skill_create` 要建的技能文件夹已存在时（里面没有 SKILL.md 的也算，如删技能时留下的附属文件）报错并写明文件夹，什么都不写。原先只在 SKILL.md 已在时报错，没有 SKILL.md 的照样写进去，原有的文件并进新技能。
 - @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 查近期消息之前先排除会话管理列得出、按它的判定取不到的会话，它们再活跃也不占取回的条数。原先先取回 `limit` 的十倍（封顶 1000 条）再逐条去掉，取不到的会话占满这一批时，结果会少于上限甚至为空。
@@ -1261,7 +1260,7 @@
 - @aalis/plugin-adapter-onebot 把单独成条的引用并入后续内容，把走文件上传的媒体记为文件。私聊开始发送文件或合并转发时也停止显示正在输入。适配器收到撤回成功的回执后，按账号和消息号移除发出记录。
 - @aalis/plugin-tool-onebot 当场取转发时按消息段显示适配器解析的 CQ 正文。按消息号再次取附件时，工具仍说明实现端不支持换取地址。
 
-- @aalis/plugin-subagent：插件停着时开始、启用时还在跑的会话回合计入忙闲，`subagent_stop` 叫得停，等待与并发上限认得出它，到期销毁等它结束。
+- @aalis/plugin-subagent：插件停着时开始、启用时还在跑的会话回合，`subagent_stop` 叫得停，到期销毁等它结束。
 - @aalis/plugin-webui-server 的市场依赖图未指定版本时也从上层安装集读取扫描外根包的依赖与服务声明。实例正在关闭时，市场按本地是否还有包判定安装状态。
 - @aalis/plugin-webui-server 拒绝重载等待卸载的后缀实例。重载期间实例被停用时返回 409，实例已卸载时返回 404。
 
@@ -1377,7 +1376,7 @@
 - @aalis/plugin-session-server：点「全部停止」之后，等各级子代理的回合与后台工具都停下来（最多 3 秒），在这个会话里写一条汇总，列出停了哪些子代理与后台工具，如「已全部停止：子代理 2 个（查资料、写测试）、后台工具 1 个（exec：npm run dev）」；还没停下来的也写在里面。它记进聊天记录，她下次说话时看得到，不为它开新的一轮。
 - @aalis/plugin-subagent、@aalis/plugin-session-server：子代理一起停下时（界面上的「全部停止」、`subagent_stop`）就此安静：停下的、没做完的不再告诉停它们的那个会话，也不在各级之间说，订过的空闲通知撤掉（含停它们的会话订的）；停下的各级在有人再叫它们之前不自己跑起来，下一级早先做完的留到那时再交。停它们的会话照样收到早先做完的结果。
 - @aalis/plugin-subagent：对工作流的锚会话点「全部停止」时，它在跑的运行一起取消。原先只停在跑的节点，空出的名额让同层排着的节点接着开跑。
-- @aalis/plugin-subagent：会话管理重载、会话表一时读不出时，攒着的子代理结果不丢，读出来之后照交；不在一轮里的 `subagent_wait` 当场返回。
+- @aalis/plugin-subagent：派它的会话还在跑、结果等着它这一轮结束时，会话管理重载、会话表一时读不出，结果也不丢，读出来之后照交；不在一轮里的 `subagent_wait` 当场返回。
 - @aalis/api-session-manager：新事件 `session:stopping`，一个会话下面的各级子会话要一起停下时，在停它们的回合之前发。
 - @aalis/plugin-subagent：子代理的结果通知与空闲通知排在别的话后面时，轮到它才按那时的实情写：排着的时候已经用 `subagent_wait` 取走的、没做完又被停下或删掉的不再说，一件不剩就不开这一轮，对方又忙起来的照实写。原先照注入时写好的说，取走的结果会再说一遍。
 - @aalis/plugin-subagent：`subagent_wait`、`subagent_stop`、带 `wait` 的 `session_send` 等着时本插件停用或重载（如改了它的配置），当场回错误，写明那一轮的下落；原先一直等着，或拿上一轮的结局、「没有开这一轮」顶替。
@@ -1406,7 +1405,7 @@
 - @aalis/plugin-subagent：目标会话换代后送达落定仍唤醒等待者。停止涵盖网关中尚未开轮的送达，回执核对后台任务状态，正常回复照常交回。后台任务结束时重排到期检查。并发派发同时预留名额与名字，工作流节点继承本次运行的累计用量。
 - @aalis/plugin-subagent：重载等待定义文件的保存和删除完成。定义拒绝无法存为 JSON 的变量和负等待、负超时。载入历史时按当前 `maxRuns` 裁剪。
 - @aalis/plugin-skills、@aalis/plugin-custom-skills：清单忽略大小写排除 `SKILL.md`。技能文件头损坏、名称不符或附属路径与目录冲突时拒绝覆盖。清单统计全部附属文件，工具按清单里的原始路径读取。一次提示组装中的激活块共用按会话、平台和窗口筛选的结果。
-- @aalis/plugin-subagent：插件重载期间的回合和送达计入忙闲，结果只交回原发件会话。卸载撤销空闲订阅，删除后代后重排祖先的闲置期限。同树查询与并发判定按子会话列表遍历。
+- @aalis/plugin-subagent：卸载撤销空闲订阅，删除后代后重排祖先的闲置期限。同树查询与并发判定按子会话列表遍历。
 - @aalis/plugin-subagent、@aalis/schema-message：编排拒绝重名定义、字段类型错误和无效的启用触发器，保留其他文件占用的名称，读历史时跳过损坏的运行。远期一次性触发器等到指定时刻，概况统计保留范围内近一天的全部运行。停用后返回的保存和删除结果不再写入运行历史。
 - @aalis/plugin-subagent：编排传话核实目标会话、预算与并发名额，单向传话注明发件方不接收回复。节点超时包含建档时间，工具返回失败时依赖节点跳过。编排自己的会话不能删除该编排。技能、子代理与编排工具按参数表拒绝类型不符的输入。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。`WorksSite` 去掉 `deploy`，`management` 改成必填：作品站一律经 `management.publish` 按版本发布。交给 `urlOf`、`publish`、`unpublish` 的作品名由调用方保证合 `WORK_NAME`，Cloudflare Pages 目的地不再另判。

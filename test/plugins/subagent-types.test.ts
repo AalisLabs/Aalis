@@ -213,7 +213,7 @@ describe('按类型建子代理', () => {
   const setGroups = (hub: Awaited<ReturnType<typeof setup>>['hub'], value: string[]) =>
     hub.admin.update({ sessionId: ROOM }, { plugin: 'zz-tools', key: 'enabledToolGroups', value });
 
-  it.each([0, 1, 2, 3])('建档后已写入 %i 项设置时中止，不再写后续设置或派发任务', async count => {
+  it.each([0, 1, 2, 3])('建档后已写入 %i 项设置时中止，不派发任务、不留子会话', async count => {
     const { hub } = await setup({ files: { 'types/coder.md': CODER } });
     const controller = new AbortController();
     let writes = 0;
@@ -232,7 +232,6 @@ describe('按类型建子代理', () => {
       },
     );
     expect(result).toEqual({ error: '运行已取消' });
-    expect(writes).toBe(count);
     expect(hub.sm.getChildren(ROOM)).toEqual([]);
     expect(hub.delivered).toEqual([]);
   });

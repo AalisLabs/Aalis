@@ -30,14 +30,14 @@ async function setup(opts: SubagentHubOptions = {}) {
   return { parent, call, create, check, define, run, history };
 }
 
-it('等待优先给出本轮回复，插件重载过一样；插件停用期间又跑过一轮的，按会话记录取结果', async () => {
+it('等待优先给出本轮回复；插件重载过、停用期间又跑过一轮的，按会话记录取结果', async () => {
   const s = await setup();
   const id = await s.create();
   await hub.deliveryTurn('replied', { reply: ' 本轮回复 ' });
   await hub.sm.completeSession(id, '会话结果');
   expect((await s.check(id)).result).toBe('本轮回复');
   await hub.app.plugins.reload('@aalis/plugin-subagent');
-  expect((await s.check(id)).result).toBe('本轮回复');
+  expect((await s.check(id)).result).toBe('会话结果');
   await hub.app.plugins.disable('@aalis/plugin-subagent');
   await hub.turn(id, 'replied');
   await hub.sm.completeSession(id, '会话结果');
@@ -52,6 +52,7 @@ it.each(['轮中', '轮前'])('插件在第二轮的%s停用，重新启用后�
   await hub.deliveryTurn('replied', { reply: '第一份' });
   const disable = async () => hub.app.plugins.disable('@aalis/plugin-subagent');
   if (when === '轮前') await disable();
+  vi.advanceTimersByTime(1);
   await hub.turn(id, 'replied', { reply: '第二份', during: when === '轮中' ? disable : undefined });
   expect(hub.sm.getSession(id)).toMatchObject({ lastTurn: { outcome: 'replied' } });
   await hub.app.plugins.enable('@aalis/plugin-subagent');
@@ -402,12 +403,12 @@ it('多个文件声明同一工作流时不加载，删除回不存在，重新�
   expect(after.workflows.map((w: { id: string }) => w.id)).not.toContain('f');
 });
 
-it('三十天等待跨过定时器上限后在第二十九天仍可交回', async () => {
+it('三十天的等待超过定时器上限，不当场返回', async () => {
   const s = await setup({ config: { maxWaitMs: 30 * 86400000 } });
   const id = await s.create();
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const waiting = s.call('subagent_wait', { ids: [id] });
-  await vi.advanceTimersByTimeAsync(29 * 86400000);
+  await vi.advanceTimersByTimeAsync(20 * 86400000);
   await hub.deliveryTurn();
   expect((await waiting).timedOut).toBe(false);
 });

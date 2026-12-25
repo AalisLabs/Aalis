@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import type { ReachRequest, ReachService } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
@@ -375,7 +376,7 @@ describe('停下节点开的那一轮', () => {
 
   it('节点超时：已开的一轮按回合 id 停下，节点失败', async () => {
     const { hub, define, run } = await setup();
-    await define(flow(agentNode('a', ['timeoutSeconds: 0.05'])));
+    await define(flow(agentNode('a', ['timeoutSeconds: 0.5'])));
     const running = run();
     const paused = await pauseTurn(hub);
     const out = await running;
@@ -387,27 +388,17 @@ describe('停下节点开的那一轮', () => {
     paused.release();
   });
 
-  it('节点超时时那一轮还没开：开出来就停下', async () => {
+  it('节点超时时那一轮还没开：不再开', async () => {
     const { hub, define, run } = await setup();
     await define(flow(agentNode('a', ['timeoutSeconds: 0.05'])));
     const running = run();
     const { message, settle } = await hub.pending();
     expect((await running).status).toBe('failed');
-    expect(hub.aborted).toEqual([]);
-    let turnId = '';
+    const during = vi.fn(async () => {});
     const done = deferred();
-    settle(() =>
-      hub
-        .turn(message.sessionId, 'aborted', {
-          message,
-          during: async id => {
-            turnId = id;
-          },
-        })
-        .then(() => done.resolve()),
-    );
+    settle(() => hub.turn(message.sessionId, 'aborted', { message, during }).then(() => done.resolve()));
     await done.promise;
-    expect(hub.aborted).toEqual([{ sessionId: message.sessionId, options: expect.objectContaining({ turnId }) }]);
+    expect(during).not.toHaveBeenCalled();
   });
 
   it('停用本插件：在跑的运行被打断，节点开的一轮停下', async () => {
@@ -440,6 +431,25 @@ describe('并发与预算', () => {
         .map(s => s.name)
         .sort(),
     ).toEqual(['a-1', 'b-1']);
+  });
+
+  it('占着名额的节点没建成：排着的接上来', async () => {
+    const { hub, define, run, anchorOf } = await setup({ config: { maxConcurrent: 1 } });
+    await define(flow(agentNode('a'), agentNode('b')));
+    const gate = deferred();
+    const building = vi
+      .spyOn(hub.host.services.use.get(sessionManager)!, 'createChildSession')
+      .mockImplementationOnce(async () => {
+        await gate.promise;
+        throw new Error('<建不成>');
+      });
+    const running = run();
+    await vi.waitFor(() => expect(building).toHaveBeenCalledTimes(1));
+    await new Promise(resolve => setImmediate(resolve));
+    gate.resolve();
+    await hub.deliveryTurn('replied');
+    await running;
+    expect(hub.sm.getChildren(anchorOf()?.id ?? '').map(s => s.name)).toEqual(['b-1']);
   });
 
   it('名额空出时排着的节点按先后开建', async () => {

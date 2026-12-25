@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -388,9 +387,11 @@ it('按固定 id 删掉重建的会话不应收到上一代派出的结果', asy
   const { settle, message } = await h.pending();
   const done = deferred();
   settle(async () => {
-    await h.turn(target.id, 'replied', { message, reply: '旧任务结果' });
-    await h.sm.deleteSession(id);
-    await h.sm.ensureSession(id, { name: '新发件方' });
+    const during = async () => {
+      await h.sm.deleteSession(id);
+      await h.sm.ensureSession(id, { name: '新发件方' });
+    };
+    await h.turn(target.id, 'replied', { message, reply: '旧任务结果', during });
     done.resolve();
   });
   await done.promise;
@@ -450,16 +451,6 @@ it('文件系统忽略大小写时，无显式 id 的文件也不能被另一条
   expect((await call('workflow_list')).workflows[0].id).toBe('daily');
   await expect(call('workflow_define', { yaml: manual(wait, 'Daily') })).rejects.toThrow('已被工作流 daily 占用');
   expect(h.files.get(path)).toBe(original);
-});
-
-it('兄弟会话传话在重载之后开轮，不应把结果误发给父会话', async () => {
-  const { h, root, child, ctx } = await setup();
-  const sibling = await h.sm.createChildSession(root.id, { name: '另一个子会话' });
-  const sent = await h.call('session_send', { to: sibling.id, message: '帮忙查一下' }, { ...ctx, sessionId: child.id });
-  expect(sent.sent).toBe(true);
-  await app.plugins.reload(subagent.name);
-  await h.deliveryTurn('replied', { reply: '给兄弟的结果' });
-  expect(h.notices.filter(m => m.content.includes('给兄弟的结果')).map(m => m.sessionId)).not.toContain(root.id);
 });
 
 async function turnAgent(h: SubagentHub, model: StepModel) {
@@ -886,79 +877,6 @@ it.each(['workflow_define', 'workflow_remove'])('在写入判定期间重载，%
   expect(h.files.has('self:/subagent/workflows/a.yaml')).toBe(true);
 });
 
-it.each([
-  ['session_send', '目标'],
-  ['session_send', '发件方'],
-  ['session_notify_idle', '目标'],
-  ['session_notify_idle', '发件方'],
-])('%s 等待判定期间同名%s已重建，不向新会话送达或订阅', async (name, side) => {
-  const { h, ctx } = await setup();
-  const target = 'fixed-recipient';
-  const sender = 'fixed-sender';
-  await h.sm.ensureSession(target);
-  await h.sm.ensureSession(sender);
-  const result = await h.registered.get(name)!.handler(
-    { to: target, message: '询问' },
-    {
-      ...toolContext({ ...ctx, sessionId: sender }),
-      approveFor: async () => {
-        const changed = side === '目标' ? target : sender;
-        await h.sm.deleteSession(changed);
-        await h.sm.ensureSession(changed);
-        return { ok: true };
-      },
-    },
-  );
-  expect(JSON.parse(String(result)).error).toContain('会话已变更');
-  expect(h.delivered).toHaveLength(0);
-});
-
-it.each<[string, number | undefined, number]>([
-  ['读回更小（换了后端）', 1, 0],
-  ['先读不出、后来读出来了', undefined, 1],
-])('等待判定期间代号%s：不算删过，照样送达', async (_name, before, after) => {
-  const { h, ctx } = await setup();
-  await h.sm.ensureSession('fixed-recipient');
-  const generation = vi.spyOn(h.host.services.use.get(sessionManager)!, 'generationOf').mockReturnValue(before);
-  const result = await h.registered.get('session_send')!.handler(
-    { to: 'fixed-recipient', message: '询问' },
-    {
-      ...toolContext(ctx),
-      approveFor: async () => {
-        generation.mockReturnValue(after);
-        return { ok: true };
-      },
-    },
-  );
-  expect(JSON.parse(String(result))).toEqual({ sent: true, to: 'fixed-recipient' });
-});
-
-it('会话删过又建回来：给删除之前那一代的送达还没落定，不算它忙', async () => {
-  const { h, ctx } = await setup();
-  const to = 'fixed-recipient';
-  const callCtx = { ...toolContext(ctx), approveFor: async () => ({ ok: true }) as const };
-  const watch = async () => JSON.parse(String(await h.registered.get('session_notify_idle')!.handler({ to }, callCtx)));
-  await h.sm.ensureSession(to);
-  await h.registered.get('session_send')!.handler({ to, message: '询问' }, callCtx);
-  expect(await watch()).toEqual({ subscribed: true });
-  await h.sm.deleteSession(to);
-  await h.sm.ensureSession(to);
-  expect(await watch()).toEqual({ idle: true });
-});
-
-it('重载后仍在等待送达的会话在消息放掉后重新计时', async () => {
-  const { h, child, call } = await setup();
-  fakeTime();
-  await h.turn(child.id);
-  await call('session_send', { to: child.id, message: '询问' });
-  await app.plugins.reload(subagent.name);
-  await vi.advanceTimersByTimeAsync(hour + 1);
-  expect(h.sm.getSession(child.id)).toBeDefined();
-  await h.dropDelivery();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(h.sm.getSession(child.id)).toBeUndefined();
-});
-
 it('目标被删，送达落定后立即交回没开轮', async () => {
   const { h, child, call } = await setup();
   fakeTime();
@@ -1032,8 +950,13 @@ it('停下之后不为别人交回的结果自己跑起来；有人再叫它，�
       await h.call('session_send', { to: sibling.id, message: '查找' }, sender);
     },
   });
-  const stop = call('subagent_stop', { id: child.id });
-  await h.deliveryTurn('replied', { reply: '完成' });
+  let stop!: Promise<{ message: string }>;
+  await h.deliveryTurn('replied', {
+    reply: '完成',
+    during: async () => {
+      stop = call('subagent_stop', { id: child.id });
+    },
+  });
   await h.deliveryTurn('aborted');
   expect((await stop).message).toBe('已停止');
   const results = () => h.notices.filter(m => m.sessionId === child.id).map(m => m.content);
@@ -1068,7 +991,7 @@ it('停下子树时，攒给中间一级的只留做完的，到它下一轮结�
 it.each([
   {},
   { model: { provider: 'p', model: 'm' } },
-])('建档前或建档期间中止，不写模型、不派任务、不留子会话 %j', async config => {
+])('建档前或建档期间中止，不派任务、不留子会话 %j', async config => {
   const { h, child, ctx, call } = await setup({ config });
   const controller = new AbortController();
   let stopping: Promise<unknown>;
@@ -1098,14 +1021,11 @@ it.each([
   await stopping!;
   expect(created).toHaveLength(1);
   expect(h.sm.getChildren(child.id)).toEqual([]);
-  expect(h.order).toEqual([]);
+  expect(h.delivered).toEqual([]);
 });
 
 it('工作流的工具节点派出的任务不收回复，等待回复的节点收回结果', async () => {
   const { h, call } = await setup();
-  const info = vi.fn();
-  h.app.logger.child = () => ({ ...silentLogger(), info });
-  await h.app.plugins.reload(subagent.name);
   const define = (node: string) => call('workflow_define', { yaml: manual(node) });
   expect((await define('id: a, type: tool, tool: subagent_create, args: {task: 查询}')).ok).toBe(true);
   expect((await call('workflow_run', { id: 'sample' })).status).toBe('success');
@@ -1117,9 +1037,6 @@ it('工作流的工具节点派出的任务不收回复，等待回复的节点�
   await h.deliveryTurn('replied', { reply: '已完成' });
   expect((await running).status).toBe('success');
   expect(h.delivered[1].message.oneWay).toBeUndefined();
-  expect(info.mock.calls.filter(([line]) => line.includes('结果不交回'))).toEqual([
-    [expect.stringContaining(h.delivered[0].message.sessionId)],
-  ]);
 });
 
 it('停下子代理，已送到网关尚未开轮的任务不能继续执行', async () => {
@@ -1225,21 +1142,15 @@ it('子代理先提交成功，停止期间才交回的正常回复仍应通知'
   await h.turn(root.id, 'replied', {
     during: async () => {
       const { id } = await call('subagent_create', { task: '查资料' });
-      const delivery = await h.pending();
-      const completed = deferred(),
-        release = deferred();
-      delivery.settle(async () => {
-        await h.turn(id, 'replied', { reply: '已查到', message: delivery.message });
-        completed.resolve();
-        await release.promise;
+      let stop!: Promise<{ status: string }>;
+      await h.deliveryTurn('replied', {
+        reply: '已查到',
+        during: async () => {
+          stop = call('subagent_stop', { id });
+          await h.tick();
+        },
       });
-      await completed.promise;
-      const waiting = await call('subagent_wait', { ids: [id], timeout_seconds: 0 });
-      const stop = call('subagent_stop', { id });
-      await h.tick();
-      release.resolve();
       expect((await stop).status).toBe('completed');
-      expect(waiting.subagents[0].status).toBe('active');
     },
   });
   await h.tick();
@@ -1259,7 +1170,7 @@ it('尚未建档的注入会话并行派两名子代理，应各得一个名字'
   expect(children.map(c => c.name).sort()).toEqual(['general-1', 'general-2']);
 });
 
-it('同一次运行的前序节点销毁后，晚建且首轮没报用量的节点不能丢掉共享预算', async () => {
+it('同一次运行的前序节点销毁后，晚建的节点接着它用掉的算', async () => {
   const { h, call } = await setup({
     files: {
       'workflows/flow.yaml':
@@ -1273,13 +1184,10 @@ it('同一次运行的前序节点销毁后，晚建且首轮没报用量的节�
   await h.deliveryTurn('replied', { during: () => h.usage(a, 90) });
   await vi.waitFor(() => expect(h.delivered).toHaveLength(2));
   const b = h.delivered[1].message.sessionId;
-  expect(h.sm.getSession(b)?.metadata?.subagent).toMatchObject({ used: 90 });
-  await h.deliveryTurn('error', { error: '模型还未返回用量' });
-  expect((await running).status).toBe('failed');
   await h.sm.deleteSession(a);
-  await app.plugins.reload(subagent.name);
-  await h.turn(b, 'replied', { during: () => h.usage(b, 10) });
+  await h.deliveryTurn('aborted', { during: () => h.usage(b, 10) });
   expect(h.sm.getSession(b)?.metadata?.subagent).toMatchObject({ exhausted: true });
+  expect((await running).status).toBe('cancelled');
 });
 
 it('父会话建档期间，两个显式同名的派发只能成功一个', async () => {

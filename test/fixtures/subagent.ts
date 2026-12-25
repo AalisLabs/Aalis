@@ -288,7 +288,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
       error,
       during,
       reply = '<结果>',
-      message: patch,
+      message: patch = {},
     }: {
       error?: string;
       during?: (turnId: string) => Promise<unknown>;
@@ -296,7 +296,8 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
       message?: Partial<IncomingMessage>;
     } = {},
   ) => {
-    const message: IncomingMessage = { content: '<话>', sessionId, platform: 'webui', ...patch };
+    // 送达开的一轮收到的就是送出去的那个对象
+    const message: IncomingMessage = Object.assign(patch, { content: '<话>', sessionId, platform: 'webui', ...patch });
     const turnId = `t${++turns}`;
     let ran = false;
     running.add(sessionId);

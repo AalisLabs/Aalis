@@ -6,14 +6,13 @@ import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { MODEL_REF_TEXT } from '@aalis/api-llm';
-import { messageArchive } from '@aalis/api-message-archive';
 import { reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, services } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { registerSubagents } from './subagents.js';
 import { t } from './texts.js';
@@ -86,9 +85,8 @@ const uses = {
   storage,
   /** 工作流的 cron 与 interval 触发器经它订阅（cron 按整分钟检查，interval 独立计时），cron 表达式经它校验 */
   cronEngine,
-  services,
   sessionManager: optional(sessionManager),
-  /** 给子会话指定模型（assignModel），停下用完预算的回合，等对方空闲、把结果与空闲通知交给子代理之前等它的 idle；不在时这几样做不了 */
+  /** 给子会话指定模型（assignModel），停下叫停的与用完预算的回合，等对方空闲；不在时这几样做不了 */
   agent: optional(agent),
   /**
    * 会话设置的管理面：建子会话之前取 childMetadata、写子会话的工具分组、按调用者的身份改子会话的设置（setAs）、读本插件的子代理
@@ -101,11 +99,9 @@ const uses = {
   document: optional(ownHostConfig),
   /** 子会话在跑的后台任务：有的不到期销毁；不在时没有 */
   backgroundTasks: optional(backgroundTasks),
-  /** 停着的子代理不为它开轮的后台任务结束通知，经它记进历史；不在时不记 */
-  messageArchive: optional(messageArchive),
   /** 类型的提示词经 agent:prompt 给子代理会话；不在时子代理没有类型的提示词 */
   contributions: optional(contributions),
-  /** 开始关（信号断开）之后不再做到期销毁、不再挂触发器；清理等正在往下走的到期销毁与在飞的运行收尾 */
+  /** 开始关（信号断开）之后不再做到期销毁、不再挂触发器；清理等在飞的运行收尾 */
   lifecycle,
   /** 工作流页与类型文件写坏时的「需要处理」；无 WebUI 时工作流照常运行，写坏的只记日志 */
   webui: optional(webuiServer),

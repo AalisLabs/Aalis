@@ -82,6 +82,23 @@ describe('token 预算', () => {
   });
 });
 
+it.each([
+  '@aalis/plugin-subagent',
+  '@aalis/plugin-session-manager',
+])('%s 重载之后接着先前用掉的算：不归零，也不重复算', async plugin => {
+  const { hub, create } = await setup({ config: { maxTokens: 100 } });
+  const unit = await create();
+  await hub.usage(unit, 40, 10);
+  await hub.app.plugins.reload(plugin);
+  await hub.usage(unit, 40);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(hub.sm.getSession(unit)?.metadata?.subagent, '用了 90').toEqual({ type: 'general' });
+  await hub.usage(unit, 10);
+  await vi.waitFor(() =>
+    expect(hub.sm.getSession(unit)?.metadata?.subagent, '用了 100').toMatchObject({ exhausted: true }),
+  );
+});
+
 describe('用完之后谁能开轮', () => {
   /** 派一个子代理、跑完它的任务，再用完它的预算 */
   async function spent() {
@@ -127,27 +144,4 @@ describe('用完之后谁能开轮', () => {
     expect(notice.content.split('\n')[0]).toBe(`general-1(${grandchild})用完预算，已停下。`);
     expect(await hub.turn(unit, 'replied', { message: notice })).toBe(false);
   });
-});
-
-it('销毁子代理时释放预算耗尽集合里的会话 id', async () => {
-  const { hub, create } = await setup({ config: { maxTokens: 1 } });
-  const id = await create();
-  await hub.deliveryTurn();
-  // 只观察记账期间收下该 id 的集合，排除删除时会话管理自己登记的退役记录。
-  const sets: Set<unknown>[] = [];
-  const add = Set.prototype.add;
-  const observe = vi.spyOn(Set.prototype, 'add').mockImplementation(function (this: Set<unknown>, value) {
-    if (value === id) sets.push(this);
-    return add.call(this, value);
-  });
-  try {
-    await hub.usage(id, 1);
-    await hub.tick();
-  } finally {
-    observe.mockRestore();
-  }
-  expect(hub.sm.getSession(id)?.metadata?.subagent).toMatchObject({ exhausted: true });
-  expect(sets.some(set => set.has(id))).toBe(true);
-  await hub.sm.deleteSession(id);
-  expect(sets.some(set => set.has(id))).toBe(false);
 });

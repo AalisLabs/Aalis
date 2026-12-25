@@ -38,7 +38,6 @@
     "@aalis/api-hooks": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
     "@aalis/api-memory": "workspace:>=0.10.1 <1.0.0",
-    "@aalis/api-message-archive": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
     "@aalis/api-session-settings": "workspace:>=0.2.1 <1.0.0",
@@ -71,7 +70,6 @@
         "hooks",
         "lifecycle",
         "logger",
-        "services",
         "storage"
       ],
       "optional": [
@@ -81,7 +79,6 @@
         "contributions",
         "gateway",
         "host-config",
-        "message-archive",
         "reach",
         "session-manager",
         "session-settings",

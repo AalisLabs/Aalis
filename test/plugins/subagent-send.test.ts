@@ -115,6 +115,16 @@ describe('给子代理传话', () => {
     expect(hub.notices[1].content).toContain('<迟到的结果>');
   });
 
+  it('等着时本插件重载：回错误，不另发通知', async () => {
+    const { hub, send, sent } = await setup();
+    const waiting = send({ to: ROOM_B, wait: true });
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await hub.app.plugins.reload('@aalis/plugin-subagent');
+    expect((await waiting).error).toContain('重载');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(hub.notices).toEqual([]);
+  });
+
   it('对方正在跑一轮：照常送达，不停下它', async () => {
     const { hub, create, send, sent } = await setup();
     const id = await create();
