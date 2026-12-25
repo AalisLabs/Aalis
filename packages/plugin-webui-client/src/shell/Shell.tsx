@@ -185,15 +185,6 @@ export function Shell() {
     document.title = count > 0 ? `(${count}) ${appDisplayName()}` : appDisplayName();
   }, [count]);
 
-  useEffect(() => {
-    if (!drawer) return;
-    const resized = () => {
-      if (matchMedia(DOCKED[drawer]).matches) setDrawer(undefined);
-    };
-    window.addEventListener('resize', resized);
-    return () => window.removeEventListener('resize', resized);
-  }, [drawer]);
-
   // 抽屉里的左栏点了会话、换了地址就收回
   useEffect(() => setDrawer(current => (current === 'left' ? undefined : current)), [location.key]);
 
