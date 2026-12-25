@@ -49,8 +49,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   host.provide.use(network, { publicProxy: async () => 'stub' } as never);
   const attachments = sessionAttachmentsOver(memoryStorage(new Map()));
   if (storage) host.provide.use(sessionAttachments, attachments);
-  let url = a,
-    open = 0;
+  let url = a;
   const pressed: string[] = [];
   let focused = '';
   const inputs: Record<string, string> = {};
@@ -63,12 +62,6 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   const shots: object[] = [];
   const capture = deferred<boolean>(),
     resume = deferred();
-  const close = vi.fn(async () => {
-    open--;
-  });
-  const closeContext = vi.fn(async () => {
-    open--;
-  });
   // 标题、正文、链接与要输入的元素在隔离环境里取：在这份 document 上照常执行
   Object.defineProperty(document.body, 'innerText', { configurable: true, get: () => `正文 ${url}` });
   const main = {
@@ -132,7 +125,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
         }
       },
     },
-    close,
+    close: async () => {},
     browser: () => browser,
     screenshot: async (options: { fullPage: boolean }) => {
       shots.push(options);
@@ -141,11 +134,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       return png();
     },
   };
-  const newPage = vi.fn(async () => {
-    open++;
-    return { ...page };
-  });
-  const createBrowserContext = vi.fn(async () => ({ newPage, close: closeContext }));
+  const createBrowserContext = vi.fn(async () => ({ newPage: async () => ({ ...page }), close: async () => {} }));
   const browser = {
     connected: true,
     on: () => {},
@@ -169,14 +158,8 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     dispose,
     releaseDocument,
     type: (selector: string, text = 'a', id = pageId) => call('type', { pageId: id, selector, clear: false, text }),
-    newPage,
     createBrowserContext,
-    closeWindow: () => {
-      open--;
-      emit('close');
-    },
-    closeContext,
-    browser,
+    closeWindow: () => emit('close'),
     handlers,
     navigate: (to: string) => {
       url = to;
@@ -189,8 +172,6 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     shots,
     capture,
     resume,
-    close,
-    count: () => open,
   };
 }
 it('网页自行跳转后，页面列表的标题跟着地址换，正文载入后再取一次', async () => {
@@ -276,32 +257,6 @@ it('SVG 链接按 XLink 命名空间认，前缀写什么都一样；没有地�
   expect(await list(50)).toEqual([first, second, document.baseURI]);
   expect(await list(1)).toEqual([first]);
 });
-it('截图超时换代后关掉迟到的页面，只登记新浏览器的页面', async () => {
-  const { call, pageId, newPage, resume, close, browser } = await setup({ maxPages: 2, defaultTimeout: 20 });
-  const created = newPage.getMockImplementation()!;
-  const started = deferred(),
-    finish = deferred();
-  newPage.mockImplementationOnce(async () => {
-    started.resolve();
-    await finish.promise;
-    return created();
-  });
-  const late = call('navigate', { url: a }, 'other');
-  await started.promise;
-  try {
-    expect((await call('screenshot', { pageId })).error).toContain('截图超过');
-    launch.mockResolvedValueOnce({ ...browser });
-    const fresh = await call('navigate', { url: b }, 'other');
-    expect(fresh.pageId).toBeTruthy();
-    finish.resolve();
-    expect(await late).toHaveProperty('error');
-    expect(close).toHaveBeenCalledOnce();
-    expect(await panels.data('browser', 'pages')).toMatchObject([{ url: b }]);
-  } finally {
-    finish.resolve();
-    resume.resolve();
-  }
-});
 it('页面含 SVG 链接仍可读出普通链接', async () => {
   const { call, pageId, navigate } = await setup();
   navigate(b);
@@ -326,26 +281,6 @@ it.each([
   expect(await shot).toEqual({ error: '会话已删除' });
   expect(await attachments.list(caller)).toEqual([]);
 });
-it('显式关页还没完成，另一会话开页也不能超出 maxPages', async () => {
-  const { call, pageId, close, count } = await setup();
-  const resume = deferred(),
-    entered = deferred();
-  const finish = close.getMockImplementation()!;
-  close.mockImplementationOnce(async () => {
-    entered.resolve();
-    await resume.promise;
-    await finish();
-  });
-  const closing = call('close_page', { pageId });
-  await entered.promise;
-  const opening = call('navigate', { url: b }, 'other');
-  await new Promise(resolve => setImmediate(resolve));
-  const simultaneous = count();
-  resume.resolve();
-  await Promise.all([closing, opening]);
-  expect(simultaneous).toBe(1);
-  expect(await call('navigate', { url: b }, 'other')).toHaveProperty('pageId');
-});
 it('窗口自行关闭后释放名额，不再接受原页面的操作', async () => {
   const { closeWindow, call, pageId } = await setup();
   closeWindow();
@@ -365,8 +300,8 @@ it('建上下文期间会话被删除且创建失败，其他会话仍能用该�
   expect(await call('navigate', { url: a })).toHaveProperty('pageId');
 });
 
-it.each(['other', 's'])('建上下文时删除 %s，只有仍在的会话可以请求开页', async deleted => {
-  const { call, pageId, host, createBrowserContext, newPage } = await setup();
+it.each(['other', 's'])('建上下文时删除 %s，只有仍在的会话开得出页', async deleted => {
+  const { call, pageId, host, createBrowserContext } = await setup();
   await call('close_page', { pageId });
   const create = createBrowserContext.getMockImplementation()!;
   createBrowserContext.mockImplementationOnce(async () => {
@@ -376,7 +311,7 @@ it.each(['other', 's'])('建上下文时删除 %s，只有仍在的会话可以�
   });
   const result = await call('navigate', { url: b }, 'other');
   expect(result).toHaveProperty(deleted === 'other' ? 'error' : 'pageId');
-  expect(newPage).toHaveBeenCalledTimes(deleted === 'other' ? 1 : 2);
+  expect(await panels.data('browser', 'pages')).toHaveLength(deleted === 'other' ? 0 : 1);
 });
 
 it('文本在补充平面汉字中间达到长度上限，结果仍应为合法 Unicode', async () => {
@@ -479,35 +414,6 @@ describe('截图任一边最多 8000 像素、一共最多 1600 万', () => {
     expect(shot.warnings).toEqual(warnings);
   });
 });
-it.each([false, true])('删除会话后上下文关闭完成才释放页数名额，删除发生在开页途中 %s', async openingPage => {
-  const { call, pageId, host, closeContext, count, newPage } = await setup();
-  const release = deferred();
-  const finish = closeContext.getMockImplementation()!;
-  closeContext.mockImplementationOnce(async () => {
-    await release.promise;
-    await finish();
-  });
-  const remove = () => host.events.use.emit('session:deleted', 's');
-  if (openingPage) {
-    await call('close_page', { pageId });
-    const create = newPage.getMockImplementation()!;
-    newPage.mockImplementationOnce(async () => {
-      const page = await create();
-      await remove();
-      return page;
-    });
-    expect(await call('navigate', { url: a })).toHaveProperty('error');
-  } else await remove();
-  const opening = call('navigate', { url: b }, 'other');
-  await new Promise(resolve => setImmediate(resolve));
-  const during = count();
-  release.resolve();
-  await opening;
-  await closeContext.mock.results[0].value;
-  expect(during).toBe(1);
-  expect(await call('navigate', { url: b }, 'other')).toHaveProperty('pageId');
-});
-
 it('删除没有浏览器上下文的其他会话时不告警，截图和布尔提交选项照常生效', async () => {
   const { call, pageId, host, capture, resume, pressed } = await setup();
   const shot = call('screenshot', { pageId });

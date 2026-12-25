@@ -52,13 +52,6 @@ interface PageSlot {
   users: number;
 }
 
-/** 正在开的页面；opened 发出开页命令时才有 */
-interface Opening {
-  owner: string;
-  deleted: boolean;
-  opened?: Promise<Page>;
-}
-
 /** 下载 Chrome 失败时报错里带的 stderr 结尾长度：命令行失败时先打一整屏用法，报错与调用栈在最后 */
 const CLI_STDERR_TAIL = 1500;
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -161,8 +154,6 @@ function runBrowserTools(caps: Caps): void {
   const proc = caps.proc.use;
 
   const pages = new Map<string, PageSlot>();
-  // 从页面表摘掉后，到页面或它的上下文真正关闭为止仍占名额。
-  const occupied = new Set<{ owner: string }>();
   /**
    * 各根会话的浏览器上下文：登录态（cookie、localStorage、缓存）归它，它的页面都开在里面。按需建，同一会话并发的首次开页
    * 共用同一次创建；浏览器重启时随页面表一起清掉，在新的浏览器上重建
@@ -172,7 +163,7 @@ function runBrowserTools(caps: Caps): void {
    * 正在开的页面与它所属的根会话：开好之前这个会话被删了（见 session:deleted），不登记。还没登记进页面表的这些页面也算进页数，
    * 见 useOrOpenPage
    */
-  const opening = new Set<Opening>();
+  const opening = new Set<{ owner: string; deleted: boolean }>();
 
   /**
    * 页面与登录态归打开它的根会话：子会话取根会话，与它共用。会话管理不在、会话不在会话表里（工作流、mcp-server 等）时按调用所在的
@@ -231,7 +222,6 @@ function runBrowserTools(caps: Caps): void {
     if (!slot) return false;
     forgetPage(id);
     await slot.page.close();
-    occupied.delete(slot);
     return true;
   }
 
@@ -373,7 +363,6 @@ function runBrowserTools(caps: Caps): void {
     // 换代时页面表与各会话的上下文一起清：否则列出的是已经不存在的死页面，开页也会落到旧浏览器的上下文上
     onRetire: () => {
       pages.clear();
-      occupied.clear();
       contexts.clear();
       browserPage.invalidate();
     },
@@ -461,9 +450,9 @@ function runBrowserTools(caps: Caps): void {
   /**
    * 在调用所在的根会话打开的这个页面上做事（见 usePage）；没有给、不存在或是别的会话打开的，开一个新页面在上面做。取到页面
    * （复用的，或新开、登记进页面表的）与 usePage 记上在用在同一拍里，中间不等待：别的调用为开新页面腾位置时，不会把它当成没有
-   * 调用在用。页数是尚未关闭的加上正在开、还没登记的（opening，含这一次）：开页之前同一拍里记进 opening 占住名额，开页失败或登记进页面表时摘掉。
-   * 开页中止时，等实际开页失败或关掉迟到的页面再释放名额，几次同时开新页面时开出来的页数也不超过上限。页数超过上限时先关掉页面表里没有调用在用的
-   * 页面中最久没访问的那一页（正在开的不在页面表里，算在用），经 closed 交出它的 pageId：之后开页成功、停下还是出错，这一页都已
+   * 调用在用。页数是页面表里的加上正在开、还没登记的（opening，含这一次）：开页之前同一拍里记进 opening 占住名额，开页失败、
+   * 停下或登记进页面表时摘掉，几次同时开新页面时开出来的页数也不超过上限。页数超过上限时先关掉页面表里没有调用在用的页面中最久
+   * 没访问的那一页（正在开的不在页面表里，算在用），经 closed 交出它的 pageId：之后开页成功、停下还是出错，这一页都已
    * 关掉；挑不出能关的就一页不关，报错。开页的每一步都理会调用的中止信号，断开时不再等。新开的页面的 pageId
    * 只随 work 的结果交出：出错时没有交出，这一页没有别的调用在用就关掉，不留在页面表里占着页数（停下的已在 usePage 里关过）
    */
@@ -483,11 +472,10 @@ function runBrowserTools(caps: Caps): void {
     }
 
     // 所属的根会话先定下：下面要等关页面、启动浏览器、建上下文与开页面，这期间会话可能被删
-    const pending: Opening = { owner, deleted: false };
-    let closingLate = false;
+    const pending = { owner, deleted: false };
     opening.add(pending);
     try {
-      if (occupied.size + opening.size > config.maxPages) {
+      if (pages.size + opening.size > config.maxPages) {
         let oldest: string | null = null;
         let oldestTime = Infinity;
         for (const [k, v] of pages) {
@@ -511,28 +499,12 @@ function runBrowserTools(caps: Caps): void {
       // 会话已删除就不再为它建上下文
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       // 每页独占一个窗口：同一窗口里的标签页会互相压到后台，而后台页上的点击等操作会一直阻塞（见 browser_click）
-      const context = await abortable(contextOf(b, pending.owner), signal);
-      if (pending.deleted) throw new Error('调用所在的会话已删除');
-      const opened = context.newPage({ type: 'window' });
-      pending.opened = opened;
+      const opened = (await abortable(contextOf(b, owner), signal)).newPage({ type: 'window' });
       // 开页排在同一上下文里在做的截图后面：停下时不再等，页面开好后关掉、不登记
-      let page: Page | undefined;
-      try {
-        page = await abortable(opened, signal);
-        if (holder.current !== b) throw new Error('开页失败，浏览器已换代');
-      } catch (err) {
-        // 停下时还没开好的、开好时浏览器已换代的，关掉这一页才还名额；开页自己失败的没有页面要关
-        if (signal?.aborted || page) {
-          closingLate = true;
-          void opened
-            .then(
-              late => late.close().catch(err => logger.warn('关闭迟到的页面失败', err)),
-              () => {},
-            )
-            .finally(() => opening.delete(pending));
-        }
+      const page = await abortable(opened, signal).catch((err: unknown) => {
+        void opened.then(late => late.close()).catch(() => {});
         throw err;
-      }
+      });
       // 开页途中会话被删：删除时已关掉它的上下文，这一页随之关闭，不登记
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       page.setDefaultTimeout(config.defaultTimeout);
@@ -550,17 +522,13 @@ function runBrowserTools(caps: Caps): void {
       });
       const slot: PageSlot = {
         page,
-        owner: pending.owner,
+        owner,
         title: '',
         lastAccess: Date.now(),
         users: 0,
         tail: Promise.resolve(),
       };
-      occupied.add(slot);
-      page.on('close', () => {
-        occupied.delete(slot);
-        forgetPage(newId);
-      });
+      page.on('close', () => forgetPage(newId));
       // 页面自己跳转时标题跟着地址换：换地址的当下新页面的标题可能还没解析出来，载入正文之后再取一次
       const navigated = () => {
         browserPage.invalidate();
@@ -581,7 +549,7 @@ function runBrowserTools(caps: Caps): void {
         throw err;
       });
     } finally {
-      if (!closingLate) opening.delete(pending);
+      opening.delete(pending);
     }
   }
 
@@ -1044,28 +1012,14 @@ function runBrowserTools(caps: Caps): void {
   // 会话删除时摘掉它的页面与上下文，在后台关掉上下文（页面随之关闭），不等关闭落定：浏览器卡住时关闭会一直排着，不能阻塞删除。
   // 页面与上下文记在根会话名下，删子会话不动它们
   caps.events.use.on('session:deleted', sessionId => {
-    const context = contexts.get(sessionId);
-    for (const pending of opening) {
-      if (pending.owner !== sessionId) continue;
-      pending.deleted = true;
-      // 开页可能先于上下文关闭返回。把名额交给正在关闭的上下文，开页结束时不再释放它。
-      if (context && pending.opened) {
-        opening.delete(pending);
-        occupied.add(pending);
-      }
-    }
-    const closing = context ? [...occupied].filter(slot => slot.owner === sessionId) : [];
+    for (const pending of opening) if (pending.owner === sessionId) pending.deleted = true;
     const before = pages.size;
     for (const [id, slot] of pages) if (slot.owner === sessionId) pages.delete(id);
     if (pages.size < before) browserPage.invalidate();
+    const context = contexts.get(sessionId);
     if (!context) return;
     contexts.delete(sessionId);
-    context
-      .then(async c => {
-        await c.close();
-        for (const slot of closing) occupied.delete(slot);
-      })
-      .catch(err => logger.warn(`关闭已删除会话的浏览器上下文失败: ${errorText(err)}`));
+    context.then(c => c.close()).catch(err => logger.warn(`关闭已删除会话的浏览器上下文失败: ${errorText(err)}`));
   });
 
   // ── 清理 ──

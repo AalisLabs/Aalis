@@ -117,32 +117,6 @@ async function setup(plugin: typeof reader | typeof sender | typeof browser, aft
   };
   return { handlers, call, upload, outgoing, attachments, landed, pages };
 }
-it('开页途中停止后，未完成的开页仍占名额', async () => {
-  const { call } = await setup(browser);
-  const started = deferred<void>(),
-    late = deferred<ReturnType<typeof page>>();
-  newPage
-    .mockImplementationOnce(() => {
-      started.resolve();
-      return late.promise;
-    })
-    .mockResolvedValueOnce(page());
-  const ac = new AbortController();
-  const first = call('browser_navigate', { url }, ac.signal);
-  await Promise.race([started.promise, first]);
-  ac.abort();
-  await first;
-  const second = await call('browser_navigate', { url });
-  const delayed = page();
-  late.resolve(delayed);
-  expect({ calls: newPage.mock.calls.length, second: second.error }).toEqual({
-    calls: 1,
-    second: expect.stringContaining('上限'),
-  });
-  await new Promise(resolve => setImmediate(resolve));
-  expect(delayed.close).toHaveBeenCalledOnce();
-  expect(await call('browser_navigate', { url })).toHaveProperty('pageId');
-});
 it('截图写附件时停下应立即交回已发出的步骤', async () => {
   const started = deferred<void>(),
     gate = deferred<void>();
