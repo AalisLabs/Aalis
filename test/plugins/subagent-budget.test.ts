@@ -36,7 +36,8 @@ describe('token 预算', () => {
     await vi.waitFor(() =>
       expect(hub.sm.getSession(unit)?.metadata?.subagent).toEqual({ type: 'general', exhausted: true }),
     );
-    expect(hub.aborted).toEqual([{ sessionId: unit, options: { queued: true, reason: '子代理用完 token 预算' } }]);
+    const options = { queued: true, reason: '子代理用完 token 预算' };
+    expect(hub.aborted).toEqual([unit, grandchild.id].map(sessionId => ({ sessionId, options })));
 
     for (const to of [unit, grandchild.id]) {
       expect((await hub.call('session_send', { to, message: '<话>' }, IN_TURN)).error, to).toContain(

@@ -583,7 +583,7 @@ async function run(caps: Caps): Promise<void> {
               ? { text: t('statusDisabled'), state: 'inactive' }
               : unscheduled.has(j.name)
                 ? { text: t('statusUnscheduled'), state: 'attention' }
-                : missingTargets.has(j.name)
+                : sessionMissing(j.sessionId)
                   ? { text: t('targetMissing'), state: 'attention' }
                   : j.paused
                     ? { text: t('paused'), state: 'inactive' }
@@ -839,7 +839,7 @@ async function run(caps: Caps): Promise<void> {
   type Unscheduled = { notice: NoticeHandle; reason: string | TextRef };
   /** cron 订阅不上、固定间隔无效，永远不会运行的任务各一条提示：任务重排或删掉时撤回 */
   const unscheduled = new Map<string, Unscheduled>();
-  function clearNotice(notices: Map<string, Unscheduled>, name: string): void {
+  function clearNotice(notices: Map<string, Pick<Unscheduled, 'notice'>>, name: string): void {
     notices.get(name)?.notice.clear();
     notices.delete(name);
   }
@@ -852,7 +852,7 @@ async function run(caps: Caps): Promise<void> {
     return sessionManager.present && sessionManager.use.isRetired(sessionId);
   }
   /** 配置文件里找不到目标会话的任务各一条指向配置的提示：找到了、任务删掉时撤回 */
-  const missingTargets = new Map<string, Unscheduled>();
+  const missingTargets = new Map<string, Pick<Unscheduled, 'notice'>>();
   /**
    * 找不到目标会话的，到点与立即执行都不执行，任务照留：会话表换了后端也会找不到，换回来接着执行。动态任务只在删会话时删（见
    * session:holdings）。配置文件里启用着的另发提示，已发的不重发
@@ -866,7 +866,6 @@ async function run(caps: Caps): Promise<void> {
     if (!noticed) clearNotice(missingTargets, name);
     else {
       missingTargets.set(name, {
-        reason: t('targetMissing'),
         notice: webui.use.notify({
           id: `target-missing:${name}`,
           level: 'error',
@@ -1413,7 +1412,8 @@ async function run(caps: Caps): Promise<void> {
       const now = Date.now();
       const summary = (j: (typeof all)[number]) => {
         const runAt = j.runAt && validTime(j.runAt) ? formatTimeLabel(Date.parse(j.runAt), now) : j.runAt;
-        const blocked = unscheduled.get(j.name) ?? missingTargets.get(j.name);
+        const missing = j.enabled && sessionMissing(j.sessionId);
+        const blocked = unscheduled.get(j.name)?.reason ?? (missing && t('targetMissing'));
         return {
           name: j.name,
           schedule: j.cron ?? (j.interval ? `每 ${j.interval}s` : runAt ? `一次性@${runAt}` : '未设置'),
@@ -1421,7 +1421,7 @@ async function run(caps: Caps): Promise<void> {
           enabled: j.enabled,
           paused: j.paused,
           running: j.running,
-          ...(blocked ? { unscheduled: toSource(blocked.reason) } : {}),
+          ...(blocked ? { unscheduled: toSource(blocked) } : {}),
           lastRun: j.lastRun ? formatTimeLabel(j.lastRun, now) : null,
           runCount: j.runCount,
         };

@@ -395,12 +395,15 @@ describe('配置文件里的任务：目标会话删掉之后不执行、标出�
     expect(t.pages.notices().map(notice => notice.id)).toEqual(['target-missing:daily']);
   });
 
-  it('本插件重载之后：指着删过的会话的到点与立即执行都不执行，到点时再提示', async () => {
+  it('本插件重载之后：指着删过的会话的页上当即写明，到点与立即执行都不执行，到点时再提示', async () => {
     const t = await boot([fromConfig('daily', ROOM), fromConfig('other', OTHER)]);
     await t.sm().deleteSession(ROOM);
 
     expect(await t.app.plugins.reload(schedulerPlugin.name)).toBe(true);
     await pluginsSettled(t.app);
+
+    const rows = toSource(await t.pages.data<Array<{ status: { text: string } }>>('scheduler', 'jobs'));
+    expect(rows.map(({ status }) => status.text)).toEqual(['找不到目标会话', '就绪']);
 
     await t.tick();
     expect(t.pages.notices().map(notice => notice.id)).toEqual(['target-missing:daily']);

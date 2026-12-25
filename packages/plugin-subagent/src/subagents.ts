@@ -516,8 +516,9 @@ export function registerSubagents(
       branch.includes(to) && caller !== undefined && branch.includes(caller);
     for (const id of ids) stopped.set(id, Date.now());
     for (const work of works) if (within(work)) work.stopped = true;
-    drop(each => within(each) && (unfinished(each.result) || each.result.outcome === 'idle'));
-    for (const watch of watches) if (ids.includes(watch.caller) || within(watch)) watches.delete(watch);
+    const unwatched = (each: Pick<Work, 'caller' | 'to'>) => ids.includes(each.caller!) || within(each);
+    drop(each => (each.result.outcome === 'idle' ? unwatched(each) : within(each) && unfinished(each.result)));
+    for (const watch of watches) if (unwatched(watch)) watches.delete(watch);
   }
   events.use.on('session:stopping', (by, ids) => {
     // 点在工作流的锚会话上的是停掉它在跑的运行：只停在跑的节点的话，排着等名额的会接上来
@@ -650,7 +651,7 @@ export function registerSubagents(
         logger.use.warn(`子代理预算用完没记上 (${each.id}):`, err);
       });
       for (const { id } of [each, ...descendantsOf(sm, each.id)]) {
-        if (busy(id) && agent.present) agent.use.abort(id, { queued: true, reason: '子代理用完 token 预算' });
+        if (agent.present) agent.use.abort(id, { queued: true, reason: '子代理用完 token 预算' });
       }
     }
     if (run !== undefined) onRunSpent(run);

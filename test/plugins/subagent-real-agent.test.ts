@@ -1526,3 +1526,32 @@ it('按固定 id 建的会话删掉之后又建了一个：攒给原先那个的
   await h.quiet();
   expect(h.turnsOf('zz-fixed')).toEqual(['人 interrupted', '人 replied']);
 });
+
+it('子代理订了另一支的空闲通知、攒着还没说，这时停下它：撤掉，之后叫它做别的也不说', async () => {
+  const h = await setup({ holds: ['<自己的活>', '<那边的活>'] });
+  const other = (await h.hub.sm.createChildSession(ROOM, { name: '<另一个>' })).id;
+  await h.send(ROOM, h.child, '<自己的活>');
+  await h.send(ROOM, other, '<那边的活>');
+  await h.running(h.child);
+  await h.running(other);
+  await h.subscribe(h.child, other);
+  h.release('<那边的活>');
+  await h.quiet();
+  await h.hub.call('subagent_stop', { id: h.child }, { sessionId: ROOM, platform: 'webui' });
+  h.say(h.child, '<别的活>');
+  await h.quiet();
+  expect(h.turnsOf(h.child)).toEqual(['subagent:message aborted', '人 replied']);
+});
+
+it('子代理在跑的那一轮跨过本插件的重载，预算到了上限照样停下它', async () => {
+  const h = await setup({ holds: ['<活>'], hubOpts: { config: { maxTokens: 1000 } } });
+  const nested = (await h.hub.sm.createChildSession(h.child, { name: '<下一级>' })).id;
+  await h.send(h.child, nested, '<活>');
+  await h.running(nested);
+  await h.hub.app.plugins.reload(subagentPlugin.name);
+  await h.quiet();
+  const usage = { sessionId: nested, inputTokens: 900, outputTokens: 100 };
+  await h.hub.host.events.use.emit('llm:usage', usage as never);
+  await h.quiet();
+  expect(h.turnsOf(nested)).toEqual(['subagent:message aborted']);
+});
