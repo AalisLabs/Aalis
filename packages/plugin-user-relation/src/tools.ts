@@ -1075,7 +1075,7 @@ export function registerRelationTools(
           '把一个 **event / entity** 节点改名（Person 禁改，会与 platform 昵称脱节）。',
           '语义：',
           '- 原 title/name 自动追加到 aliases，旧名仍可通过搜索命中；',
-          '- 自动写入 nameHistory 审计条目（from/to/at/by=llm/reason）；',
+          '- 记一行审计日志（改前、改后与理由）；',
           '- key/id 不变，所有引用边 0 风险。',
           '使用准则：',
           '- 只在你**确信**新名字更准确时调用（例：发现「绝航」实际是「绝密公司上巴谷」的简称、合并后想换正式名）；',
@@ -1160,7 +1160,7 @@ export function registerRelationTools(
               description:
                 '可选；weaken 时 ∈(0,1)，默认 0.5；strengthen 时 ∈(1,5]，默认 1.5；remove 时忽略。激进衰减用 0.3，温和用 0.7。',
             },
-            reason: { type: 'string', description: '修正理由（≤80 字），写入 weightHistory[]' },
+            reason: { type: 'string', description: '修正理由（≤80 字），写进审计日志' },
           },
           required: ['edge_id', 'action', 'reason'],
           additionalProperties: false,

@@ -33,7 +33,6 @@ import { CANCELLED, type MergeRejectRecord, type RelationStore } from './store.j
 import type {
   CommunityMembership,
   ConsolidateCounts,
-  EdgeWeightAudit,
   EntityEntityEdge,
   EntityKind,
   EntityNode,
@@ -42,7 +41,6 @@ import type {
   EventNode,
   EvidenceRef,
   LastConsolidate,
-  NodeNameAudit,
   PersonEntityEdge,
   PersonEventEdge,
   PersonNode,
@@ -3208,7 +3206,7 @@ export class RelationService {
   //  renameNode —— 仅允许 Event / Entity 改名
   //    - Person.name = platform displayName，禁改（不在此暴露）
   //    - 旧 name/title 自动进 aliases，引用层 0 风险（key = id，非 name）
-  //    - 同步追加 nameHistory 审计条目
+  //    - 记一行审计日志
   // ============================================================
   @graphWrite
   async renameNode(opts: {
@@ -3223,7 +3221,6 @@ export class RelationService {
     const newName = opts.newName.trim();
     if (!newName) throw new Error('renameNode: newName 不能为空');
     if (newName.length > 80) throw new Error('renameNode: newName 过长（>80）');
-    const now = Date.now();
     const by = opts.by ?? 'manual';
     const reason = opts.reason?.trim().slice(0, 80);
 
@@ -3234,17 +3231,18 @@ export class RelationService {
     if (!target.node) throw new Error(`renameNode: ${opts.kind} ${opts.id} 不存在`);
     const from = nodeName(target.node);
     if (from === newName) return { from, to: newName, aliasesAdded: false };
-    const audit: NodeNameAudit = { from, to: newName, at: now, by, ...(reason ? { reason } : {}) };
     const patch = {
       aliases:
         target.kind === 'entity'
           ? mergeAliases(target.node.aliases, undefined, newName, from)
           : [...new Set([...(target.node.aliases ?? []), from])],
-      ...restartDecay(now),
-      nameHistory: [...(target.node.nameHistory ?? []), audit],
+      ...restartDecay(),
     };
     if (target.kind === 'event') await this.store.upsertEvent({ ...target.node, ...patch, title: newName });
     else await this.store.upsertEntity({ ...target.node, ...patch, name: newName });
+    this.logger.warn(
+      `[user-relation][AUDIT] renameNode ${opts.kind} id=${opts.id} "${from}"→"${newName}" by=${by} reason="${reason ?? ''}"`,
+    );
     return { from, to: newName, aliasesAdded: true };
   }
 
@@ -3254,7 +3252,7 @@ export class RelationService {
    * 设计原则（小破坏性 + 高效修正）：
    * - **删除保护**：只有证据不足五条且权重低于 0.5 的边可直接删除。
    * - **alias 边禁操作**：实体之间、事件之间的 is-alias-of 是合并的标记边，该怎么办见 ALIAS_EDGE_ADVICE。
-   * - **必填 reason**（≤80 字），写入 weightHistory[] 留痕
+   * - **必填 reason**（≤80 字），记一行审计日志
    * - **物理删除清理干净**：deleteEdge 直接落盘，不留墓碑（避免脏数据）
    *
    * 不接受 multiplier > 1 的 weaken / multiplier < 1 的 strengthen
@@ -3287,7 +3285,6 @@ export class RelationService {
     }
 
     const by = opts.by ?? 'llm';
-    const now = Date.now();
     const prevWeight = edge.weight;
 
     if (opts.action === 'remove') {
@@ -3315,14 +3312,11 @@ export class RelationService {
       }
       newWeight = Math.min(1, prevWeight * m);
     }
-    const audit: EdgeWeightAudit = { from: prevWeight, to: newWeight, action: opts.action, at: now, by, reason };
-    const updated = {
-      ...edge,
-      weight: newWeight,
-      ...restartDecay(now),
-      weightHistory: [...(edge.weightHistory ?? []), audit],
-    } as RelationEdge;
+    const updated: RelationEdge = { ...edge, weight: newWeight, ...restartDecay() };
     await this.store.upsertEdge(updated);
+    this.logger.warn(
+      `[user-relation][AUDIT] correctEdge ${opts.action} id=${opts.edgeId} weight=${prevWeight}→${newWeight} by=${by} reason="${reason}"`,
+    );
     return {
       action: opts.action === 'weaken' ? 'weakened' : 'strengthened',
       edgeId: opts.edgeId,
@@ -3721,7 +3715,7 @@ export class RelationService {
    * **不会**重建出当初被合并掉的 entity 节点（那个节点已被物理删除，证据已迁移）。
    * 之后 extractor 在新对话中再次看到该名字时，会自然地新建一个新 entity 节点。
    *
-   * 不变更：name / 边 / evidence / nameHistory（不动 nameHistory：renameNode 才追写）。
+   * 不变更：name / 边 / evidence。
    * 别名匹配按 trim 后字符串等价（不区分大小写不在此处处理；如有需要由调用方先归一）。
    */
   @graphWrite

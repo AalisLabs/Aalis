@@ -148,25 +148,6 @@ const isText = (v: unknown): v is string => typeof v === 'string';
 const optionalText = (v: unknown) => v === undefined || isText(v);
 
 const optionalNumber = (v: unknown) => v === undefined || Number.isFinite(v);
-function validHistory(value: unknown, kind: 'weight' | 'name') {
-  return (
-    value === undefined ||
-    (Array.isArray(value) &&
-      value.every(
-        item =>
-          item &&
-          Number.isFinite(item.at) &&
-          optionalText(item.by) &&
-          optionalText(item.reason) &&
-          (kind === 'name'
-            ? isText(item.from) && isText(item.to)
-            : Number.isFinite(item.from) &&
-              Number.isFinite(item.to) &&
-              (item.action === 'strengthen' || item.action === 'weaken')),
-      ))
-  );
-}
-
 // 同时检查键与内容，避免损坏的编号在下一次读改写时指向其他记录。
 function validRecord(prefix: string, key: string, data: Record<string, unknown>): boolean {
   if (!data || !isText(data.id) || !data.id || key !== prefix + data.id) return false;
@@ -202,12 +183,7 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
   )
     return false;
   if (prefix === EDGE_PREFIX) {
-    if (
-      !isText(data.kind) ||
-      !Object.hasOwn(EDGE_ENDPOINT_KINDS, data.kind) ||
-      !optionalText(data.description) ||
-      !validHistory(data.weightHistory, 'weight')
-    )
+    if (!isText(data.kind) || !Object.hasOwn(EDGE_ENDPOINT_KINDS, data.kind) || !optionalText(data.description))
       return false;
     const edge = data as unknown as RelationEdge;
     if (!edgeEndpoints(edge).every(isText)) return false;
@@ -230,8 +206,7 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
   if (
     !optionalText(data.summary) ||
     (data.aliases !== undefined && !stringList(data.aliases)) ||
-    !optionalText(data.embeddingHash) ||
-    !validHistory(data.nameHistory, 'name')
+    !optionalText(data.embeddingHash)
   )
     return false;
   if (prefix === EVENT_PREFIX)

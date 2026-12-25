@@ -128,8 +128,6 @@ export interface EventNode extends DecayingWeight {
   readonly lastMentionedAt: number;
   /** 总共被提及次数 */
   readonly mentionCount: number;
-  /** rename 审计：每次改名追加一条 */
-  readonly nameHistory?: readonly NodeNameAudit[];
   /** 最近一次 evictByQuota 计算出的 PageRank 分数（结构性重要性）。 */
   readonly lastPageRank?: number;
   readonly lastPageRankAt?: number;
@@ -182,8 +180,6 @@ export interface EntityNode extends DecayingWeight {
   readonly lastMentionedAt: number;
   /** 总共被提及次数 */
   readonly mentionCount: number;
-  /** rename 审计：每次改名追加一条 */
-  readonly nameHistory?: readonly NodeNameAudit[];
   /**
    * fnv1a-64 + djb2-64(entityKind + '\n' + name + '\n' + (summary ?? ''))，32 位 hex；embedding 提供者声明了
    * modelId 时后缀 `@<modelId>`。任一文本字段变更或换模型后值变 → 触发重 embed。
@@ -191,37 +187,6 @@ export interface EntityNode extends DecayingWeight {
   readonly embeddingHash?: string;
   /** 整理里经模型核验真合并后留下、摘要待重写：重写写成时去掉；没写成的（中止、模型失败或回空）留着，下次整理补写 */
   readonly summaryStale?: true;
-}
-
-/**
- * 节点改名审计记录（仅 Event/Entity 可改名；Person.name 与 platform displayName 绑定，禁改）。
- *
- * 每次 `renameNode()` 调用追加一条；老 name 同步追加到 `aliases`，所以即便回滚成本也很低。
- */
-export interface NodeNameAudit {
-  /** 改名前的 name / title */
-  readonly from: string;
-  /** 改名后的 name / title */
-  readonly to: string;
-  /** 时间戳 ms */
-  readonly at: number;
-  /** 触发来源标识：'llm' / 'manual' / 'consolidate' / 系统其它 */
-  readonly by?: string;
-  /** 改名理由（≤80 字，由 LLM 或调用方提供） */
-  readonly reason?: string;
-}
-
-/**
- * 边权 audit：correctEdge 修改 weight 时写入 edge.weightHistory[]。
- * 物理删除的边随边一起销毁，不留 audit（避免脏数据堆积）。
- */
-export interface EdgeWeightAudit {
-  readonly from: number;
-  readonly to: number;
-  readonly action: 'weaken' | 'strengthen';
-  readonly at: number;
-  readonly by?: string;
-  readonly reason?: string;
 }
 
 /** 人 → 事件 的参与角色 */
@@ -248,8 +213,6 @@ export interface PersonEventEdge extends DecayingWeight {
   readonly firstSeenAt: number;
   readonly lastReinforcedAt: number;
   readonly evidence: readonly EvidenceRef[];
-  /** weight 调整审计（correctEdge 写入） */
-  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -307,8 +270,6 @@ export interface PersonPersonEdge extends DecayingWeight {
   readonly firstSeenAt: number;
   readonly lastReinforcedAt: number;
   readonly evidence: readonly EvidenceRef[];
-  /** weight 调整审计（correctEdge 写入） */
-  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 export type RelationEdge =
@@ -365,8 +326,6 @@ export interface PersonEntityEdge extends DecayingWeight {
   readonly firstSeenAt: number;
   readonly lastReinforcedAt: number;
   readonly evidence: readonly EvidenceRef[];
-  /** weight 调整审计（correctEdge 写入） */
-  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -399,8 +358,6 @@ export interface EventEventEdge extends DecayingWeight {
   readonly firstSeenAt: number;
   readonly lastReinforcedAt: number;
   readonly evidence: readonly EvidenceRef[];
-  /** weight 调整审计（correctEdge 写入） */
-  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -427,8 +384,6 @@ export interface EventEntityEdge extends DecayingWeight {
   readonly firstSeenAt: number;
   readonly lastReinforcedAt: number;
   readonly evidence: readonly EvidenceRef[];
-  /** weight 调整审计（correctEdge 写入） */
-  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**
@@ -462,8 +417,6 @@ export interface EntityEntityEdge extends DecayingWeight {
   readonly firstSeenAt: number;
   readonly lastReinforcedAt: number;
   readonly evidence: readonly EvidenceRef[];
-  /** weight 调整审计（correctEdge 写入） */
-  readonly weightHistory?: readonly EdgeWeightAudit[];
 }
 
 /**

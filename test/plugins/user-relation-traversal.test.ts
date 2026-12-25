@@ -842,7 +842,7 @@ describe('plugin-user-relation: 多层遍历', () => {
   });
 
   describe('correctEdge', () => {
-    it('weaken 成功降低 weight 并写入 weightHistory', async () => {
+    it('weaken 成功降低 weight', async () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
@@ -856,9 +856,6 @@ describe('plugin-user-relation: 多层遍历', () => {
       expect(r.action).toBe('weakened');
       expect(r.to).toBeLessThan(r.from);
       expect(r.edge?.weight).toBeLessThan(0.3);
-      expect((r.edge?.weightHistory ?? []).length).toBe(1);
-      expect(r.edge?.weightHistory?.[0]?.action).toBe('weaken');
-      expect(r.edge?.weightHistory?.[0]?.reason).toBe('关系淡化');
     });
 
     it('strengthen 成功提高 weight 但封顶 1', async () => {

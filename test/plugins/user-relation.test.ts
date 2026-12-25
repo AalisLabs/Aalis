@@ -2283,7 +2283,7 @@ describe('plugin-user-relation: person-person hierarchy', () => {
 });
 
 describe('plugin-user-relation: renameNode', () => {
-  it('event 改名：原 title 进 aliases，nameHistory 追加 audit', async () => {
+  it('event 改名：原 title 进 aliases', async () => {
     const { service } = await makeService();
     const e = await service.createEvent({ title: '旧标题', sessionScope: 'sess1', evidence: [ev()] });
     const res = await service.renameNode({
@@ -2297,11 +2297,9 @@ describe('plugin-user-relation: renameNode', () => {
     const after = await service.getEvent(e.id);
     expect(after?.title).toBe('新标题');
     expect(after?.aliases).toContain('旧标题');
-    expect(after?.nameHistory).toHaveLength(1);
-    expect(after?.nameHistory?.[0]).toMatchObject({ from: '旧标题', to: '新标题', by: 'llm', reason: 'unit-test' });
   });
 
-  it('entity 改名：name 进 aliases，nameHistory 累加', async () => {
+  it('entity 改名：几次的原名都进 aliases', async () => {
     const { service } = await makeService();
     const en = await service.createEntity({ entityKind: 'topic', name: 'Old Co', evidence: [] });
     await service.renameNode({ kind: 'entity', id: en.id, newName: 'Mid Co', reason: 'r1' });
@@ -2312,7 +2310,6 @@ describe('plugin-user-relation: renameNode', () => {
     const b = await service.getEntity(en.id);
     expect(b?.name).toBe('New Co');
     expect(b?.aliases).toEqual(expect.arrayContaining(['Old Co', 'Mid Co']));
-    expect(b?.nameHistory).toHaveLength(2);
   });
 
   it('同名重命名是 no-op', async () => {
@@ -2322,7 +2319,6 @@ describe('plugin-user-relation: renameNode', () => {
     expect(res.aliasesAdded).toBe(false);
     const a = await service.getEvent(e.id);
     expect(a?.aliases ?? []).not.toContain('相同');
-    expect(a?.nameHistory ?? []).toHaveLength(0);
   });
 
   it('空 newName / 不存在 id 抛错', async () => {

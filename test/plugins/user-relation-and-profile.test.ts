@@ -699,7 +699,7 @@ it('未满一项的滞回量向上取整，到第二个人才触发淘汰', asyn
   await service.observePerson('p', 'u2');
   expect(await service.isOverQuota(quota)).toBe(true);
 });
-it('削弱关系保留最小非零权重和对应记录', async () => {
+it('削弱关系保留最小非零权重', async () => {
   const { service } = await setup();
   const person = await service.observePerson('p', 'u');
   const event = await service.createEvent({ sessionScope: 's', title: '样本', evidence: [] });
@@ -716,10 +716,7 @@ it('削弱关系保留最小非零权重和对应记录', async () => {
     reason: '证据不足',
   });
   expect(updated.to).toBe(0.001);
-  expect((await service.loadAll()).edges[0]).toMatchObject({
-    weight: 0.001,
-    weightHistory: [{ to: 0.001, action: 'weaken' }],
-  });
+  expect((await service.loadAll()).edges[0]).toMatchObject({ weight: 0.001 });
 });
 it('提取项为 null 时按整批格式错误处理，重取有效内容后再写入', async () => {
   const { service, calls, extract } = await setup(() =>

@@ -767,6 +767,7 @@
 - @aalis/plugin-tools：`background_output` 取的是连着的一整段：输出，后面接着结束的任务的工具结果，`after` 与 `end` 连着数。放不进单条工具结果的上限时先给前面一段，`end` 写给到的位置，加 `hint` 写明接着取，再长的结果也取得到末尾；结果里的图跟结果的开头给一次，很长的最后一行与原因照同样的字数截。`end` 与 `truncated` 排在输出前面。原先整份交回，后半截连同 `end` 与结果一起截掉：她不知道看到了哪里、从哪里接着取，也看不到命令的结果；结果自己就超过上限的，后半截怎么取都看不到。
 - @aalis/plugin-user-relation、@aalis/plugin-tool-search：关系图工具与 `search_tools` 的一页放不进单条工具结果的上限时少给几条（至少一条），写明的下一页位置跟着往前，接着取不漏。原先照条数给，结果的后半截被截掉：中间几条她看不到，翻到下一页也没有；`search_tools` 还把截掉的工具算作已发现，再搜到时不给参数定义。
 - @aalis/plugin-user-relation：整理时有的事件对路径太多、重复事件的候选可能没列全的，`/relation consolidate`、`/relation maintain` 与 `/relation consolidation-status` 的回执多一句写明，与 `/relation event-duplicates` 一致。原先只写候选几对、合并几个，看着像都找过了。
+- @aalis/plugin-user-relation：改名与调权重的来历记一行审计日志，与删除、合并一样；节点与边上不再存 `nameHistory`、`weightHistory`。
 - @aalis/plugin-user-relation：整理或事件查重途中清空了关系图的，照常收尾：不再写入，也不再问模型、不再算向量。原先看清空落在哪一步，有的照常收尾，有的报「关系图已清空或来源会话已删除，取消写入」、指令回失败；剩下的候选照样一对一对问完模型。
 - @aalis/plugin-user-relation：整理关系图时各步共用一份图，改过图或等过模型的一步之后才重读，读之前让出；推断共同父实体时判否的一簇不再读图，判是的一簇只读一次。原先每簇读一遍整图，判是的另按成员数各读一遍：接近默认上限的图上，这一步一口气占住进程约 5 秒，别的会话的收发跟着停。
 - @aalis/plugin-user-relation：几个会话的提取先后写完、都看到图超过配额时，提取之后的整理与淘汰只跑一份，没跑完时后写完的不再起。原先各自起一次，同一批候选各问一遍模型。
