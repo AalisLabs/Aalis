@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { BUILTIN_THEMES, DEFAULT_THEMES } from '@aalis/api-webui';
 import { createContext, memo, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { Button } from '../components/Button';
 import { tr } from '../language';
@@ -13,7 +14,7 @@ import frameScript from './mermaid-frame?worker&url';
 // - 框架与页面在同一个线程上，画的途中停不下来。源码里一个很大的数就能让 Mermaid 画不完，把页面卡死，所以正在画的记在浏览器里：
 //   再打开时那张先不画，显示源码，由人点了再画。
 // 颜色与字体每次渲染时从当前主题取，换主题后重画。图自己选的配色不作数：Mermaid 照它写的几种推别的，推出来的常有字与底一个颜色的。给某个
-// 框、某条线、某一段单独写的照它写的，它们配着别的底写，画出来看不清的字、看不见的线与点由框架换一种颜色。
+// 框、某条线、某一段单独写的照它写的，它们多半配着白底黑字写：深色主题下这样的图整张按浅色主题画、垫浅色的底
 // 所在的消息还在输出时源码没写完，只显示源码，输出完再画
 
 /** 所在的消息正在输出 */
@@ -28,8 +29,8 @@ interface MermaidApi {
   mix(color: string, other: string, percent: number): string;
   /** 写错的抛错；config 是图自己写的配置 */
   parse(source: string): Promise<{ config: ChartConfig }>;
-  /** 照这份配置画一张图，交回 SVG。看不清的字、看不见的线与点照图底 paper 与正文色 ink 换了颜色 */
-  render(source: string, config: Record<string, unknown>, paper: string, ink: string): Promise<string>;
+  /** 照这份配置画一张图，交回 SVG */
+  render(source: string, config: Record<string, unknown>): Promise<string>;
 }
 
 const FRAME_POLICY = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'";
@@ -89,7 +90,7 @@ const THEME_TOKENS = {
   sequenceNumberColor: '--color-bg',
   // 架构图的分组框：缺省是黑色
   archGroupBorderColor: '--color-border-control',
-  // 事件图的泳道与白底的框：缺省是近白的底与边。框里的字是黑的，框的底留着缺省的浅色
+  // 事件图的泳道与白底的框：缺省是近白的底与边。框的底留着缺省的浅色，里面的字见 themeCSS
   emSwimlaneBackgroundOdd: '--color-bg-side',
   emSwimlaneBackgroundStroke: '--color-border-control',
   emUiStroke: '--color-border-control',
@@ -100,11 +101,11 @@ const THEME_TOKENS = {
 /** 由浏览器写成 rgb：主题收的写法比 Mermaid 认的多（如不带百分号的 hsl） */
 const toRgb = (color: string) => Object.assign(new Option().style, { color }).color;
 
-/** 主题里的颜色 */
-const themeColors = (page: CSSStyleDeclaration): Record<string, string> =>
+/** 主题里的颜色，take 取一个令牌的值 */
+const themeColors = (take: (token: string) => string): Record<string, string> =>
   Object.fromEntries(
     Object.entries(THEME_TOKENS)
-      .map(([name, token]) => [name, toRgb(page.getPropertyValue(token))])
+      .map(([name, token]) => [name, toRgb(take(token))])
       .filter(([, color]) => color),
   );
 
@@ -204,14 +205,23 @@ function draw(chart: string, isAsked: boolean): Promise<string | undefined> {
   return url;
 }
 
+/** 默认的浅色主题 */
+const LIGHT: Record<string, string> = BUILTIN_THEMES[DEFAULT_THEMES.light].colors;
+
+/**
+ * 颜色配着白底写的：自己写了样式、选了主题、圈出了一段的，与 Mermaid 写死了颜色的 C4 图、Wardley 图。只看源码里有没有这些词，认多了
+ * 只是那张图是浅色的
+ */
+const COLORED = /style|classDef|theme|color|^\s*(?:(?:rect|box)\s|C4|wardley)/im;
+
 async function toImage(mermaid: MermaidApi, chart: string): Promise<string> {
   const { config } = await mermaid.parse(chart);
   const page = getComputedStyle(document.documentElement);
   const isDark = page.colorScheme === 'dark';
-  const colors = themeColors(page);
-  const { background, textColor } = colors;
-  const svg = await mermaid.render(chart, settings(mermaid, colors, isDark, config), background, textColor);
-  return imageUrl(svg);
+  const isOnLight = isDark && COLORED.test(chart);
+  const colors = themeColors(token => (isOnLight ? LIGHT[token] : page.getPropertyValue(token)));
+  const svg = await mermaid.render(chart, settings(mermaid, colors, isDark && !isOnLight, config));
+  return imageUrl(svg, isOnLight ? colors.background : '');
 }
 
 function settings(mermaid: MermaidApi, colors: Record<string, string>, darkMode: boolean, config: ChartConfig) {
@@ -227,6 +237,8 @@ function settings(mermaid: MermaidApi, colors: Record<string, string>, darkMode:
     themeCSS: [
       // 跟着字色走的线（甘特图的刻度）与没给颜色的字，当图片显示时没有页面的颜色可用
       `& { color: ${textColor} }`,
+      // 事件图的框是写死的浅色，深色主题下里面的字也用深的
+      `.em-box { color: ${LIGHT['--color-text']} }`,
       // 标签是装在量好的框里的 HTML：图片里排字的倍率与框架里不同，字宽差一点时不裁掉
       'foreignObject { overflow: visible }',
       `:is(${HARD_STROKES}) { stroke: ${lineColor} }`,
@@ -250,9 +262,10 @@ function settings(mermaid: MermaidApi, colors: Record<string, string>, darkMode:
   };
 }
 
-/** 画好的 SVG 写成能单独当图片的 data: 地址 */
-function imageUrl(html: string): string {
+/** 画好的 SVG 写成能单独当图片的 data: 地址；paper 是另垫的底，没给的透出界面的 */
+function imageUrl(html: string, paper: string): string {
   const svg = new DOMParser().parseFromString(html, 'text/html').querySelector('svg') as SVGSVGElement;
+  svg.style.background = paper;
   // 图自己写的宽是 100%，当图片时没有外面可比：按画布的大小给
   const [, , width, height] = (svg.getAttribute('viewBox') ?? '').split(' ');
   svg.setAttribute('width', width);

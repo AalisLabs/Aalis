@@ -10,14 +10,12 @@ import { bundleFrame, client, serveMermaid } from './mermaid-frame.js';
 // Mermaid 图（画图的脚本打包成一份，跑在画图的框架里，里面是真的 Mermaid）：图的源码不可信，自带的样式、链接与图片地址都不进页面，画的途中也不进；画好的
 // 当一张图片显示，合 XML 的写法，带着图里的字、大小与页面的字体，替代文字是源码。
 // jsdom 不排版，也没有 Mermaid 在框架里用的几样：补上量尺寸的几个方法、规整样式的样式表与认不认 MathML 看的那个类；要画布的图
-// （思维导图、架构图）画不了。看不清的字怎样换见 test/e2e-webui/mermaid.test.ts
+// （思维导图、架构图）画不了
 // ════════════════════════════════════════════════════════════
 
 const FRAME_SCRIPT = bundleFrame();
 /** 量过宽的 HTML 标签里写着的字 */
 const measured: string[] = [];
-/** 每画一次，交给画图脚本的图底与正文色 */
-const drawnOn: string[][] = [];
 
 /** 真的浏览器把给它的样式规整一遍，这里原样交回 */
 class PlainStyleSheet {
@@ -39,6 +37,8 @@ serveMermaid(frame => {
     CSSStyleSheet: PlainStyleSheet,
     MathMLElement: view.Element,
   });
+  // Safari 到 17 才有，画图的脚本自己补上
+  Reflect.deleteProperty((view as unknown as typeof globalThis).URL, 'canParse');
   Object.assign(view.SVGElement.prototype, {
     getBBox: () => ({ x: 0, y: 0, width: 40, height: 20 }),
     getScreenCTM: () => ({ a: 1 }),
@@ -57,13 +57,6 @@ serveMermaid(frame => {
   const script = view.document.createElement('script');
   script.textContent = FRAME_SCRIPT;
   view.document.body.append(script);
-  type Render = (chart: string, config: unknown, paper: string, ink: string) => Promise<string>;
-  const { mermaid } = view as unknown as { mermaid: { render: Render } };
-  const { render } = mermaid;
-  mermaid.render = (chart, config, paper, ink) => {
-    drawnOn.push([paper, ink]);
-    return render(chart, config, paper, ink);
-  };
 });
 
 const FONT = '"占位黑体", sans-serif';
@@ -242,6 +235,11 @@ describe('画好的图片', () => {
     expect(svg.querySelector('style')?.textContent).toContain(`#${svg.id}{font-family:"占位黑体",sans-serif`);
   });
 
+  it('Safari 16.4 至 16.6 没有 URL.canParse：带网址的图照样画得出', async () => {
+    const svg = picture(await draw('flowchart TD\n  A[甲]\n  click A href "https://a.example/login"'));
+    expect(words(svg)).toEqual(['甲']);
+  });
+
   it('字比量好的框宽一点时不裁掉', async () => {
     const svg = picture(await draw('flowchart TD\n  A[甲]'));
     expect(svg.querySelector('style')?.textContent).toContain(`#${svg.id} foreignObject{overflow:visible;}`);
@@ -353,19 +351,34 @@ describe('画好的图片', () => {
   const [DARK, LIGHT] = [BUILTIN_THEMES['aalis-dark'], BUILTIN_THEMES['calm-light']];
   it.each([
     ['深色主题下没写颜色的', DARK, ''],
-    ['深色主题下写了浅底的', DARK, '  style A fill:#e1f5fe'],
     ['浅色主题下写了深底的', BUILTIN_THEMES['brand-light'], '  style A fill:#1a237e'],
   ])('用界面的颜色画，透出界面的底，写了的颜色照写的：%s', async (_what, theme, style) => {
     wear(theme);
-    drawnOn.length = 0;
     const { svg, css } = await look(`flowchart TD\n  A[甲] -->|线| B[乙]\n${style}`);
-    const [paper, ink] = (['--color-bg', '--color-text'] as const).map(token => channels(theme.colors[token]));
     expect(svg.getAttribute('style')).not.toContain('background');
-    expect(channels(filled(css, '#chart', 'color'))).toEqual(ink);
-    expect(drawnOn.map(pair => pair.map(channels))).toEqual([[paper, ink]]);
+    expect(channels(filled(css, '#chart', 'color'))).toEqual(channels(theme.colors['--color-text']));
     // 线上的字垫的底，Mermaid 分深浅推
     expect(contrast(filled(css, '.edgeLabel', 'background-color'), theme.colors['--color-bg'])).toBeLessThan(1.3);
     if (style) expect(svg.querySelector('.node rect')?.getAttribute('style')).toContain(style.split('style A ')[1]);
+  });
+
+  it.each([
+    ['一个框', 'flowchart TD\n  A[甲]\n  style A fill:#e1f5fe'],
+    ['一组框', 'classDiagram\n  class 甲\n  classDef hot fill:#f9f\n  cssClass "甲" hot'],
+    ['一条线', 'flowchart TD\n  A --> B\n  linkStyle 0 stroke:#333'],
+    ['几个字', 'flowchart TD\n  A["<font color=navy>甲</font>"]'],
+    ['一段', 'sequenceDiagram\n  rect rgb(191, 223, 255)\n    A->>B: 好\n  end'],
+    ['一组', 'sequenceDiagram\n  box LightBlue 组\n    participant A\n  end\n  A->>A: 好'],
+    ['C4 图', 'C4Context\n  Person(a, "甲")\n  Person(b, "乙")\n  Rel(a, b, "用")'],
+    ['Wardley 图', 'wardley-beta\ntitle A\nanchor B [0.9, 0.6]\ncomponent C [0.4, 0.3]\nB -> C'],
+    ['选了配色', '%%{init: {"theme": "forest"}}%%\nflowchart TD\n  A[甲]'],
+  ])('深色主题下，颜色配着白底写的图整张按浅色主题画，垫浅色的底：%s', async (_what, chart) => {
+    wear(LIGHT);
+    const light = await look(chart);
+    wear(DARK);
+    const { svg, css } = await look(chart);
+    expect(channels(svg.style.background)).toEqual(channels(LIGHT.colors['--color-bg']));
+    expect(css).toBe(light.css);
   });
 
   it('几张图一起画，各用各的配置', async () => {
@@ -485,6 +498,7 @@ describe('画好的图片', () => {
     const boxes = events.svg.querySelectorAll('.em-box rect');
     expect(boxes).toHaveLength(5);
     for (const box of boxes) {
+      texts.push(['框里的字', contrast(filled(events.css, '.em-box', 'color'), painted(box))]);
       shapes.push(['框', Math.max(contrast(painted(box), under), contrast(painted(box, 'stroke'), under))]);
     }
 
