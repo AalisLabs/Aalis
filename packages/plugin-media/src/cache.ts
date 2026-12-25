@@ -45,7 +45,7 @@ export interface DescriptionSlot {
 }
 
 /** 取到的一份内容：data 是下载到的字节，或就地能读的来源；file:// 地址没有 hash（没有按流读它的办法），不进缓存 */
-export interface Content {
+interface Content {
   data: string | Uint8Array;
   hash?: string;
 }

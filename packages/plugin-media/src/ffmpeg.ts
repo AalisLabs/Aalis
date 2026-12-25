@@ -14,10 +14,12 @@ import { detectMediaFormat, FILE_HEAD_BYTES, isAnimatedImage, type MediaFormatNa
 import { getMediaRuntime } from './runtime.js';
 import { safeFetchBuffer } from './safe-fetch.js';
 
-/** 要抽帧的媒体：视频容器，或多帧的 GIF、APNG 与动态 WebP；单帧的 GIF 与别的图片按静图。扩展名与写着的类型都不看 */
-export function needsFrames(bytes: Uint8Array): boolean {
-  return detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.kind === 'video' || isAnimatedImage(bytes);
-}
+/** 内容是视频：扩展名与写着的类型都不看 */
+export const isVideo = (bytes: Uint8Array): boolean =>
+  detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.kind === 'video';
+
+/** 要抽帧的媒体：视频容器，或多帧的 GIF、APNG 与动态 WebP；单帧的 GIF 与别的图片按静图 */
+export const needsFrames = (bytes: Uint8Array): boolean => isVideo(bytes) || isAnimatedImage(bytes);
 
 /** 读到的字节写成内联数据；不给类型时按文件头认，认不出的写 application/octet-stream */
 export function dataUrl(bytes: Uint8Array, mime?: string): string {
@@ -63,17 +65,21 @@ export async function readSourceBytes(
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   if (typeof data !== 'string') return data;
+  let bytes: Uint8Array;
   try {
     const payload = inlineBase64(data);
     if (payload) return Buffer.from(payload, 'base64');
-    if (data.startsWith('file://')) return await getMediaRuntime().proc.readExternalFile(data);
-    if (isWebUrl(data)) return await safeFetchBuffer(data, signal);
-    if (isStorageUri(data)) return (await getMediaRuntime().storage.readFile(data)) as Uint8Array;
-    throw new Error('来源不是能读的地址或内联数据');
+    if (data.startsWith('file://')) bytes = await getMediaRuntime().proc.readExternalFile(data);
+    else if (isWebUrl(data)) bytes = await safeFetchBuffer(data, signal);
+    else if (isStorageUri(data)) bytes = (await getMediaRuntime().storage.readFile(data)) as Uint8Array;
+    else throw new Error('来源不是能读的地址或内联数据');
   } catch (err) {
     signal?.throwIfAborted();
     throw new SourceUnread(what, data, err);
   }
+  // 存储与本机文件读的途中不看信号：中止之后才读到的不再往下交给模型
+  signal?.throwIfAborted();
+  return bytes;
 }
 
 export function selectFrameIndices(totalFrames: number, maxFrames: number): number[] {
@@ -170,17 +176,6 @@ async function convertAudio(filePath: string, signal: AbortSignal, format: 'mp3'
 export async function extractAudioTrack(filePath: string, signal: AbortSignal): Promise<string | null> {
   const audio = await convertAudio(filePath, signal, 'mp3');
   return audio && `data:audio/mpeg;base64,${audio}`;
-}
-
-/** 视频里有没有音轨；查不出的按有算 */
-export async function hasAudioTrack(filePath: string, signal: AbortSignal): Promise<boolean> {
-  const args = ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', filePath];
-  try {
-    const { stdout } = await getMediaRuntime().proc.execFile('ffprobe', args, { timeout: 30000, signal });
-    return stdout.trim() !== '';
-  } catch {
-    return true;
-  }
 }
 
 /** 转成 16 kHz 单声道无损 WAV，返回纯 base64。失败时返回 null，中止时抛中止原因。 */

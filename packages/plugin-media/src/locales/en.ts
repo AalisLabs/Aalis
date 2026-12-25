@@ -7,7 +7,7 @@ export default defineLocale<Source>()({
   groupSummary: 'Look at images, transcribe audio and video, rewrite image descriptions',
   recognitionTimeoutMsLabel: 'Attachment recognition time limit (ms)',
   recognitionTimeoutMsDescription:
-    'Background image, audio and video recognition share a deadline from the start of message processing. Foreground image recognition reuses background work with the same model. A separate run gets its own deadline. At the deadline, the service stops waiting for image storage, keeps cached descriptions and marks unfinished recognition as failed. The image tool is exempt. The instance fails to start unless this is a positive integer.',
+    'Background image, audio and video recognition share a deadline from the start of message processing. Foreground image recognition reuses background work with the same model. A separate run gets its own deadline. At the deadline, cached descriptions are still used and unfinished recognition is marked as failed. The image tool is exempt. The instance fails to start unless this is a positive integer.',
   visionModeLabel: 'How images are seen',
   visionModeAuto:
     "Auto: the original image goes to this turn's main model when it is registered as able to see images, otherwise the vision model writes a description",

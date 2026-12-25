@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import type { SessionAttachmentsService } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -17,7 +16,7 @@ import type { App } from '../../packages/core/src/index.js';
 import { DescriptionCache } from '../../packages/plugin-media/src/cache.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
-import { MediaServiceImpl, VIDEO_FAILURE_TEXTS } from '../../packages/plugin-media/src/service.js';
+import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -76,11 +75,8 @@ const cfg = (maxTokens = 300): MediaConfigResolved => ({
   contextHistory: { enabled: false, maxMessages: 0 },
 });
 
-/** 识图模型 `p/eye` 回 description；存储里的图读出来都是一张 PNG，写入的地址记进 written */
-let written: string[] = [];
-beforeEach(() => {
-  written = pngMediaRuntime();
-});
+/** 识图模型 `p/eye` 回 description；存储里的图读出来都是一张 PNG */
+beforeEach(() => void pngMediaRuntime());
 
 function makeSvc(description = '猫在沙发上'): { svc: MediaServiceImpl; describeCount: () => number } {
   let n = 0;
@@ -180,8 +176,6 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
   let video: string;
   let seq = 0;
   let files: Map<string, Uint8Array>;
-  /** ffprobe 找音轨（-select_streams a）时的回答 */
-  let audioStreams: () => string;
   const see = vi.fn(() => '画面');
   const hear = vi.fn(() => '声音');
   const descriptions = new DescriptionCache(logger);
@@ -215,10 +209,6 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
     hear.mockReset().mockReturnValue('声音');
     video = `data:video/mp4;base64,${Buffer.from(`half-${seq++}`).toString('base64')}`;
     files = videoFiles();
-    audioStreams = () => '1\n';
-    getMediaRuntime().proc.execFile = (async (cmd: string, args: string[]) => ({
-      stdout: cmd === 'ffprobe' && args[args.indexOf('-select_streams') + 1] === 'a' ? audioStreams() : '1',
-    })) as never;
   });
 
   it.each<[string, () => void, string]>([
@@ -228,17 +218,6 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
         hear.mockImplementationOnce(() => {
           throw new Error('503');
         }),
-      '画面',
-    ],
-    ['有音轨但没抽出来', () => files.delete(AUDIO), '画面'],
-    [
-      '音轨没抽出来，有没有音轨也查不出',
-      () => {
-        files.delete(AUDIO);
-        audioStreams = () => {
-          throw new Error('ffprobe 出错');
-        };
-      },
       '画面',
     ],
     ['识图没返回内容', () => see.mockReturnValueOnce(''), '声音'],
@@ -253,13 +232,7 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
 
   it.each<[string, () => void]>([
     ['没有人声', () => hear.mockReturnValue('')],
-    [
-      '没有音轨',
-      () => {
-        files.delete(AUDIO);
-        audioStreams = () => '';
-      },
-    ],
+    ['没有音轨', () => files.delete(AUDIO)],
   ])('describeVideo：%s的照样进缓存', async (_, silent) => {
     const svc = make();
     silent();
@@ -352,25 +325,6 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
     expect(see).toHaveBeenCalledTimes(2);
   });
 
-  it('到达识别：图片附件的内容是视频，听语音的模型空响应、识图期间提供者撤下的那次都不进缓存', async () => {
-    const data = (name: string) =>
-      `data:image/gif;base64,${Buffer.concat([MP4, Buffer.from(name)]).toString('base64')}`;
-    files.set(AUDIO, MP3);
-    const model = modelEar();
-    hear.mockReturnValueOnce('');
-    expect(await arrive(model, data('空响应'))).toBe('画面');
-    expect(await arrive(model, data('空响应'))).toBe('画面\n声音');
-
-    const { svc, withdraw, restore } = reloadable();
-    see.mockImplementationOnce(() => {
-      withdraw();
-      return '画面';
-    });
-    expect(await arrive(svc, data('撤下'))).toBe('画面');
-    restore();
-    expect(await arrive(svc, data('撤下'))).toBe('画面\n声音');
-  });
-
   it('到达识别：一条消息里有两段视频，识别第一段期间才有能转写的处理器：两段都只看画面', async () => {
     const { svc, withdraw, restore } = reloadable();
     withdraw();
@@ -384,14 +338,11 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
     expect(hear).not.toHaveBeenCalled();
   });
 
-  it('到达识别：动图的帧交了、识图没返回内容，退回整图的描述照交、不进缓存', async () => {
-    files.delete(AUDIO);
-    audioStreams = () => '';
+  it.each(['到达识别', 'describeImage'])('%s：动图的帧交了、识图没返回内容，退回整图', async path => {
     const svc = make();
-    see.mockReturnValueOnce('').mockReturnValueOnce('整图').mockReturnValue('动图');
+    see.mockReturnValueOnce('').mockReturnValueOnce('整图');
     const data = `data:image/gif;base64,${Buffer.from(gif(2)).toString('base64')}`;
-    expect(await arrive(svc, data)).toBe('整图');
-    expect(await arrive(svc, data)).toBe('动图');
+    expect(await (path === '到达识别' ? arrive(svc, data) : svc.describeImage(data))).toBe('整图');
   });
 
   it('到达识别：没有 ffmpeg、动图抽不出帧时，退回整图的描述照样进缓存', async () => {
@@ -406,9 +357,9 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
   });
 });
 
-// 失败说明与工具说明写给模型看，不点名某个平台：媒体也可能来自别的适配器或工具
+// 工具说明写给模型看，不点名某个平台：媒体也可能来自别的适配器或工具
 describe('说明不点名平台', () => {
-  it('视频失败说明与三个媒体工具的说明都不点名平台', () => {
+  it('三个媒体工具的说明都不点名平台', () => {
     const definitions: RegisteredTool['definition'][] = [];
     registerMediaTools(
       {
@@ -428,29 +379,20 @@ describe('说明不点名平台', () => {
       'transcribe_audio',
       'update_image_description',
     ]);
-    for (const text of [...Object.values(VIDEO_FAILURE_TEXTS), ...definitions.map(d => JSON.stringify(d))]) {
-      expect(text).not.toMatch(/onebot/i);
-    }
+    expect(JSON.stringify(definitions)).not.toMatch(/onebot/i);
   });
 });
 
-// 「来源 → 落盘 ref」别名：非内容寻址的来源串（内联的 base64 data URI）
-// 本身不含内容哈希，落盘后才有内容寻址路径。落盘时登记一次别名，此后按原始来源串
-// 读写描述都落到落盘 ref 的内容哈希键上——引用消息只拿到原始来源串时照样命中，
-// 同一张图换来源进来也不重认。
-describe('来源 → 落盘 ref 别名', () => {
-  it('引用消息带原始图片 URL 时命中已有描述', async () => {
+// 同一张图以别的写法、经别的网址再来时命中同一条描述：引用消息只拿到原始网址，由落盘方登记它的内容
+describe('同一张图换了来源', () => {
+  it('先以内联数据来、再以存储地址来的同一张图：不再识别', async () => {
     const { svc, describeCount } = makeSvc();
     const bytes = Buffer.concat([PNG_BYTES, Buffer.from('alias')]);
     const sourceUrl = `data:image/png;base64,${bytes.toString('base64')}`;
     const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 
-    // 到达路径：识别一次 + 落盘（落盘处登记别名）
     await svc.processMessage(msgWith(sourceUrl));
     expect(describeCount()).toBe(1);
-    expect(written.includes(`attachments:/onebot_t_group_1/image.${hash}.png`), '落进会话附件，文件名带内容哈希').toBe(
-      true,
-    );
 
     // 同一张图换来源（适配器已落盘的存储地址）、换会话再进来：模型零新调用
     const second = await svc.processMessage({
@@ -505,33 +447,6 @@ describe('内联图的缓存键是内容的摘要', () => {
     expect(await svc.describeImage(dataUrlOf(bytes))).toBe('猫在沙发上');
     expect(describeCount()).toBe(1);
     expect(keysWith(bytes)).toEqual([]);
-    expect(Math.max(...describedKeyLengths())).toBeLessThan(100);
-  });
-
-  it('消息里内联的图：落盘时登记的别名与没落成盘时记下的描述都不带图的内容，同一张图再来命中', async () => {
-    const landed = bigPng();
-    const { svc: landing } = makeSvc();
-    await landing.processMessage(msgWith(dataUrlOf(landed)));
-    expect(written.length, '落进了会话附件').toBe(1);
-    expect(keysWith(landed)).toEqual([]);
-
-    let seen = 0;
-    const unlanded = bigPng();
-    const caps = {
-      ...recognitionCaps(logger, {
-        see: () => {
-          seen++;
-          return '猫在沙发上';
-        },
-      }),
-      attachments: ref<SessionAttachmentsService>(),
-    };
-    const svc = new MediaServiceImpl(caps, cfg());
-    await svc.processMessage(msgWith(dataUrlOf(unlanded)));
-    const again = await svc.processMessage(msgWith(dataUrlOf(unlanded)));
-    expect(again.items[0].description).toContain('猫在沙发上');
-    expect(seen, '没落成盘的同一张图第二次命中').toBe(1);
-    expect(keysWith(unlanded)).toEqual([]);
     expect(Math.max(...describedKeyLengths())).toBeLessThan(100);
   });
 

@@ -12,16 +12,15 @@ import type {
   MediaProcessReport,
   MediaService,
   ProcessMessageOptions,
-  SessionAttachmentsService,
   TranscribeOptions,
   TurnImages,
 } from '@aalis/api-media';
-import { inlineBase64, settleBy } from '@aalis/api-media';
+import { inlineBase64, type SessionAttachmentsService, settleBy } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
 import { isStorageUri, isWebUrl, withoutLocations } from '@aalis/api-storage';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
 import { asText, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import type { IncomingMessage, MessageAttachment, SessionStepMessage, TimeSpan } from '@aalis/schema-message';
+import type { IncomingMessage, MessageAttachment, SessionStepMessage } from '@aalis/schema-message';
 import {
   ATTACHMENT_REF_KINDS,
   AttachmentRefKind,
@@ -35,7 +34,6 @@ import { completeImageSize, type MediaFormatName } from '@aalis/util-file-signat
 
 import {
   AUDIO_VARIANT,
-  type Content,
   type DescriptionCache,
   type DescriptionSlot,
   VIDEO_ASR_VARIANT,
@@ -47,7 +45,7 @@ import {
   extractAudioTrack,
   extractFrames,
   getFrameCount,
-  hasAudioTrack,
+  isVideo,
   materializeAttachment,
   materializeBytes,
   needsFrames,
@@ -70,18 +68,13 @@ import {
 import { DEFAULT_MAX_BYTES } from './safe-fetch.js';
 import { t } from './texts.js';
 
+type ReportItem = MediaProcessReport['items'][number];
+
 /** 这条消息带图 */
 const hasImage = (msg: IncomingMessage): boolean => msg.attachments?.some(a => a.kind === 'image') === true;
 
 /** 附件取不到或识别失败（含识别返回空串）时写进描述位的实话 */
 const UNRECOGNIZED = '获取或识别失败，内容未知';
-
-/** 视频取不到、抽不出关键帧，或只转写音轨而没有转写出文字时写进描述位的说明（给模型看），不进描述缓存 */
-export const VIDEO_FAILURE_TEXTS = {
-  noUrl: '[视频] 来源没有给出视频文件地址，无法获取内容',
-  noFrames: '[视频] 已收到视频文件但未能抽取关键帧或音轨（可能缺少 ffmpeg/ffprobe，或视频解码失败）',
-  noSpeech: '[视频] 画面没有识别，声音里没有转写出文字（可能没有音轨或没有人声）',
-} as const;
 
 /** 能描述图片的识图处理器 */
 type ImageDescriber = MediaProcessor & Required<Pick<MediaProcessor, 'describe'>>;
@@ -92,10 +85,10 @@ type AsrProcessor = Listener & { model: string };
 /** 描述缓存里「识别它的」怎么写听语音的一方：能听语音的模型，名字里就有是哪个；语音识别服务的另写上模型 */
 const listenerId = (p: Listener | AsrProcessor) => ('model' in p ? `${p.name}#${p.model}` : p.name);
 
-/** 工具交回具体原因，公开的转写接口用 undefined 表示没有文字。 */
-class NoTranscript extends Error {}
-/** 语音识别服务回了空文字：没有人声。模型的空响应不是（见 docs/services/media.md 第 7 节） */
-class NoSpeech extends NoTranscript {}
+/** 没有文字的具体原因：写进描述位，工具也照实交回；公开的转写接口用 undefined 表示没有文字 */
+class NoText extends Error {}
+/** 语音识别服务回了空文字：没有人声，不算出错。模型的空响应不是（见 docs/services/media.md 第 7 节） */
+class NoSpeech extends NoText {}
 
 /** 识别出的文字。cacheable 为假的不进描述缓存，下次照样识别；reused 是用了描述缓存里的，没有识别 */
 type Recognized = { text: string; cacheable: boolean; reused?: true };
@@ -106,13 +99,6 @@ const RECOGNITION = { image: '识图', video: '视频识别', audio: '语音转�
 /** 日志行写在动作后面的：到达序号与会话，没有的不写；不写正文与昵称 */
 const logWhere = (sessionId: string | undefined, msg: Pick<IncomingMessage, 'arrival'> = {}): string =>
   `${arrivalTag(msg)}${sessionId ? ` | session=${sessionId}` : ''}`;
-
-/**
- * processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试）。画面与音轨里有一段这一次没识别出来时，
- * 文字是另一段的，cacheable 为假；没有音轨、没有人声（NoSpeech）的不算缺。error：抽出了帧或音轨，识图模型没返回内容或转写没成的原因。
- * framed：抽出了帧，识图模型没返回内容
- */
-type VideoResult = Recognized | { failure: string; error?: unknown; framed?: boolean };
 
 /** 看图方式与两个识图模型在一个会话里的生效值（会话设置字段，见 index.ts） */
 export interface VisionSettings {
@@ -139,15 +125,11 @@ interface VideoPlan {
   listener?: Listener;
 }
 
-/** 一次识别 */
+/** 一次识别：中止信号，日志里写明是哪一次的（见 {@link logWhere}）；用不上描述缓存、要识别时调 waits */
 interface RecognitionRun {
   signal: AbortSignal;
-  /** 日志里写明是哪一次的（见 {@link logWhere}） */
   where: string;
-  /** 没有存下的、要等识别模型时调 */
-  working?: () => void;
-  /** 调过 working */
-  waits?: true;
+  waits?: () => void;
 }
 
 /** 这一轮的图怎么看：images 是原图交给主模型，describe 是交识图模型写的描述，reason 是看不了的原因 */
@@ -155,74 +137,56 @@ type VisionRoute = 'images' | 'describe' | { reason: TextRef };
 
 /**
  * 一个附件写进描述位的结果：text 是写进去的话（没有的不写），description 是识别文字、reused 是它用了描述缓存里的（写回附件的
- * description 与 descriptionReused）；识图失败的记原因与引用，前台与后台写回时写法不同。recognition 是识别它的起止，没有识别的没有
+ * description 与 descriptionReused）；识图失败的记原因与引用，前台与后台写回时写法不同
  */
-type Outcome = (
+type Outcome =
   | { text: string | undefined; description?: string; reused?: true }
-  | { failure: string; ref: string | null }
-) & { recognition?: TimeSpan };
+  | { failure: string; ref: string | null };
 
-/** 一部分处理的结果：各附件的描述位结果与报告条目（按附件下标），拿到识别文字的个数 */
+/** 一部分处理的结果：各附件的描述位结果与报告条目（按附件下标）。failed 是有要识别的附件没识别出来，没有人声的不算 */
 interface UnitResult {
   outcomes: Map<number, Outcome>;
-  items: Map<number, MediaProcessReport['items'][number]>;
-  success: number;
+  items: Map<number, ReportItem>;
+  failed: boolean;
 }
 
-/**
- * 一条消息的一部分处理：语音与视频（others），图（images：后台识图，或只落盘写引用），前台识图（front，只在这一轮要识图模型的
- * 描述时有）。各部分同时跑，互不等
- */
+/** 一条消息的一部分处理：语音与视频，或用一个识图模型看图。各部分同时跑，互不等 */
 interface Unit {
   /** 处理完；处理出错时拒绝 */
   done: Promise<UnitResult>;
-  /** 第一次真的要等识别模型时落定（描述现成的、只留引用的、没有能用的模型的不算） */
-  modelWait: Promise<void>;
-  /** 在等它的各个回合里报过的一步：回合 id → 这一步的 id 与开始那次上报（派发完才报结束） */
-  steps: Map<string, { stepId: string; started: Promise<void> }>;
-  /** 已落定：之后不再报开始 */
-  over: boolean;
+  /** 处理完之后的结果 */
+  result?: UnitResult;
+  /** 头一次有描述缓存里没有、要识别的附件时落定：等它的一轮从这时起报一步 */
+  waits: Promise<void>;
+  /** 报过这一步的各个回合 */
+  turns: Set<string>;
   /** 这一步报开始、报完成用的话 */
   texts: { start: TextRef; done: TextRef };
   /** 识图用的模型条目 id（只有识图的部分有）：前台识图与后台这次是同一个模型时共用后台那一次 */
   model?: string;
 }
 
-/** 同一条消息的各部分共用的：附件、识别上下文、落盘 */
-interface Shared {
+/**
+ * 识别的是哪条消息：attachments 是开始那一刻的附件清单，内联交来的图存成会话附件的，地址记在它的 ref 上；context 是交给识别模型的
+ * 近期聊天，没开、没有时为 undefined；unstored 是存不下的图与原因
+ */
+interface Arrived {
   msg: IncomingMessage;
   attachments: MessageAttachment[];
-  /** 交给识别模型的近期聊天：没开、构造失败时为 undefined。带了它的描述只在本会话复用（见 cache.ts） */
   context: Promise<string | undefined>;
-  /** 落盘第 i 个附件（同一个附件只落一次），交回写进描述位的引用：正文里已有的不再写，为 null */
-  land: (i: number, within: AbortSignal) => Promise<string | null>;
-  /** 内联数据落了盘的地址：写回时补到附件的 ref 上，存档的附件清单按它记（不读描述） */
-  landed: Array<string | undefined>;
+  unstored: Promise<Map<MessageAttachment, Error>>;
 }
 
-/** 处理落定的一种：共用的、语音视频与识图两部分的结果、交给调用方的报告（同一种落定交同一份） */
-interface Settled {
-  shared: Shared;
-  others: UnitResult;
-  images: UnitResult;
-  report: MediaProcessReport;
-}
-
-/** 一条消息的那一次处理 */
-interface Recognition {
-  msg: IncomingMessage;
-  /** 各部分共用调用时的附件清单 */
-  shared: Promise<Shared>;
+/**
+ * 一条消息的那一次处理：语音与视频（others），图（images：后台识图，或只写引用），前台识图（front，只在这一轮要识图模型的描述时
+ * 有）。记在消息对象上，展开拷贝带着同一份
+ */
+interface Recognition extends Arrived {
   others: Unit;
   images: Unit;
-  /** 后台处理和事件派发结束后落定 */
-  background: Promise<Settled>;
-  /** 前台识图与它连同语音视频的落定 */
-  front?: { unit: Unit; settled: Promise<Settled> };
-  /** 前台落定后，随描述一起传给此后展开的拷贝。 */
-  frontSettled?: true;
-  /** 调过 processMessage 的各个对象各自拿到的：先把结果写回这个对象，再交出报告；后台、前台各一份 */
-  copies: Record<Role, WeakMap<IncomingMessage, Promise<MediaProcessReport>>>;
+  front?: Unit;
+  /** 后台处理的报告，发过 media:processed 之后交出 */
+  report: Promise<MediaProcessReport>;
 }
 
 /** 记着处理的消息对象：键是服务实例各自的符号（见 MediaServiceImpl 的 recognitionKey） */
@@ -275,8 +239,8 @@ function outcomeText(outcome: Outcome, role: Role): string | undefined {
 }
 
 /**
- * 调度器用到的能力。llm / asr 是 processor 池的两个来源；memory 供识别上下文取历史；attachments 存内联交来的图（缺席时这些图
- * 存不下，按落盘失败记）。四者都可缺席（各自路径降级）。
+ * 调度器用到的能力。llm / asr 是 processor 池的两个来源；memory 供识别上下文取历史；attachments 存内联交来的图。四者都可缺席（各自
+ * 路径降级）。
  * lifecycle 给本插件这次激活的中止信号：来消息即识别是本插件自己发起的处理，下载、ffprobe、ffmpeg 与模型调用接它；替调用方做的
  * （transcribe、describeImage、describeVideo 等）把调用方的信号与它合起来（见 callSignal）。停用时这些都随之停下。
  * visionSettings 交回一个会话（不给时全局层）的看图方式与两个识图模型；platform 是入口平台，只对没有出生平台的会话起作用
@@ -294,9 +258,7 @@ export interface MediaServiceCaps {
 }
 
 export interface MediaConfigResolved {
-  /**
-   * 语音、视频与后台识图共用的时限（毫秒），包括等待内联图落盘。前台复用同模型的后台识图，另起识图时重新计时。
-   */
+  /** 语音、视频与后台识图共用的时限（毫秒）。前台复用同模型的后台识图，另起识图时重新计时。 */
   recognitionTimeoutMs: number;
   vision: {
     /**
@@ -454,7 +416,13 @@ export class MediaServiceImpl implements MediaService {
       // 关了生成描述：不识别，她看到的是引用
       if (!this.cfg.vision.recognizeOnArrival) return {};
       const model = this.visionModel('foreground', settings);
-      if (!('reason' in model)) return { wait: !this.frontSettled(msg) };
+      if (!('reason' in model)) {
+        const recognition = (msg as Recognizing)[this.recognitionKey];
+        if (!recognition?.front?.result) return { wait: true };
+        // 识别途中展开的拷贝还没写回过：说不用等之前先写上
+        this.writeBack(recognition, msg);
+        return { wait: false };
+      }
       reason = model.reason;
     } else reason = route.reason;
     return { note: toSource(t('unviewableNote', { count, reason })) };
@@ -470,7 +438,7 @@ export class MediaServiceImpl implements MediaService {
       return await this.hear({ ...opts, attachment, signal });
     } catch (err) {
       signal.throwIfAborted();
-      if (!(err instanceof NoTranscript)) this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
+      if (!(err instanceof NoText)) this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
       return undefined;
     }
   }
@@ -485,12 +453,12 @@ export class MediaServiceImpl implements MediaService {
 
   private async heard(input: TranscribeInput, run: RecognitionRun): Promise<Recognized> {
     if (this.cfg.audio.mode === 'disabled') {
-      throw new NoTranscript('音频识别已关闭，请在媒体插件的「音频识别」里把「模式」设为「启用」');
+      throw new NoText('音频识别已关闭，请在媒体插件的「音频识别」里把「模式」设为「启用」');
     }
     const listener = this.pickListener();
     if (!listener) {
       this.logger.debug('无音频处理器可用（asr / audio LLM 均未注册）');
-      throw new NoTranscript('没有能转写音频的模型或语音识别服务');
+      throw new NoText('没有能转写音频的模型或语音识别服务');
     }
     const { attachment } = input;
     const slot = input.language
@@ -506,106 +474,65 @@ export class MediaServiceImpl implements MediaService {
     });
   }
 
-  /** 交给 listener 转写，没有文字时抛 {@link NoTranscript} */
+  /** 交给 listener 转写，没有文字时抛 {@link NoText} */
   private async listen(listener: Listener, input: TranscribeInput): Promise<string> {
     const text = await listener.transcribe({ ...input, language: input.language ?? this.cfg.audio.language });
     input.signal.throwIfAborted();
-    if (!text) throw new NoTranscript('识别模型没有返回内容');
+    if (!text) throw new NoText('识别模型没有返回内容');
     return text;
   }
 
   /**
    * 识别一份内容，描述缓存里有的直接用：不识别，来源定得出内容的也不取，时限到了照样用。slot 是缓存里的哪一条，不读写缓存的不给。
-   * 没有时按 recognize 识别取到的内容，成了的记下（cacheable 为假、内容定不出的不记）。用了存下的记一行日志
+   * 没有时按 recognize 识别取到的内容，成了的记下（cacheable 为假、内容定不出的不记）。中止时不再等，迟到的结果不用。用了存下的记
+   * 一行日志
    */
-  private async described<R extends VideoResult>(
+  private async described(
     kind: keyof typeof RECOGNITION,
     source: string,
     slot: DescriptionSlot | undefined,
     run: RecognitionRun,
-    recognize: (data: string | Uint8Array) => Promise<R>,
-  ): Promise<R | Recognized> {
-    const { signal } = run;
-    const missed = () => {
-      run.waits = true;
-      run.working?.();
-    };
+    recognize: (data: string | Uint8Array) => Promise<Recognized>,
+  ): Promise<Recognized> {
+    const { signal, where } = run;
     const stored = (hash: string | undefined): Recognized | undefined => {
       const text = slot && hash && this.caps.descriptions.lookup(slot, hash);
       if (!text) return undefined;
-      this.logger.debug(`${RECOGNITION[kind]}命中缓存${run.where}`);
+      this.logger.debug(`${RECOGNITION[kind]}命中缓存${where}`);
       return { text, cacheable: true, reused: true };
     };
-    const saved = stored(this.caps.descriptions.hashOf(source));
-    if (saved) return saved;
-    let content: Content;
-    try {
+    const fresh = async (): Promise<Recognized> => {
       signal.throwIfAborted();
-      content = await settleBy(this.caps.descriptions.read(source, ATTACHMENT_REF_KINDS[kind], signal), signal);
-    } catch (err) {
-      missed();
-      throw err;
-    }
-    const { data, hash } = content;
-    const same = stored(hash);
-    if (same) return same;
-    missed();
-    const result = await settleBy(recognize(data), signal);
-    if (slot && hash && 'text' in result && result.cacheable) this.caps.descriptions.remember(slot, hash, result.text);
-    return result;
-  }
-
-  /**
-   * 对入站附件图片进行落盘，返回写进附件引用的存储地址。
-   *
-   * - `data:` URI（内联交来的 base64，入口没先存下的）→ 解码后存成这个会话的附件（来历记这条消息的平台与发来的人）。
-   * - 其它无法处理的格式 → 返回 null（描述仍写入，不含 ref）。
-   * - 落盘失败（磁盘满、没有写权限、会话附件服务不在）→ 抛出，消息以「图片落盘失败」开头：无法识别时调用方整条按失败写，
-   *   还能识别时照常识别、描述不带引用。
-   */
-  private async cacheImageRef(att: MessageAttachment, msg: IncomingMessage): Promise<string | null> {
-    // base64 data URI（入口没先存下、内联交来的图片）
-    const payload = inlineBase64(att.data);
-    if (!payload) return null;
-    const file = { kind: 'image' as const, bytes: Buffer.from(payload, 'base64'), name: att.name };
-    try {
-      return await this.caps.attachments.use.write(msg.sessionId, file, { from: msg.platform, sender: msg.userId });
-    } catch (err) {
-      throw new Error(`图片落盘失败：${toSource(withoutLocations(textOf(err)))}`, { cause: err });
-    }
+      const { data, hash } = await this.caps.descriptions.read(source, ATTACHMENT_REF_KINDS[kind], signal);
+      const same = stored(hash);
+      if (same) return same;
+      const result = await recognize(data);
+      signal.throwIfAborted();
+      if (slot && hash && result.cacheable) this.caps.descriptions.remember(slot, hash, result.text);
+      return result;
+    };
+    const known = stored(this.caps.descriptions.hashOf(source));
+    if (known) return known;
+    run.waits?.();
+    return settleBy(fresh(), signal);
   }
 
   /**
    * 同一条消息在一个实例里只处理一次：记号挂在第一次交来的消息对象上，展开拷贝带着它，一到就记下时开始的处理，判定、输入阶段的
-   * 中间件与归档拿原对象或它的展开拷贝再调时拿到同一次处理（进行中则等它），不重复识别，结果写回各自交来的那个对象。成败都不重来；
-   * 换了实例的照常识别（见 recognitionKey）。后台处理完时，有附件且插件仍在运行才发一次 media:processed。处理被拒时记一条告警，各调用方
-   * 拿到同一次拒绝、接住即可，不各记一条。带 options.turn 的是等它的一轮：给了 acceptsImages 时按看图方式开始前台识图（见
-   * frontOf），这一轮要等的识别还在等模型时，在调用方的异步上下文里报一步（见 reportIn）
+   * 中间件与归档拿原对象或它的展开拷贝再调时拿到同一次处理，不重复识别，结果写回各自交来的那个对象。成败都不重来；换了实例的照常
+   * 识别（见 recognitionKey）。带 options.turn 的是等它的一轮：给了 acceptsImages 时按看图方式开始前台识图（见 frontOf），这一轮要
+   * 等的识别还没完时报一步（见 follow）
    */
-  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport> {
+  async processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport> {
     const recognition = this.recognitionOf(msg);
     const turn = options?.turn;
     const front = turn?.acceptsImages === undefined ? undefined : this.frontOf(recognition, turn.acceptsImages);
     if (turn) {
-      this.reportIn(recognition.others, msg.sessionId, turn.id);
-      if (front) this.reportIn(front.unit, msg.sessionId, turn.id);
+      await Promise.all([recognition.others, front].map(unit => unit && this.follow(unit, msg.sessionId, turn.id)));
     }
-    const role: Role = front ? 'foreground' : 'background';
-    let settled = recognition.copies[role].get(msg);
-    if (!settled) {
-      settled = (async () => {
-        try {
-          const { shared, others, images, report } = await (front?.settled ?? recognition.background);
-          this.writeBack(shared, msg, others, { result: images, role });
-          return report;
-        } finally {
-          // 标记和描述同步写回。此前展开的拷贝仍要等写回，各份状态共用识别任务和报告。
-          if (front) (msg as Recognizing)[this.recognitionKey] = { ...recognition, frontSettled: true };
-        }
-      })();
-      recognition.copies[role].set(msg, settled);
-    }
-    return settled;
+    const report = await (front ? this.reportOf(recognition, front) : recognition.report);
+    this.writeBack(recognition, msg);
+    return report;
   }
 
   /**
@@ -614,80 +541,64 @@ export class MediaServiceImpl implements MediaService {
    */
   async othersOf(msg: IncomingMessage): Promise<void> {
     const recognition = this.recognitionOf(msg);
-    const [shared, others] = await Promise.all([recognition.shared, recognition.others.done]);
-    this.writeBack(shared, msg, others);
+    await recognition.others.done;
+    this.writeBack(recognition, msg);
   }
 
-  private frontSettled(msg: IncomingMessage) {
-    return (msg as Recognizing)[this.recognitionKey]?.frontSettled;
-  }
-
-  /** 这条消息的那一次处理：没开始的从这里开始，记号挂在它上面 */
+  /** 这条消息的那一次处理：没开始的从这里开始，记号挂在它上面。处理出错时记一条告警，各调用方拿到同一次拒绝、不各记一条 */
   private recognitionOf(msg: IncomingMessage): Recognition {
     const marked = msg as Recognizing;
     const existing = marked[this.recognitionKey];
     if (existing) return existing;
-    const shared = this.shared(msg);
-    const settings = this.caps.visionSettings(msg.sessionId, msg.platform);
-    // 语音、视频与后台识图共用时限，内联图即使命中描述缓存或只留引用，也只等落盘到这个时刻。
-    const deadline = AbortSignal.timeout(this.cfg.recognitionTimeoutMs);
-    const others = this.othersUnit(shared, msg.sessionId, settings, deadline);
-    const model = hasImage(msg) ? this.backgroundModel(settings) : undefined;
-    const images = this.imagesUnit(shared, msg.sessionId, model, deadline);
-    const background = this.settle(shared, others, images).then(async settled => {
-      if (settled.shared.attachments.length > 0 && !this.caps.lifecycle.use.signal.aborted) {
-        await this.caps.events.use.emit('media:processed', { sessionId: msg.sessionId, report: settled.report });
-      }
-      return settled;
-    });
-    background.catch(err => this.logger.warn(`附件识别出错${arrivalTag(msg)}（session=${msg.sessionId}）:`, err));
-    const recognition: Recognition = {
+    const attachments = (msg.attachments ?? []).map(att => ({ ...att }));
+    const { enabled, maxMessages } = this.cfg.contextHistory;
+    const context =
+      attachments.length > 0 && enabled
+        ? buildIncomingImageContext({ memory: this.caps.memory, logger: this.logger }, msg, maxMessages)
+        : undefined;
+    const arrived: Arrived = {
       msg,
-      shared,
-      others,
-      images,
-      background,
-      copies: { background: new WeakMap(), foreground: new WeakMap() },
+      attachments,
+      context: Promise.resolve(context).then(text => text || undefined),
+      unstored: this.land(msg, attachments),
     };
+    const settings = this.caps.visionSettings(msg.sessionId, msg.platform);
+    const deadline = AbortSignal.timeout(this.cfg.recognitionTimeoutMs);
+    const others = this.othersUnit(arrived, settings, deadline);
+    const images = this.imagesUnit(arrived, hasImage(msg) ? this.backgroundModel(settings) : undefined, deadline);
+    const report = this.reportOf({ attachments, others }, images).then(async report => {
+      if (attachments.length > 0 && !this.caps.lifecycle.use.signal.aborted) {
+        await this.caps.events.use.emit('media:processed', { sessionId: msg.sessionId, report });
+      }
+      return report;
+    });
+    report.catch(err => this.logger.warn(`附件识别出错${arrivalTag(msg)}（session=${msg.sessionId}）:`, err));
+    const recognition: Recognition = { ...arrived, others, images, report };
     marked[this.recognitionKey] = recognition;
     return recognition;
   }
 
-  /** 同一条消息的各部分共用的：调用时的附件清单、识别上下文（在任何模型调用之前构造一次）与落盘 */
-  private async shared(msg: IncomingMessage): Promise<Shared> {
-    const attachments = [...(msg.attachments ?? [])];
-    const context =
-      attachments.length > 0 && this.cfg.contextHistory.enabled
-        ? buildIncomingImageContext(
-            { memory: this.caps.memory, logger: this.logger },
-            msg,
-            this.cfg.contextHistory.maxMessages,
-          ).then(text => text || undefined)
-        : Promise.resolve(undefined);
-    // 落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写
-    const contentRefs = new Set(parseAttachmentRefs(msg.content).map(r => r.ref));
-    const missingRef = (ref: string | null) => (ref && !contentRefs.has(refAddress(ref)) ? ref : null);
-    const landed: Array<string | undefined> = new Array(attachments.length).fill(undefined);
-    const landing = new Map<number, Promise<string | null>>();
-    const land: Shared['land'] = async (i, within) => {
-      // 已有地址的图不用等落盘，即使轮到时已超时，失败说明里也能保留引用。
-      const { data } = attachments[i];
-      if (isWebUrl(data) || isStorageUri(data)) return missingRef(data);
-      if (within.aborted) return null;
-      let pending = landing.get(i);
-      if (!pending) {
-        pending = this.cacheImageRef(attachments[i], msg);
-        landing.set(i, pending);
+  /** 内联交来的图（入口没先存下的）存成这个会话的附件，地址记在 ref 上：别的地方不存它，不存原图就丢了。交回存不下的与原因 */
+  private async land(msg: IncomingMessage, attachments: MessageAttachment[]): Promise<Map<MessageAttachment, Error>> {
+    const unstored = new Map<MessageAttachment, Error>();
+    for (const att of attachments) {
+      const payload = att.kind === 'image' ? inlineBase64(att.data) : undefined;
+      if (!payload) continue;
+      const file = { kind: att.kind, bytes: Buffer.from(payload, 'base64'), name: att.name };
+      try {
+        att.ref = await this.caps.attachments.use.write(msg.sessionId, file, {
+          from: msg.platform,
+          sender: msg.userId,
+        });
+      } catch (err) {
+        unstored.set(att, new Error(`图片落盘失败：${toSource(withoutLocations(textOf(err)))}`));
       }
-      const ref = await settleBy(pending, within);
-      if (ref) landed[i] = ref;
-      return missingRef(ref);
-    };
-    return { msg, attachments, context, land, landed };
+    }
+    return unstored;
   }
 
   /**
-   * 后台识图用的模型：生成描述与后台识图开着、看图方式不是不识别、后台识图模型用得了时是它；否则 undefined，图只落盘写引用。
+   * 后台识图用的模型：生成描述与后台识图开着、看图方式不是不识别、后台识图模型用得了时是它；否则 undefined，图只写引用。
    * 模型用不了的同一原因只告警一次（后台识图失败不主动上报）
    */
   private backgroundModel(settings: VisionSettings): VisionModel | undefined {
@@ -709,8 +620,8 @@ export class MediaServiceImpl implements MediaService {
    * 交给调用方写进正文）。识图模型与后台这次识图是同一个模型时就是后台那一次，不另识别；另识别的从开始时另算识别上限。落定时
    * 有没识别出来的记一条 error
    */
-  private frontOf(recognition: Recognition, acceptsImages: boolean): Recognition['front'] {
-    const { msg } = recognition;
+  private frontOf(recognition: Recognition, acceptsImages: boolean): Unit | undefined {
+    const { msg, images } = recognition;
     if (!this.cfg.vision.recognizeOnArrival || !hasImage(msg)) return undefined;
     const settings = this.caps.visionSettings(msg.sessionId, msg.platform);
     if (this.routeOf(settings, acceptsImages) !== 'describe') return undefined;
@@ -718,10 +629,10 @@ export class MediaServiceImpl implements MediaService {
     const model = this.visionModel('foreground', settings);
     if ('reason' in model) return undefined;
     const front =
-      model.id === recognition.images.model
-        ? recognition.images
-        : this.imagesUnit(recognition.shared, msg.sessionId, model, AbortSignal.timeout(this.cfg.recognitionTimeoutMs));
-    recognition.front = { unit: front, settled: this.settle(recognition.shared, recognition.others, front) };
+      model.id === images.model
+        ? images
+        : this.imagesUnit(recognition, model, AbortSignal.timeout(this.cfg.recognitionTimeoutMs));
+    recognition.front = front;
     front.done.then(
       ({ outcomes }) => {
         const failures = [...outcomes.values()].flatMap(o => ('failure' in o ? [o.failure] : []));
@@ -730,107 +641,114 @@ export class MediaServiceImpl implements MediaService {
           `这一轮要看的图有 ${failures.length} 张没识别出来${arrivalTag(msg)}（session=${msg.sessionId}）：${failures.join('；')}`,
         );
       },
-      // 与后台共用的那一次出错已由后台记过
-      err => {
-        if (front !== recognition.images) {
-          this.logger.warn(`前台识图出错${arrivalTag(msg)}（session=${msg.sessionId}）:`, err);
-        }
-      },
+      // 整个出错的，后台那一次同样出错、已记过
+      () => {},
     );
-    return recognition.front;
+    return front;
   }
 
-  /** 语音视频与一部分识图都处理完：交出各自的结果与这一种落定的报告（各部分的条目按附件下标合起来） */
-  private async settle(sharing: Promise<Shared>, othersUnit: Unit, imagesUnit: Unit): Promise<Settled> {
-    const [shared, others, images] = await Promise.all([sharing, othersUnit.done, imagesUnit.done]);
-    const report: MediaProcessReport = {
-      total: shared.attachments.length,
-      successCount: others.success + images.success,
-      items: shared.attachments.map((_, i) => others.items.get(i) ?? images.items.get(i)!),
+  /** 语音视频与一部分识图都处理完：合成一份报告，条目按附件的先后 */
+  private async reportOf(
+    { attachments, others }: Pick<Recognition, 'attachments' | 'others'>,
+    images: Unit,
+  ): Promise<MediaProcessReport> {
+    const results = await Promise.all([others.done, images.done]);
+    const items = new Map(results.flatMap(result => [...result.items]));
+    const outcomes = results.flatMap(result => [...result.outcomes.values()]);
+    return {
+      total: attachments.length,
+      successCount: outcomes.filter(outcome => 'description' in outcome).length,
+      items: attachments.map((_, i) => items.get(i)!),
     };
-    return { shared, others, images, report };
   }
 
   /**
-   * 开始一部分处理：work 第一次真的要等模型时调 working（等它的各回合据此报一步），处理完给等过它的各回合报结束：要等模型的附件
-   * 有没识别出来的（中途停用时还没处理的也算）报成出错
+   * 等这一部分的一轮（turn）报一步：有要识别的附件时在调用方的异步上下文里报开始（会话服务据此把它显示成这一轮里的一步），处理完报
+   * 结束，有没识别出来的报成出错；用描述缓存里的、已处理完的不报。在每个回合里只报一次
+   */
+  private async follow(unit: Unit, sessionId: string, turnId: string): Promise<void> {
+    if (unit.turns.has(turnId)) return;
+    unit.turns.add(turnId);
+    await Promise.race([unit.waits, unit.done]);
+    if (unit.result) return;
+    const stepId = crypto.randomUUID();
+    const step = (status: SessionStepMessage['status'], text: TextRef) =>
+      this.caps.events.use.emit('session:step', { sessionId, stepId, kind: 'media', status, text });
+    await step('start', unit.texts.start);
+    const { failed } = await unit.done;
+    await step(failed ? 'error' : 'done', failed ? t('unrecognized') : unit.texts.done);
+  }
+
+  /**
+   * 开始一部分处理：recognize 逐个识别它管的附件（不管的没有结果），交回写进描述位的。没识别出来的写进报告、记一行日志，failure 交回
+   * 描述位写成什么；停用、停机时中止不是识别失败，不记日志、不写描述位
    */
   private unit(
-    sessionId: string,
-    texts: Unit['texts'],
-    model: string | undefined,
-    work: (working: () => void) => Promise<{ result: UnitResult; unrecognized: boolean }>,
+    { msg, attachments, context }: Arrived,
+    deadline: AbortSignal,
+    {
+      recognize,
+      failure,
+      ...unit
+    }: Pick<Unit, 'texts' | 'model'> & {
+      recognize: (
+        att: MessageAttachment,
+        item: ReportItem,
+        run: RecognitionRun,
+        context: string | undefined,
+      ) => Promise<Extract<Outcome, { text: unknown }> | undefined>;
+      failure: (att: MessageAttachment, reason: string, err: unknown) => Outcome;
+    },
+    mine: (att: MessageAttachment) => boolean,
   ): Unit {
-    let working!: () => void;
-    const state: Omit<Unit, 'done'> = {
-      modelWait: new Promise<void>(resolve => (working = resolve)),
-      steps: new Map(),
-      over: false,
-      texts,
-      model,
-    };
-    const done = work(working).then(async ({ result, unrecognized }) => {
-      state.over = true;
-      await Promise.all(
-        [...state.steps.values()].map(async ({ stepId, started }) => {
-          await started;
-          await this.step(
-            sessionId,
-            stepId,
-            unrecognized ? 'error' : 'done',
-            unrecognized ? t('unrecognized') : texts.done,
-          );
-        }),
-      );
-      return result;
-    });
-    return Object.assign(state, { done });
-  }
-
-  /**
-   * 等这一部分的一轮（turn）：它第一次等模型时（已在等的当下）还没落定，就在调用方的异步上下文里报一步的开始（会话服务据此把它
-   * 显示成这一轮里的一步）；一部分处理在每个回合里只报一次，结束由它落定时报
-   */
-  private reportIn(unit: Unit, sessionId: string, turnId: string): void {
-    void unit.modelWait.then(() => {
-      if (unit.over || unit.steps.has(turnId)) return;
-      const stepId = crypto.randomUUID();
-      unit.steps.set(turnId, { stepId, started: this.step(sessionId, stepId, 'start', unit.texts.start) });
-    });
-  }
-
-  /** 报一步的进度（session:step） */
-  private step(sessionId: string, stepId: string, status: SessionStepMessage['status'], text: TextRef): Promise<void> {
-    return this.caps.events.use.emit('session:step', { sessionId, stepId, kind: 'media', status, text });
-  }
-
-  private unitContext(context: Shared['context'], deadline: AbortSignal) {
-    const signal = this.caps.lifecycle.use.signal;
+    const { signal } = this.caps.lifecycle.use;
+    let waiting!: () => void;
+    const waits = new Promise<void>(resolve => (waiting = resolve));
     const within = AbortSignal.any([signal, deadline]);
-    const failureReason = (err: unknown, waits: boolean | undefined) =>
-      waits && deadline.aborted
-        ? `识别超时（${this.cfg.recognitionTimeoutMs / 1000} 秒）`
-        : err instanceof Error
-          ? err.message
-          : String(err);
-    const result: UnitResult = { outcomes: new Map(), items: new Map(), success: 0 };
-    /** 第 i 个附件的识别落定：有结果的记下起止 */
-    const recognized = (i: number, startedAt: number) => {
-      const outcome = result.outcomes.get(i);
-      if (outcome) outcome.recognition = { startedAt, endedAt: Date.now() };
+    const where = logWhere(msg.sessionId, msg);
+    const work = async (): Promise<UnitResult> => {
+      const result: UnitResult = { outcomes: new Map(), items: new Map(), failed: false };
+      const text = await context;
+      for (const [i, att] of attachments.entries()) {
+        if (!mine(att)) continue;
+        const item: ReportItem = { kind: att.kind };
+        result.items.set(i, item);
+        let waited = false;
+        const begin = () => {
+          waited = true;
+          waiting();
+        };
+        try {
+          signal.throwIfAborted();
+          const outcome = await recognize(att, item, { signal: within, where, waits: begin }, text);
+          if (!outcome) continue;
+          item.description = outcome.text;
+          result.outcomes.set(i, outcome);
+        } catch (err) {
+          const silent = err instanceof NoSpeech;
+          let reason = err instanceof Error ? err.message : String(err);
+          if (err === deadline.reason) reason = `识别超时（${this.cfg.recognitionTimeoutMs / 1000} 秒）`;
+          if (!silent) {
+            item.error = reason;
+            result.failed ||= waited;
+          }
+          if (signal.aborted) continue;
+          result.outcomes.set(i, failure(att, reason, err));
+          if (!silent) {
+            this.logger[err instanceof NoText ? 'info' : 'warn'](
+              `附件处理失败${arrivalTag(msg)} [${att.kind}]: ${reason}（session=${msg.sessionId}）`,
+            );
+          }
+        }
+      }
+      return result;
     };
-    return {
-      signal,
-      within,
-      failureReason,
-      result,
-      recognized,
-      text: settleBy(context, within).catch(() => undefined),
-    };
-  }
-
-  private get animatedPrompt(): string {
-    return this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT;
+    const started: Unit = { ...unit, waits, turns: new Set(), done: work() };
+    started.done.then(
+      result => (started.result = result),
+      () => {},
+    );
+    return started;
   }
 
   /** 转写视频音轨的：没开或没有能转写的时没有，不转写 */
@@ -857,260 +775,142 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /**
-   * 语音与视频这一部分（文件交给 file-reader 等插件，本插件不处理）。视频的帧交给后台识图模型（不看后台识图开关），音轨
-   * （frames+asr）交给听语音的模型：两样都没有就不用等
+   * 语音与视频这一部分（文件交给 file-reader 等插件，本插件不处理）。直通的语音不转写，仍可按需转写。视频的帧交给后台识图模型（不看
+   * 后台识图开关），音轨（frames+asr）交给听语音的模型：两样都没有的不处理
    */
-  private othersUnit(
-    sharing: Promise<Shared>,
-    sessionId: string,
-    settings: VisionSettings,
-    deadline: AbortSignal,
-  ): Unit {
-    return this.unit(sessionId, { start: t('recognizing'), done: t('recognized') }, undefined, async working => {
-      const { msg, attachments, context } = await sharing;
-      const { signal, within, failureReason, result, recognized, text } = this.unitContext(context, deadline);
-      const ctxText = await text;
-      const plan = attachments.some(a => a.kind === 'video') ? this.videoPlan(settings) : undefined;
-      let unrecognized = false;
-      for (let i = 0; i < attachments.length; i++) {
-        const att = attachments[i];
-        if (att.kind === 'image') continue;
-        const item: MediaProcessReport['items'][number] = { kind: att.kind };
-        result.items.set(i, item);
-        const run: RecognitionRun = { signal: within, where: logWhere(sessionId, msg), working };
-        const usable = att.kind === 'video' ? plan : this.pickListener();
-        const startedAt = Date.now();
-        try {
-          if (att.kind === 'audio') {
-            // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。没有文字的补上占位，让主 LLM 知情有附件但未能识别，
-            // 避免幻觉。
-            // passthrough：保留原始音频，跳过自动转写，仍可按需转写
-            if (this.cfg.audio.mode !== 'enabled') continue;
-            signal.throwIfAborted();
-            const heard = await this.heard({ attachment: att, context: ctxText, sessionId, signal: within }, run);
+  private othersUnit(arrived: Arrived, settings: VisionSettings, deadline: AbortSignal): Unit {
+    const { msg, attachments } = arrived;
+    const { sessionId } = msg;
+    const hears = this.cfg.audio.mode === 'enabled';
+    const plan = attachments.some(a => a.kind === 'video') ? this.videoPlan(settings) : undefined;
+    return this.unit(
+      arrived,
+      deadline,
+      {
+        texts: { start: t('recognizing'), done: t('recognized') },
+        recognize: async (att, item, run, context) => {
+          if (att.kind === 'audio' && hears) {
             item.cap = 'audio';
-            const description = escapeMarkup(heard.text);
-            item.description = `[音频] ${description}`;
-            result.outcomes.set(i, { text: item.description, description, reused: heard.reused });
-            result.success++;
-          } else if (att.kind === 'video' && plan) {
-            signal.throwIfAborted();
-            const slot = this.videoSlot(plan, ctxText, sessionId);
-            const video = await this.described('video', att.data, slot, run, data =>
-              this.processVideo({ video: data }, within, plan, { hint: ctxText, sessionId }),
-            );
-            const seen = 'text' in video;
-            if (!seen && video.error) throw video.error;
-            const text = seen ? escapeMarkup(video.text) : video.failure;
-            item.description = text;
-            result.outcomes.set(i, { text, ...(seen ? { description: text, reused: video.reused } : {}) });
-            if (seen) result.success++;
-            else if (video.failure !== VIDEO_FAILURE_TEXTS.noSpeech) unrecognized = true;
-            item.cap = 'vision';
+            const input = { attachment: att, context, sessionId, signal: run.signal };
+            const { text, reused } = await this.heard(input, run);
+            const description = escapeMarkup(text);
+            return { text: `[音频] ${description}`, description, reused };
           }
-        } catch (err) {
-          const silent = err instanceof NoSpeech;
-          // 要等识别模型的没识别出来（模型出错、没返回内容、停用时还没处理）才算这一步出错，没有人声的不算
-          if ((run.waits || signal.aborted) && !silent) unrecognized = true;
-          if (!silent) item.error = failureReason(err, run.waits);
-          if (err instanceof NoTranscript) {
-            // 没有文字的写明是哪一种；为什么没有已由识别的一方写进日志
-            const reason = silent ? err.message : `识别失败（${err.message}）`;
-            item.description = `[${ATTACHMENT_REF_KINDS[att.kind]}] ${reason}`;
-            result.outcomes.set(i, { text: item.description });
-          } else if (!signal.aborted) {
-            // 停用、停机时中止不是识别失败：不告警，描述位不写「未能识别」
-            this.logger.warn(`附件处理失败${arrivalTag(msg)} [${att.kind}]: ${item.error}（session=${msg.sessionId}）`);
-            // 把失败如实写进描述位：留空的话渲染出来只是个裸占位，LLM 无从区分「这里有个附件但没识别出来」和「这条消息本来就没有」。
-            // 没取到的写明原因，她能照实说；识别模型的报错只进日志
-            const reason = err instanceof SourceUnread ? item.error : undefined;
-            result.outcomes.set(i, { text: unrecognizedText(att.kind, null, reason) });
+          if (att.kind !== 'video' || !plan) return undefined;
+          item.cap = 'vision';
+          const slot = this.videoSlot(plan, context, sessionId);
+          const { text, reused } = await this.described('video', att.data, slot, run, data =>
+            this.processVideo(data, run.signal, plan, { hint: context, sessionId }),
+          );
+          const description = escapeMarkup(text);
+          return { text: description, description, reused };
+        },
+        // 留空的话渲染出来只是个裸占位，模型分不出「有附件但没识别出来」与「本来就没有」。没有文字的写明是哪一种，没取到的写明原因，
+        // 她能照实说；识别模型的报错只进日志
+        failure: (att, reason, err) => {
+          if (err instanceof NoText) {
+            const why = err instanceof NoSpeech ? reason : `识别失败（${reason}）`;
+            return { text: `[${ATTACHMENT_REF_KINDS[att.kind]}] ${why}` };
           }
-        }
-        if (usable) recognized(i, startedAt);
-      }
-      return { result, unrecognized };
-    });
+          return { text: unrecognizedText(att.kind, null, err instanceof SourceUnread ? reason : undefined) };
+        },
+      },
+      att => att.kind !== 'image',
+    );
   }
 
   /**
-   * 识图这一部分：model 给了时用它识别这条消息的每张图（描述现成的直接用），没给时只落盘写引用（不识别：关了生成描述或后台识图、
-   * 看图方式不识别、后台识图模型用不了；适配器已把引用写进正文的不再写，内联交来的落一份并写引用，否则档案里图片零痕迹、按需看
-   * 无从下手）。识别失败的记原因与引用（写回时按角色写，见 outcomeText），告警一条。停用后不写回消息
+   * 识图这一部分：model 给了时用它识别这条消息的每张图，没给时只写引用（关了生成描述或后台识图、看图方式不识别、后台识图模型
+   * 用不了）。正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再写。识别失败的记原因与引用，写回时按角色写（见
+   * outcomeText）。存不下的图照常识别、描述不带引用，不识别的按失败写
    */
-  private imagesUnit(
-    sharing: Promise<Shared>,
-    sessionId: string,
-    model: VisionModel | undefined,
-    deadline: AbortSignal,
-  ): Unit {
-    const texts = { start: t('recognizingImage'), done: t('recognizedImage') };
-    return this.unit(sessionId, texts, model?.id, async working => {
-      const { msg, attachments, context, land } = await sharing;
-      const { signal, within, failureReason, result, recognized, text } = this.unitContext(context, deadline);
-      const ctxText = await text;
-      // 带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用，否则会把 A 群语境搬进 B 群
-      const contextSession = ctxText ? msg.sessionId : undefined;
-      let unrecognized = false;
-      const where = logWhere(msg.sessionId, msg);
-      /** 一张图识别结束的一行，另写耗时与成败 */
-      const recognitionEnded = (began: number, outcome: '成功' | '失败') =>
-        this.logger.debug(`识图结束${where} | 耗时=${Date.now() - began}ms | ${outcome}`);
-      for (let i = 0; i < attachments.length; i++) {
-        const att = attachments[i];
-        if (att.kind !== 'image') continue;
-        const item: MediaProcessReport['items'][number] = { kind: 'image' };
-        result.items.set(i, item);
-        /** 这张图落盘后的引用；识别失败时照留 */
-        let imageRef: string | null = null;
-        const run: RecognitionRun = { signal: within, where, working };
-        const startedAt = Date.now();
-        try {
-          signal.throwIfAborted();
-          // 落盘等待都受时限约束。到时只放弃尚未取得的引用，已有描述仍可用。
-          imageRef = await land(i, within).catch(err => {
-            if (within.aborted) return null;
-            if (!model) throw err;
-            item.error = failureReason(err, false);
-            this.logger.warn(`${item.error}，描述不带引用（session=${msg.sessionId}）`);
-            return null;
-          });
-          signal.throwIfAborted();
-          if (!model) {
-            item.description = imagePointer(imageRef);
-            result.outcomes.set(i, { text: item.description });
-            continue;
+  private imagesUnit(arrived: Arrived, model: VisionModel | undefined, deadline: AbortSignal): Unit {
+    const { msg, unstored } = arrived;
+    const { sessionId } = msg;
+    const refOf = ({ data, ref }: MessageAttachment) => {
+      const address = isWebUrl(data) || isStorageUri(data) ? data : ref;
+      const written = address && parseAttachmentRefs(msg.content).some(r => r.ref === refAddress(address));
+      return address && !written ? address : null;
+    };
+    return this.unit(
+      arrived,
+      deadline,
+      {
+        texts: { start: t('recognizingImage'), done: t('recognizedImage') },
+        model: model?.id,
+        recognize: async (att, item, run, context) => {
+          const lost = (await unstored).get(att);
+          if (lost && !model) throw lost;
+          const ref = refOf(att);
+          if (!model) return { text: imagePointer(ref) };
+          if (lost) {
+            item.error = lost.message;
+            this.logger.warn(`${lost.message}，描述不带引用（session=${sessionId}）`);
           }
           item.cap = 'vision';
-          const { text: raw, reused } = await this.described(
-            'image',
-            att.data,
-            { by: model.id, contextSession },
-            run,
-            async source => {
-              const began = Date.now();
-              item.processor = model.describer.name;
-              // 开始一行与结束那一行配对（动图抽帧与静图同一行）
-              this.logger.debug(`识图开始${where}`);
-              try {
-                const bytes = await settleBy(readSourceBytes(source, '图片', within), within);
-                const described = await this.recognizeImage(model, bytes, ctxText, msg.sessionId, within);
-                within.throwIfAborted();
-                recognitionEnded(began, '成功');
-                return described;
-              } catch (err) {
-                recognitionEnded(began, '失败');
-                throw err;
-              }
-            },
-          );
+          // 带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用，否则会把 A 群语境搬进 B 群
+          const slot = { by: model.id, contextSession: context && sessionId };
+          const { text, reused } = await this.described('image', att.data, slot, run, async source => {
+            item.processor = model.describer.name;
+            const began = Date.now();
+            this.logger.debug(`识图开始${run.where}`);
+            let outcome = '失败';
+            try {
+              const image = await readSourceBytes(source, '图片', run.signal);
+              // 当图片发来的视频：连声音一起认
+              const recognized = isVideo(image)
+                ? await this.processVideo(
+                    image,
+                    run.signal,
+                    { vision: model, listener: this.trackListener },
+                    { hint: context, sessionId },
+                  )
+                : {
+                    text: await this.describeBytes(model, image, 'auto', { context, sessionId }, run.signal),
+                    cacheable: true,
+                  };
+              if (!recognized.text) throw new Error('识别模型没有返回内容');
+              outcome = '成功';
+              return recognized;
+            } finally {
+              this.logger.debug(`识图结束${run.where} | 耗时=${Date.now() - began}ms | ${outcome}`);
+            }
+          });
           // 缓存只存裸描述，各消费点按自己的形态包装
-          const description = escapeMarkup(raw);
-          item.description = imageDescription(description, imageRef);
-          result.outcomes.set(i, { text: item.description, description, reused });
-          result.success++;
-        } catch (err) {
-          if (run.waits || (model && signal.aborted)) unrecognized = true;
-          const reason = failureReason(err, run.waits);
-          item.error = reason;
-          if (!signal.aborted) {
-            this.logger.warn(`附件处理失败${arrivalTag(msg)} [image]: ${reason}（session=${msg.sessionId}）`);
-            result.outcomes.set(i, { failure: reason, ref: imageRef });
-          }
-        }
-        if (model) recognized(i, startedAt);
-      }
-      return { result, unrecognized };
-    });
-  }
-
-  /**
-   * 用 model 识别一张图，交回裸描述与它能不能进描述缓存。动图（多帧的 GIF、APNG、动态 WebP 与视频容器）走视频帧流程获得综合
-   * 描述，按读到的字节判。抽不出帧的动图退回整图识别，直通主模型时则跳过；抽出了帧、识图模型没返回内容的同样退回，这一次的描述
-   * 不进缓存。没返回内容时抛出；到了识别上限不再等
-   */
-  private async recognizeImage(
-    model: VisionModel,
-    bytes: Uint8Array,
-    ctxText: string | undefined,
-    sessionId: string,
-    within: AbortSignal,
-  ): Promise<Recognized> {
-    const context = { hint: ctxText, sessionId };
-    const frames = needsFrames(bytes)
-      ? await settleBy(
-          this.processVideo({ animated: bytes }, within, { vision: model, listener: this.trackListener }, context),
-          within,
-        )
-      : undefined;
-    if (frames && 'text' in frames) return frames;
-    // 自动归档路径：单次自路由推理（模型看图自判类型、按类型给相应详略），不再前置一次分类推理。显式覆盖的 cfg.vision.prompt
-    // 视为用户强意图，直接尊重。basePrompt（完整 prompt 覆盖）vs hint（额外追加约束）语义分离，避免两段 prompt 同时存在产生指令冲突
-    const basePrompt = this.cfg.vision.prompt || DEFAULT_VISION_AUTO_PROMPT;
-    this.logger.info(`[vision.describe] source=auto promptChars=${basePrompt.length} (session=${sessionId})`);
-    const raw = await settleBy(
-      model.describer.describe({
-        images: [staticImageSource(bytes)],
-        basePrompt,
-        context: ctxText,
-        sessionId,
-        signal: within,
-      }),
-      within,
+          const description = escapeMarkup(text);
+          return { text: imageDescription(description, ref), description, reused };
+        },
+        failure: (att, reason) => ({ failure: reason, ref: refOf(att) }),
+      },
+      att => att.kind === 'image',
     );
-    if (!raw) throw new Error('识别模型没有返回内容');
-    return { text: raw, cacheable: !frames?.framed };
   }
 
   /**
-   * 写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件的 data 换成存成的附件地址、写好
-   * 文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖会把地址
-   * 改回原始数据、把文件描述冲掉。识别期间输入阶段的中间件还可能增、删或换了附件的顺序：写回这一刻的附件按种类和 data 对上这次处理的
-   * 附件（种类与 data 都相同的按先后一一对上），对不上的（删掉的、新加的、换了 data 的）不写。data 是附件内容的来源，本插件只读
-   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补落盘的地址（ref）、识别文字（description，连同
-   * 它是不是用了存下的 descriptionReused）与写进描述位的那一次识别的起止（recognition，失败的也写），描述位只填本插件写了的位（文件、直通音频等保留已有值）。后台写回不覆盖前台已经写好的
-   * 图位和描述。
+   * 处理完的结果写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件的 data 换成存成的附件
+   * 地址、写好文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖
+   * 会把地址改回原始数据、把文件描述冲掉。期间附件也可能换了顺序、多了、少了：按种类与 data 对上这次处理的（相同的按先后一一对
+   * 上），对不上的不写；data 是附件内容的来源，本插件只读不改。attachments 逐项只补存成的地址（ref）与识别文字（description，连同它
+   * 是不是用了存下的 descriptionReused），描述位只填本插件写了的位（文件、直通音频等保留已有值）。图有前台识图的结果时用它的，还没有
+   * 时用后台的
    */
-  private writeBack(
-    { attachments, landed }: Shared,
-    target: IncomingMessage,
-    others: UnitResult,
-    images?: { result: UnitResult; role: Role },
-  ): void {
+  private writeBack({ attachments, others, images, front }: Recognition, target: IncomingMessage): void {
     if (this.caps.lifecycle.use.signal.aborted) return;
     const current = target.attachments ?? [];
-    const unclaimed = new Map<string, number[]>();
-    const keyOf = (a: MessageAttachment) => `${a.kind}:${a.data}`;
-    for (let i = attachments.length - 1; i >= 0; i--) {
-      const key = keyOf(attachments[i]);
-      const indices = unclaimed.get(key);
-      if (indices) indices.push(i);
-      else unclaimed.set(key, [i]);
-    }
-    /** 写回这一刻的各个附件是这次处理的第几个；对不上的没有 */
-    const origin = current.map(a => unclaimed.get(keyOf(a))?.pop());
-    const slots = current.map((_, j) => target._attachmentDescriptions?.[j]);
-    const written = new Map<number, Pick<MessageAttachment, 'description' | 'descriptionReused' | 'recognition'>>();
-    const fill = (result: UnitResult, role: Role) => {
-      origin.forEach((i, j) => {
-        const outcome = i === undefined ? undefined : result.outcomes.get(i);
-        if (!outcome) return;
-        const text = outcomeText(outcome, role);
-        if (text !== undefined) slots[j] = text;
-        written.set(j, {
-          ...('description' in outcome && outcome.description
-            ? { description: outcome.description, descriptionReused: outcome.reused }
-            : {}),
-          ...(outcome.recognition ? { recognition: outcome.recognition } : {}),
-        });
-      });
-    };
-    fill(others, 'background');
-    if (images && (images.role === 'foreground' || !this.frontSettled(target))) fill(images.result, images.role);
-    target.attachments = current.map((a, j) => {
-      const i = origin[j];
-      if (i === undefined) return a;
-      return { ...a, ...(landed[i] ? { ref: landed[i] } : {}), ...written.get(j) };
+    const slots = current.map((_, at) => target._attachmentDescriptions?.[at]);
+    const unclaimed = [...attachments.entries()];
+    target.attachments = current.map((att, at) => {
+      const match = unclaimed.findIndex(([, own]) => own.kind === att.kind && own.data === att.data);
+      if (match < 0) return att;
+      const [[i, { ref }]] = unclaimed.splice(match, 1);
+      const outcome = (att.kind === 'image' ? (front?.result ?? images.result) : others.result)?.outcomes.get(i);
+      if (outcome) slots[at] = outcomeText(outcome, front?.result ? 'foreground' : 'background') ?? slots[at];
+      return {
+        ...att,
+        ...(ref && { ref }),
+        ...(outcome &&
+          'description' in outcome && { description: outcome.description, descriptionReused: outcome.reused }),
+      };
     });
     target._attachmentDescriptions = slots;
   }
@@ -1191,95 +991,67 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /**
-   * 视频：抽帧（交给 vision；没有时不识别画面）+ 抽音轨转写（有 listener 时）→ 拼综合描述。
-   * 视频传来源地址或下载到的字节，动图传判定时已读到的字节，两者各用自己的抽帧上限。帧识别与音轨转写按 sessionId 记账。
-   * signal 交给下载、ffprobe、ffmpeg 与帧识别：中止时抛中止原因，不等到各自的时限。
+   * 视频：抽帧交给 vision，抽音轨交给 listener，拼成综合描述。有一半出错（没抽出来、模型报错、没返回内容）时照旧交出另一半，不进
+   * 描述缓存，下次照样识别；没有音轨、没有人声不算出错。两半都没有文字时抛出。signal 交给下载、ffprobe、ffmpeg 与识别：中止时抛中止原因
    */
   private async processVideo(
-    source: { video: string | Uint8Array } | { animated: Uint8Array },
+    source: string | Uint8Array,
     signal: AbortSignal,
     { vision, listener }: VideoPlan,
-    { hint: contextText, sessionId }: DescribeVideoOptions,
-  ): Promise<VideoResult> {
-    // 显式占位，避免 LLM 看不到"视频曾到达但没有地址可取"这一事实
-    if ('video' in source && source.video.length === 0) return { failure: VIDEO_FAILURE_TEXTS.noUrl };
-    const animated = 'animated' in source;
-    const local = animated
-      ? await materializeBytes(source.animated)
-      : await materializeAttachment(source.video, '视频', signal);
-    if (!local) {
-      this.logger.debug('动图写不进临时文件，不抽帧');
-      return { failure: VIDEO_FAILURE_TEXTS.noFrames };
-    }
-    const t0 = Date.now();
-    this.logger.info(`[video] 开始处理 sourceKind=${animated ? 'animated' : 'video'} mode=${this.cfg.video.mode}`);
-    const maxFrames = animated ? this.cfg.animatedImage.maxFrames : this.cfg.video.maxFrames;
-    let frames: string[];
-    let audioDataUrl: string | null = null;
-    /** 画面与音轨里有一段这一次没识别出来 */
-    let partial = false;
-    /** 抽出来了、没识别成的第一个原因 */
-    let error: unknown;
+    { hint: context, sessionId }: DescribeVideoOptions,
+  ): Promise<Recognized> {
+    if (source.length === 0) throw new NoText('来源没有给出视频文件地址');
+    const local = await materializeAttachment(source, '视频', signal);
+    let frames: string[] = [];
+    let track: string | null = null;
     try {
-      frames = vision ? await this.framesFromLocal(local.path, maxFrames, signal) : [];
-      if (listener) {
-        audioDataUrl = await extractAudioTrack(local.path, signal);
-        if (!audioDataUrl) {
-          partial = await hasAudioTrack(local.path, signal);
-          this.logger.info(`[video] extractAudioTrack 返回空，${partial ? '音轨没抽出来' : '无可用音轨'}`);
-        }
-      }
+      if (vision) frames = await this.framesFromLocal(local.path, this.cfg.video.maxFrames, signal);
+      if (listener) track = await extractAudioTrack(local.path, signal);
     } finally {
       await local.cleanup();
     }
     signal.throwIfAborted();
-    const frameTexts: string[] = [];
+    const parts: string[] = [];
+    let error: unknown;
+    const half = async (prefix: string, recognize: () => Promise<string>) => {
+      try {
+        parts.push(prefix + (await recognize()));
+      } catch (err) {
+        signal.throwIfAborted();
+        if (err instanceof NoSpeech) this.logger.info(`视频的声音没有文字：${err.message}`);
+        else error ??= err;
+      }
+    };
     if (vision) {
-      this.logger.info(`[video] 抽帧采样 ${frames.length}/${maxFrames} 帧（实际抽出/期望上限）`);
-      if (frames.length > 0) {
+      await half(this.cfg.video.framePrefix, async () => {
+        if (frames.length === 0) throw new NoText('没抽出画面，可能缺少 ffmpeg/ffprobe，或视频解码失败');
         const text = await vision.describer.describe({
           images: frames,
-          basePrompt: animated ? this.animatedPrompt : undefined,
           hint: this.cfg.video.framesHint ?? '以下为同一视频的关键帧，按时间顺序排列。',
-          context: contextText,
+          context,
           sessionId,
           signal,
         });
-        if (text) {
-          frameTexts.push(`${this.cfg.video.framePrefix}${text}`);
-        } else {
-          error = new Error('识别模型没有返回内容');
-          this.logger.warn(
-            `[video] vision 综合描述返回空：${frames.length} 帧未产出文本（详见上方 vision.describe 日志）`,
-          );
-        }
-      } else {
-        this.logger.warn(`[video] 未抽出关键帧（ffprobe 失败/非视频容器/解码失败）`);
-      }
-      if (frameTexts.length === 0) partial = true;
+        if (!text) throw new Error('识别模型没有返回内容');
+        return text;
+      });
     }
-
-    if (listener && audioDataUrl) {
-      try {
-        const attachment = { kind: 'audio' as const, data: audioDataUrl, mimeType: 'audio/mpeg' };
-        const text = await this.listen(listener, { attachment, context: contextText, sessionId, signal });
-        frameTexts.push(`${this.cfg.video.audioTrackPrefix}${text}`);
-      } catch (err) {
-        signal.throwIfAborted();
-        if (err instanceof NoSpeech) this.logger.info(`[video] 音轨抽取成功但没有转写: ${err.message}`);
-        else {
-          partial = true;
-          error ??= err;
-          this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
-        }
-      }
+    if (listener) {
+      await half(this.cfg.video.audioTrackPrefix, async () => {
+        if (!track) throw new NoSpeech('没抽出音轨，可能没有音轨');
+        const attachment = { kind: 'audio' as const, data: track, mimeType: 'audio/mpeg' };
+        return this.listen(listener, { attachment, context, sessionId, signal });
+      });
     }
-
-    this.logger.info(`[video] 完成 ${Date.now() - t0}ms：产出 ${frameTexts.length} 段（帧综合 + 音轨转写）`);
-    if (frameTexts.length === 0) {
-      return { failure: VIDEO_FAILURE_TEXTS[partial ? 'noFrames' : 'noSpeech'], error, framed: frames.length > 0 };
+    if (parts.length === 0) {
+      throw error ?? new NoSpeech('画面没有识别，声音里没有转写出文字，可能没有音轨、没有人声，或缺少 ffmpeg');
     }
-    return { text: frameTexts.join('\n'), cacheable: !partial };
+    if (error) {
+      this.logger[error instanceof NoText ? 'info' : 'warn'](
+        `视频有一半没识别出来：${error instanceof Error ? error.message : error}`,
+      );
+    }
+    return { text: parts.join('\n'), cacheable: !error };
   }
 
   // ===== 单图、单视频识别与描述缓存 =====
@@ -1363,38 +1135,32 @@ export class MediaServiceImpl implements MediaService {
     return text;
   }
 
-  /** 按详略档描述读到的一张图，动图抽帧 */
+  /**
+   * 按详略档描述读到的一张图：动图（多帧的 GIF、APNG、动态 WebP 与视频容器，按读到的字节判）抽帧，抽不出帧的、动图看了帧没返回内容的
+   * 按整图。配置的提示词视为强意图，直接用；它整份替换内置的，hint 是另加的要求，两样分开
+   */
   private async describeBytes(
     model: VisionModel,
     bytes: Uint8Array,
     detailLevel: NonNullable<DescribeImageOptions['detailLevel']>,
-    { hint, sessionId }: DescribeImageOptions,
+    { hint, context, sessionId }: Pick<DescribeImageOptions, 'hint' | 'sessionId'> & { context?: string },
     signal: AbortSignal,
   ): Promise<string> {
+    const describe = (images: string[], basePrompt: string) =>
+      model.describer.describe({ images, basePrompt, hint, context, sessionId, signal });
     const frames = needsFrames(bytes) ? await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal) : [];
-    const animated = frames.length > 0;
-    let basePrompt: string;
-    if (animated) {
-      basePrompt = this.animatedPrompt;
-    } else {
-      if (detailLevel === 'casual') {
-        basePrompt = this.cfg.vision.prompt || DEFAULT_VISION_PROMPT;
-      } else if (detailLevel === 'detailed') {
-        basePrompt = DEFAULT_VISION_DETAILED_PROMPT;
-      } else if (detailLevel === 'professional') {
-        basePrompt = DEFAULT_VISION_PROFESSIONAL_PROMPT;
-      } else {
-        basePrompt = this.cfg.vision.prompt || DEFAULT_VISION_AUTO_PROMPT;
-      }
-      this.logger.info(`[vision.describe] source=tool detailLevel=${detailLevel} promptChars=${basePrompt.length}`);
+    if (frames.length > 0) {
+      const text = await describe(frames, this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT);
+      if (text || isVideo(bytes)) return text;
     }
-    return model.describer.describe({
-      images: animated ? frames : [staticImageSource(bytes)],
-      basePrompt,
-      hint,
-      sessionId,
-      signal,
-    });
+    const { prompt } = this.cfg.vision;
+    const still = {
+      auto: prompt || DEFAULT_VISION_AUTO_PROMPT,
+      casual: prompt || DEFAULT_VISION_PROMPT,
+      detailed: DEFAULT_VISION_DETAILED_PROMPT,
+      professional: DEFAULT_VISION_PROFESSIONAL_PROMPT,
+    };
+    return describe([staticImageSource(bytes)], still[detailLevel]);
   }
 
   /**
@@ -1409,15 +1175,10 @@ export class MediaServiceImpl implements MediaService {
     const signal = this.callSignal(opts.signal);
     try {
       const run = { signal, where: logWhere(opts.sessionId) };
-      const result = await this.described('video', videoUrl, slot, run, data =>
-        this.processVideo({ video: data }, signal, plan, opts),
+      const { text } = await this.described('video', videoUrl, slot, run, data =>
+        this.processVideo(data, signal, plan, opts),
       );
-      if ('failure' in result) {
-        // 有 error 的已在识别时告警
-        if (!result.error) this.logger.warn(result.failure);
-        return '';
-      }
-      return result.text;
+      return text;
     } catch (err) {
       // 调用方中止、停用、停机时中止不是描述失败：不告警
       if (!signal.aborted) {

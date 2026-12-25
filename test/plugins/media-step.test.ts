@@ -12,9 +12,9 @@ import { deferred } from '../helpers/deferred.js';
 import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 识别的进度（session:step）由等它的一轮要（processMessage 带 turn）：这一轮要等的识别还在等识别模型时，在调用方的异步上下文里报
-// 开始，处理完报结束；一次识别在每个等它的回合里各报一次。语音视频与这一轮要描述的图各报一步（两部分同时跑）。不用等模型的、
-// 这一轮不等的、这之前已落定的、不是一轮在等的调用不报
+// 识别的进度（session:step）由等它的一轮要（processMessage 带 turn）：这一轮要等的识别还没处理完时，在调用方的异步上下文里报
+// 开始，处理完报结束；一次识别在每个等它的回合里各报一次。语音视频与这一轮要描述的图各报一步（两部分同时跑）。描述现成的、
+// 没有要识别的附件的、这一轮不等的、这之前已处理完的、不是一轮在等的调用不报
 
 // 存储地址的图读得出字节，识图模型替身才取得到图
 beforeEach(() => void pngMediaRuntime());

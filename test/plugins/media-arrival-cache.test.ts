@@ -464,19 +464,16 @@ describe('时限与进度', () => {
     expect(calls).toEqual({ see: 0, hear: 1 });
   });
 
-  it.each(KINDS)('存下过的不报一步，取回来才认出的也不报；没取到的报出错（%s）', async kind => {
-    const bytes = fresh(kind);
+  it.each(KINDS)('识别成了的报完成，存下过的不报，没取到的报出错（%s）', async kind => {
+    const data = inline(kind, fresh(kind));
     const { svc, steps } = service();
     const turn = async (data: string) => {
       steps.length = 0;
       await svc.processMessage(message(kind, data), { turn: { id: 't', acceptsImages: false } });
       return steps.map(({ status }) => status);
     };
-    expect(await turn(inline(kind, bytes))).toEqual(['start', 'done']);
-    expect(await turn(inline(kind, bytes))).toEqual([]);
-    const url = `https://example.invalid/${hashOf(bytes)}`;
-    web.set(url, bytes);
-    expect(await turn(url)).toEqual([]);
+    expect(await turn(data)).toEqual(['start', 'done']);
+    expect(await turn(data)).toEqual([]);
     expect(await turn('https://example.invalid/missing')).toEqual(['start', 'error']);
   });
 });
@@ -538,81 +535,6 @@ describe('用了缓存看得见', () => {
     expect(reusedLines()).toEqual([]);
     expect(svc.lookupDescription(data, 'room-a')).toBe('一只猫');
     expect(reusedLines()).toEqual(['识图命中缓存 | session=room-a']);
-  });
-
-  it.each(
-    KINDS,
-  )('附件上记这一次识别的起止：等模型的时间算在内，识别失败的也记，用了缓存的记的是这一次的（%s）', async kind => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      const T0 = Date.now();
-      const slow = async () => {
-        vi.setSystemTime(Date.now() + 7_000);
-        return '一只猫';
-      };
-      const { svc } = service({ see: slow, hear: slow });
-      const data = inline(kind, fresh(kind));
-      const arrive = async (media: MediaServiceImpl) => {
-        const msg = message(kind, data);
-        await media.processMessage(msg);
-        return msg.attachments![0];
-      };
-      const first = await arrive(svc);
-      expect(first.recognition?.startedAt).toBe(T0);
-      // 视频的画面与音轨各等一次
-      expect([T0 + 7_000, T0 + 14_000]).toContain(first.recognition?.endedAt);
-
-      const later = T0 + 60_000;
-      vi.setSystemTime(later);
-      expect(await arrive(svc)).toMatchObject({
-        descriptionReused: true,
-        recognition: { startedAt: later, endedAt: later },
-      });
-
-      const fails = async () => {
-        vi.setSystemTime(Date.now() + 9_000);
-        throw new Error('连不上');
-      };
-      const broken = service({ see: fails, hear: fails });
-      const failed = message(kind, inline(kind, fresh(kind)));
-      await broken.svc.processMessage(failed);
-      const [{ description, recognition }] = failed.attachments!;
-      expect(description).toBeUndefined();
-      expect(recognition?.startedAt).toBe(later);
-      expect([later + 9_000, later + 18_000]).toContain(recognition?.endedAt);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('没有识别的附件不记起止：没有能用的识图模型时图只留引用（没落成盘的也是），关了语音识别的，普通文件', async () => {
-    const config: MediaConfigResolved = { ...base, audio: { mode: 'passthrough' } };
-    const { svc, caps } = service({ config, eye: null });
-    caps.attachments = fixedRef({
-      write: async () => {
-        throw new Error('ENOSPC');
-      },
-    } as never);
-    const msg: IncomingMessage = {
-      ...message('image', 'attachments:/s/a.png'),
-      attachments: [
-        { kind: 'image', data: 'attachments:/s/a.png' },
-        { kind: 'audio', data: inline('audio', fresh('audio')) },
-        { kind: 'file', data: 'attachments:/s/a.txt' },
-        { kind: 'image', data: inline('image', fresh('image')) },
-      ],
-    };
-    await svc.processMessage(msg);
-    expect(msg.attachments!.map(attachment => 'recognition' in attachment)).toEqual([false, false, false, false]);
-  });
-
-  it('没有能转写的模型与语音识别服务时，语音不记起止', async () => {
-    const { svc, caps } = service({ eye: null });
-    caps.asr = ref([]);
-    const msg = message('audio', inline('audio', fresh('audio')));
-    await svc.processMessage(msg);
-    expect(msg._attachmentDescriptions).toEqual(['[音频] 识别失败（没有能转写音频的模型或语音识别服务）']);
-    expect(msg.attachments![0].recognition).toBeUndefined();
   });
 
   it('后台用了缓存、她要回的那一轮另用识图模型新识别的：附件上换成新的，不再标用了存下的', async () => {

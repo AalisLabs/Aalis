@@ -1,4 +1,4 @@
-import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CheckResult, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
@@ -19,7 +19,14 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { modelRef, pngMediaRuntime, visionConfig, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import {
+  modelRef,
+  PNG_DATA_URL,
+  pngMediaRuntime,
+  visionConfig,
+  visionLLM,
+  visionMediaCaps,
+} from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -40,11 +47,9 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** PNG 的文件头 */
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-/** 每个用例各自的图：描述缓存是模块级的，同一张图会命中前一个用例的描述 */
+/** 每个用例各自的图：入口已存成会话附件，data 是它的地址 */
 const png = (seed: string) =>
-  `data:image/png;base64,${Buffer.concat([PNG_SIGNATURE, Buffer.from(`vision-mode-${seed}`)]).toString('base64')}`;
+  `attachments:/s1/image.${createHash('sha256').update(seed).digest('hex').slice(0, 16)}.png`;
 const LANDED = /^\[图片 \| ref:attachments:\/s1\/image\.[0-9a-f]{16}\.png\]$/;
 const described = (desc: string) =>
   new RegExp(`^\\[图片: ${desc} \\| ref:attachments:\\/s1\\/image\\.[0-9a-f]{16}\\.png\\]$`);
@@ -231,7 +236,21 @@ describe('看图方式四档', () => {
 });
 
 describe('前台与后台识图模型分开', () => {
-  it('前后台分用两个模型，后台写回保留原消息和展开拷贝上已有的前台描述', async () => {
+  it('前后台分用两个模型，内联交来的图只落盘一次', async () => {
+    const written = pngMediaRuntime();
+    const svc = new MediaServiceImpl(
+      visionMediaCaps(logger, [eyes('p/front', '前台').entry, eyes('p/back', '后台').entry], {
+        visionModel: modelRef('p/front'),
+        backgroundVisionModel: modelRef('p/back'),
+      }),
+      visionConfig(),
+    );
+    const msg = message(PNG_DATA_URL);
+    await Promise.all([svc.processMessage(msg), svc.processMessage(msg, turn(false))]);
+    expect(written).toEqual([msg.attachments?.[0].ref]);
+  });
+
+  it('前后台分用两个模型：前台识别完就不用再等，之后写回原消息与各份展开拷贝的都是前台的描述', async () => {
     const front = eyes('p/front', '前台的描述');
     const back = eyes('p/back', '后台的描述');
     let release!: () => void;
@@ -241,7 +260,7 @@ describe('前台与后台识图模型分开', () => {
       await held;
       return '后台的描述';
     });
-    const written = pngMediaRuntime();
+    pngMediaRuntime();
     const svc = new MediaServiceImpl(
       visionMediaCaps(logger, [front.entry, slowBack], {
         visionModel: modelRef('p/front'),
@@ -252,24 +271,22 @@ describe('前台与后台识图模型分开', () => {
     const msg = message(png('split'));
     const background = svc.processMessage(msg);
     const early = { ...msg };
+    expect(svc.turnImages(early, false)).toEqual({ wait: true });
     await svc.processMessage(msg, turn(false));
     expect(front.calls).toHaveLength(1);
     expect(msg._attachmentDescriptions?.[0]).toMatch(described('前台的描述'));
-    const copy = { ...msg };
+    expect(early._attachmentDescriptions, '前台识别完之前展开的拷贝还没写回').toBeUndefined();
+    expect(svc.turnImages(early, false)).toEqual({ wait: false });
+    expect(early._attachmentDescriptions?.[0], '说不用等时已经写上').toMatch(described('前台的描述'));
     release();
     await background;
+    const copy = { ...msg };
     await svc.processMessage(copy);
-    expect(copy.attachments?.[0].description).toBe('前台的描述');
-    expect(copy._attachmentDescriptions?.[0]).toMatch(described('前台的描述'));
-    expect(svc.turnImages(copy, false)).toEqual({ wait: false });
-    await svc.processMessage(early);
-    expect(early.attachments?.[0].description).toBe('后台的描述');
-    expect(svc.turnImages(early, false)).toEqual({ wait: true });
-    await svc.processMessage(early, turn(false));
-    expect(early.attachments?.[0].description).toBe('前台的描述');
-    expect(written).toHaveLength(1);
+    for (const { attachments, _attachmentDescriptions } of [msg, early, copy]) {
+      expect(attachments?.[0].description).toBe('前台的描述');
+      expect(_attachmentDescriptions?.[0]).toMatch(described('前台的描述'));
+    }
     expect(back.calls).toHaveLength(1);
-    expect(msg._attachmentDescriptions?.[0]).toMatch(described('前台的描述'));
     // 后台识图模型写的描述照样进缓存，按它查得到
     expect(svc.lookupDescription(png('split'), 's1')).toBe('后台的描述');
   });

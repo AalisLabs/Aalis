@@ -330,7 +330,7 @@ async function run(caps: Caps): Promise<void> {
 
   caps.provide.use(media, svc);
 
-  // 识图模型用不了时图照样落盘、要描述的那一轮正文写明看不了（见 service.turnImages），要让用户在诊断里看到：按全局层的识图模型
+  // 识图模型用不了时图照样存着、要描述的那一轮正文写明看不了（见 service.turnImages），要让用户在诊断里看到：按全局层的识图模型
   // 报，后台识图模型另选了的也看它
   caps.doctor.use.registerCheck({
     id: 'media.vision',

@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
@@ -36,11 +37,12 @@ function cfg(): MediaConfigResolved {
 /** 描述缓存是模块级的：每个用例的内容各不相同 */
 const inline = (mime: string, head: Buffer, seed: string) =>
   `data:${mime};base64,${Buffer.concat([head, Buffer.from(seed)]).toString('base64')}`;
-const png = (seed: string) => inline('image/png', PNG_BYTES, seed);
+/** 图由入口存成会话附件，data 是它的地址 */
+const png = (seed: string) =>
+  `attachments:/webui-default/image.${createHash('sha256').update(seed).digest('hex').slice(0, 16)}.png`;
 
-/** 存储与进程服务的替身：写下的地址记在 written；ffprobe 数出一帧，ffmpeg 照常写出这一帧 */
-function landInMemory(): string[] {
-  const written: string[] = [];
+/** 存储与进程服务的替身：会话附件都是一张 PNG；ffprobe 数出一帧，ffmpeg 照常写出这一帧 */
+function landInMemory(): void {
   const files = new Map<string, Uint8Array>();
   let seq = 0;
   setMediaRuntime({
@@ -60,18 +62,16 @@ function landInMemory(): string[] {
     } as never,
     storage: {
       async writeFile(uri: string, data: Uint8Array) {
-        written.push(uri);
         files.set(uri, data);
       },
       async readFile(uri: string) {
-        const data = files.get(uri);
+        const data = uri.startsWith('attachments:') ? PNG_BYTES : files.get(uri);
         if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
         return data;
       },
     } as never,
     network: {} as never,
   });
-  return written;
 }
 
 function recorder() {
@@ -126,7 +126,7 @@ function models(pace: { image?: Pace; video?: Pace; audio?: Pace }, answers = AN
 const descriptions = new DescriptionCache(silentLogger());
 
 function service(pace: { image?: Pace; video?: Pace; audio?: Pace }, answers = ANSWERS) {
-  const written = landInMemory();
+  landInMemory();
   const { warns, debugs, logger } = recorder();
   const m = models(pace, answers);
   const caps = {
@@ -135,7 +135,7 @@ function service(pace: { image?: Pace; video?: Pace; audio?: Pace }, answers = A
     descriptions,
   };
   const svc = new MediaServiceImpl(caps, cfg());
-  return { svc, written, warns, debugs, ...m };
+  return { svc, warns, debugs, ...m };
 }
 
 const webui = (attachments: IncomingMessage['attachments']): IncomingMessage => ({
@@ -238,7 +238,7 @@ describe('一条消息的识别共用一个上限', () => {
     const msg = webui([ATTACHMENTS.image('forged'), ATTACHMENTS.audio('forged'), ATTACHMENTS.video('forged')]);
     await s.svc.processMessage(msg);
     expect(msg._attachmentDescriptions).toEqual([
-      `[图片: ${line('图')} | ref:${s.written[0]}]`,
+      `[图片: ${line('图')} | ref:${png('forged')}]`,
       `[音频] ${shown('语音')}`,
       `[画面] ${shown('视频')}`,
     ]);
@@ -259,16 +259,15 @@ describe('一条消息的识别共用一个上限', () => {
     expect(report.items.map(item => item.error ?? 'ok')).toEqual(['识别超时（0.3 秒）', 'ok']);
     expect(msg._attachmentDescriptions?.[1]).toContain('一只橘猫');
     expect(s.calls.image).toBe(1);
-    expect(s.written).toHaveLength(1);
   });
 
-  it('超过上限的图：交给识别模型的信号中止，失败占位带落盘的引用', async () => {
+  it('超过上限的图：交给识别模型的信号中止，失败占位带引用', async () => {
     const s = service({ image: 'hang' });
     const msg = webui([ATTACHMENTS.image('ref')]);
     await timed(s.svc, msg);
     expect(s.signals.map(signal => signal.aborted)).toEqual([true]);
     expect(parseAttachmentRefs(msg._attachmentDescriptions?.[0] ?? '')).toEqual([
-      { kind: '图片', desc: '获取或识别失败，内容未知', ref: s.written[0] },
+      { kind: '图片', desc: '获取或识别失败，内容未知', ref: png('ref') },
     ]);
   });
 });

@@ -3,7 +3,6 @@ import { App, services } from '@aalis/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import type { SessionAttachmentsService } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import {
   ACCESS_UNKNOWN,
@@ -138,30 +137,6 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
     await svc.processMessage(referenced);
     expect(referenced.attachments?.[0].ref).toBe(written[0]);
     expect(referenced._attachmentDescriptions).toEqual([undefined]);
-  });
-
-  it('内联交来的图存成这个会话的附件：带原文件名，来历记这条消息的平台与发来的人', async () => {
-    const writes: unknown[][] = [];
-    const attachments = {
-      write: async (...args: unknown[]) => {
-        writes.push(args);
-        return 'attachments:/s/cat.0123456789abcdef.png';
-      },
-    } as Partial<SessionAttachmentsService> as SessionAttachmentsService;
-    const svc = new MediaServiceImpl(
-      { ...visionMediaCaps(logger, [fakeVision().entry]), attachments: fixedRef(attachments) },
-      visionConfig({ recognizeOnArrival: false }),
-    );
-    const m = {
-      ...msg(),
-      content: '',
-      userId: 'u1',
-      attachments: [{ kind: 'image', data: DATA_URI, mimeType: 'image/png', name: 'cat.png' }],
-    } as IncomingMessage;
-    await svc.processMessage(m);
-    const bytes = Buffer.from(DATA_URI.slice(DATA_URI.indexOf(',') + 1), 'base64');
-    expect(writes).toEqual([['s', { kind: 'image', bytes, name: 'cat.png' }, { from: 'test', sender: 'u1' }]]);
-    expect(m._attachmentDescriptions?.[0]).toBe('[图片 | ref:attachments:/s/cat.0123456789abcdef.png]');
   });
 });
 

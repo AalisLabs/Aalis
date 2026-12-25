@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CheckResult, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -31,13 +32,12 @@ import {
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { emptyMediaCaps, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, PNG_BYTES, pngMediaRuntime, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 识图模型用不了（没选、不在、没登记看图能力）时图照样落盘、写成不带描述的引用——此前到达即识别开着却没有处理器、或识别返回
-// 空串时既不识别也不落引用，WebUI 传的 base64 原图从此丢失，只发图的消息成了空气泡。这一轮看不了的原因由 turnImages 交给 agent
+// 识图模型用不了（没选、不在、没登记看图能力）时图写成不带描述的引用，只发图的消息不会成空的。这一轮看不了的原因由 turnImages 交给 agent
 // 写进交给模型的正文（见 media-vision-mode 与 agent-input-images），不进描述位。识别失败或返回空串的，引用照留、描述写失败。
 // doctor 的「识图」项在识图模型用不了时报 warn。
 // ════════════════════════════════════════════════════════════
@@ -49,11 +49,12 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** PNG 的文件头 */
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-/** 每个用例各自的图（PNG 文件头加各自的内容）：描述缓存是模块级的，同一张图会命中前一个用例的描述 */
+/** 每个用例各自的图：入口已存成会话附件，data 是它的地址 */
 const png = (seed: string) =>
-  `data:image/png;base64,${Buffer.concat([PNG_SIGNATURE, Buffer.from(`png-${seed}`)]).toString('base64')}`;
+  `attachments:/webui-default/image.${createHash('sha256').update(seed).digest('hex').slice(0, 16)}.png`;
+/** 入口没先存下、内联交来的图 */
+const inline = (seed: string) =>
+  `data:image/png;base64,${Buffer.concat([PNG_BYTES, Buffer.from(seed)]).toString('base64')}`;
 const LANDED = /^\[图片 \| ref:attachments:\/webui-default\/image\.[0-9a-f]{16}\.png\]$/;
 
 function cfg(recognizeOnArrival: boolean): MediaConfigResolved {
@@ -65,17 +66,6 @@ function cfg(recognizeOnArrival: boolean): MediaConfigResolved {
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
   } as unknown as MediaConfigResolved;
-}
-
-/** 落盘写进内存；返回写过的地址 */
-function landInMemory(): string[] {
-  const written: string[] = [];
-  setMediaRuntime({
-    proc: {} as never,
-    storage: { writeFile: async (uri: string) => void written.push(uri) } as never,
-    network: {} as never,
-  });
-  return written;
 }
 
 /** 有识图模型的能力桩：模型按 reply 回话 */
@@ -92,8 +82,8 @@ const webui = (attachments: IncomingMessage['attachments'], content = ''): Incom
 });
 
 describe('识图模型用不了', () => {
-  it('到达即识别开着：WebUI 的 base64 图逐张落盘写成不带描述的引用，描述位里不写看不了的原因', async () => {
-    const written = landInMemory();
+  it('到达即识别开着：每张写成不带描述的引用，描述位里不写看不了的原因', async () => {
+    pngMediaRuntime();
     const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(true));
     const msg = webui([
       { kind: 'image', data: png('a1') },
@@ -102,7 +92,6 @@ describe('识图模型用不了', () => {
     ]);
     await svc.processMessage(msg);
 
-    expect(written).toHaveLength(2);
     const [first, file, last] = msg._attachmentDescriptions ?? [];
     expect(first).toMatch(LANDED);
     expect(file).toBeUndefined();
@@ -111,12 +100,12 @@ describe('识图模型用不了', () => {
     const content = buildIncomingContent(msg);
     expect(content).not.toContain('看不了');
     const refs = parseAttachmentRefs(content);
-    expect(refs.map(r => r.ref)).toEqual(written);
+    expect(refs.map(r => r.ref)).toEqual([png('a1'), png('a2')]);
     expect(refs.every(r => r.desc === undefined)).toBe(true);
   });
 
   it('到达即识别关着：有识图模型也同样只留引用', async () => {
-    landInMemory();
+    pngMediaRuntime();
     const svc = new MediaServiceImpl(
       seeing(logger, () => '一只猫'),
       cfg(false),
@@ -127,7 +116,7 @@ describe('识图模型用不了', () => {
   });
 
   it('OneBot 的图（正文已带引用、data 是落盘后的存储地址）：描述位不再重复写引用', async () => {
-    landInMemory();
+    pngMediaRuntime();
     const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(true));
     const msg: IncomingMessage = {
       content: '[图片 | ref:attachments:/g/a.jpg][图片 | ref:attachments:/g/b.jpg]',
@@ -143,8 +132,8 @@ describe('识图模型用不了', () => {
     expect(msg._attachmentDescriptions).toEqual([undefined, undefined]);
   });
 
-  it('存档：附件清单带上落盘后的地址，正文写图片引用', async () => {
-    const written = landInMemory();
+  it('存档：附件清单带上地址，正文写图片引用', async () => {
+    pngMediaRuntime();
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
@@ -159,7 +148,7 @@ describe('识图模型用不了', () => {
     await host.messageArchive.use.archiveIncoming(webui([{ kind: 'image', data: png('c1') }], '看看这个'));
     await vi.waitFor(() => expect(archived).toHaveLength(1));
     const [message] = archived;
-    expect(message.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([{ kind: 'image', ref: written[0] }]);
+    expect(message.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([{ kind: 'image', ref: png('c1') }]);
     // 没有会话管理：判不出房间类别，正文写这条消息自己的说话人
     expect(message.content?.split('\n')).toEqual(['[console]: 看看这个', expect.stringMatching(LANDED)]);
   });
@@ -167,7 +156,7 @@ describe('识图模型用不了', () => {
 
 describe('有识图模型', () => {
   it('识别成功：描述带引用', async () => {
-    landInMemory();
+    pngMediaRuntime();
     const svc = new MediaServiceImpl(
       seeing(logger, () => '一只猫'),
       cfg(true),
@@ -187,19 +176,32 @@ describe('有识图模型', () => {
       },
     ],
   ])('后台识别%s：引用照留，描述写「获取或识别失败，内容未知」，记为失败', async (label, reply) => {
-    const written = landInMemory();
+    pngMediaRuntime();
     const svc = new MediaServiceImpl(seeing(logger, reply), cfg(true));
     const msg = webui([{ kind: 'image', data: png(`e-${label}`) }]);
     const report = await svc.processMessage(msg);
 
-    expect(written).toHaveLength(1);
     const [only] = msg._attachmentDescriptions ?? [];
     expect(parseAttachmentRefs(only ?? '')).toEqual([
-      { kind: '图片', desc: '获取或识别失败，内容未知', ref: written[0] },
+      { kind: '图片', desc: '获取或识别失败，内容未知', ref: png(`e-${label}`) },
     ]);
     expect(report.successCount).toBe(0);
     expect(report.items[0].error).toBeTruthy();
   });
+});
+
+// 内联交来的图别的地方不存：不落盘，原图就丢了，只发图的消息成了空的
+it.each([
+  true,
+  false,
+])('内联交来的图（到达即识别 %s）：落盘，地址写在附件与引用上，存档照记', async recognizeOnArrival => {
+  const written = pngMediaRuntime();
+  const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(recognizeOnArrival));
+  const msg = webui([{ kind: 'image', data: inline(`g-${recognizeOnArrival}`) }]);
+  await svc.processMessage(msg);
+  expect(written).toHaveLength(1);
+  expect(msg.attachments?.[0].ref).toBe(written[0]);
+  expect(parseAttachmentRefs(buildIncomingContent(msg))).toEqual([{ kind: '图片', ref: written[0] }]);
 });
 
 // 图片落盘失败（磁盘满、没有写权限）不能悄悄丢掉：记进这张图的条目并告警。无法识别时正文按「获取或识别失败」写，
@@ -233,7 +235,7 @@ describe('图片落盘失败', () => {
     failingStorage();
     const { warns, recorded } = warnRecorder();
     const svc = new MediaServiceImpl(emptyMediaCaps(recorded), cfg(true));
-    const msg = webui([{ kind: 'image', data: png('f1') }]);
+    const msg = webui([{ kind: 'image', data: inline('f1') }]);
     const report = await svc.processMessage(msg);
 
     expect(msg._attachmentDescriptions).toEqual(['[图片：获取或识别失败，内容未知]']);
@@ -248,7 +250,7 @@ describe('图片落盘失败', () => {
       seeing(recorded, () => '一只猫'),
       cfg(true),
     );
-    const msg = webui([{ kind: 'image', data: png('f2') }]);
+    const msg = webui([{ kind: 'image', data: inline('f2') }]);
     const report = await svc.processMessage(msg);
 
     expect(msg._attachmentDescriptions).toEqual(['[图片描述] 一只猫']);
@@ -257,16 +259,16 @@ describe('图片落盘失败', () => {
   });
 
   it('描述缓存命中：照用缓存的描述，不带引用；条目记下落盘失败并告警', async () => {
-    landInMemory();
+    pngMediaRuntime();
     const { warns, recorded } = warnRecorder();
     const svc = new MediaServiceImpl(
       seeing(recorded, () => '一只狗'),
       cfg(true),
     );
-    await svc.processMessage(webui([{ kind: 'image', data: png('f3') }]));
+    await svc.processMessage(webui([{ kind: 'image', data: inline('f3') }]));
 
     failingStorage();
-    const msg = webui([{ kind: 'image', data: png('f3') }]);
+    const msg = webui([{ kind: 'image', data: inline('f3') }]);
     const report = await svc.processMessage(msg);
 
     expect(msg._attachmentDescriptions).toEqual(['[图片描述] 一只狗']);

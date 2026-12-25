@@ -22,7 +22,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import flow from '../../packages/plugin-flow-control/src/index.js';
 import { getMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
-import { MediaServiceImpl, VIDEO_FAILURE_TEXTS } from '../../packages/plugin-media/src/service.js';
+import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
@@ -292,7 +292,9 @@ it.each(['', '（格式不支持）'])('截掉内层引用时保留本条图片�
 
 // 视频与文件的失败说明自己不带附件引用，视频的不以 ] 收尾；有地址的由存档在前面写上引用
 const failureNotes: Array<[note: string, kind: 'video' | 'file']> = [
-  ...Object.values(VIDEO_FAILURE_TEXTS).map((note): [string, 'video'] => [note, 'video']),
+  ['[视频] 识别失败（来源没有给出视频文件地址）', 'video'],
+  ['[视频] 识别失败（没抽出画面，可能缺少 ffmpeg/ffprobe，或视频解码失败）', 'video'],
+  ['[视频] 画面没有识别，声音里没有转写出文字，可能没有人声', 'video'],
   ['[文件: 报告.pdf — 读不出内容：来源没有给出文件地址]', 'file'],
   ['[文件: 报告.pdf - 超过大小限制 (> 20 MiB)]', 'file'],
   ['[文件: 报告.pdf - 处理失败：打不开 [报告] 目录]', 'file'],

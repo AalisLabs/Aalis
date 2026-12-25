@@ -320,7 +320,7 @@ describe('到达识别（recognizeOnArrival）按字节判动图', () => {
     expect(vision.modes).toEqual(['combined']);
     expect(vision.sent).toEqual(FRAMES);
     expect(report.items[0].description).toMatch(
-      /^\[图片: \[画面］ 一段动图 \| ref:attachments:\/[^/]+\/image\.[0-9a-f]{16}\.gif\]$/,
+      /^\[图片: 一段动图 \| ref:attachments:\/[^/]+\/image\.[0-9a-f]{16}\.gif\]$/,
     );
   });
 
