@@ -9,7 +9,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 import { holdStep } from '../helpers/hold-step.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -52,11 +52,10 @@ async function setup(mem = fakeMemory(), logHub?: LogHub) {
   return { app, host, sm: () => host.sessionManager.use };
 }
 
-/** 在 mem 上开一个群的房间、等它落定再删掉，交回它的 id；删的这一笔落了盘才返回 */
+/** 在 mem 上开一个群的房间再删掉，交回它的 id；删的这一笔落了盘才返回 */
 async function deletedRoom(mem: ReturnType<typeof fakeMemory>): Promise<string> {
   const { app, sm } = await setup(mem);
   const { id } = sm().openRoom(GROUP);
-  expect(await sm().roomSettled(id)).toBe(true);
   await sm().deleteSession(id);
   await app.stop();
   return id;
@@ -66,7 +65,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
   it('房间从开始删除那一步起就是，删完之后一直是；没建过档的 id 不是', async () => {
     const { host, sm } = await setup();
     const { id } = sm().openRoom(GROUP);
-    await sm().roomSettled(id);
     expect(sm().isRetired(id)).toBe(false);
     let during: boolean | undefined;
     host.events.use.on('session:deleted', deleted => {
@@ -100,7 +98,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     const mem = fakeMemory();
     const first = await setup(mem);
     const room = first.sm().openRoom(GROUP);
-    expect(await first.sm().roomSettled(room.id)).toBe(true);
     const web = await first.sm().createSession({}, { createdFrom: 'webui' });
     const child = await first.sm().createChildSession(web.id);
     const local = await first.sm().ensureSession('zz-local');
@@ -117,7 +114,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
   it('按 id 建档遇到删过的 id 报错、不建档：删掉之后 ensureSession 与 createChildSession 都不把它建回会话表', async () => {
     const { sm } = await setup();
     const room = sm().openRoom(GROUP);
-    await sm().roomSettled(room.id);
     const web = await sm().createSession({}, { createdFrom: 'webui' });
     const child = await sm().createChildSession(web.id);
     await sm().deleteSession(room.id);
@@ -192,10 +188,12 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     const web = await sm().createSession({}, { createdFrom: 'webui' });
     await sm().deleteSession(web.id);
     fail = true;
-    // 房间落定时发的那一批写失败、房间撤回；再开一次，下一批写上
-    expect(await sm().roomSettled(sm().openRoom(GROUP).id)).toBe(false);
+    // 建房间时发的那一批写失败；再建一个，下一批写上
     const room = sm().openRoom(GROUP);
-    expect(await sm().roomSettled(room.id)).toBe(true);
+    await macrotask();
+    sm().openRoom({ ...GROUP, targetId: '20002' });
+    await macrotask();
+    expect(mem.meta.has(room.id)).toBe(true);
     await sm().deleteSession(room.id);
     await app.stop();
 
@@ -207,7 +205,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
   it('会话管理重新激活之后照样是：带着它的平台消息与带 source 的注入收录放掉，同一地址找或建另起新 id', async () => {
     const { app, sm } = await setup();
     const { id } = sm().openRoom(GROUP);
-    await sm().roomSettled(id);
     await sm().deleteSession(id);
 
     expect(await app.plugins.reload(sessionManagerPlugin.name)).toBe(true);
@@ -218,7 +215,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     expect(await sm().recordInbound(fromGroup(id, 'scheduler'))).toBe(false);
     const fresh = sm().openRoom(GROUP);
     expect(fresh.id).not.toBe(id);
-    expect(await sm().roomSettled(fresh.id)).toBe(true);
     expect(await sm().recordInbound(fromGroup(fresh.id))).toBe(true);
   });
 
@@ -232,7 +228,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     };
     const { app, sm } = await setup(mem);
     const { id } = sm().openRoom(GROUP);
-    await sm().roomSettled(id);
     await sm().deleteSession(id);
     await app.stop();
     const batch = batches.find(ops => ops.includes('put sessions-retired'));
@@ -248,7 +243,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     uuid.mockReturnValueOnce(reused);
     const { id } = first.sm().openRoom(GROUP);
     expect(id).toBe('session-0000aaaa');
-    await first.sm().roomSettled(id);
     await first.sm().deleteSession(id);
     await first.app.stop();
     const { sm } = await setup(mem);
@@ -271,7 +265,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
     const { id: retiredHere } = sm().openRoom(GROUP);
-    await sm().roomSettled(retiredHere);
     await sm().deleteSession(retiredHere);
     expect(sm().isRetired(retiredThere)).toBe(false);
 

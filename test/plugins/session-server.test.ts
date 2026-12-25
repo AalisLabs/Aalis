@@ -51,7 +51,7 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHome } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { adapterPlugin, openRoom, roomAddress, roomOf, storedRoom } from '../fixtures/rooms.js';
+import { adapterPlugin, openRoom, roomOf } from '../fixtures/rooms.js';
 import { CLIENT, client, DETACHED_SURFACE, type Frame } from '../fixtures/session-client.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, OTHER_SCHEMA, SCHEMA } from '../fixtures/session-settings.js';
@@ -886,47 +886,6 @@ describe('watch 增量', () => {
     const seen = watcher.frames.length;
     await sm.createSession({ name: '关闭之后' });
     expect(watcher.frames.length).toBe(seen);
-  });
-
-  it('新房间的记录写盘失败撤回：落定期间拉的列表、别的会话变动推的分组、同一窗口另一个账号的房间改窗口名推的增量里都没有它', async () => {
-    const OTHER = 'onebot:10001:group:20001';
-    const mem = fakeMemory({ [OTHER]: storedRoom(OTHER) });
-    const writing = deferred();
-    const fail = deferred();
-    mem.commitMetadata = async () => {
-      writing.resolve();
-      await fail.promise;
-      throw new Error('<写盘失败>');
-    };
-    const { server, sm } = await setup({ mem });
-    const c = client(server());
-    await c.init();
-    await c.call('sessions/watch', {});
-    const room = sm.openRoom(roomAddress('onebot:10000:group:20001'));
-    await writing.promise;
-    expect((await c.list()).sessions.map(s => s.id)).toEqual([OTHER]);
-    await sm.createSession({ name: '<别的会话>' });
-    await sm.recordInbound({
-      content: '<消息>',
-      sessionId: OTHER,
-      platform: 'onebot',
-      selfId: '10001',
-      sessionType: 'group',
-      groupId: '20001',
-      groupName: '<新群名>',
-    });
-    await macrotask();
-    fail.resolve();
-    expect(await sm.roomSettled(room.id)).toBe(false);
-
-    const pushed = c.notifications('sessions/changed');
-    expect(
-      pushed.flatMap(n => n.upserts).some(s => s.place?.name === '<新群名>'),
-      '那个账号的房间照常推',
-    ).toBe(true);
-    expect(pushed.flatMap(n => n.upserts.map(s => s.id))).not.toContain(room.id);
-    for (const { groups } of pushed) expect(groups.reduce((sum, g) => sum + g.rooms, 0)).toBe(1);
-    expect((await c.list()).sessions.map(s => s.id)).not.toContain(room.id);
   });
 
   it('回合开始与结束推送运行状态', async () => {

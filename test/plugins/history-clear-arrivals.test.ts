@@ -49,7 +49,6 @@ async function setup() {
   const { id: chat } = await host.sessionManager.use.createSession({ name: '<会话>' });
   const { id: other } = await host.sessionManager.use.createSession({ name: '<别的会话>' });
   const { id: room } = host.sessionManager.use.openRoom(roomAddress('onebot:10000:group:20001'));
-  await host.sessionManager.use.roomSettled(room);
   /** 判群里要不要回：等 until 落定，answer 为假的（缺省）留在历史里，再吞掉 */
   const judging: { until?: Promise<unknown>; answer?: boolean } = {};
   host.hooks.use.middleware('inbound:trigger', async ({ message, keep }, next) => {
@@ -537,7 +536,6 @@ describe('一条指令还没做完，别处清了全部', () => {
       '私聊',
       async s => {
         const { id } = s.host.sessionManager.use.openRoom(roomAddress('onebot:10000:private:30001'));
-        await s.host.sessionManager.use.roomSettled(id);
         return content => s.send(id, content, { platform: 'onebot', userId: '30001', sessionType: 'private' });
       },
     ],

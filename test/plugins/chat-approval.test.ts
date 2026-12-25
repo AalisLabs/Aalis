@@ -15,7 +15,7 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { roomAddressOf, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -44,7 +44,6 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { fakeCommands } from '../fixtures/inbound-commands.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { roomAddress, seedRooms } from '../fixtures/rooms.js';
-import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -150,17 +149,14 @@ function group(sessionId = GROUP): Partial<IncomingMessage> {
 }
 
 /**
- * deliver 给出平台对一条出站（带它的平台消息 id）的投递结果；rooms 是预置进会话表的房间（会话 id → 名字）；commitFails 给了时
- * 记忆后端的整批写入在它为真时失败（磁盘满、后端出错）
+ * deliver 给出平台对一条出站（带它的平台消息 id）的投递结果；rooms 是预置进会话表的房间（会话 id → 名字）
  */
 async function setup({
   deliver = id => ({ ok: true, messageIds: [id] }),
   rooms = { [OWNER_DM]: 'owner', [GROUP]: '读书会' },
-  commitFails,
 }: {
   deliver?: (id: string, message: OutgoingMessage) => OutboundDeliveryResult | Promise<OutboundDeliveryResult>;
   rooms?: Record<string, string>;
-  commitFails?: () => boolean;
 } = {}) {
   const { app } = hostedApp({ owners: [OWNER_QQ] });
   apps.push(app);
@@ -174,15 +170,6 @@ async function setup({
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugins.register(memoryInMemoryPlugin);
   await seedRooms(host.memory.use, rooms);
-  if (commitFails) {
-    // 在内存版之上另提供一个优先的记忆后端：整批写入先问 commitFails，别的照转给内存版
-    const inner = host.memory.list().find(p => p.id === memoryInMemoryPlugin.name)!.use;
-    const commitMetadata: MemoryService['commitMetadata'] = async ops => {
-      if (commitFails()) throw new Error('<写盘失败>');
-      return inner.commitMetadata(ops);
-    };
-    host.provide.use(memory, wrapMemory(inner, { commitMetadata }), { priority: 0 });
-  }
 
   /** 平台收下的出站，各带平台给的消息 id */
   const outbound: Array<{ message: OutgoingMessage; id: string }> = [];
@@ -788,7 +775,6 @@ describe('聊天窗口与时限', () => {
     // 适配器收到她的下一条私聊时按地址找或建：旧会话删了，另建一个新 id 的会话，等它落定再交出
     const dm = sm.openRoom(roomAddress(OWNER_DM)).id;
     expect(dm).not.toBe(OWNER_DM);
-    expect(await sm.roomSettled(dm)).toBe(true);
     await s.say('又在了', { sessionId: dm });
     s.call(undefined, OWNER_QQ, dm);
     const { message } = await s.requested();
@@ -994,24 +980,6 @@ describe('发不出去与停用', () => {
     expect(escaped).toEqual([]);
     await vi.advanceTimersByTimeAsync(WAIT_MS);
     expect(await r.result).toContain('30 秒');
-  });
-
-  it('会话删掉之后撤销的卡、按地址另建的会话记录写不进后端：不另建，撤销那一行不发', async () => {
-    let failing = false;
-    const s = await setup({ commitFails: () => failing });
-    await s.say('帮我清一下');
-    const stop = new AbortController();
-    const r = s.run({ command: 'rm -rf build' }, OWNER_QQ, OWNER_DM, {}, stop.signal);
-    await s.requested();
-    const sm = s.host.sessionManager.use;
-    await sm.deleteSession(OWNER_DM);
-    failing = true;
-    const before = s.outbound.length;
-    stop.abort();
-    await r.result;
-    await settle();
-    expect(sm.findRoom(roomAddress(OWNER_DM))).toBeUndefined();
-    expect(s.outbound).toHaveLength(before);
   });
 
   it('会话删掉之后撤销的卡、平台适配器停用期间：不建会话（不知道这个平台的类型声明），撤销那一行不发，没有未处理的拒绝', async () => {

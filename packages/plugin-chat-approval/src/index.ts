@@ -165,7 +165,7 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
 
   /**
    * 发一句到这个聊天窗口：宿主提示，正文按纯文字发，网关按会话的语言渲染；送达时交回平台给的消息 id（没给时为空），没送达或结果
-   * 未知时交回 undefined，不抛。发到这个聊天窗口此刻的会话，还没有会话（那里的会话删掉了）就经会话管理按地址找或建，等它落定再发。
+   * 未知时交回 undefined，不抛。发到这个聊天窗口此刻的会话，还没有会话（那里的会话删掉了）就经会话管理按地址找或建。
    * 给了 until 的，它断开之后不发、不再等回执。卡与它的结局带上审批 id（approvalId）：会话的客户端已把这张卡画在工具卡上，
    * 不在房间里另画；回别人应答的话不带
    */
@@ -178,7 +178,6 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     if (until?.aborted || !gateway.present || !sessionManager.present) return undefined;
     try {
       const { id } = sessionManager.use.openRoom(address);
-      if (!(await sessionManager.use.roomSettled(id)) || until?.aborted) return undefined;
       const message: OutgoingMessage = {
         content: toSource(text),
         text,

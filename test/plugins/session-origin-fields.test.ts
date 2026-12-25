@@ -514,7 +514,6 @@ describe('附加目录与当前目录', () => {
     await pending;
 
     const { id: group } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
-    expect(await sm.roomSettled(group)).toBe(true);
     await sm.setExtraRoots(sm.placeOf(group), ['/g']);
     expect(sm.getPlace(sm.placeOf(group).key)?.extraRoots).toEqual(['/g']);
   });
@@ -526,7 +525,6 @@ describe('附加目录与当前目录', () => {
     const child = await sm.createChildSession(one.id, { name: '<子会话>' });
     const work = await project(sm);
     const { id: group } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
-    await sm.roomSettled(group);
     const extraOf = (id: string) => sm.getPlace(sm.placeOf(id).key)?.extraRoots;
     const updated: string[] = [];
     app.bind({ events }).events.use.on('session:updated', s => void updated.push(s.id));

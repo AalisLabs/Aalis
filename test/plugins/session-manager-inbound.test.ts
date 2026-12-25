@@ -10,10 +10,9 @@ import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 入站收录先于入站相位：会话管理的 recordInbound 可等待，网关在跑入站相位之前等它。房间由适配器找或建（openRoom）之后交出的
-// 第一条消息进入指令相位时，会话的建档已经落定、带聊天窗口，各层按记下的类型取。房间从开始删除那一步起，带着它的 id 的入站
-// 是删除之前的一代（找或建不再交出这个 id）：收录交回 false，网关放掉（建档还没落定时开始删除、在收录里等着的，删除期间与删完
-// 之后才到的，带 source 的注入一样）；按固定 id 建档的本机会话删除期间到的照旧等删完、按新的一代派发，删完之后照常补建、派发。
-// 建档落定的会话不等（照旧补名、更新窗口的显示名），带 source 的与子会话不补名；WebUI 与终端的会话不解析所属实例。
+// 第一条消息进入指令相位时，会话带聊天窗口，各层按记下的类型取；不等适配器认领。房间从开始删除那一步起，带着它的 id 的入站是删除
+// 之前的一代（找或建不再交出这个 id）：收录交回 false，网关放掉（删除期间与删完之后才到的，带 source 的注入一样）；按固定 id 建档的本机会话删除期间到的照旧等删完、按新的一代派发，删完之后照常补建、派发。
+// 收录补名、更新窗口的显示名，都不等；带 source 的与子会话不补名；WebUI 与终端的会话不解析所属实例。
 // ════════════════════════════════════════════════════════════
 
 /** 群 20001 经账号 10000 的地址 */
@@ -34,9 +33,9 @@ const fromGroup = (sessionId: string): IncomingMessage => ({
   selfId: '10000',
 });
 
-/** 认领要等一阵的 onebot 适配器：release 之前认领不返回，hold 之后的认领又不返回；claims 记下被问了几次，认领一律不成 */
+/** 认领要等一阵的 onebot 适配器：release 之前认领不返回；claims 记下被问了几次，认领一律不成 */
 function slowAdapter() {
-  let gate = deferred();
+  const gate = deferred();
   const counter = { claims: 0 };
   const adapter = {
     platform: 'onebot',
@@ -51,9 +50,6 @@ function slowAdapter() {
     adapter,
     counter,
     release: () => gate.resolve(),
-    hold: () => {
-      gate = deferred();
-    },
   };
 }
 
@@ -77,10 +73,9 @@ function phaseProbe(read: (sessionId: string) => unknown) {
 }
 
 describe('网关等收录', () => {
-  it('新群第一条消息（适配器找或建之后交出）进入指令相位时建档已落定、带聊天窗口；平台档开 system、平台类型档 onebot（group）不开时第一轮拿不到 system', async () => {
+  it('新群第一条消息（适配器找或建之后交出）进入指令相位时会话带聊天窗口，认领的适配器还没答也不等；平台档开 system、平台类型档 onebot（group）不开时第一轮拿不到 system', async () => {
     const tools = fieldsPlugin('zz-tools', SCHEMA);
     const slow = slowAdapter();
-    // 网关不等收录的话，指令相位会先于建档落定（所属实例的解析卡在认领上）
     const started = await startSettings({
       doc: {
         sessionConfig: {
@@ -98,12 +93,9 @@ describe('网关等收录', () => {
 
     const done = new Promise<void>(resolve => started.host.events.use.on('gateway:phase:done', () => resolve()));
     const room = started.sm.openRoom(ADDRESS).id;
-    const emitting = started.inbound(fromGroup(room));
-    await macrotask();
-    expect(probe.seen, '建档还没落定：还没进指令相位').toEqual([]);
-    slow.release();
-    await emitting;
+    await started.inbound(fromGroup(room));
     await done;
+    slow.release();
     expect(probe.seen).toHaveLength(1);
     expect(probe.seen[0].session?.originChat).toEqual({
       type: 'group',
@@ -114,26 +106,6 @@ describe('网关等收录', () => {
     expect(probe.seen[0].read).toEqual([]);
   });
 
-  it('建档还没落定时开始删除这个会话：带着这个房间 id、在收录里等着的这一条是删除之前的一代，放掉，不回兜底的那句', async () => {
-    const slow = slowAdapter();
-    const { app, host, sm, inbound } = await startSettings({ first: [gatewayPlugin], adapters: [slow.adapter] });
-    apps.push(app);
-    const room = sm.openRoom(ADDRESS).id;
-    const sent: string[] = [];
-    host.events.use.on('outbound:message', message => void sent.push(message.sessionId));
-    const phases: string[] = [];
-    host.events.use.on('gateway:phase:done', ({ phase }) => void phases.push(phase));
-    const emitting = inbound(fromGroup(room));
-    await macrotask();
-    const deleting = sm.deleteSession(room);
-    slow.release();
-    await Promise.all([emitting, deleting]);
-    await macrotask();
-    expect(sent, '没进相位、没交给 agent，也不回兜底的那句').toEqual([]);
-    expect(phases).toEqual([]);
-    expect(sm.findRoom(ADDRESS), '删除之后这个地址没有房间').toBeUndefined();
-  });
-
   it('房间删除期间才到的带 source 的注入（如定时任务）：带着删掉的 id，放掉，不回兜底的那句', async () => {
     const { app, host, sm, inbound } = await startSettings({
       first: [gatewayPlugin],
@@ -141,7 +113,6 @@ describe('网关等收录', () => {
     });
     apps.push(app);
     const room = sm.openRoom(ADDRESS).id;
-    await sm.roomSettled(room);
     const sent: string[] = [];
     host.events.use.on('outbound:message', message => void sent.push(message.sessionId));
     const phases: string[] = [];
@@ -174,7 +145,6 @@ describe('网关等收录', () => {
     });
     apps.push(app);
     const room = sm.openRoom(ADDRESS).id;
-    await sm.roomSettled(room);
     await sm.deleteSession(room);
     const sent: string[] = [];
     host.events.use.on('outbound:message', message => void sent.push(message.sessionId));
@@ -243,7 +213,6 @@ describe('recordInbound', () => {
   it('已有房间收到带 source 的入站（如定时任务）：不补名、不改窗口的显示名', async () => {
     const { sm } = await setup();
     const room = sm.openRoom(ADDRESS).id;
-    await sm.roomSettled(room);
     expect(await sm.recordInbound({ ...fromGroup(room), groupName: '<群名>', source: 'scheduler' })).toBe(true);
     await macrotask();
     expect(sm.getSession(room)?.name).toBeUndefined();
@@ -259,17 +228,13 @@ describe('recordInbound', () => {
     expect(slow.counter.claims).toBe(0);
   });
 
-  it('建档落定的会话不等认领者：照旧补上没取的名字', async () => {
+  it('认领者一直不返回：照旧补上没取的名字', async () => {
     const slow = slowAdapter();
     const { sm } = await setup(slow.adapter);
     const room = sm.openRoom(ADDRESS).id;
-    const recording = sm.recordInbound(fromGroup(room));
-    slow.release();
-    await recording;
-    // 之后的认领一直不返回：建档落定的会话不该等它
-    slow.hold();
     await sm.recordInbound({ ...fromGroup(room), groupName: '<群名>' });
-    await expect.poll(() => sm.getSession(room)?.name).toBe('<群名>');
+    expect(sm.getSession(room)?.name).toBe('<群名>');
+    slow.release();
   });
 
   it('WebUI 的会话收到入站：不解析所属实例', async () => {

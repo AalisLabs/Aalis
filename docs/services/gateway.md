@@ -120,7 +120,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 **最小必须实现**：`ingressMessage`、`dispatchOutbound` 与 `placed` 三个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`，收下时在消息上写 `arrival` 与 `receivedAt`，在指令相位里处理掉的写 `takenAsCommand`（schema-message）：平台适配器据它们认出哪些收到过，不写的话漏收的消息补错。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则 `plugin-authority`、`plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住；她发进房间的消息没有适配器接手时记一条投递失败（schema-message 的 `OutboundDeliveryFailed`），否则刷新之后会话服务的历史与她下一轮都以为这条发出去了。
 
-会话管理在场时，网关先等 `recordInbound` 收录。收录会等新房间建档落定，交回 `false` 时网关放掉这条消息。之后每个相位开始前、交给 agent 之前都看会话还在不在，删了就停止处理，不回兜底提示：不然会按删掉的会话 id 建判定状态、排定时器，还为它开一轮。看的时候会话管理不在（如它重载的空档）的照常往下走，排队的指令也照常执行。这一条记进聊天记录（`recordedAt`）之后会话清过消息历史（`historyClearedAt`）的同样停止：再交给 agent，它开的一轮会把清掉的写回去。
+会话管理在场时，网关先等 `recordInbound` 收录。收录交回 `false` 时网关放掉这条消息。之后每个相位开始前、交给 agent 之前都看会话还在不在，删了就停止处理，不回兜底提示：不然会按删掉的会话 id 建判定状态、排定时器，还为它开一轮。看的时候会话管理不在（如它重载的空档）的照常往下走，排队的指令也照常执行。这一条记进聊天记录（`recordedAt`）之后会话清过消息历史（`historyClearedAt`）的同样停止：再交给 agent，它开的一轮会把清掉的写回去。
 
 交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，会话没删过的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。指令相位走到底之后认与执行指令（[api-gateway 的「指令相位」](../api/api-gateway.md#指令相位)）：没有这一步，指令都当普通的话交给她；排队的不等前面的，指令会越过前面还在判定、还在跑的话先执行。走相位之前先等宿主里在关、在起的插件落定，至多一段时间：不等的话，重载途中的那一两秒里，封禁、触发判定与流控没登记回来就漏过去，重载中的指令当普通的话，agent 不在的得到一句兜底。自己随钩子服务重载时，旧激活里还没走完的停下、写进日志，不接着走。`keep()`（也是必填项）替判定的各方记进历史。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。带 `source` 的注入在 agent 不在时记进历史、不往会话里说话：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。
 
@@ -289,7 +289,7 @@ export default definePlugin({
 
 平台适配器是「适配器如何插入」的答案。它不实现 `gateway`，收发不调它的接口（补漏收的消息时等 `placed`），只提供 `platform`，与事件总线交互；交出的入站只有 gateway 收，把 `gateway` 写进 `uses` 声明成必需，网关不在时适配器跟着停下，不让入站没人收：
 
-- **入站**：经会话管理按地址找或建会话、等它落定，再把平台原始消息映射成带这个会话 id 的 `IncomingMessage`，`events.use.emit('inbound:message', msg)`；取会话的做法、哪些放掉与 `sessionManager` 要声明成必需见 [platform 的会话 ID 约定](platform.md#会话-id-约定)。gateway 会自动接管相位链；适配器**不要**自己做指令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
+- **入站**：经会话管理按地址找或建会话，再把平台原始消息映射成带这个会话 id 的 `IncomingMessage`，`events.use.emit('inbound:message', msg)`；取会话的做法、哪些放掉与 `sessionManager` 要声明成必需见 [platform 的会话 ID 约定](platform.md#会话-id-约定)。gateway 会自动接管相位链；适配器**不要**自己做指令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
 - **出站**：`events.use.on('outbound:message', msg)`，按会话记下的地址（api-session-manager 的 `roomAddressOf`）认领属于自己平台的消息再发送，平台适配器的 `canHandle` 用同一个判定（`packages/plugin-adapter-onebot/src/index.ts`）。
 
 ```ts

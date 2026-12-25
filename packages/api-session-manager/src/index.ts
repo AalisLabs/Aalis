@@ -515,37 +515,23 @@ export interface SessionManagerService {
    * 也不因入站成为房间。带着删过、不会再回来的 id（{@link isRetired}，id 由会话管理给的会话从开始删除那一步起就是）的入站都是
    * 删除之前的一代，交回 false、不往下交，删除期间与删完之后一样，会话管理重新激活、宿主重启之后也一样，带 source 的也一样：
    * 往下交的话这一轮与存档记在删掉的 id 下，没有谁再清它；没记成删过的会话正在删除时等删除做完，其中按固定 id 建档、删掉之后
-   * 照常补建的会话之后的是新的一代。openRoom 建的档还没落定的先等它落定（见 {@link roomSettled}，带 source 的
-   * 一样），没能落盘、落定之前开始删除的交回 false。落在会话表里有的会话上的真人入站（不带 source），出生平台自己的给还没取名的
-   * 房间补名、更新窗口的显示名，不等这些。不会拒绝。网关在入站相位之前等它，交回 false 的放掉，入站管道里的读取方看到的都是建档落定的会话
+   * 照常补建的会话之后的是新的一代。落在会话表里有的会话上的真人入站（不带 source），出生平台自己的给还没取名的房间补名、更新窗口的
+   * 显示名，不等这些。不会拒绝。网关在入站相位之前等它，交回 false 的放掉
    */
   recordInbound(message: IncomingMessage): Promise<boolean>;
   /**
    * 按地址找 IM 房间：会话表里记下的地址（{@link roomAddressOf}）各项都相同的根会话。同一地址有几条记录时取建档最早的
-   * （createdAt 最小，相同时 id 按字典序最小的）；没有时为 undefined。按会话表此刻的记录找：删除会话从开始删除那一步起不算，
-   * openRoom 建的房间从发 session:created 起才算
+   * （createdAt 最小，相同时 id 按字典序最小的）；没有时为 undefined。按会话表此刻的记录找：删除会话从开始删除那一步起不算
    */
   findRoom(address: RoomAddress): SessionInfo | undefined;
   /**
    * 按地址找 IM 房间，没有就建：以自生成的 id 建档（与 createSession 的一样，不由地址拼出），记下出生平台与聊天窗口（多方标记
    * 按这个平台适配器的类型声明；声明里没有的类型名按多方记下），状态为 waiting，不取名（之后由出生平台的入站补上）。同步登记：
-   * 返回时已记进会话表，同一地址之后的找或建（同一拍里的也一样）交回的就是它；建档在返回之后落定（见 {@link roomSettled}）。
-   * 发 session:created 之前它不对外：getSession、listSessions、findRoom 都没有它，也不收 session:updated；没能落定而撤回的
-   * 房间从没对外出现过，撤回时不发事件。
-   * 这个平台的适配器不在时（停用、重载期间）不建、抛错：不知道它的类型声明，多方标记建档时
+   * 返回时已记进会话表，同一地址之后的找或建（同一拍里的也一样）交回的就是它。这个平台的适配器不在时（停用、重载期间）不建、抛错：不知道它的类型声明，多方标记建档时
    * 记下、之后不改，猜错的一直按猜的算。平台适配器收到消息与通知、别的插件要往一个聊天窗口发消息时用它取会话，抛错的按没取到
    */
   openRoom(address: RoomAddress): SessionInfo;
-  /**
-   * openRoom 建的房间落定时兑现：记录写进了会话表所在的后端，session:created、窗口的场所记录与所属实例随后落定，交回 true。
-   * 记录没能写进后端的撤回这个房间，交回 false，之后同一地址的找或建
-   * 另建；落定之前开始删除的同样交回 false。不是 openRoom 正在建的会话立即兑现为 true。往
-   * openRoom 交回的会话里写东西（存附件、入档、交出入站、往里发消息）之前，在交回之后接着等它：记录没落盘的会话 id 重启之后找
-   * 不回，写下的东西成了孤儿。
-   * 兑现之后、写进去之前（如存附件期间）这个会话开始删除的：交出的入站在 {@link recordInbound} 里放掉；自己存下的东西与不经
-   * 收录的写入（附件、通知入档）由写的一方处理：开始存之前记下 {@link generationOf}，写之前用 {@link deletedSince} 判，删过的
-   * 不写、已存下的自己删掉（删除时的清理可能在存完之前就跑过，之后没有谁会清它们）
-   */
+  /** 恒为 true：openRoom 交回的会话当场就能往里写，不用等 */
   roomSettled(sessionId: string): Promise<boolean>;
   /**
    * 这个会话开始删除的次数，分删除前后的两代：开始删除这个会话时（与收录从此放掉带着这个房间 id 的入站、让别的会话新来的入站在
@@ -554,7 +540,8 @@ export interface SessionManagerService {
    * 会话表读不出来时交回 undefined，与没删过的 0 分得开。记下之后这个会话删没删过一律由 {@link deletedSince} 判，读不出的照样记下，
    * 不当成 0。据它判的有三类：网关每个前置相位之前与交给 agent 的 arrive、handleMessage 之前，agent 在 arrive 记下与交给通道之前（按住期间
    * 等着的放开之后），放掉删除开始之前已收录的旧一代（见 api-agent 的 arrive 与 handleMessage）；拿到会话 id 之后、写进去之前自己先存东西的一方
-   * （平台适配器存附件与通知入档；网页端存上传的附件），怎么比见 {@link roomSettled}；按会话 id 记着往后要做的事的一方，记下时连同
+   * （平台适配器存附件与通知入档；网页端存上传的附件），写之前判成删过的不写、已存下的自己删掉（删除时的清理可能在存完之前就跑过，
+   * 之后没有谁会清它们）；按会话 id 记着往后要做的事的一方，记下时连同
    * 它一起记，之后判成删过的即记下之后删的：删除那一刻自己不在、没被叫停的，回来时据此认出并清掉。
    * 会话管理不在时没有删除：记下时不在的同读不出来，判的时候不在的按没删过
    */
@@ -673,7 +660,7 @@ export interface SessionManagerService {
 declare module '@aalis/api-events' {
   /** 会话生命周期事件 */
   interface EventMap {
-    /** 新会话建档之后发。openRoom 建的房间在落定之内发、落定等监听器跑完：监听器里等这个房间的落定或它的入站收录会互相等着 */
+    /** 新会话建档之后发 */
     'session:created': [session: SessionInfo];
     /** 会话档案变了；建、删子会话时父会话的子会话列表也变了，父会话随后发一次 */
     'session:updated': [session: SessionInfo];

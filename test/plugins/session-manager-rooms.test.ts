@@ -21,9 +21,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 按地址找房间（findRoom）与找或建（openRoom）：地址是平台、机器人账号与聊天窗口的类型名、目标，按会话记下的字段比，
 // 不看会话 id。找或建同步登记：返回之前已记进会话表，同一地址同一拍里再来找到的就是它；建档以随机 id，记下出生平台
 // 与聊天窗口。删会话、换后端之后按此刻的会话表找；重启读回之后照样找到（旧写法 id 的记录也一样）。同一地址有几条
-// 记录时取建档最早的。建档在返回之后落定：记录写进后端（不等 1 秒合并窗口）才发 session:created，这期间这个会话的入站收录
-// 等它；写不进后端的、换后端时新读的表里没有的撤回，在收录里等着它的入站放掉。房间只由找或建建档：入站收录不按消息带的 id 建
-// 房间，按 id 建出的空记录也不因原生入站补成房间。
+// 记录时取建档最早的。新房间的记录马上写进后端，不等 1 秒合并窗口，往里写的不等它。房间只由找或建建档：入站收录不按消息带的 id
+// 建房间，按 id 建出的空记录也不因原生入站补成房间。
 // ════════════════════════════════════════════════════════════
 
 const GROUP: RoomAddress = { platform: 'onebot', selfId: '10000', type: 'group', targetId: '20001' };
@@ -81,6 +80,7 @@ describe('openRoom：按地址找或建', () => {
     expect(room.name).toBeUndefined();
     expect(room.parentId).toBeUndefined();
     expect(room.createdFrom, '没有创建来源').toBeUndefined();
+    expect(sm.getPlace('onebot:group:20001')?.name, '场所记录当场就有，显示名先用场所键').toBe('onebot:group:20001');
     await expect.poll(() => created.map(s => s.id)).toEqual([room.id]);
     expect(sm.getSession(room.id)).toBe(room);
   });
@@ -95,7 +95,7 @@ describe('openRoom：按地址找或建', () => {
     expect(sm.openRoom(DIRECT).id).toBe('room-a');
   });
 
-  it('新房间的随机 id 撞上这次激活里删过、没记成删过的 id（没有 idGenerated 的旧根会话）：不交出它，落定照常（建档通知、收录往下交）', async () => {
+  it('新房间的随机 id 撞上这次激活里删过、没记成删过的 id（没有 idGenerated 的旧根会话）：不交出它（建档通知、收录往下交照常）', async () => {
     const uuid = vi.spyOn(globalThis.crypto, 'randomUUID');
     const old = 'session-0000aaaa';
     const { sm, created } = await setup(
@@ -111,28 +111,32 @@ describe('openRoom：按地址找或建', () => {
       .mockReturnValueOnce('0000bbbb-0000-4000-8000-000000000000');
     const room = sm.openRoom(GROUP);
     expect(room.id).toBe('session-0000bbbb');
-    expect(await sm.roomSettled(room.id)).toBe(true);
     expect(await sm.recordInbound({ content: '<消息>', sessionId: room.id, platform: 'onebot', selfId: '10000' })).toBe(
       true,
     );
     expect(created.map(s => s.id)).toEqual([room.id]);
   });
 
-  it('入站收录等 openRoom 的建档落定，落定后由这条入站补名、改窗口的显示名', async () => {
+  it('刚建的房间当场就能收录：由这条入站补名、改窗口的显示名，建档通知的监听者还没跑完也一样', async () => {
     const { host, sm } = await setup();
     const gate = deferred();
     host.events.use.on('session:created', () => gate.promise);
     const room = sm.openRoom(GROUP);
-    let recorded = false;
-    const recording = sm.recordInbound(fromGroup(room.id)).then(() => {
-      recorded = true;
-    });
-    await macrotask();
-    expect(recorded, 'session:created 还没处理完').toBe(false);
-    gate.resolve();
-    await recording;
+    expect(sm.openRoom({ ...GROUP })).toBe(room);
+    expect(await sm.recordInbound(fromGroup(room.id))).toBe(true);
     expect(sm.getSession(room.id)?.name).toBe('<群名>');
     expect(sm.getPlace('onebot:group:20001')?.name).toBe('<群名>');
+    expect(sm.listSessions()).toEqual([room]);
+    gate.resolve();
+  });
+
+  it('建档通知途中被删（session:created 的监听者删掉它）：带着它的入站放掉', async () => {
+    const { host, sm } = await setup();
+    host.events.use.on('session:created', session => sm.deleteSession(session.id));
+    const room = sm.openRoom(GROUP);
+    await macrotask();
+    expect(sm.getSession(room.id)).toBeUndefined();
+    expect(await sm.recordInbound(fromGroup(room.id))).toBe(false);
   });
 });
 
@@ -141,7 +145,6 @@ describe('findRoom：按记录找', () => {
     const { sm } = await setup();
     expect(sm.findRoom(GROUP)).toBeUndefined();
     const room = sm.openRoom(GROUP);
-    expect(await sm.roomSettled(room.id)).toBe(true);
     await sm.createChildSession(room.id, { name: '<子会话>' });
     for (const other of [
       { ...GROUP, selfId: '10001' },
@@ -158,7 +161,6 @@ describe('findRoom：按记录找', () => {
     const { sm } = await setup();
     const { selfId: _, ...noAccount } = GROUP;
     const room = sm.openRoom(noAccount);
-    expect(await sm.roomSettled(room.id)).toBe(true);
     expect(sm.findRoom({ ...GROUP, selfId: '' })).toBeUndefined();
     expect(sm.findRoom(noAccount)).toBe(room);
   });
@@ -209,7 +211,6 @@ describe('findRoom：按记录找', () => {
     await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
     const before = sm().openRoom(GROUP);
-    expect(await sm().roomSettled(before.id)).toBe(true);
     expect(sm().findRoom(GROUP)).toBe(before);
 
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
@@ -251,71 +252,27 @@ describe('入站收录不建房间', () => {
   });
 });
 
-describe('新房间的记录落了盘才往里写', () => {
-  it('收录与落定都等新房间的记录写进后端，不等 1 秒合并窗口：兑现时后端已有这条记录', async () => {
-    const { sm, mem } = await setup();
-    const room = sm.openRoom(GROUP);
-    expect(await sm.recordInbound(fromGroup(room.id))).toBe(true);
-    expect(mem.meta.has(room.id), '收录兑现时后端已有这条记录').toBe(true);
-    expect(await sm.roomSettled(room.id)).toBe(true);
-    expect(await sm.roomSettled('zz-not-opening'), '不是正在建的会话立即兑现').toBe(true);
-  });
-
-  it('新房间陆续到：前一批在写时到的并进下一批，落定只等含自己记录的那一批；落盘次数与一个房间等的批数不随房间数长', async () => {
+describe('新房间的记录马上写进后端', () => {
+  it('不等 1 秒合并窗口；一批在写时陆续到的并进下一批，落盘次数不随房间数长', async () => {
     const mem = fakeMemory();
     const commit = mem.commitMetadata;
-    /** 各批写盘的放行：放行之前这一批一直在写 */
-    const gates: Array<() => void> = [];
-    let started = 0;
-    let finished = 0;
-    let free = false;
+    const first = deferred();
+    let batches = 0;
     mem.commitMetadata = async ops => {
-      started++;
-      if (!free) {
-        const gate = deferred();
-        gates.push(gate.resolve);
-        await gate.promise;
-      }
-      await commit(ops);
-      finished++;
+      if (++batches === 1) await first.promise;
+      return commit(ops);
     };
     const { sm } = await setup(mem);
-    const count = 20;
-    /** 每个房间从建档到落定之间写完的批数 */
-    const waited: number[] = [];
-    const settling: Array<Promise<boolean>> = [];
-    for (let i = 0; i < count; i++) {
-      const before = finished;
-      const room = sm.openRoom({ ...GROUP, targetId: String(30000 + i) });
-      settling.push(
-        sm.roomSettled(room.id).then(ok => {
-          waited.push(finished - before);
-          return ok;
-        }),
-      );
-      await macrotask();
-      // 每到四个放行一批：后到的房间在前一批写着时到
-      if (i % 4 === 3) gates.shift()?.();
-      await macrotask();
-    }
-    let done = false;
-    const all = Promise.all(settling).finally(() => {
-      done = true;
-    });
-    while (!done) {
-      gates.shift()?.();
-      await macrotask();
-    }
-    const batches = started;
-    free = true;
-    for (const release of gates.splice(0)) release();
-
-    expect(await all).toEqual(Array(count).fill(true));
-    expect(batches, '落盘次数').toBeLessThanOrEqual(count / 4 + 1);
-    expect(Math.max(...waited), '一个房间至多等在写的那一批与含它的那一批').toBeLessThanOrEqual(2);
+    const rooms = Array.from({ length: 20 }, (_, i) => sm.openRoom({ ...GROUP, targetId: String(30000 + i) }));
+    await macrotask();
+    expect(batches, '第一批还在写，后面的等着').toBe(1);
+    first.resolve();
+    await macrotask();
+    expect(rooms.every(room => mem.meta.has(room.id))).toBe(true);
+    expect(batches).toBe(2);
   });
 
-  it('记录写不进后端：撤回这个房间（不发建档通知、按地址找不到、告警），落定与收录都交回 false；同一地址再来另建，写得进就照常落定', async () => {
+  it('写不进后端：房间照常可用、告警一条，随之后的落盘再写，重启后这个地址找到的还是它', async () => {
     const mem = fakeMemory();
     const commit = mem.commitMetadata;
     let failing = true;
@@ -323,145 +280,15 @@ describe('新房间的记录落了盘才往里写', () => {
       if (failing) throw new Error('<写盘失败>');
       return commit(ops);
     };
-    const { sm, created, warns } = await setup(mem);
-    const room = sm.openRoom(GROUP);
-    const recording = sm.recordInbound(fromGroup(room.id));
-    expect(await sm.roomSettled(room.id)).toBe(false);
-    expect(await recording, '在收录里等着的这一条放掉').toBe(false);
-    expect(sm.getSession(room.id)).toBeUndefined();
-    expect(sm.findRoom(GROUP)).toBeUndefined();
-    expect(created).toEqual([]);
-    expect(warns.some(w => w.includes(room.id) && w.includes('<写盘失败>'))).toBe(true);
-
-    failing = false;
-    const again = sm.openRoom(GROUP);
-    expect(again.id).not.toBe(room.id);
-    expect(await sm.roomSettled(again.id)).toBe(true);
-    expect(mem.meta.has(again.id)).toBe(true);
-    expect(mem.meta.has(room.id)).toBe(false);
-    expect(created.map(s => s.id)).toEqual([again.id]);
-  });
-
-  it('同一拍里开的两个新房间写在同一批里：这一批写失败时两个都撤回，落定都交回 false', async () => {
-    const mem = fakeMemory();
-    let batches = 0;
-    mem.commitMetadata = async () => {
-      batches++;
-      throw new Error('<写盘失败>');
-    };
-    const { sm, created } = await setup(mem);
-    const first = sm.openRoom(GROUP);
-    const second = sm.openRoom({ ...GROUP, targetId: '20002' });
-    const settled = [sm.roomSettled(first.id), sm.roomSettled(second.id)];
-    expect(await Promise.all(settled), '后一个房间等的是前一个发的那一批').toEqual([false, false]);
-    expect(batches).toBe(1);
-    expect(created).toEqual([]);
-  });
-
-  it('写盘期间开始删除：落定与收录交回 false，不算没写进、不告警，不发建档通知', async () => {
-    const mem = fakeMemory();
-    const commit = mem.commitMetadata;
-    const writing = deferred();
-    const held = deferred();
-    mem.commitMetadata = async ops => {
-      writing.resolve();
-      await held.promise;
-      return commit(ops);
-    };
-    const { sm, created, warns } = await setup(mem);
-    const room = sm.openRoom(GROUP);
-    const settled = sm.roomSettled(room.id);
-    await writing.promise;
-    const deleting = sm.deleteSession(room.id);
-    held.resolve();
-    await deleting;
-    expect(await settled).toBe(false);
-    expect(await sm.recordInbound(fromGroup(room.id)), '删完之后带着删掉的 id 的同样放掉').toBe(false);
-    expect(created).toEqual([]);
-    expect(warns.filter(w => w.includes('撤回'))).toEqual([]);
-  });
-
-  it('建档通知途中开始删除（session:created 的监听者删掉它）：落定与等着的收录交回 false', async () => {
-    const { host, sm } = await setup();
-    host.events.use.on('session:created', session => sm.deleteSession(session.id));
-    const room = sm.openRoom(GROUP);
-    const recording = sm.recordInbound(fromGroup(room.id));
-    expect(await sm.roomSettled(room.id)).toBe(false);
-    expect(await recording).toBe(false);
-    expect(sm.getSession(room.id)).toBeUndefined();
-  });
-
-  it('两个新房间同时落定，前一个所在的一批写失败、后一批顺带把它写进了后端：撤回的那条随之后的落盘删掉，重启后这个地址找到的是另建的', async () => {
-    const mem = fakeMemory();
-    const commit = mem.commitMetadata;
-    const writing = deferred();
-    const fail = deferred();
-    let batches = 0;
-    mem.commitMetadata = async ops => {
-      if (++batches === 1) {
-        writing.resolve();
-        await fail.promise;
-        throw new Error('<写盘失败>');
-      }
-      return commit(ops);
-    };
     const first = await setup(mem);
-    const withdrawn = first.sm.openRoom(GROUP);
-    await writing.promise;
-    const other = first.sm.openRoom({ ...GROUP, targetId: '20002' });
-    fail.resolve();
-    expect(await first.sm.roomSettled(withdrawn.id)).toBe(false);
-    expect(await first.sm.roomSettled(other.id)).toBe(true);
-    expect(mem.meta.has(withdrawn.id), '后一批顺带写进了撤回的那条').toBe(true);
-
-    const again = first.sm.openRoom(GROUP);
-    expect(await first.sm.roomSettled(again.id)).toBe(true);
-    expect(mem.meta.has(withdrawn.id)).toBe(false);
+    const room = first.sm.openRoom(GROUP);
+    await macrotask();
+    expect(first.warns.some(w => w.includes('持久化会话失败'))).toBe(true);
+    expect(await first.sm.recordInbound(fromGroup(room.id))).toBe(true);
+    expect(first.sm.findRoom(GROUP)).toBe(room);
+    failing = false;
     await first.app.stop();
     const second = await setup(mem);
-    expect(second.sm.findRoom(GROUP)?.id).toBe(again.id);
-  });
-});
-
-describe('新房间在建档通知之前不对外', () => {
-  it('按 id 取、列出、按地址找都没有它，同一地址再来找或建交回的是它；session:created 的监听者取得到它', async () => {
-    const { host, sm } = await setup();
-    const seen: Array<SessionInfo | undefined> = [];
-    host.events.use.on('session:created', session => void seen.push(sm.getSession(session.id)));
-    const room = sm.openRoom(GROUP);
-    expect(sm.openRoom({ ...GROUP })).toBe(room);
-    expect(sm.getSession(room.id)).toBeUndefined();
-    expect(sm.listSessions()).toEqual([]);
-    expect(sm.findRoom(GROUP)).toBeUndefined();
-    expect(await sm.roomSettled(room.id)).toBe(true);
-    expect(seen).toEqual([room]);
-    expect(sm.findRoom(GROUP)).toBe(room);
-    expect(sm.listSessions()).toEqual([room]);
-  });
-
-  it('写盘失败撤回：落定期间同一窗口另一个账号的房间改了窗口名，正在落定的房间不收 session:updated；撤回之后它一条事件都没有', async () => {
-    const OTHER = 'onebot:10001:group:20001';
-    const mem = fakeMemory({ [OTHER]: storedRoom(OTHER) });
-    const writing = deferred();
-    const fail = deferred();
-    mem.commitMetadata = async () => {
-      writing.resolve();
-      await fail.promise;
-      throw new Error('<写盘失败>');
-    };
-    const { host, sm } = await setup(mem);
-    const seen: string[] = [];
-    host.events.use.on('session:created', session => void seen.push(`created:${session.id}`));
-    host.events.use.on('session:updated', session => void seen.push(`updated:${session.id}`));
-    host.events.use.on('session:deleted', id => void seen.push(`deleted:${id}`));
-    const room = sm.openRoom(GROUP);
-    await writing.promise;
-    await sm.recordInbound({ ...fromGroup(OTHER), selfId: '10001', groupName: '<新群名>' });
-    await macrotask();
-    expect(sm.getPlace('onebot:group:20001')?.name).toBe('<新群名>');
-    expect(seen, '那个账号的房间照常收到').toContain(`updated:${OTHER}`);
-    fail.resolve();
-    expect(await sm.roomSettled(room.id)).toBe(false);
-    expect(seen.filter(each => each.endsWith(room.id))).toEqual([]);
+    expect(second.sm.findRoom(GROUP)?.id).toBe(room.id);
   });
 });

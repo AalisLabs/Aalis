@@ -1222,22 +1222,6 @@ describe('落盘', () => {
     expect(commits).toEqual([]);
   });
 
-  it('建档没能落盘的房间：不写，它的会话 id 重启之后找不回', async () => {
-    const { lines } = await boot({
-      memory: inner => ({
-        commitMetadata: async (ops: Parameters<MemoryService['commitMetadata']>[0]) => {
-          if (ops.some(op => op.namespace === 'sessions')) throw new Error('盘满了');
-          await inner.commitMetadata(ops);
-        },
-      }),
-    });
-    clock(true);
-    await say('早');
-    await flush();
-    expect(await store.listMetadata(NS)).toEqual([]);
-    expect(lines.filter(line => line.includes('没能写下'))).toEqual([]);
-  });
-
   it('会话表里有、没收到过也没有历史的房间：不为它写，不挡别的房间写；之后收到的点照样跟着走', async () => {
     const { host, lines } = await boot();
     const other = { group: GROUP + 1 };

@@ -95,7 +95,7 @@ helper 返回的条目是 core 的 `ProviderEntry<PlatformAdapter>`：`use`（�
 
 ### 会话 ID 约定
 
-会话 ID 由 session-manager 给，适配器不拼、也不拆。IM 适配器收到一条消息或通知，先按地址（平台、机器人账号、平台类型名、目标）调 session-manager 的 `openRoom` 找或建会话，等 `roomSettled(id)` 兑现（新会话的记录写进了后端；已有的会话立即兑现）再往这个会话里写（存附件、入档、把交回的会话 id 写进入站消息发出）：交回 `false` 的（记录写不进后端撤回了、落定之前开始删除）与 `openRoom` 抛错的（这个平台的适配器不在）这一条放掉，抛错要自己接住。落定之后、写进去之前（如存附件期间）这个会话开始删除的，交出的入站在 session-manager 的收录里放掉（删除期间与删完之后一样），不用另比；自己存下的东西与不经收录的写入（附件、通知入档）在 `openRoom` 交回时记下 `generationOf(id)`，写之前判之后删没删过（`deletedSince`），删过的不写、已存下的删掉：删除时的清理可能在存完之前就跑过，之后没有谁会清它们。新建的房间记下出生平台与聊天窗口（平台类型名、多方标记、机器人账号、目标），之后不变；这几项是会话字段（`originPlatform`、`originChat`），读方按字段判。`openRoom` 同步登记，同一地址先后两次找或建拿到同一个会话；只找不建用 `findRoom`。所以 IM 适配器要在 `uses` 里把 `sessionManager` 声明成必需：它不在时收到的消息没有会话可落。
+会话 ID 由 session-manager 给，适配器不拼、也不拆。IM 适配器收到一条消息或通知，先按地址（平台、机器人账号、平台类型名、目标）调 session-manager 的 `openRoom` 找或建会话，再往这个会话里写（存附件、入档、把交回的会话 id 写进入站消息发出）：`openRoom` 抛错的（这个平台的适配器不在）这一条放掉，抛错要自己接住。写进去之前（如存附件期间）这个会话开始删除的，交出的入站在 session-manager 的收录里放掉（删除期间与删完之后一样），不用另比；自己存下的东西与不经收录的写入（附件、通知入档）在 `openRoom` 交回时记下 `generationOf(id)`，写之前判之后删没删过（`deletedSince`），删过的不写、已存下的删掉：删除时的清理可能在存完之前就跑过，之后没有谁会清它们。新建的房间记下出生平台与聊天窗口（平台类型名、多方标记、机器人账号、目标），之后不变；这几项是会话字段（`originPlatform`、`originChat`），读方按字段判。`openRoom` 同步登记，同一地址先后两次找或建拿到同一个会话；只找不建用 `findRoom`。所以 IM 适配器要在 `uses` 里把 `sessionManager` 声明成必需：它不在时收到的消息没有会话可落。
 
 选层（平台档、平台类型档、场所）与会话列表都读这些字段，不看 ID：房间不论从哪个入口驱动（包括 owner 从 WebUI 往群里插话），都按记下的出生平台选平台档、按聊天窗口的类型名选平台类型档。出站与认领同样按会话记下的地址取账号与目标（`roomAddressOf(sessionManager.use.getSession(sessionId))`，只认根会话）。子会话的 ID 同样由 session-manager 给，没有窗口，适配器不会把它认成哪个窗口。
 
@@ -121,12 +121,11 @@ export default definePlugin({
     let online = false;
     const addressOf = (sid: string) => roomAddressOf(sessionManager.use.getSession(sid));
 
-    // 平台客户端收到群消息时调它：按地址找或建会话，等它落定再带上交回的 id 发出入站。没能落定的这一条放掉；找或建抛错的
-    // （会话表没读出来、本适配器重载期间）记一条告警、这一条放掉，不让拒绝漏出去
+    // 平台客户端收到群消息时调它：按地址找或建会话，带上交回的 id 发出入站。找或建抛错的
+    // （本适配器重载期间）记一条告警、这一条放掉，不让拒绝漏出去
     async function onGroupMessage(groupId: string, text: string) {
       try {
         const room = sessionManager.use.openRoom({ platform: 'foo', selfId: 'bot-123', type: 'group', targetId: groupId });
-        if (!(await sessionManager.use.roomSettled(room.id))) return;
         await events.use.emit('inbound:message', { sessionId: room.id, platform: 'foo', sessionType: 'group', content: text /* … */ });
       } catch (err) {
         logger.use.warn(`群 ${groupId} 的消息没能交出:`, err);

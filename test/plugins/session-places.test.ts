@@ -172,7 +172,6 @@ describe('placeOf', () => {
       ['a', 'b:c'],
       ['', 'z'],
     ].map(([type, targetId]) => sm.openRoom({ platform: 'zz', type, targetId }).id);
-    await Promise.all(ids.map(id => sm.roomSettled(id)));
 
     const keys = ids.map(id => sm.placeOf(id).key);
     expect(new Set(keys).size).toBe(3);
