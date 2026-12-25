@@ -72,9 +72,6 @@ const MIN_BUDGET = 1000;
 const TOO_LONG = 1.5;
 const tooLong = (summary: string, budget: number) => estimateTextTokens(summary) > TOO_LONG * budget;
 
-/** 表示关着思考的档位值 */
-const THINKING_OFF = ['off', 'none'];
-
 /** 后台压缩连续没压成时，两次尝试之间至多隔这么多轮 */
 const MAX_RETRY_INTERVAL_TURNS = 32;
 
@@ -800,15 +797,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 摘要太长（tooLong）时单独请模型缩短一次，交回短的那一份；不长的原样交回。没缩成的（模型失败、在输出上限处停下、为空、小节不齐或
-   * 次序变了、没有变短）交回原来那份，记告警：它是完整的，压缩照样算成。这期间会话被清空、回滚或本插件开始关的，以中止原因抛出。
-   *
-   * merging 为真时这一份接着要与新的对话合并。它可能是在窗口大得多的模型上写的，装不进这个窗口又不截，就一直缩不成、合并不了，这个
-   * 会话之后再也压不了：照估算装得下的整份送去，装不下的从末尾截到窗口余下的四分之三（与压缩的请求一样），不收的与压缩的请求照同一套
-   * 重发（见 sendFitting）。截过又缩成了的，告警里写明截掉多少
-   *
-   * 后台档位明写着关思考的，输出里只有正文，输出上限取预算的 TOO_LONG 倍，写得没完的早些停。上限按实报的 token、预算按估算：估算
-   * 多半偏多，数字密的少估两三成，写到预算的那一份至多实报预算的 1.43 倍，不会被截断；预算不超过物理上限的三分之二，这个上限也就
-   * 不超过它。别的模型思考可能算在输出上限里，与压缩的请求一样取物理上限
+   * 次序变了、没有变短）交回原来那份，记告警。这期间会话被清空、回滚或本插件开始关的，以中止原因抛出
    */
   async function shorten(
     model: LLMModel,
@@ -817,40 +806,20 @@ async function run(caps: Caps): Promise<void> {
     summary: string,
     budget: number,
     signal: AbortSignal,
-    merging = false,
   ): Promise<string> {
     if (!tooLong(summary, budget)) return summary;
-    const maxTokens = THINKING_OFF.includes(model.thinking?.background ?? '')
-      ? Math.floor(TOO_LONG * budget)
-      : physicalOf(model);
-    const size = estimateTextTokens(summary);
-    const whole = shortenRequest(template, summary, budget);
-    const prompt = estimateTextTokens(whole.system) + estimateTextTokens(whole.user) - size;
-    const space = model.contextLength - maxTokens;
-    const safe = Math.floor(space * 0.75) - prompt;
-    const note = '\n…（后面的放不下，截掉了）';
-    let given = summary;
-    const send = (room: number, share: number) => {
-      given = cutTo(summary, room, note);
-      const { system, user } = shortenRequest(template, given, Math.floor(budget * share));
-      return askSummaryModel(model, sessionId, system, user, Math.ceil(maxTokens * share), signal);
-    };
+    const { system, user } = shortenRequest(template, summary, budget);
+    const about = `摘要约 ${estimateTextTokens(summary)} token，预算 ${budget}`;
     try {
-      const { summary: shorter } = await (merging
-        ? sendFitting(sessionId, size + prompt > space ? safe : size, Math.min(size, safe), send)
-        : send(size, 1));
+      const { summary: shorter } = await askSummaryModel(model, sessionId, system, user, physicalOf(model), signal);
       const left = estimateTextTokens(shorter);
-      if (!hasSections(shorter, template.sections) || left >= size) throw new Error('小节不齐，或没有变短');
-      const done = `摘要约 ${size} token，预算 ${budget}，已缩短到约 ${left}`;
-      if (given === summary) logger.use.info(`${done}: session=${sessionId}`);
-      else {
-        const cut = summary.length - (given.length - note.length);
-        logger.use.warn(`${done}；整份放不进摘要模型的窗口，末尾 ${cut} 个字截掉了: session=${sessionId}`);
-      }
+      if (!hasSections(shorter, template.sections) || left >= estimateTextTokens(summary))
+        throw new Error('小节不齐，或没有变短');
+      logger.use.info(`${about}，已缩短到约 ${left}: session=${sessionId}`);
       return shorter;
     } catch (err) {
       signal.throwIfAborted();
-      logger.use.warn(`摘要约 ${size} token，预算 ${budget}，没缩成，用原来那份: session=${sessionId}`, err);
+      logger.use.warn(`${about}，没缩成，用原来那份: session=${sessionId}`, err);
       return summary;
     }
   }
@@ -948,27 +917,24 @@ async function run(caps: Caps): Promise<void> {
     pending.signal.throwIfAborted();
     const physical = physicalOf(model);
     const total = transcriptTokens(units, todo);
-    const previous =
-      existing === undefined
-        ? undefined
-        : await shorten(
-            model,
-            sessionId,
-            template,
-            existing,
-            allowance(sessionId, physical, existing, total).budget,
-            pending.signal,
-            true,
-          );
+    const space = Math.floor((model.contextLength - physical) * 0.75);
+    let previous = existing;
+    if (existing !== undefined) {
+      // 可能是在窗口大得多的模型上写的：至多占一半，给要压的对话留地方
+      const given = cutTo(existing, Math.floor(space / 2), '\n…（后面的放不下，截掉了）');
+      if (given !== existing) {
+        logger.use.warn(`已有的摘要放不进摘要模型的窗口，只留开头 ${given.length} 个字: session=${sessionId}`);
+      }
+      const { budget } = allowance(sessionId, physical, given, total);
+      previous = await shorten(model, sessionId, template, given, budget, pending.signal);
+    }
     /** 这些单位连同待办压成一次、至多输出 maxTokens 时的预算、保留上限与系统提示 */
     const planOf = (tokens: number, maxTokens: number) => {
       const { budget, keepCap } = allowance(sessionId, maxTokens, previous, tokens);
       return { budget, keepCap, system: instructions(template, budget, keepCap) };
     };
     const room =
-      Math.floor((model.contextLength - physical) * 0.75) -
-      estimateTextTokens(planOf(total, physical).system) -
-      estimateTextTokens(summaryRequest(previous, ''));
+      space - estimateTextTokens(planOf(total, physical).system) - estimateTextTokens(summaryRequest(previous, ''));
     if (room < MIN_ROOM) {
       throw new TextError(t('windowTooSmall', { contextLength: model.contextLength, maxTokens: physical }));
     }

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { estimateMsgTokens } from '../../packages/api-llm/src/index.js';
 import { copyMemory, type HistoryEntry, readSince } from '../../packages/api-memory/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import history from '../../packages/plugin-memory-history/src/index.js';
@@ -84,8 +85,10 @@ it('切换小窗口摘要模型后也不能发出装不下的续写请求', asyn
   const { memory: m, compress, fake } = await setup({ contextLength: 8192, maxOutputTokens: 2048 });
   await m.saveMetadata('summary', 's', { summary: '旧'.repeat(10000) });
   await m.saveMessage('s', msg(1));
-  await expect(compress()).rejects.toThrow('装不下');
-  expect(fake.requests.map(shortening), '只请模型缩短过一次，没缩成').toEqual([true]);
+  await compress();
+  expect(fake.requests.map(shortening), '先请模型缩短，没缩成，截下来的照样合并').toEqual([true, false]);
+  for (const { messages, maxTokens } of fake.requests)
+    expect(messages.reduce((sum, m) => sum + estimateMsgTokens(m), maxTokens!)).toBeLessThan(8192);
 });
 it('空命名空间中的键能读到，也应能列出命名空间', async () => {
   const { mem: m } = await open(openFilesMemory);

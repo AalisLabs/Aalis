@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type ChatModelRequest, estimateTextTokens, type LLMModel } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
 import {
   BASE_TIMESTAMP,
@@ -37,7 +37,6 @@ async function setup({
   write = () => '【保留原文】无\n【目标】写好的',
   shorten = () => sizedSummary(500, '短的'),
   previous,
-  thinking,
   finishReason,
   limits = { contextLength: 200_000, maxOutputTokens: 32_000 },
   usage = true,
@@ -46,7 +45,6 @@ async function setup({
   write?: Reply;
   shorten?: Reply;
   previous?: string;
-  thinking?: string;
   finishReason?: NonNullable<Parameters<typeof fakeSummaryLLM>[0]>['finishReason'];
   limits?: { contextLength: number; maxOutputTokens: number };
   usage?: boolean;
@@ -65,13 +63,7 @@ async function setup({
     finishReason,
     reply: request => (shortening(request) ? shorten(request) : write(request)),
   });
-  const model: LLMModel = thinking
-    ? {
-        ...llm.model,
-        thinking: { levels: [{ id: thinking, label: thinking }], default: thinking, background: thinking },
-      }
-    : llm.model;
-  const env = await setupSummary({}, model, logger);
+  const env = await setupSummary({}, llm.model, logger);
   apps.push(env.app);
   const statuses: string[] = [];
   env.host.events.use.on('session:step', info => void statuses.push(info.status));
@@ -284,130 +276,28 @@ describe('plugin-memory-summary：已有的摘要太长时先缩短再合并', (
     expect(conversationOf(s.requests[3]).length).toBeLessThan(conversationOf(s.requests[2]).length);
   });
 
-  // 窗口去掉输出上限剩 6144
+  // 窗口去掉输出上限剩 6144，其中放得下的取四分之三，已有的摘要至多占一半
   const small = { limits: { contextLength: 8192, maxOutputTokens: 2048 }, usage: false };
+  const HALF = 2304;
 
   it.each([
-    3800, 5400,
-  ])('估算 %i、留给对话的地方不够了，缩短的请求连同输出上限还装得进窗口：整份送去缩短，之后压得成', async tokens => {
-    const previous = sizedSummary(tokens, '旧的');
-    const s = await setup({ previous, ...small });
+    ['缩成了：拿短的那一份合并', () => sizedSummary(500, '短的'), 500],
+    ['没缩成：拿截下来的合并', () => '', HALF],
+  ])('比放得下的一半还长（换了窗口小的模型），只留开头一截再缩短，%s，写明留下几个字', async (_label, shorten, size) => {
+    const previous = sizedSummary(20_000, '旧的');
+    const s = await setup({ previous, ...small, shorten });
 
     await s.compress();
 
     expect(s.requests.map(shortening)).toEqual([true, false]);
-    expect(contentOf(s.requests[0])).toContain(previous);
+    const [, given] = /要缩短的摘要：\n([\s\S]*\n…（后面的放不下，截掉了）)\n/.exec(contentOf(s.requests[0]))!;
+    expect(previous.startsWith(given.split('\n…')[0])).toBe(true);
+    expect(estimateTextTokens(given)).toBeLessThanOrEqual(HALF);
+    expect(estimateTextTokens(given)).toBeGreaterThan(HALF - 10);
+    const [merged] = contentOf(s.requests[1]).split('\n\n以下是新增的对话内容');
+    expect(Math.abs(estimateTextTokens(merged) - size)).toBeLessThan(30);
     expect(await s.stored()).toBe('【目标】写好的');
-    expect(s.warns).toEqual([]);
-  });
-
-  it('比窗口还长（换了窗口小的模型）：从末尾截到余地的四分之三再缩短，缩成的作底稿；写明截在哪里、截掉多少', async () => {
-    const previous = sizedSummary(20_000, '旧的');
-    const s = await setup({ previous, ...small });
-
-    await s.compress();
-
-    expect(s.requests.map(shortening)).toEqual([true, false]);
-    const [request, merge] = s.requests;
-    const input = estimateTextTokens(systemOf(request)) + estimateTextTokens(contentOf(request));
-    expect(input).toBeLessThanOrEqual(6144 * 0.75);
-    expect(input).toBeGreaterThan(6144 * 0.75 - 10);
-    const [, given, note] = /要缩短的摘要：\n([\s\S]*)(\n…（后面的放不下，截掉了）)\n/.exec(contentOf(request))!;
-    expect(previous.startsWith(given)).toBe(true);
-    expect(contentOf(request)).toContain(`这份摘要有 ${given.length + note.length} 个字符`);
-    expect(contentOf(merge)).toContain(sizedSummary(500, '短的'));
-    expect(await s.stored()).toBe('【目标】写好的');
-    expect(s.warns).toHaveLength(1);
-    expect(s.warns[0]).toContain(`末尾 ${previous.length - given.length} 个字`);
-  });
-
-  /** 头 times 次缩短的请求不收，说不清原因 */
-  const refusing = (times: number): Reply => {
-    let left = times;
-    return () => {
-      if (left-- > 0) throw new Error('ZZ-REFUSED');
-      return sizedSummary(500, '短的');
-    };
-  };
-  const given = (request: ChatModelRequest) =>
-    /要缩短的摘要：\n([\s\S]*?)(?:\n…（后面的放不下，截掉了）)?\n\n?上面/.exec(contentOf(request))![1];
-
-  it.each([3800, 5400])('估算 %i、整份装得进窗口，头一次没接受：原样再送一次，缩成了一个字不丢', async tokens => {
-    const previous = sizedSummary(tokens, '旧的');
-    const s = await setup({ previous, ...small, shorten: refusing(1) });
-
-    await s.compress();
-
-    expect(s.requests.map(shortening)).toEqual([true, true, false]);
-    expect(s.requests.slice(0, 2).map(given)).toEqual([previous, previous]);
-    expect(await s.stored()).toBe('【目标】写好的');
-    expect(s.warns.filter(line => line.includes('截掉'))).toEqual([]);
-  });
-
-  it.each([
-    ['整份装得进窗口、占不到余地的四分之三', 3800, [3800, 3800, 2850, 1266]],
-    ['整份装得进窗口、超过余地的四分之三', 5400, [5400, 5400, 3000, 1320]],
-    ['整份装不进窗口', 20_000, [4000, 4000, 3000, 1320]],
-  ])('一直不收（填的窗口不准，或比估算密得多），%s：依次截短了再送，收下就缩成', async (_label, tokens, sizes) => {
-    const previous = sizedSummary(tokens, '旧的');
-    const s = await setup({ previous, ...small, shorten: refusing(sizes.length - 1) });
-
-    await s.compress();
-
-    expect(s.requests.map(shortening)).toEqual([...sizes.map(() => true), false]);
-    const sent = s.requests.slice(0, -1).map(request => estimateTextTokens(given(request)));
-    for (const [i, size] of sizes.entries()) {
-      expect(sent[i], `第 ${i + 1} 次`).toBeLessThanOrEqual(size);
-      expect(sent[i], `第 ${i + 1} 次`).toBeGreaterThan(size * 0.85);
-    }
-    // 申请的输出跟着裁到同样几成
-    expect(s.requests.slice(0, -1).map(request => request.maxTokens)).toEqual([2048, 2048, 1536, 683]);
-    // 要求它缩到多长也是
-    const asked = s.requests.slice(0, -1).map(request => {
-      const chars = Number(/缩短后整份至多 (\d+) 个字符/.exec(contentOf(request))![1]);
-      return (chars * estimateTextTokens(given(request))) / given(request).length;
-    });
-    for (const [i, share] of [1, 1, 3 / 4, 1 / 3].entries())
-      expect(asked[i] / asked[0], `第 ${i + 1} 次`).toBeCloseTo(share, 1);
-    expect(await s.stored()).toBe('【目标】写好的');
-    expect(s.warns.filter(line => line.includes('截掉'))).toHaveLength(1);
-  });
-
-  it('怎么截短都不收：存着的那份不动，至多送四次', async () => {
-    const previous = sizedSummary(5400, '旧的');
-    const s = await setup({ previous, ...small, shorten: refusing(Infinity) });
-
-    await expect(s.compress()).rejects.toThrow('装不下');
-
-    expect(s.requests.map(shortening)).toEqual([true, true, true, true]);
-    expect(await s.stored()).toBe(previous);
-  });
-
-  it('截短了送去也没缩成：存着的那份不动，照旧报装不下', async () => {
-    const previous = sizedSummary(20_000, '旧的');
-    const s = await setup({ previous, ...small, shorten: () => '' });
-
-    await expect(s.compress()).rejects.toThrow('装不下');
-
-    expect(s.requests.map(shortening)).toEqual([true]);
-    expect(await s.stored()).toBe(previous);
-    expect(s.warns.filter(line => line.includes('截掉'))).toEqual([]);
-  });
-});
-
-describe('plugin-memory-summary：缩短的请求的输出上限', () => {
-  it.each([
-    ['后台档位关着思考（off）', 'off', 1.5 * BUDGET],
-    ['后台档位关着思考（none）', 'none', 1.5 * BUDGET],
-    ['后台档位开着思考', 'low', 32_000],
-    ['没声明档位的，说不准想不想', undefined, 32_000],
-  ])('%s', async (_label, thinking, maxTokens) => {
-    const s = await setup({ thinking, write: () => sizedSummary(5000, '写好的') });
-
-    await s.compress();
-
-    expect(s.requests.map(request => request.maxTokens)).toEqual([32_000, maxTokens]);
-    expect(s.requests.map(request => request.think)).toEqual([thinking, thinking]);
+    expect(s.warns[0]).toContain(`只留开头 ${given.length} 个字`);
   });
 });
 
