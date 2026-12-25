@@ -499,7 +499,7 @@ describe('取不到时说清楚', () => {
       push({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id, status });
     }
     push({ ...ok({ messages: [post('新号的私聊', { ...inPrivate, self_id: undefined })] }), echo: asked });
-    expect((await looking).error).toContain('这条连接已换成别的账号');
+    expect((await looking).error).toContain('这条连接断开过或换了账号');
   });
 
   it('别的动作等应答时换了号：已经在原来的号上做了，照旧交回应答', async () => {

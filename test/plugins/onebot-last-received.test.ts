@@ -1120,7 +1120,7 @@ describe('连上时账号没登录、取不到账号信息', () => {
   });
 });
 
-describe('连上之后实现端标识还没问回来时，账号报了离线', () => {
+describe('连上之后账号信息还没取回来时，账号报了离线', () => {
   /** 两个群都说过「早」，断开再连上，连上那一刻就来了离线的心跳 */
   async function offlineOnConnect() {
     const t = await boot();
@@ -1171,13 +1171,13 @@ describe('连上之后实现端标识还没问回来时，账号报了离线', (
     await say('早');
     await first.stop();
     selfId = undefined;
-    unanswered.add('get_version_info');
+    unanswered.add('get_guild_service_profile');
     asked = [];
     clock(true);
     await boot();
     online(false);
     await settle();
-    // 问标识的到了时限，之后取到账号
+    // 频道成员 id 到了时限，之后取到账号
     await vi.advanceTimersByTimeAsync(30_000);
     await settle();
     expect(asked).toEqual([]);
@@ -1187,11 +1187,8 @@ describe('连上之后实现端标识还没问回来时，账号报了离线', (
     expect(await heard(await roomId())).toEqual(['早', '离线时漏掉的']);
   });
 
-  it.each([
-    ['实现端标识', 'get_version_info'],
-    ['账号信息', 'get_guild_service_profile'],
-  ])('还在取%s时就上线了：取完之后不再取一遍历史', async (_what, action) => {
-    unanswered.add(action);
+  it('还在取账号信息时就上线了：取完之后不再取一遍历史', async () => {
+    unanswered.add('get_guild_service_profile');
     await offlineOnConnect();
     online(true);
     await settle();

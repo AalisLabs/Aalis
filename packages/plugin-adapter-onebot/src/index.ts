@@ -329,8 +329,6 @@ interface ConnectionState {
   selfTinyId?: string;
   /** 这条连接断开与换号（见 takeAccount）各加一：在那之前发出的请求回来时按它认出过时 */
   accountEpoch: number;
-  /** 最近一次换号之后的 accountEpoch，没换过是 0：过时的是因为换了号还是断开过，按它说（见 leftReason） */
-  switchedAt: number;
   protocol?: OneBotProtocol;
   /** 协议设成自动、探测没得出结果时发的提示，探出之后撤回 */
   protocolNotice?: NoticeHandle;
@@ -349,16 +347,8 @@ interface ConnectionState {
       epoch?: number;
     }
   >;
-  /**
-   * 实现端回过「不支持」的可选动作（见 sendOptional）：这条连接上不再发。连上时清空，认出实现端标识之后放回这个账号在同一实现端上
-   * 记下的（见 unsupportedByAccount）；实现端换了或升级之后重新试
-   */
+  /** 实现端回过「不支持」的可选动作（见 sendOptional）：这条连接上不再发。连上时清空，重新试 */
   unsupported: Set<string>;
-  /**
-   * 这次连上时认出的实现端标识（见 implementationOf）：协议设成自动的在版本检测时认，配置写明协议的按那一版问；断开时清掉，认出之前
-   * 与没认出的没有（配置写明协议的连接认出之前已在收发，这时回的不支持只记进这条连接）
-   */
-  implementation?: string;
   /** 这次上线之后的补漏收（见 backfill.ts）：断开、换号与离线之后回来时换新的 */
   backfill: Backfill;
   /** 账号说过不在线（心跳报离线，或连上时取不到自己的账号信息），还没回来。离线期间漏收的，等它回来再补 */
@@ -572,15 +562,11 @@ function expiring<V>(ttl: number) {
   };
 }
 
-/** epoch 过时的原因：在它之后换过号，还是只断开过 */
-const leftReason = (state: ConnectionState, epoch: number) =>
-  t(state.switchedAt > epoch ? 'accountSwitched' : 'connectionDropped');
-
 /** 账号即使换走又换回，原调用也不能再使用这条连接。 */
 function accountGuard(state: ConnectionState) {
   const epoch = state.accountEpoch;
   return () => {
-    if (state.accountEpoch !== epoch) throw new TextError(leftReason(state, epoch));
+    if (state.accountEpoch !== epoch) throw new TextError(t('connectionReplaced'));
   };
 }
 
@@ -811,12 +797,6 @@ function runAdapter(caps: Caps): void {
   }
 
   const states: ConnectionState[] = [];
-  /**
-   * 账号（连接记下的，账号确认之前是上一次连上时的或配置里写明的）→ 它的连接上实现端回过不支持的可选动作，连同那时的实现端标识：
-   * 同一账号再连上标识相同的实现端时放回那条连接的 unsupported，不用每次重连都再试一遍（补存档要先读存档才发得出取历史，再试就白读
-   * 一遍）。标识不同或没有标识时丢掉。不支持是实现端的事，记在账号确认之前的账号下也不会错
-   */
-  const unsupportedByAccount = new Map<string, { implementation: string; actions: Set<string> }>();
 
   // ===== 用户昵称缓存（群号与 userId → nickname，从每条消息的 sender 信息累积） =====
   // 键按群区分发言者，需软上限 + onDispose 清理，否则长跑/大群下无界增长。
@@ -1410,7 +1390,7 @@ function runAdapter(caps: Caps): void {
         return;
       }
       if (epoch !== undefined && state.accountEpoch !== epoch) {
-        reject(new TextError(leftReason(state, epoch)));
+        reject(new TextError(t('connectionReplaced')));
         return;
       }
       if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
@@ -1433,7 +1413,7 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 发一个实现端不一定有的动作（分块上传、正在输入、取文件下载地址），同 sendAction（epoch 同它）；实现端回「不支持」时记进
-   * 这条连接的 unsupported，调用方据它不再发；认出了实现端的另按账号记进 unsupportedByAccount
+   * 这条连接的 unsupported，调用方据它不再发
    */
   async function sendOptional(
     state: ConnectionState,
@@ -1444,15 +1424,7 @@ function runAdapter(caps: Caps): void {
     try {
       return await sendAction(state, action, params, epoch);
     } catch (err) {
-      if (err instanceof OneBotActionError && err.unsupported) {
-        state.unsupported.add(action);
-        const { selfId, implementation } = state;
-        if (selfId !== undefined && implementation !== undefined) {
-          const known = unsupportedByAccount.get(selfId);
-          if (known?.implementation === implementation) known.actions.add(action);
-          else unsupportedByAccount.set(selfId, { implementation, actions: new Set([action]) });
-        }
-      }
+      if (err instanceof OneBotActionError && err.unsupported) state.unsupported.add(action);
       throw err;
     }
   }
@@ -1556,7 +1528,7 @@ function runAdapter(caps: Caps): void {
       // 等这一条（下载、分条延迟）期间这条连接断开过或换了号的，剩下的不经它发：实现端登录的可能已是别的账号
       if (state.accountEpoch !== epoch) {
         const failure = new TextError(
-          t('connectionDownBecause', { selfId: address.selfId ?? '?', reason: leftReason(state, epoch) }),
+          t('connectionDownBecause', { selfId: address.selfId ?? '?', reason: t('connectionReplaced') }),
         );
         return { messageIds, texts, failure };
       }
@@ -1583,38 +1555,20 @@ function runAdapter(caps: Caps): void {
     return { messageIds, texts };
   }
 
-  // ----- 版本检测与实现端标识 -----
+  // ----- 版本检测 -----
 
   /**
-   * 按给定协议问实现端的版本（v11 的 get_version_info，v12 的 get_version），交回实现端标识：协议版本加实现端的名字与版本（v11 取
-   * app_name 与 app_version，v12 取 impl 与 version），名字或版本取不到的交回 undefined。实现端回失败、超时或连接断开时照抛
+   * 先问 v11 的版本动作（get_version_info），回了就是 v11（有些实现报 v12 却走 v11 的接口，以接口可用性为准），不回再问 v12 的
+   * （get_version）。都不回交回 undefined，由调用方定
    */
-  async function implementationOf(state: ConnectionState, protocol: OneBotProtocol): Promise<string | undefined> {
-    const [action, spec, nameKey, versionKey] =
-      protocol.version === 'v11'
-        ? ['get_version_info', 'protocol_version', 'app_name', 'app_version']
-        : ['get_version', 'onebot_version', 'impl', 'version'];
-    const info = (await sendAction(state, action, {})) as Record<string, unknown> | null;
-    const name = info?.[nameKey];
-    const version = info?.[versionKey];
-    logger.use.info(
-      `OneBot 版本: ${action} 成功 (${spec}=${info?.[spec] ?? '?'}, ${nameKey}=${name ?? 'unknown'}, ${versionKey}=${version ?? '?'})`,
-    );
-    return typeof name === 'string' && name && typeof version === 'string' && version
-      ? JSON.stringify([protocol.version, name, version])
-      : undefined;
-  }
-
-  /**
-   * 先问 v11 的版本动作，回了就是 v11（有些实现报 v12 却走 v11 的接口，以接口可用性为准），不回再问 v12 的；交回协议与实现端标识
-   * （见 implementationOf）。都不回交回 undefined，由调用方定
-   */
-  async function detectProtocol(
-    state: ConnectionState,
-  ): Promise<{ protocol: OneBotProtocol; implementation?: string } | undefined> {
-    for (const protocol of [protocolV11, protocolV12]) {
+  async function detectProtocol(state: ConnectionState): Promise<OneBotProtocol | undefined> {
+    for (const [protocol, action] of [
+      [protocolV11, 'get_version_info'],
+      [protocolV12, 'get_version'],
+    ] as const) {
       try {
-        return { protocol, implementation: await implementationOf(state, protocol) };
+        logger.use.info(`OneBot 版本: ${action} 成功 (${JSON.stringify(await sendAction(state, action, {}))})`);
+        return protocol;
       } catch {
         // 这一版的版本动作不可用，问下一版
       }
@@ -1718,8 +1672,8 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 经给的连接发闪传的动作：停用时不等回执，之后换了号的不再经它发（见 sendAction），报换了号。实现端没有这个动作的报它还不支持
-   * 闪传，这条连接上不再发；没等到应答的（停用、断线、超时）只报没等到：两个动作都是查询，再做一次不碍事。signal 中止之后不再发
+   * 经给的连接发闪传的动作：停用时不等回执，之后换了号的不再经它发（见 sendAction）。实现端没有这个动作的报它还不支持
+   * 闪传，这条连接上不再发；没等到应答的（停用、断线、换号、超时）只报没等到：两个动作都是查询，再做一次不碍事。signal 中止之后不再发
    */
   function flashCall({ state, epoch }: ReceivedOn, signal?: AbortSignal): FlashCall {
     return async (action, params) => {
@@ -1728,7 +1682,6 @@ function runAdapter(caps: Caps): void {
         try {
           return await sendOptional(state, action, params, epoch);
         } catch (err) {
-          if (state.switchedAt > epoch) throw new TextError(t('accountSwitched'));
           if (!(err instanceof OneBotActionError)) throw new TextError(t('flashNoReply'));
           if (!err.unsupported) throw err;
         }
@@ -1948,7 +1901,6 @@ function runAdapter(caps: Caps): void {
       selfId: connConfig.selfId,
       accountConfirmed: false,
       accountEpoch: 0,
-      switchedAt: 0,
       lastPong: 0,
       pendingActions: new Map(),
       unsupported: new Set(),
@@ -2077,7 +2029,7 @@ function runAdapter(caps: Caps): void {
             // 成功只认 ok 配 0 与 async 配 1（v11 的异步受理），失败只认 failed 配非 0 的数字；状态与返回码对不上、缺返回码的认不出，
             // 按失败报。查资料的请求在回执到之前换了号的不收（见 sendAction）
             if (pending.epoch !== undefined && pending.epoch !== state.accountEpoch) {
-              pending.reject(new TextError(t('accountSwitched')));
+              pending.reject(new TextError(t('connectionReplaced')));
             } else if ((status === 'ok' && retcode === 0) || (status === 'async' && retcode === 1)) {
               pending.resolve(resp.data);
             } else if (status === 'failed' && typeof retcode === 'number' && retcode !== 0) {
@@ -2149,7 +2101,6 @@ function runAdapter(caps: Caps): void {
       state.status = 'offline';
       state.ws = undefined;
       if (state.config.protocol === 'auto') state.protocol = undefined;
-      state.implementation = undefined;
       leaveAccount(state);
       stopHeartbeat(state);
       settlePendingActions(state.pendingActions, '连接已关闭');
@@ -2168,17 +2119,7 @@ function runAdapter(caps: Caps): void {
   }
 
   async function onConnected(state: ConnectionState): Promise<void> {
-    if (state.protocol) {
-      const epoch = state.accountEpoch;
-      // 配置写明协议的：只按这一版问实现端标识，不改协议；问不到（回失败、超时、取不到名字或版本）就没有标识，连接照常提供服务
-      state.implementation = await implementationOf(state, state.protocol).catch(err => {
-        logger.use.debug(`取实现端标识失败: ${err}`);
-        return undefined;
-      });
-      // 这条连接连上就在收发：问的途中断开或报了新账号（两者都让 accountEpoch 变），后面的事由下一条连接或 takeAccount 起的新账号
-      // 初始化去做
-      if (state.accountEpoch !== epoch) return;
-    } else {
+    if (!state.protocol) {
       // 协议未确定（auto），先检测
       const ws = state.ws;
       const detected = await detectProtocol(state);
@@ -2202,20 +2143,12 @@ function runAdapter(caps: Caps): void {
         });
         return;
       }
-      state.protocol = detected.protocol;
-      state.implementation = detected.implementation;
+      state.protocol = detected;
       state.status = 'online';
       state.protocolNotice?.clear();
       state.protocolNotice = undefined;
       logger.use.info(`OneBot 协议版本: ${state.protocol.version} (${state.config.url})`);
     }
-    // 同一账号重连到标识相同的实现端：记下的不支持的动作放进这条连接，取账号信息、补存档之前就生效；标识不同（含没有标识）的丢掉
-    const { selfId, implementation } = state;
-    const known = selfId === undefined ? undefined : unsupportedByAccount.get(selfId);
-    if (known !== undefined && known.implementation === implementation)
-      for (const action of known.actions) state.unsupported.add(action);
-    else if (selfId !== undefined) unsupportedByAccount.delete(selfId);
-
     await setUpAccount(state);
   }
 
@@ -2287,7 +2220,6 @@ function runAdapter(caps: Caps): void {
     state.selfId = id;
     state.accountConfirmed = true;
     if (switched) {
-      state.switchedAt = state.accountEpoch;
       logger.use.info(`OneBot 同一条连接换了账号: ${previous} → ${id}`);
       void setUpAccount(state);
     }

@@ -230,8 +230,8 @@ describe('中途断线与换号分开说', () => {
   const swap = () => report(20000);
 
   it.each([
-    ['断线', drop, '这条连接断开过'],
-    ['换号', swap, '这条连接已换成别的账号'],
+    ['断线', drop, '这条连接断开过或换了账号'],
+    ['换号', swap, '这条连接断开过或换了账号'],
   ])('分条发送途中%s：剩下的不再发，原因说准', async (_what, happen, why) => {
     const answer = (action: string) => {
       if (action === 'send_group_msg') afterAnswer(happen);
@@ -247,8 +247,8 @@ describe('中途断线与换号分开说', () => {
   });
 
   it.each([
-    ['断线', drop, '这条连接断开过'],
-    ['换号', swap, '这条连接已换成别的账号'],
+    ['断线', drop, '这条连接断开过或换了账号'],
+    ['换号', swap, '这条连接断开过或换了账号'],
   ])('查待处理的申请之后%s：不发审批，原因说准', async (_what, happen, why) => {
     const { adapter } = await start(undefined, action => {
       if (action !== 'get_group_system_msg') return undefined;
@@ -261,8 +261,8 @@ describe('中途断线与换号分开说', () => {
   });
 
   it.each([
-    ['断线', drop, '这条连接断开过'],
-    ['换号', swap, '这条连接已换成别的账号'],
+    ['断线', drop, '这条连接断开过或换了账号'],
+    ['换号', swap, '这条连接断开过或换了账号'],
   ])('收到语音、还没去换地址就%s：不再去换，日志里的原因说准', async (_what, happen, why) => {
     const { inbox, debugs } = await start();
     push(incoming(3, { message: [{ type: 'record', data: { file: 'a.amr', url: 'https://example.invalid/a.amr' } }] }));

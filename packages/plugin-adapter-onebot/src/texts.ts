@@ -148,8 +148,7 @@ const SOURCE = {
   noConnection: '未找到对应连接',
   connectionStatus: '状态={status}',
   accountUnconfirmed: '实现端还没在这次连接上报出这个账号',
-  accountSwitched: '这条连接已换成别的账号',
-  connectionDropped: '这条连接断开过',
+  connectionReplaced: '这条连接断开过或换了账号',
   v12NoFile: 'OneBot v12 连接不支持文件附件',
   typeNoFile: '会话类型 {type} 不支持文件附件',
   // 文件地址与按需取回附件的报错
@@ -166,7 +165,7 @@ const SOURCE = {
   attachmentTooLarge: '附件超过单文件上限 {max, number} 字节',
   // 闪传里的文件列不出、取不回的原因
   flashUnsupported: '这个 OneBot 实现端还不支持闪传，看不到里面的文件，也取不下来',
-  flashNoReply: '没等到实现端的应答（连接断了、适配器停下了，或等得太久），之后可以再取',
+  flashNoReply: '没等到实现端的应答（连接断了、换了账号、适配器停下了，或等得太久），之后可以再取',
   flashUnrecognized: '实现端的 {action} 交回的内容认不出',
   flashOutOfRange: '附件序号超出范围，这条消息列得出 {count, number} 个附件（含闪传里的文件）',
   flashNotGiven: 'QQ 没给{name}的下载，取不了',

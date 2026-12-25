@@ -395,7 +395,7 @@ describe('onebot 协议为 auto、两种探测都没得出结果', () => {
     expect(w.pages.notices()).toEqual([]);
   });
 
-  it('配置里写明协议的不探测协议，只问这一版的版本：连上就算在线，版本动作回不认也没有 error 与提示', async () => {
+  it('配置里写明协议的不探测：连上就算在线，没有 error 与提示', async () => {
     const received: string[] = [];
     const w = await world(
       url => [{ url, protocol: 'v12' }],
@@ -407,7 +407,7 @@ describe('onebot 协议为 auto、两种探测都没得出结果', () => {
       { webui: true },
     );
     await until(() => received.includes('get_self_info'), '取 self info');
-    expect(received).toEqual(['get_version', 'get_self_info']);
+    expect(received).toEqual(['get_self_info']);
     expect(w.adapter().getConnections()).toMatchObject([{ status: 'online', detail: { protocol: 'v12' } }]);
     expect(w.errors).toEqual([]);
     expect(w.pages.notices()).toEqual([]);

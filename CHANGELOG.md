@@ -1133,7 +1133,6 @@
 - @aalis/api-commands（破坏性）、@aalis/plugin-commands：`CommandService` 去掉 `execute`：没有别的插件在调，指令只经入站消息执行。`ExecutionInput` 随之不再由 api-commands 导出。
 - @aalis/plugin-webui-server：请求头里登录 cookie 的名字有几项时逐项比，有一项是当前口令就算已登录，解不开的那项跳过。同一主机别的端口上的网页种下同名、路径更长的 cookie（浏览器把它排在前面）之后，带着登录 cookie 的接口请求与 WebSocket 升级照常放行；原先只认第一项，一律回 401，重新登录、注销都恢复不了。
 - @aalis/plugin-session-server：一轮在跑时会话服务重载了，这一轮结束时接手的实例同样删掉这一轮点的「这一轮都批」，这一轮还没结的审批按回合结束结算。原先接手的实例收不到这一轮的结束：记下的连同整份请求留到下次重载，还没结的审批要等有人应答或等满时限。
-- @aalis/plugin-adapter-onebot：实现端回「不支持」的可选动作（取历史、取文件下载地址、分块上传、正在输入、取频道成员 id），按账号连同实现端标识（协议版本、实现端名字与版本）记下：同一账号重连到标识相同的实现端时照记下的不再发，标识不同时重新试。协议设成自动的取版本检测时的回执；配置写明协议的连接连上时也按那一版问一次版本动作（v11 的 `get_version_info`，v12 的 `get_version`），只取标识、不改协议，取账号信息与补存档等它回执之后再做，原先这种连接不发版本动作；回失败、超时或没有名字或版本的没有标识，照常连上、每次重连重新试。原先每次重连都重新试，实现端不认取历史的群或私聊（实现端没有取私聊历史的动作，或 v12 的实现端），每次重连补存档都先读一遍存档才发现不认，读的条数是 500 加上这个会话这次激活以来收到的实时消息数，随运行时长一直涨。
 - @aalis/plugin-adapter-onebot：超过 10 MiB 的存储媒体在实现端不认分块上传、退回宿主路径时取不到路径的，投递失败的原因写明大小、实现端不支持分块上传与取路径的报错（如存储提供者不支持 `resolveLocalPath`），原先只写一句固定的英文 `attachment too large and not resolvable to local path`。
 - @aalis/api-message-archive（破坏性）：`saveMessage` 去掉第三个参数 `options.debugLabel`（plugin-message-archive 在开着归档调试日志时把它记成一条 debug），要记日志的调用方自己记。
 - @aalis/api-agent、@aalis/plugin-agent：`turn-context` 与 `turn-hint` 锚位只以这一轮的 user 消息作落点，历史里的不算。`token:request` 的快照与 `followUp` 现组的请求没有这一轮的输入：`turn-context` 的块落在全部历史之后，`turn-hint` 的弃置，都不插进历史里最后一条 user 消息之前。

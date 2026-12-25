@@ -75,7 +75,7 @@ const dropAfterAnswer = () => queueMicrotask(() => queueMicrotask(() => wire.emi
 const listed = (message: IncomingMessage) => message.content.split('\n').slice(1).join('\n');
 const HEAD = '[闪传里的文件（msg=42），数字是取回时的序号：';
 const CARD = '[闪传: 「旅行照片」，共 35.2 MB]';
-const NO_REPLY = '没等到实现端的应答（连接断了、适配器停下了，或等得太久），之后可以再取';
+const NO_REPLY = '没等到实现端的应答（连接断了、换了账号、适配器停下了，或等得太久），之后可以再取';
 
 /** 实现端按 replies 应答各动作，get_msg 交回 message 这条群消息；下载缺省交回三个字节 */
 async function start(
@@ -358,7 +358,7 @@ describe('收到闪传：正文写明发了什么、多大', () => {
   it.each([
     ['断开了', () => wire.emit('close')],
     ['正在断开', () => Object.assign(wire, { readyState: 2 })],
-  ])('去列之前这条连接%s：写没等到应答，不说换了账号', async (_, drop) => {
+  ])('去列之前这条连接%s：写没等到应答', async (_, drop) => {
     const { receive } = await start([card()], { [LIST]: page([file(1)]) });
     const message = receive();
     drop();
@@ -370,9 +370,7 @@ describe('收到闪传：正文写明发了什么、多大', () => {
     const { receive } = await start([card()], { [LIST]: page([file(1)]) });
     const message = receive();
     push({ post_type: 'message', message_type: 'group', self_id: 10009, group_id: 20001, message: ' ' });
-    // 换号之后又断开的，照旧是换了号
-    wire.emit('close');
-    expect(listed(await message)).toBe('[闪传里的文件（msg=42）没有列出来：这条连接已换成别的账号]');
+    expect(listed(await message)).toBe(`[闪传里的文件（msg=42）没有列出来：${NO_REPLY}]`);
     expect(requests(LIST)).toEqual([]);
   });
 
@@ -646,7 +644,7 @@ describe('取回闪传里的文件：存成当前会话的附件', () => {
     }
   });
 
-  it('列完之后断线：报没等到应答，不说换了账号', async () => {
+  it('列完之后断线：报没等到应答', async () => {
     const { fetch } = await start([card()], {
       [LIST]: () => {
         dropAfterAnswer();
@@ -729,7 +727,7 @@ describe('取回闪传里的文件：存成当前会话的附件', () => {
         return page([file(1)])();
       },
     });
-    await expect(fetch(1)).rejects.toThrow('这条连接已换成别的账号');
+    await expect(fetch(1)).rejects.toThrow(NO_REPLY);
     expect(requests(URL_OF)).toEqual([]);
   });
 });
