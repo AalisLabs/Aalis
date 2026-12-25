@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CheckpointState } from '../../packages/api-checkpoint/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { DeniedError } from '../../packages/api-llm/src/index.js';
+import { TransientError } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
@@ -67,7 +67,7 @@ it('到点时正在手动压：跳过，不算没压成一次，手动的没压�
       if (!first) return '新的';
       first = false;
       await gate.promise;
-      throw new DeniedError({ i18n: 'test', key: 'k', source: '欠费' });
+      throw new TransientError({ i18n: 'test', key: 'k', source: '限速' });
     },
   });
   const { host, memory, compression, app } = await setupSummary({ compressWhenIdle: true }, llm.model);

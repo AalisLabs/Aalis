@@ -4,7 +4,6 @@ import {
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
-  DeniedError,
   isTransient,
   type LLMCapability,
   type LLMModel,
@@ -202,9 +201,8 @@ export function statusHint(status: number) {
   return undefined;
 }
 
-/** 非 2xx 的状态码报成哪种错：401 至 404 是明说不给用，429 与 5xx 可以原样重发，别的说不清 */
+/** 非 2xx 的状态码报成哪种错：429 与 5xx 可以原样重发 */
 export function statusFailure(status: number) {
-  if (status >= 401 && status <= 404) return DeniedError;
   return status === 429 || (status >= 500 && status < 600) ? TransientError : TextError;
 }
 

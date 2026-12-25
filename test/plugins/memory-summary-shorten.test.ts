@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  type ChatModelRequest,
-  DeniedError,
-  estimateTextTokens,
-  type LLMModel,
-} from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, estimateTextTokens, type LLMModel } from '../../packages/api-llm/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
 import {
   BASE_TIMESTAMP,
@@ -185,13 +180,6 @@ describe('plugin-memory-summary：写完的摘要太长时缩短一次', () => {
       '模型失败',
       () => {
         throw new Error('ZZ-DOWN');
-      },
-      undefined,
-    ],
-    [
-      '服务商明说不给用',
-      () => {
-        throw new DeniedError({ i18n: 'test', key: 'k', source: 'ZZ-欠费' });
       },
       undefined,
     ],
@@ -383,25 +371,6 @@ describe('plugin-memory-summary：已有的摘要太长时先缩短再合并', (
       expect(asked[i] / asked[0], `第 ${i + 1} 次`).toBeCloseTo(share, 1);
     expect(await s.stored()).toBe('【目标】写好的');
     expect(s.warns.filter(line => line.includes('截掉'))).toHaveLength(1);
-  });
-
-  it.each([
-    ['整份装得进窗口', 3800],
-    ['比窗口还长', 20_000],
-  ])('合并之前那一份%s，服务商明说不给用：当场报它的原因，不接着合并，存着的不动', async (_label, tokens) => {
-    const previous = sizedSummary(tokens, '旧的');
-    const s = await setup({
-      previous,
-      ...small,
-      shorten: () => {
-        throw new DeniedError({ i18n: 'test', key: 'k', source: 'ZZ-欠费' });
-      },
-    });
-
-    await expect(s.compress()).rejects.toThrow('ZZ-欠费');
-
-    expect(s.requests.map(shortening)).toEqual([true]);
-    expect(await s.stored()).toBe(previous);
   });
 
   it('怎么截短都不收：存着的那份不动，至多送四次', async () => {

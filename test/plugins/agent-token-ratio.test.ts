@@ -6,7 +6,6 @@ import {
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
-  DeniedError,
   estimateMsgTokens,
   estimateTextTokens,
   LLMCapabilities,
@@ -948,21 +947,6 @@ describe('端点没有接受请求', () => {
     for (let k = 0; k < 6; k++) await s.say('接着说');
     expect(s.outcomes).toEqual(Array(6).fill('replied'));
     expect(s.refused()).toBe(1);
-  });
-
-  it.each([
-    0.1, 0.3, 0.9,
-  ])('服务商明说不给用（密钥不对、欠费、没有这个模型），历史占窗口的 %f：只发一次就报，报的是它的原因', async share => {
-    const s = await boot({
-      window: 32_768,
-      output: 8192,
-      refuse: () => new DeniedError({ i18n: 'test', key: 'k', source: '密钥无效或没有权限' }),
-    });
-    await s.seed(24_576 * share, () => 'word '.repeat(200));
-    await s.say('接着说');
-    expect(s.outcomes).toEqual(['error']);
-    expect(s.refused()).toBe(1);
-    expect(s.said.at(-1)).toContain('密钥无效或没有权限');
   });
 
   it('过一会儿就好的错（限速、连不上）与长短无关：不裁不重发', async () => {

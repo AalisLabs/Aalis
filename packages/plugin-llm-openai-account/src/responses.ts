@@ -2,7 +2,6 @@ import {
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
-  DeniedError,
   fetchImageAsDataUrl,
   idleTimeout,
   imageCount,
@@ -10,7 +9,6 @@ import {
   requestSignal,
   responseErrors,
   responseLines,
-  statusFailure,
   TransientError,
   tokenUsage,
   toolArgumentsObject,
@@ -44,7 +42,7 @@ const NAME_LIMIT = 64;
 
 /** ChatGPT 设置里查看与管理订阅用量的一页：额度用完的报错与账号页的链接都指向它 */
 export const USAGE_PAGE = 'https://chatgpt.com/settings/usage';
-/** 明说不给用的两种：额度用完（状态码与限速一样是 429），账号或工作区不能用订阅额度。在流里与应答体里报的是同一句 */
+/** 重发也没用的两种：额度用完（状态码与限速一样是 429），账号或工作区不能用订阅额度。在流里与应答体里报的是同一句 */
 const DENIALS: ReadonlyMap<unknown, TextRef> = new Map([
   ['subscription_sharing_usage_limit_exceeded', t('usageLimit', { url: USAGE_PAGE })],
   ['subscription_sharing_user_not_eligible', t('notEligible')],
@@ -67,15 +65,14 @@ function failedError(raw: unknown, token: string): Error {
   const { code, message } = record(raw);
   const codeText = typeof code === 'string' ? code : '?';
   const denial = DENIALS.get(code);
-  if (denial) return new DeniedError(denial);
+  if (denial) return new TextError(denial);
   const upstream = upstreamOf(typeof message === 'string' ? message : '', token);
   const Failure = TRANSIENT_CODES.has(codeText) || codeText === 'server_error' ? TransientError : TextError;
   return new Failure(textClauses([t('streamFailed', { code: codeText }), upstream]));
 }
 
 /**
- * 不是 2xx 的应答写成要抛的错：额度用完、401、403 写明怎么办，报成哪种按状态码（statusFailure）；token 是这次请求的
- * access token
+ * 不是 2xx 的应答写成要抛的错：额度用完、401、403 写明怎么办，限速与服务端出错的可以重发；token 是这次请求的 access token
  */
 export async function httpError(res: Response, token: string): Promise<Error> {
   const raw = await res.text().catch(() => '');
@@ -85,12 +82,12 @@ export async function httpError(res: Response, token: string): Promise<Error> {
   const message = error.message ?? body.message ?? body.detail;
   const upstream = upstreamOf(typeof message === 'string' && message ? message : raw, token);
   const denial = DENIALS.get(code);
-  if (denial) return new DeniedError(denial);
-  if (res.status === 401) return new DeniedError(textClauses([t('authRejected'), upstream]));
-  if (res.status === 403) return new DeniedError(textClauses([t('forbidden'), upstream]));
+  if (denial) return new TextError(denial);
+  if (res.status === 401) return new TextError(textClauses([t('authRejected'), upstream]));
+  if (res.status === 403) return new TextError(textClauses([t('forbidden'), upstream]));
   if (res.status === 429) return new TransientError(textClauses([t('rateLimited'), upstream]));
   if (res.status >= 500) return new TransientError(textClauses([t('upstreamError', { status: res.status }), upstream]));
-  return new (statusFailure(res.status))(textClauses([t('apiError', { status: res.status }), upstream]));
+  return new TextError(textClauses([t('apiError', { status: res.status }), upstream]));
 }
 
 /**
@@ -257,7 +254,7 @@ export class ResponsesClient {
   ): unknown {
     if (request.signal?.aborted) return request.signal.reason;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
-    if (untilSignOut.aborted) return new DeniedError(t('notSignedIn'));
+    if (untilSignOut.aborted) return new TextError(t('notSignedIn'));
     if (!logged(err)) this.logger.warn('OpenAI 账号的请求失败:', err);
     if (err instanceof TextError) return err;
     if (timer.aborted) return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));

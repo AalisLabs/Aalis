@@ -1,4 +1,4 @@
-import { DeniedError, TransientError } from '@aalis/api-llm';
+import { TransientError } from '@aalis/api-llm';
 import type { Network, ServeHandlers } from '@aalis/api-network';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
@@ -145,7 +145,7 @@ const base64url = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url'
 const randomToken = (size: number) => base64url(crypto.getRandomValues(new Uint8Array(size)));
 
 /** 令牌端点拒绝了请求（429 以外的 4xx）：code 是它报的 error */
-class TokenRejected extends DeniedError {
+class TokenRejected extends TextError {
   constructor(
     readonly code: string | undefined,
     status: number,
@@ -308,7 +308,7 @@ export class Account {
   async token(signal?: AbortSignal, rejected?: string): Promise<Grant> {
     const { clientId, session } = this.creds ?? {};
     if (!clientId || !session || this.untilSignOut.signal.aborted) {
-      throw new DeniedError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
+      throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
     }
     const stale = session.accessToken;
     if (stale !== rejected && session.expiresAt - Date.now() > REFRESH_AHEAD_MS) {
@@ -331,7 +331,7 @@ export class Account {
     // 换掉，都不会把登录判失效
     const creds = this.creds;
     const session = creds?.session;
-    if (!creds?.clientId || !session) throw new DeniedError(t('notSignedIn'));
+    if (!creds?.clientId || !session) throw new TextError(t('notSignedIn'));
     const { clientId } = creds;
     if (session.accessToken !== stale) return { token: session.accessToken, clientId };
     // 停下之后不再发起
@@ -351,7 +351,7 @@ export class Account {
       this.expired = true;
       void this.deps.changed();
       await this.save(this.creds);
-      throw new DeniedError(t('loginExpired'));
+      throw new TextError(t('loginExpired'));
     }
     // 先换上内存里的再写盘：写不进时报存不了凭据，换来的照样用，再续期用的也是它
     const next = sessionOf(body, session);

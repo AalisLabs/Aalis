@@ -2,13 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent, type FollowUpAsk, type FollowUpReply } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import {
-  DeniedError,
-  estimateMsgTokens,
-  estimateTextTokens,
-  llm,
-  TransientError,
-} from '../../packages/api-llm/src/index.js';
+import { estimateMsgTokens, estimateTextTokens, llm, TransientError } from '../../packages/api-llm/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive as archive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -638,11 +632,11 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(await s.summaryOf()).toBeUndefined();
   });
 
-  it('接着问时一时的失败（限速、断开）：没压成，什么都不动，报 error', async () => {
+  it('接着问时一时的失败（限速、断开）：没压成，什么都不动，报 error，不另发请求', async () => {
     const s = await setup({ config: { compressWithSessionModel: true } });
     const history = await s.conversation(4);
     s.stub.reply = async () => {
-      throw new Failure({ i18n: 'test', key: 'k', source: 'ZZ-DOWN' });
+      throw new TransientError({ i18n: 'test', key: 'k', source: 'ZZ-DOWN' });
     };
     await expect(s.compress()).rejects.toThrow('摘要模型调用失败：ZZ-DOWN');
     expect(s.sessionLLM.requests).toEqual([]);

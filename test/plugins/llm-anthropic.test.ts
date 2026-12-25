@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
-import { isDenied, isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
+import { isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
@@ -1444,12 +1444,12 @@ describe('出错与重试', () => {
   });
 
   it.each([
-    ['authentication_error', true],
-    ['billing_error', true],
-    ['permission_error', true],
-    ['not_found_error', true],
-    ['invalid_request_error', false],
-  ])('流里报 %s：不重发；是不是明说不给用：%s', async (type, denied) => {
+    'authentication_error',
+    'billing_error',
+    'permission_error',
+    'not_found_error',
+    'invalid_request_error',
+  ])('流里报 %s：不重发', async type => {
     const { sent, state } = stubFetch();
     state.reply = () => sseResponse([replyEvents([])[0], { type: 'error', error: { type, message: 'no' } }]);
     const { app, handle } = await start();
@@ -1457,7 +1457,6 @@ describe('出错与重试', () => {
 
     const { error } = await outcome(collect(handle, { ...ASK, sessionId: 's1' }));
 
-    expect(isDenied(error), String(error)).toBe(denied);
     expect(isTransient(error)).toBe(false);
     expect(sent).toHaveLength(1);
   });
@@ -1480,7 +1479,7 @@ describe('出错与重试', () => {
 
     const { error } = await outcome(collect(handle, { ...ASK, sessionId: 's1' }));
 
-    expect(isDenied(error), String(error)).toBe(true);
+    expect(isTransient(error), String(error)).toBe(false);
     expect(String(error)).toContain('上游说明：You have reached your API usage limits');
     expect(sent).toHaveLength(1);
   });
@@ -1490,7 +1489,7 @@ describe('出错与重试', () => {
     { status: 401, hint: '密钥无效或没有权限' },
     { status: 402, hint: '余额不足或需要付费' },
     { status: 404, hint: '模型或地址不对' },
-  ])('$status：不重试，报状态码、提示与上游说明，明说不给用的报 DeniedError', async ({ status, hint }) => {
+  ])('$status：不重试，报状态码、提示与上游说明', async ({ status, hint }) => {
     const { sent, state } = stubFetch();
     state.reply = () =>
       Response.json({ type: 'error', error: { type: 'invalid_request_error', message: '上游\n  说明' } }, { status });
@@ -1500,7 +1499,6 @@ describe('出错与重试', () => {
     const { error } = await outcome(collect(handle, { ...ASK, sessionId: 's1' }));
 
     expect(isTransient(error)).toBe(false);
-    expect(isDenied(error)).toBe(hint !== undefined);
     expect(sent).toHaveLength(1);
     const message = String((error as Error).message);
     expect(message).toContain(`Anthropic API 错误 (${status})`);

@@ -18,7 +18,6 @@ import {
   deliversReply,
   estimateMsgTokens,
   estimateTextTokens,
-  isDenied,
   isTransient,
   LLMCapabilities,
   listLLMModels,
@@ -1356,7 +1355,7 @@ class DefaultAgent implements AgentService {
             const response = await this.consumeStream(llm, request, platform, reportOnly ? undefined : turnId, onChunk);
             return { sent, requested, response };
           } catch (err) {
-            const isFinal = answering || limit < Infinity || isTransient(err) || isDenied(err);
+            const isFinal = answering || limit < Infinity || isTransient(err);
             if (isFinal || signal.aborted || isWithdrawn()) throw err;
             this.logger.warn(`模型没有接受请求，裁到三分之一再发一次: ${toSource(textOf(err))}`);
             limit = sent.estimate / 3;

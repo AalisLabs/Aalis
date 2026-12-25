@@ -5,7 +5,6 @@ import {
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
-  DeniedError,
   fetchImageAsDataUrl,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
@@ -121,8 +120,6 @@ const EARLIER_CONTEXT = '[系统提示]\n更早的对话不在上下文里\n[系
 
 /** 流里报这几种错误时可以原样重发：过载、服务端内部错误、处理超时、限速 */
 const TRANSIENT_STREAM_ERRORS = new Set(['overloaded_error', 'api_error', 'timeout_error', 'rate_limit_error']);
-/** 流里报这几种错误时是明说不给用：密钥不对、欠费、没有权限、没有这个模型（对应 401 至 404 的错误类型） */
-const DENIED_STREAM_ERRORS = new Set(['authentication_error', 'billing_error', 'permission_error', 'not_found_error']);
 /** 每月花费到顶时 details.error_code 写的：状态码与错误类型同限速（429、rate_limit_error），到下个月才恢复，重发没用 */
 const SPEND_LIMIT = 'enforced_spend_limit_reached';
 
@@ -142,12 +139,12 @@ const FINISH_REASONS: Partial<Record<BetaStopReason, ChatResponse['finishReason'
   refusal: 'content_filter',
 };
 
-/** 过一会儿可能就好的 API 错误：限速、服务端出错、流里的过载与处理超时；每月花费到顶的不是 */
-const isPassing = (err: APIError) =>
-  err.errorCode !== SPEND_LIMIT &&
-  (err.status === undefined
-    ? err.type !== null && TRANSIENT_STREAM_ERRORS.has(err.type)
-    : err.status === 429 || err.status >= 500);
+/** 这个 API 错误报成哪种：按状态码，流里报的没有状态码，按错误类型 */
+const failureIn = (err: APIError) => {
+  if (err.errorCode === SPEND_LIMIT) return TextError;
+  if (err.status !== undefined) return statusFailure(err.status);
+  return err.type !== null && TRANSIENT_STREAM_ERRORS.has(err.type) ? TransientError : TextError;
+};
 
 const { bodyExcerpt } = responseErrors(truncateChars);
 

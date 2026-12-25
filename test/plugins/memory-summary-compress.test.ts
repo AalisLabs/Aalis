@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type ChatModelRequest,
-  DeniedError,
   estimateTextTokens,
   type LLMModel,
   TransientError,
@@ -845,12 +844,6 @@ describe('plugin-memory-summary: 一次装不下', () => {
         1,
       ],
       ['要压的很少，一直不收：也至多发四次', tooLong, 6, 4],
-      [
-        '服务商明说不给用（密钥不对、欠费、没有这个模型）：不重发',
-        () => new DeniedError({ i18n: 'test', key: 'k', source: '密钥无效' }),
-        40,
-        1,
-      ],
     ])('%s', async (_name, error, count, sent) => {
       const { llm, memory, compression } = await boot(() => {
         throw error();

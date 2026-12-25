@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
-import { DeniedError } from '../../packages/api-llm/src/index.js';
+import { TransientError } from '../../packages/api-llm/src/index.js';
 import { platform, sendPlatformMessage } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -463,7 +463,7 @@ describe('发出方：只有 agent 的回复设 markup', () => {
     await registerHubs(app);
     const plugins = [
       createMockLLMPlugin({
-        throwOnce: new DeniedError({ i18n: 'test', key: 'k', source: '<模型出错>' }),
+        throwOnce: new TransientError({ i18n: 'test', key: 'k', source: '<模型出错>' }),
         responses: [{ content: '好' }],
         chat,
       }),

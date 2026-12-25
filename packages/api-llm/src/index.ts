@@ -371,19 +371,6 @@ export function isTransient(error: unknown): boolean {
   return error instanceof Error && error.name === 'TransientError';
 }
 
-/**
- * 服务商明说不给用的模型请求失败：密钥不对、没登录或没有权限，余额或额度用完，没有这个模型。原样重发、改短了再发都一样，调用方见到它
- * 当场报给人。说不清是不是请求太长的不报成它（多半是 400）：调用方会裁短了重发
- */
-export class DeniedError extends TextError {
-  override name = 'DeniedError';
-}
-
-/** 是不是 {@link DeniedError}：同 {@link isTransient} 按 name 认 */
-export function isDenied(error: unknown): boolean {
-  return error instanceof Error && error.name === 'DeniedError';
-}
-
 /** 瞬时失败之后重发之前等的毫秒数：第 n 次重发之前等第 n 项，用完不再重发 */
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000] as const;
 

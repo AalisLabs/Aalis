@@ -183,17 +183,15 @@ interface LLMBalance { readonly currency: string; readonly amount: number }
 ```ts
 export class TransientError extends TextError {} // name 为 'TransientError'
 export function isTransient(error: unknown): boolean;
-export class DeniedError extends TextError {} // name 为 'DeniedError'
-export function isDenied(error: unknown): boolean;
-export function statusFailure(status: number): typeof TextError; // 非 2xx 的状态码该报成哪种：这两个之一，或 TextError
+export function statusFailure(status: number): typeof TextError; // 非 2xx 的状态码该报成哪种：TransientError 或 TextError
 export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?: AbortSignal): LLMModel;
 export const deliversReply: (chunk: ChatStreamChunk) => boolean;
 export function backOff(ms: number, ...signals: Array<AbortSignal | undefined>): Promise<void>; // 等 ms 毫秒，或等到任一信号中止
 export function keepTrying(work: () => Promise<boolean>, signal: AbortSignal): Promise<void>; // 在后台隔 2、4、8 秒这样翻倍、至多 60 秒再做一次，到 work 交回假或 signal 中止
 ```
 
-- **哪些算瞬时：** 服务商把底层错误换成给人看的说明时，可以原样重发的几类报成 `TransientError`：连不上、按停顿计的时限到了、读应答途中连接断开、限速（429）、服务端 5xx；应答头已是 200、之后才在应答里报的限速、服务端出错与生成半路断开，或整次应答作废、同一个请求可以再发的，服务商写明了的同样算。别的失败（429 以外的 4xx；应答不是 JSON 或不合形状；调用方中止；服务商已停用或重载）不报成它。429 的应答里写明是额度用完（余额、花费或用量到顶）的，重发没用，报成 `DeniedError`；没写明的分不出，照限速多等 14 秒再报。取模型列表时，这几类同样报成它（429 不分是不是额度用完），服务商据此[在后台再取](../utils/util-openai-compat.md#取不到模型列表时)。`TransientError` 是 `TextError` 的子类，消息与文字对象照旧；判定用 `isTransient`，按 `name` 认（进程里装了两份本包时两份的类互不认得）。
-- **服务商明说不给用的：** 密钥不对、没登录或没有权限，余额或额度用完，没有这个模型，报成 `DeniedError`：状态码是 401 至 404 的，与应答里写明了是这几种的（如写明额度用完的 429）。原样重发、改短了再发都一样，调用方见到它当场报给人。它同样是 `TextError` 的子类，判定用 `isDenied`，按 `name` 认。说不清是不是请求太长的（多半是 400）不报成它，照旧报 `TextError`：调用方见到两种都不是的，可能原样再发一次、再裁短了发（agent 与压缩服务这样做，至多发四次）。服务商没把这几种报成 `DeniedError` 的，调用方当成说不清的，多发几次才报。
+- **哪些算瞬时：** 服务商把底层错误换成给人看的说明时，可以原样重发的几类报成 `TransientError`：连不上、按停顿计的时限到了、读应答途中连接断开、限速（429）、服务端 5xx；应答头已是 200、之后才在应答里报的限速、服务端出错与生成半路断开，或整次应答作废、同一个请求可以再发的，服务商写明了的同样算。别的失败（429 以外的 4xx；应答不是 JSON 或不合形状；调用方中止；服务商已停用或重载）不报成它。429 的应答里写明是额度用完（余额、花费或用量到顶）的，重发没用，也不报成它；没写明的分不出，照限速多等 14 秒再报。取模型列表时，这几类同样报成它（429 不分是不是额度用完），服务商据此[在后台再取](../utils/util-openai-compat.md#取不到模型列表时)。`TransientError` 是 `TextError` 的子类，消息与文字对象照旧；判定用 `isTransient`，按 `name` 认（进程里装了两份本包时两份的类互不认得）。
+- **别的失败：** 还没交出回复就报错、又不是 `TransientError` 的，多半是请求太长：agent 与压缩服务裁短了再发一次，还不收才报它的原话。密钥不对、欠费、没有这个模型的也多发这一次。
 - 服务商将 `retrying` 套在 `metered` 里面。只有 `TransientError` 触发重发，依次等 2、4、8 秒，三次重发都失败时抛出最后一次的错误。等待中 `request.signal` 中止时立即以中止原因结束。`stopped` 传服务商这次激活的中止信号（`lifecycle.use.signal`）：等待中服务商停用或重载时，立即以上一次的错误结束，不传的等到时间到了才知道。流式调用交出正文、思考文字、工具进度、工具调用或结束块后不再重发。单报思考起止的 `hiddenReasoning` 只用于计时，重发时接着同一段思考算。只报用量的块也不阻止重发。一段算不算交出了回复由 `deliversReply` 判。因为没被接受而自己重发的一方（agent、压缩服务裁短了再发）另把 `hiddenReasoning` 也算上：报了思考起止，说明请求已经收下，不是太长。等的时候模型换了档位表（如换了账号）、没有请求带的那一档了，重发时不带它，按模型现在的默认档。实际重发时才丢弃上一次尝试的用量。若在等待期间中止，记账仍取上一次尝试最后报告的用量。
 - **进度：** 请求带会话 id 时，每次重发报一步 `session:step`（kind 为 `llm-retry`）：开始等时报 start（「模型请求没成，N 秒后第 n 次重试」），这一次拿到应答或交出第一块时报 done（「重试成功」），又失败或等的时候中止时报 error。插件等 start 派发完才派发结束事件，向调用方交付模型内容无需等待派发。
 - **代价：** 超时也重试，4 次都一直没有收到内容时，各等满时限再加 14 秒才报错。收到内容会重新计时，总时长因此可以更长；超时与中途断开的请求在服务端可能已经生成、已经计费，重发再计一次；服务真的不在时每次调用多等 14 秒才报错。

@@ -12,7 +12,6 @@ import {
   estimateMsgTokens,
   estimateTextTokens,
   incompleteStream,
-  isDenied,
   isTransient,
   LLMCapabilities,
   largestFitting,
@@ -792,7 +791,7 @@ async function run(caps: Caps): Promise<void> {
     } catch (err) {
       // 半截流式输出一并丢弃：provider 超时或断流可能发生在吐出部分内容之后，截断的文本入库会成为之后所有增量摘要的基底
       signal.throwIfAborted();
-      if (answering || isTransient(err) || isDenied(err)) modelFailure(err);
+      if (answering || isTransient(err)) modelFailure(err);
       throw new Refused(t('modelFailed', { error: textOf(err) }), { cause: err });
     }
     signal.throwIfAborted();
@@ -851,8 +850,6 @@ async function run(caps: Caps): Promise<void> {
       return shorter;
     } catch (err) {
       signal.throwIfAborted();
-      // 服务商明说不给用的，接着合并也一样：当场报它的原因
-      if (merging && isDenied((err as Error).cause)) throw err;
       logger.use.warn(`摘要约 ${size} token，预算 ${budget}，没缩成，用原来那份: session=${sessionId}`, err);
       return summary;
     }
@@ -1154,10 +1151,8 @@ async function run(caps: Caps): Promise<void> {
       reply = await service.followUp(sessionId, { purpose: '摘要', signal: pending.signal, compose });
     } catch (err) {
       pending.signal.throwIfAborted();
-      // 不是一时的失败、也没说不给用（如实际比算的长、模型不听限制要调用工具）：再接着问还是一样，照原来的做法不带工具，能分批、能少
-      // 压一些重发
-      const model =
-        err instanceof CannotFollowUp ? err.model : isTransient(err) || isDenied(err) ? undefined : offer?.model;
+      // 不是一时的失败（如实际比算的长、模型不听限制要调用工具）：再接着问还是一样，照原来的做法不带工具，能分批、能少压一些重发
+      const model = err instanceof CannotFollowUp ? err.model : isTransient(err) ? undefined : offer?.model;
       if (!model) modelFailure(err);
       logger.use.info(
         `接着会话的上下文没压成（${toSource(textOf(err))}），这次照原来的做法用会话的模型压: session=${sessionId}`,

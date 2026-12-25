@@ -9,8 +9,6 @@ import type {
 } from '../../packages/api-llm/src/index.js';
 import {
   ChatFailureWithUsage,
-  DeniedError,
-  isDenied,
   isTransient,
   llm,
   metered,
@@ -574,23 +572,19 @@ describe('重试的进度：带会话 id 时每次重发报一步', () => {
   });
 });
 
-describe.each([
-  { name: 'TransientError', Failure: TransientError, judge: isTransient, Other: DeniedError },
-  { name: 'DeniedError', Failure: DeniedError, judge: isDenied, Other: TransientError },
-])('$name 按名字认', ({ name, Failure, judge, Other }) => {
+describe('TransientError 按名字认', () => {
   it.each([
-    { kind: '这个类', error: new Failure(text('x')), is: true },
-    { kind: '另一份包里同名的类', error: Object.assign(new Error('x'), { name }), is: true },
-    { kind: '并列的那一种', error: new Other(text('x')), is: false },
+    { kind: '这个类', error: new TransientError(text('x')), is: true },
+    { kind: '另一份包里同名的类', error: Object.assign(new Error('x'), { name: 'TransientError' }), is: true },
     { kind: 'TextError', error: new TextError(text('x')), is: false },
     { kind: '普通错误', error: new Error('x'), is: false },
-    { kind: '不是错误', error: { name }, is: false },
+    { kind: '不是错误', error: { name: 'TransientError' }, is: false },
   ])('$kind', ({ error, is }) => {
-    expect(judge(error)).toBe(is);
+    expect(isTransient(error)).toBe(is);
   });
 
   it('是给人看的错误，消息是原文', () => {
-    const error = new Failure(text('连接断了'));
+    const error = new TransientError(text('连接断了'));
     expect(error).toBeInstanceOf(TextError);
     expect(error.message).toBe('连接断了');
   });
@@ -769,11 +763,10 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
       [400, 401, 402, 403, 404, 405, 413].map(status => ({
         ...c,
         kind: String(status),
-        denied: status > 400 && status < 405,
         reply: () => Response.json({ error: { message: 'no' } }, { status }),
       })),
     ),
-  )('$name / $via / $kind：不重试，明说不给用的报 DeniedError', async ({ plugin, config, call, reply, denied }) => {
+  )('$name / $via / $kind：不重试', async ({ plugin, config, call, reply }) => {
     const state = stubFetch();
     state.reply = reply;
     const { handle, steps } = await start(plugin, config);
@@ -781,7 +774,6 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     const { error } = await outcome(call.run(handle));
     expect(error).toBeInstanceOf(Error);
     expect(isTransient(error)).toBe(false);
-    expect(isDenied(error)).toBe(denied);
     expect(state.calls()).toBe(1);
     expect(steps).toEqual([]);
   });
@@ -808,16 +800,16 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
       { error: { code: null, type: 'rate_limit_error' }, calls: 4 },
       { error: { code: null, type: 'server_error' }, calls: 4 },
       { error: { code: null, type: 'service_unavailable_error' }, calls: 4 },
-      { error: { code: 402 }, calls: 1, denied: true },
-      { error: { code: '404' }, calls: 1, denied: true },
+      { error: { code: 402 }, calls: 1 },
+      { error: { code: '404' }, calls: 1 },
       { error: { code: 400 }, calls: 1 },
       { error: { code: 499 }, calls: 1 },
       { error: { code: '1113' }, calls: 1 },
-      { error: { code: 'model_not_found', type: 'invalid_request_error' }, calls: 1, denied: true },
-      { error: { code: 'invalid_api_key', type: 'invalid_request_error' }, calls: 1, denied: true },
+      { error: { code: 'model_not_found', type: 'invalid_request_error' }, calls: 1 },
+      { error: { code: 'invalid_api_key', type: 'invalid_request_error' }, calls: 1 },
       { error: 'rate_limit_exceeded', calls: 1 },
     ].map(c => ({ ...c, wrote: JSON.stringify(c.error) })),
-  )('应答流里的 $wrote：共发 $calls 次', async ({ error, calls, denied = false }) => {
+  )('应答流里的 $wrote：共发 $calls 次', async ({ error, calls }) => {
     const [, { plugin, config, call }] = COMPAT;
     const state = stubFetch();
     state.reply = () => inBand(call.via, error);
@@ -825,7 +817,6 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
 
     const { error: thrown } = await outcome(call.run(handle));
     expect(isTransient(thrown)).toBe(calls > 1);
-    expect(isDenied(thrown)).toBe(denied);
     expect(state.calls()).toBe(calls);
   });
 
@@ -840,7 +831,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     const { handle, steps } = await start(c.plugin, c.config);
 
     const { error: thrown } = await outcome(c.call.run(handle));
-    expect(isDenied(thrown)).toBe(true);
+    expect(isTransient(thrown)).toBe(false);
     expect(String(thrown)).toContain('(429)');
     expect(String(thrown)).toContain('上游说明：You exceeded your current quota');
     expect(state.calls()).toBe(1);
@@ -867,7 +858,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     ];
     for (const [i, reply] of replies.entries()) {
       state.reply = reply;
-      expect(isDenied((await outcome(call.run(handle))).error)).toBe(true);
+      expect(isTransient((await outcome(call.run(handle))).error)).toBe(false);
       expect(state.calls()).toBe(i + 1);
     }
   });

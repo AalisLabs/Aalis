@@ -5,7 +5,6 @@ import {
   ChatFailureWithUsage,
   compatUsage,
   copyToolCall,
-  DeniedError,
   describeError,
   fetchImageAsDataUrl,
   firstChoice,
@@ -130,9 +129,6 @@ const QUOTA_NAMES: ReadonlySet<unknown> = new Set([
   'pre_consume_token_quota_failed',
 ]);
 
-/** 密钥不对、没有这个模型，见于 error 的 code：应答头已是 200、之后才报的没有状态码可看，按它认 */
-const DENIED_CODES: ReadonlySet<unknown> = new Set(['invalid_api_key', 'model_not_found']);
-
 /** 限速与服务端出错写成字符串的几种，见于 error 的 code 或 type */
 const TRANSIENT_NAMES: ReadonlySet<unknown> = new Set([
   'rate_limit_exceeded',
@@ -150,14 +146,14 @@ export function quotaExhausted(error: unknown): boolean {
 }
 
 /**
- * 上游报的错报成哪种：按状态码（statusFailure），error 里写明额度用完的是明说不给用。应答头已是 200、错误写在应答里的不给 status，看
- * error 里写的：code 是数字的当状态码（600 起的是服务商自己的编号），是名字的认 DENIED_CODES 与 TRANSIENT_NAMES（后一种也见于 type）
+ * 上游报的错报成哪种：按状态码（statusFailure），error 里写明额度用完的重发也没用。应答头已是 200、错误写在应答里的不给 status，看
+ * error 里写的：code 是数字的当状态码（600 起的是服务商自己的编号），code 或 type 是名字的认 TRANSIENT_NAMES
  */
 function failureIn(error: unknown, status?: number) {
+  if (quotaExhausted(error)) return TextError;
   const { code, type } = Object(error);
-  if (status === undefined && (TRANSIENT_NAMES.has(code) || TRANSIENT_NAMES.has(type))) return true;
-  const effective = status ?? Number(code);
-  return effective === 429 || (effective >= 500 && effective < 600);
+  if (status === undefined && (TRANSIENT_NAMES.has(code) || TRANSIENT_NAMES.has(type))) return TransientError;
+  return statusFailure(status ?? Number(code));
 }
 
 /** 应答体里的 error；不是 JSON 时没有 */

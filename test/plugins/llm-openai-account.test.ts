@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
-import { IDLE_TIMEOUT_MAX_MS, isDenied, isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
+import { IDLE_TIMEOUT_MAX_MS, isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -1349,7 +1349,7 @@ describe('出错', () => {
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
-    expect(isDenied(error)).toBe(true);
+    expect(isTransient(error)).toBe(false);
     expect(String(error)).toContain(USAGE_PAGE);
     expect(responsesOf(sent)).toHaveLength(1);
   });
@@ -1366,7 +1366,7 @@ describe('出错', () => {
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
-    expect(isDenied(error)).toBe(true);
+    expect(isTransient(error)).toBe(false);
     expect(String(error)).toContain(USAGE_PAGE);
   });
 
@@ -1379,7 +1379,7 @@ describe('出错', () => {
     };
     const inStream = await thrown(sse([{ type: 'response.failed', response: { status: 'failed', error } }]));
 
-    expect(isDenied(inStream)).toBe(true);
+    expect(isTransient(inStream)).toBe(false);
     expect(String(inStream)).toBe(String(await thrown(Response.json({ error }, { status: 403 }))));
   });
 
@@ -1389,7 +1389,7 @@ describe('出错', () => {
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
-    expect(isDenied(error)).toBe(true);
+    expect(isTransient(error)).toBe(false);
     expect(String(error)).toContain('instanceEgress');
   });
 
@@ -1399,7 +1399,7 @@ describe('出错', () => {
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
-    expect(isDenied(error)).toBe(true);
+    expect(isTransient(error)).toBe(false);
     expect(String(error)).toContain('重新登录');
     expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
     expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-1', 'Bearer at-2']);
@@ -1454,17 +1454,13 @@ describe('出错', () => {
     }
   });
 
-  it.each([
-    [400, false],
-    [404, true],
-  ])('%d：不重发，明说不给用的报 DeniedError', async (status, denied) => {
+  it.each([400, 404])('%d：不重发', async status => {
     const { handles, state, sent } = await start({ credentials: signedIn() });
     state.reply = () => Response.json({ error: { message: 'no' } }, { status });
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
     expect(isTransient(error)).toBe(false);
-    expect(isDenied(error)).toBe(denied);
     expect(responsesOf(sent)).toHaveLength(1);
   });
 
@@ -1475,7 +1471,7 @@ describe('出错', () => {
     const { error } = await outcome(collect(first(handles()), ASK));
 
     expect(String(error)).toContain('不能用订阅额度');
-    expect(isDenied(error)).toBe(true);
+    expect(isTransient(error)).toBe(false);
     expect(responsesOf(sent)).toHaveLength(1);
   });
 
@@ -2056,7 +2052,7 @@ describe('令牌', () => {
     const signOut = pages.act(PAGE, 'openaiSignOut');
     const ended = await Promise.race([request, sleep(1000, undefined)]);
     expect(String(ended?.error)).toContain('还没登录');
-    expect(isDenied(ended?.error)).toBe(true);
+    expect(isTransient(ended?.error)).toBe(false);
     expect((await statusOf(pages)).状态).toBe('还没登录');
     await letOtherSideRun(() => sent.some(s => s.url === 'https://auth.openai.com/oauth/revoke'));
     release();
@@ -2190,7 +2186,7 @@ describe('令牌', () => {
     const { error } = await outcome(refreshOf(handle));
 
     expect(String(error)).toContain('invalid_request');
-    expect(isDenied(error)).toBe(true);
+    expect(isTransient(error)).toBe(false);
     expect(stored()).toEqual(credentials);
     expect((await statusOf(pages)).状态).toBe('已登录');
   });
@@ -2466,7 +2462,7 @@ describe('令牌', () => {
 
     for (const { error } of [...both, later]) {
       expect(String(error)).toContain('重新登录');
-      expect(isDenied(error)).toBe(true);
+      expect(isTransient(error)).toBe(false);
     }
     expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
   });
