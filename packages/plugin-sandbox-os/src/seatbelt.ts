@@ -11,7 +11,11 @@
 // 正则照原样交给 Seatbelt：不区分大小写的卷上它按不分大小写比（与触及在 macOS 上的判法一致）。
 // ============================================================
 
+// biome-ignore lint/style/noRestrictedImports: 看 macOS 的版本，规则的写法随它
+import { release } from 'node:os';
+import { join } from 'node:path';
 import { ancestorsOf, type PathMatcher, type PathRule, type SandboxPolicy, sourceOf } from '@aalis/api-reach';
+import { within } from './mounts.js';
 
 /**
  * 读限在根里时也放的系统目录：shell、系统自带的命令与库、证书与时区，以及 /private/var/select（/bin/sh 选用哪个 shell、
@@ -35,6 +39,9 @@ const SYSTEM_READ = [
  * 时不放它们，经链接的读一律被拒，主机名也解析不出（解析要读 /etc 下的文件）。只放查属性：链接指到的地方照旧按读的根判
  */
 const ROOT_LINKS = ['/etc', '/tmp', '/var'];
+
+/** 规则里写得了拒的时候报哪种错：macOS 15 起。更早的认不认没有核过，不认时整份规则编译不过 */
+const NAMES_ERRNO = Number(release().split('.')[0]) >= 24;
 
 /**
  * 沙箱里找得到的系统服务：证书校验、用户与组的名字、系统日志与通知、网络配置。主机名解析的服务不在里面：主机名交给代理解析，
@@ -77,7 +84,8 @@ const subpaths = (paths: readonly string[]) => paths.map(path => `(subpath ${quo
 /**
  * 读的各段。拒读的照旧查得了属性：列它的上级（ls -la）、解析经过它的路径都要查，查不了就报错退出；只查属性，读不到内容、列不出。
  * 读限在根里时只放查读写的各根（删除、改名之前要查，查不了就做不成）、它们的各级上级（sh 的 cd 与取当前目录要逐级查上级）与
- * 根目录下的链接的属性，别处的连属性也查不到；根目录本身读得到，进程启动时的动态链接要读它
+ * 根目录下的链接的属性，别处的连属性也查不到；根目录本身读得到，进程启动时的动态链接要读它。各级上级里的 package.json 报不存在，
+ * 不报没有权限：Node 跑 .js 时往上找最近的一份，读到没有权限就退出；批过读或写它的除外，报不存在的话，程序会当它没有、重新写一份
  */
 function readClauses(policy: SandboxPolicy, toolchain: readonly string[]): string[] {
   const denied = clause('deny', 'file-read*', policy.readDeny.map(ruleFilter));
@@ -85,9 +93,11 @@ function readClauses(policy: SandboxPolicy, toolchain: readonly string[]): strin
   const roots = [...policy.readWithin, ...SYSTEM_READ, ...toolchain];
   const seen = [...new Set([...roots, ...policy.write])];
   const above = new Set([...ROOT_LINKS, ...seen.flatMap(ancestorsOf)]);
+  const unseen = [...above].map(dir => join(dir, 'package.json')).filter(file => NAMES_ERRNO && !within(seen, file));
   return [
     `(allow file-read* ${subpaths(roots).join(' ')} (literal "/"))`,
     ...denied,
+    ...clause('deny', 'file-read* (with errno ENOENT)', literals(unseen)),
     ...clause('allow', 'file-read-metadata', [...subpaths(seen), ...literals([...above])]),
   ];
 }

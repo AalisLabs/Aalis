@@ -356,6 +356,7 @@
 - 新包 @aalis/util-nofollow，@aalis/plugin-storage-local、@aalis/plugin-reach、@aalis/util-content-dirs、@aalis/plugin-skills、@aalis/plugin-sandbox-os：Linux 上文件工具与沙箱里的命令同时动一处、判过之后路径上有一级被命令换成链接时，文件工具不跟过去，与 macOS 一致。这类路径上的报错写原来的路径，原先在 macOS 上带着 `/.nofollow` 前缀。界面上删除、提升项目里的技能与工具，她列、读技能的附属文件，同样不跟过去，原先在 macOS 上也会碰到链接指到的那一份；删到一半失败的，报错写明里面的可能已经删掉一部分。删目录改成边走边删：里面有删不掉的（如读不得的目录）就停下，已经删掉的回不来，报错写明里面的可能已经删掉一部分；原先遇到读不得的目录，一项都不删就报错。
 - @aalis/plugin-reach：`~/.npmrc`、`~/.zshrc` 这类受保护的文件经几层链接才走到时，途经的每个链接自己也受保护，换掉、删掉要批；沙箱里 npm 用的配置副本照启动时走到的那个文件抄。原先中间那个链接在项目里时，沙箱里的命令把它换成指到别处的，下一条命令拿到的副本里就有那个文件的内容。`~/.npmrc` 在运行中换成链接的要重启才认，这之前沙箱里的命令报错写明原因。
 - @aalis/plugin-reach：项目里受保护的文件或目录自己是链接时，指到的地方照样受保护，文件工具与沙箱里的命令都一样：`AGENTS.md` 链接到 `CLAUDE.md`、`.git/hooks/pre-commit` 链接到 `scripts/check.sh` 的，写指到的那一份要批；`.env` 链接到 `config/prod` 的，读写都要批。原先只护着链接，直接读写指到的那一份不用批。看的是主目录与附加目录自己这一层、往下到会话当前目录的各层、git 的钩子，以及 `.husky`、`.claude` 这类受保护的目录里面；更深的别的目录里的链接不算。
+- @aalis/plugin-sandbox-os：macOS 15 起，隔离档里会话目录的某一级上级有 `package.json` 时，`node x.js` 照常跑，原先以 `ERR_INVALID_PACKAGE_CONFIG` 退出；用 create-aalis 建的项目，聊天窗口与默认工作区的文件夹都在它下面。
 - @aalis/plugin-sandbox-os：用户主目录是链接时，按它的写法与真实路径都认得出主目录：PATH 里工具目录的上一级是主目录时只放这一项本身，原先主目录的真实路径不认，整个主目录都放开读。
 - @aalis/plugin-reach：`limitSeconds` 最大 2147483（计时器能表示的最长时限），超出时告警并回落默认，原先写得更大时命令一起就被当成超时停下。
 - @aalis/plugin-reach：文件夹的大小上限按文件实际占用的空间算（每个文件取分到的块与大小里大的），macOS 上资源派生里的字节也计入，原先只算文件大小，写进资源派生就能越过上限。

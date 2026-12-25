@@ -1,7 +1,16 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createConnection, createServer, type Server } from 'node:net';
 import { release, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -319,6 +328,52 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
     // 联网时按主机名连得上公网代理：localhost 解析得出
     const proxy = await listen();
     expect(connects(policy({ readWithin: [W], network: { proxyPort: proxy.port } }), proxy.port)).toBe(true);
+  });
+
+  it('读限在根里：PATH 经过链接写的工具链目录（各版本旁边的 current），里面的命令找得到', () => {
+    mkdirSync(join(O, 'v22', 'bin'), { recursive: true });
+    writeFileSync(join(O, 'v22', 'bin', 'hello'), '#!/bin/sh\necho hi\n', { mode: 0o755 });
+    symlinkSync('v22', join(O, 'current'));
+    const toolchain = [join(O, 'v22'), join(O, 'current')];
+    const { stdout, stderr } = run(policy({ readWithin: [W] }), `PATH='${O}/current/bin':$PATH hello`, toolchain);
+    expect(stdout, stderr).toBe('hi\n');
+  });
+
+  it.skipIf(Number(release().split('.')[0]) < 24)(
+    '读限在根里：上级目录里有 package.json 时，node 照样跑得了 .js，内容仍读不到',
+    () => {
+      const above = join(root, 'package.json');
+      writeFileSync(above, '{"type":"module"}');
+      writeFileSync(join(W, 'x.js'), 'console.log(typeof require)');
+      const p = policy({ readWithin: [W] });
+      expect(run(p, `'${NODE}' x.js`, [dirname(dirname(NODE))])).toMatchObject({ status: 0, stdout: 'function\n' });
+      expect(run(p, `cat '${above}'`).stdout).toBe('');
+      const hidden = policy({ readWithin: [W], readDeny: [{ path: root, except: [{ path: W }] }] });
+      expect(run(hidden, `'${NODE}' x.js`, [dirname(dirname(NODE))]).stdout, '上级自己也拒读').toBe('function\n');
+      expect(run(policy({ readWithin: [W, root] }), `cat '${above}'`).stdout, '上级自己也放读').toContain('module');
+      expect(run(policy({ readWithin: [W, above] }), `cat '${above}'`).stdout, '批过读它').toContain('module');
+      const write = policy({ readWithin: [W], write: [W, above] });
+      expect(run(write, `cat '${above}'`).stderr, '只批了写：不报不存在，免得当它没有、重新写一份').toContain(
+        'not permitted',
+      );
+      writeFileSync(join(W, 'package.json'), '{"type":"module"}');
+      expect(run(p, `'${NODE}' x.js`, [dirname(dirname(NODE))]).stdout, '自己目录里的照读').toBe('undefined\n');
+    },
+  );
+
+  it('读限在根里：更早的系统（内核 24 之前）认不得规则里写报哪个错，不写', async () => {
+    const p = policy({ readWithin: [W] });
+    vi.resetModules();
+    for (const [version, says] of [
+      ['23.6.0', false],
+      ['24.0.0', true],
+    ] as const) {
+      vi.doMock('node:os', async original => ({ ...(await original<object>()), release: () => version }));
+      const { seatbeltProfile: of } = await import('../../packages/plugin-sandbox-os/src/seatbelt.js');
+      expect(of(p, []).includes('errno'), version).toBe(says);
+      vi.doUnmock('node:os');
+      vi.resetModules();
+    }
   });
 
   it('读限在根里：sh 起来不报错（它先读 /private/var/select 下选用哪个 shell 的链接）', () => {
