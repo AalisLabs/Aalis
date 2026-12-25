@@ -16,6 +16,7 @@ export default definePlugin({
   subsystem: 'tools',
   uses: {
     config,
+    document: optional(ownHostConfig),
     logger,
     lifecycle,
     events,
@@ -41,8 +42,10 @@ export default definePlugin({
 | `maxPages` | number | `5` | 最大页面数：同时打开的最大页面数量，不小于 1。到上限时开新页面先关掉最久没访问、没有调用在用的页面；页面都有调用在用时不开新页面（见「页面与登录态的归属」）。 |
 | `executablePath` | string | `''` | Chrome 路径：Chrome 的绝对路径。留空时用 puppeteer 配置里的可执行文件，没配置时用 puppeteer 自带的 Chrome。 |
 | `sandbox` | boolean | `true` | Chromium 沙箱：打开时 Chromium 带沙箱启动，网页即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行、容器里或 Ubuntu 23.10 起的缺省设置（AppArmor 不许非特权用户命名空间）下可能没有可用的沙箱，浏览器启动不了，要关掉这一项。关掉之后，0 级的人也能叫她打开的网页就没有这一层拦着，宜在 `authorityOverrides` 里把 `tool:browser_navigate` 的门槛调高。 |
-| `maxContentLength` | number | `50000` | 最大内容长度：返回给 Agent 的页面文本最大字符数，按 Unicode 码点计。标题截到 300 字。两者都在网页的隔离环境里截断之后才交回宿主，网页给多长都不占宿主的内存。结果里页面的地址最多 2000 字，更长的写明原来多长（截断的打不开）。 |
+| `maxContentLength` | number | `50000` | 最大内容长度：返回给 Agent 的页面文本最大字符数，按 Unicode 码点计。标题截到 300 字。两者都在网页的隔离环境里截断之后才交回宿主，网页给多长都不占宿主的内存。结果里页面的地址最多 2000 字，更长的写明原来多长（截断的打不开）。改了当场生效，下一次取正文按新的。 |
 | `allowedProtocols` | multiselect | `["http","https"]` | 只限制传给 `browser_navigate` 的 URL 协议。 |
+
+除最大内容长度外，改哪一项都重启本插件：浏览器关掉，开着的页面与登录态都没了。
 
 ## 注册工具
 

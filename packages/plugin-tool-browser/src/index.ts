@@ -11,8 +11,10 @@ import {
   config as configService,
   definePlugin,
   lifecycle as lifecycleService,
+  liveConfig,
   logger as loggerService,
   optional,
+  ownHostConfig,
 } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
@@ -100,6 +102,7 @@ const configSchema = defineConfig({
     label: t('maxContentLengthLabel'),
     default: 50000,
     description: t('maxContentLengthDescription'),
+    live: true,
   },
   allowedProtocols: {
     type: 'multiselect',
@@ -126,6 +129,8 @@ const NAME = '@aalis/plugin-tool-browser';
 // network 必需：浏览器经它给本实例的本机代理联网，下载 Chrome 的子进程的代理变量也由它按本实例的出口给。
 const uses = {
   config: configService,
+  /** 最大内容长度从它现读：宿主配置文档里本实例的那一段 */
+  document: optional(ownHostConfig),
   logger: loggerService,
   lifecycle: lifecycleService,
   events: eventsService,
@@ -150,6 +155,7 @@ export default definePlugin({
 function runBrowserTools(caps: Caps): void {
   const { tools, webui, lifecycle } = caps;
   const config = parseConfig(configSchema, caps.config.use, caps.logger.use);
+  const live = liveConfig(configSchema, caps);
   const logger = caps.logger.use.child('browser');
   const proc = caps.proc.use;
 
@@ -559,7 +565,7 @@ function runBrowserTools(caps: Caps): void {
 
   /** 元素（没给选择器时是正文）的文字，截断到 maxContentLength */
   const pageText = (slot: PageSlot, send: Send, selector?: string) =>
-    send('evaluate', () => isolatedWorld(slot.page).evaluate(clippedText, config.maxContentLength, selector));
+    send('evaluate', () => isolatedWorld(slot.page).evaluate(clippedText, live().maxContentLength, selector));
 
   // ── 注册工具分组 ──
 

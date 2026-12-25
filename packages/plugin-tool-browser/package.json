@@ -51,6 +51,7 @@
   "aalis": {
     "service": {
       "optional": [
+        "host-config",
         "tools",
         "session-manager",
         "webui-server",
