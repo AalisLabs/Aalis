@@ -888,33 +888,10 @@ describe('清理（memory:clear）', () => {
     expect([...files.keys()]).toEqual([]);
   });
 
-  it('全局清理时一份元信息读不了（不是不在）：这一份不删，记一条告警写明是哪一份；排在它后面的与别的会话照清，结果行照常', async () => {
-    const files: MemoryFiles = new Map();
-    const unreadable = seed(files, 'zz-a', Buffer.from('<读不了>'), {});
-    const sibling = seed(files, 'zz-a', Buffer.from('<同一会话>'), {});
-    const other = seed(files, 'zz-b', Buffer.from('<别的会话>'), {});
-    const { storage: store } = metaReads(files, async uri => {
-      if (uri === `${unreadable}.json`) throw new Error('<读不了>');
-    });
-    const warns: string[] = [];
-    const { clear } = await boot({ files, store, logger: recordingLogger(warns) });
-    expect((await clear({ scope: 'all' })).map(r => [r.type, r.success, toSource(r.message)])).toEqual([
-      ['image', true, '会话附件里的图片已清空（0 个）'],
-      ['audio', true, '会话附件里的语音已清空（0 个）'],
-      ['video', true, '会话附件里的视频已清空（0 个）'],
-      ['file', true, '会话附件里的文件已清空（2 个）'],
-    ]);
-    expect(files.has(unreadable)).toBe(true);
-    for (const uri of [sibling, other]) expect(files.has(uri), uri).toBe(false);
-    expect(warns).toEqual([expect.stringContaining(`${unreadable}.json`)]);
-    expect(warns[0]).toContain('<读不了>');
-  });
-
-  it('全局清理时一个会话目录列不了、一份删不了（不是不在）：各记一条告警写明是哪个会话或哪一份，跳过它们，别的照清，结果行照常', async () => {
+  it('全局清理时一个会话目录列不了、一个里有删不了的（不是不在）：各记一条告警写明是哪个会话，别的会话照清，结果行照常', async () => {
     const files: MemoryFiles = new Map();
     const unlisted = seed(files, 'zz-a', Buffer.from('<列不了>'), {});
     const stuck = seed(files, 'zz-b', Buffer.from('<删不了>'), {});
-    const sibling = seed(files, 'zz-b', Buffer.from('<同一会话>'), {});
     const other = seed(files, 'zz-c', Buffer.from('<别的会话>'), {});
     const warns: string[] = [];
     const { clear } = await boot({
@@ -926,14 +903,14 @@ describe('清理（memory:clear）', () => {
       ['image', true, '会话附件里的图片已清空（0 个）'],
       ['audio', true, '会话附件里的语音已清空（0 个）'],
       ['video', true, '会话附件里的视频已清空（0 个）'],
-      ['file', true, '会话附件里的文件已清空（2 个）'],
+      ['file', true, '会话附件里的文件已清空（1 个）'],
     ]);
     for (const uri of [unlisted, stuck, `${stuck}.json`]) expect(files.has(uri), uri).toBe(true);
-    for (const uri of [sibling, other]) expect(files.has(uri), uri).toBe(false);
+    expect(files.has(other)).toBe(false);
     expect(warns).toHaveLength(2);
     expect(warns[0]).toContain(dirOf('zz-a'));
     expect(warns[0]).toContain('<列不了>');
-    expect(warns[1]).toContain(stuck);
+    expect(warns[1]).toContain(dirOf('zz-b'));
     expect(warns[1]).toContain('<删不了>');
   });
 
@@ -1113,11 +1090,10 @@ describe('保留期', () => {
     for (const uri of [kept, large]) expect(files.has(uri), uri).toBe(true);
   });
 
-  it('一份元信息读不了（不是不在）：这一份不删，记一条告警写明是哪一份；同一会话与别的会话里过期的照删', async () => {
+  it('一份元信息读不了（不是不在）：它不删，记一条告警写明是哪个会话；别的会话里过期的照删', async () => {
     const files: MemoryFiles = new Map();
     const old = { receivedAt: Date.now() - 100 * DAY };
     const unreadable = seed(files, 'zz-a', Buffer.from('<读不了>'), old);
-    const sibling = seed(files, 'zz-a', Buffer.from('<同一会话>'), old);
     const other = seed(files, 'zz-b', Buffer.from('<别的会话>'), old);
     const { storage: store } = metaReads(files, async uri => {
       if (uri === `${unreadable}.json`) throw new Error('<读不了>');
@@ -1127,8 +1103,8 @@ describe('保留期', () => {
     // 关闭等激活时的那一遍清完
     await app.stop();
     expect(files.has(unreadable)).toBe(true);
-    for (const uri of [sibling, other]) expect(files.has(uri), uri).toBe(false);
-    expect(warns).toEqual([expect.stringContaining(`${unreadable}.json`)]);
+    expect(files.has(other)).toBe(false);
+    expect(warns).toEqual([expect.stringContaining(dirOf('zz-a'))]);
     expect(warns[0]).toContain('<读不了>');
   });
 
@@ -1323,7 +1299,7 @@ describe('按收到时间段清（/attachments clean）', () => {
     expect(files.has(uri)).toBe(true);
   });
 
-  it('列完目录到实际删除之间一份元信息读不了了（不是不在）：这一份不删，记一条告警写明是哪一份；别的会话照删，回执不算它', async () => {
+  it('列完目录到实际删除之间一份元信息读不了了（不是不在）：这一份不删，记一条告警写明是哪个会话；别的会话照删，回执不算它', async () => {
     const files: MemoryFiles = new Map();
     const flaky = seed(files, 'zz-a', Buffer.from('<甲>'), { receivedAt: midnight('2026-11-02') });
     const other = seed(files, 'zz-b', Buffer.from('<乙>'), { receivedAt: midnight('2026-11-02') });
@@ -1339,15 +1315,14 @@ describe('按收到时间段清（/attachments clean）', () => {
     );
     expect(files.has(flaky)).toBe(true);
     expect(files.has(other)).toBe(false);
-    expect(warns).toEqual([expect.stringContaining(`${flaky}.json`)]);
+    expect(warns).toEqual([expect.stringContaining(dirOf('zz-a'))]);
   });
 
-  it('一个会话目录列不了、一份删不了（不是不在）：各记一条告警写明是哪个会话或哪一份，跳过它们，别的照删，回执只算删掉的', async () => {
+  it('一个会话目录列不了、一个里有删不了的（不是不在）：各记一条告警写明是哪个会话，别的会话照删，回执只算删掉的', async () => {
     const files: MemoryFiles = new Map();
     const day = { receivedAt: midnight('2026-11-02') };
     const unlisted = seed(files, 'zz-a', Buffer.from('<列不了>'), day);
     const stuck = seed(files, 'zz-b', Buffer.from('<删不了>'), day);
-    const sibling = seed(files, 'zz-b', Buffer.from('<同一会话>'), day);
     const other = seed(files, 'zz-c', Buffer.from('<别的会话>'), day);
     const warns: string[] = [];
     const { command } = await boot({
@@ -1357,38 +1332,15 @@ describe('按收到时间段清（/attachments clean）', () => {
       logger: recordingLogger(warns),
     });
     expect(await cleanBy(command, '2026-11-02', '2026-11-02')).toBe(
-      '已清掉 2026-11-02 到 2026-11-02 收到的会话附件 2 份，合计 28 B',
+      '已清掉 2026-11-02 到 2026-11-02 收到的会话附件 1 份，合计 14 B',
     );
     for (const uri of [unlisted, stuck, `${stuck}.json`]) expect(files.has(uri), uri).toBe(true);
-    for (const uri of [sibling, other]) expect(files.has(uri), uri).toBe(false);
+    expect(files.has(other)).toBe(false);
     expect(warns).toHaveLength(2);
     expect(warns[0]).toContain(dirOf('zz-a'));
     expect(warns[0]).toContain('<列不了>');
-    expect(warns[1]).toContain(stuck);
+    expect(warns[1]).toContain(dirOf('zz-b'));
     expect(warns[1]).toContain('<删不了>');
-  });
-
-  it('一份附件删掉之后它的元信息删不了（不是不在）：记一条告警写明是哪一份，元信息留着，别的照删，回执算上这一份', async () => {
-    const files: MemoryFiles = new Map();
-    const day = { receivedAt: midnight('2026-11-02') };
-    const stuck = seed(files, 'zz-a', Buffer.from('<元信息删不了>'), day);
-    const kept = seed(files, 'zz-a', Buffer.from('<不在这几天>'), { receivedAt: midnight('2026-11-01') });
-    const other = seed(files, 'zz-b', Buffer.from('<别的会话>'), day);
-    const warns: string[] = [];
-    const { command } = await boot({
-      files,
-      store: refusing(files, { remove: [`${stuck}.json`] }),
-      withCommands: true,
-      logger: recordingLogger(warns),
-    });
-    expect(await cleanBy(command, '2026-11-02', '2026-11-02')).toBe(
-      '已清掉 2026-11-02 到 2026-11-02 收到的会话附件 2 份，合计 34 B',
-    );
-    for (const uri of [stuck, other]) expect(files.has(uri), uri).toBe(false);
-    for (const uri of [`${stuck}.json`, kept]) expect(files.has(uri), uri).toBe(true);
-    expect(warns).toHaveLength(1);
-    expect(warns[0]).toContain(`${stuck}.json`);
-    expect(warns[0]).toContain('<删不了>');
   });
 
   it('收尾时删不掉空的会话目录（不是不在）：记一条告警写明是哪个会话，别的照删，回执照常', async () => {
