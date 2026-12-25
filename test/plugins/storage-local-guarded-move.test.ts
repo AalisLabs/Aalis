@@ -3,6 +3,7 @@ import {
   chmodSync,
   closeSync,
   constants,
+  fstatSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -127,9 +128,10 @@ describe('移进去的与原来一样', () => {
   it('开着的描述符一直在往里加：照移过去那时的大小换，不跟着读下去', async () => {
     disk.put('log', 'x'.repeat(256 * 1024));
     const fd = openSync(disk.at('log'), constants.O_WRONLY | constants.O_APPEND);
-    // 事件循环每转一圈加的，比读流一次读的（64 KiB）多
+    // 事件循环每转一圈加的，比读流一次读的（64 KiB）多；跟着读的话，要到停手才读得完，与写的一样长
     const more = Buffer.alloc(70 * 1024, 'y');
-    let left = 1000;
+    await approve(HOOK);
+    let left = 5000;
     const add = () => {
       if (left <= 0) return;
       left--;
@@ -137,12 +139,10 @@ describe('移进去的与原来一样', () => {
       setImmediate(add);
     };
     add();
-    await approve(HOOK);
     await disk.files.move('log', HOOK);
-    const rest = left;
     left = 0;
+    expect(lstatSync(disk.at(HOOK)).size).toBeLessThan(fstatSync(fd).size);
     closeSync(fd);
-    expect(rest).toBeGreaterThan(0);
   });
 
   /** 在 from/a 已经移过去、还没另写时做 act；移动报错 */

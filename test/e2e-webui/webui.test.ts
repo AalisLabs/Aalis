@@ -4423,6 +4423,9 @@ describe('文档与主题', () => {
       const RED = [255, 0, 0];
       const BLUE = [0, 0, 255];
       type Ground = [selector: string, edge: 'left' | 'right', token: ThemeToken, shown: number, image: number[]];
+      /** 半透明的底色叠起来怎样舍入，随机器差一两级 */
+      const near = (found: number[], wanted: number[]) =>
+        found.every((channel, i) => Math.abs(channel - wanted[i]) <= 2);
       /** 主题的一种底色上透出这么多图 */
       const expectGrounds = async (kind: 'dark' | 'light', ...grounds: Ground[]) => {
         const { colors } = BUILTIN_THEMES[DEFAULT_THEMES[kind]];
@@ -4432,10 +4435,7 @@ describe('文档与主题', () => {
               (at, i) => Number.parseInt(colors[token].slice(at, at + 2), 16) * (1 - shown) + image[i] * shown,
             );
             const found = await ground(selector, edge);
-            expect(
-              found.every((channel, i) => Math.abs(channel - wanted[i]) <= 2),
-              `${kind} ${selector} ${edge}：${found} 应为 ${wanted}`,
-            ).toBe(true);
+            expect(near(found, wanted), `${kind} ${selector} ${edge}：${found} 应为 ${wanted}`).toBe(true);
           }
         });
       };
@@ -4539,7 +4539,10 @@ describe('文档与主题', () => {
       await page.goto(session);
       await page.waitForSelector(text('好的。'));
       await expectColumns('light', 0);
-      expect(codeOverWallpaper, '代码块的底与没有壁纸时一样').toEqual(await ground('.markdown-code', 'right'));
+      const codeAlone = await ground('.markdown-code', 'right');
+      expect(near(codeOverWallpaper, codeAlone), `代码块的底：${codeOverWallpaper}，没有壁纸时 ${codeAlone}`).toBe(
+        true,
+      );
 
       // 写入中止（存储满了时浏览器就是这样撤回的）：照样铺上，写明没存下
       await page.goto(`${stack.origin}/settings/appearance`);
