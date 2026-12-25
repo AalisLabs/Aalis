@@ -608,8 +608,10 @@ function createArchiveService(
           if (prior && prior !== pointer) return old;
           if (pointer && (!intact || !prior)) {
             if (!content.includes(pointer)) return old;
-            // 正文里已有引用时，媒体服务只交描述，就地填的带回引用
-            const line = (next.description && attachmentPointer(old, next.description)) || withPointer(old, text);
+            // 正文里已有引用时，媒体服务只交描述，就地填的带回引用。语音的转写与没改写时一样跟在引用后面：写进引用会把换行折掉
+            const line =
+              (old.kind !== 'audio' && next.description && attachmentPointer(old, next.description)) ||
+              withPointer(old, text);
             inPlace.set(pointer, [...(inPlace.get(pointer) ?? []), line]);
           } else edits[i] = text;
           return { ...old, ...next };

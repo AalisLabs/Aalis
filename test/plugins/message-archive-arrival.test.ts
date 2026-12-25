@@ -457,11 +457,12 @@ describe('附件识别没落定时归档不等它', () => {
       const gate = deferred<string[]>();
       const s = await setup({ recognize: () => gate.promise });
       const pointer = '[音频 | ref:attachments:/s/a.wav]';
-      const audio = { kind: 'audio' as const, data: 'attachments:/s/a.wav' };
+      const audio: MessageAttachment = { kind: 'audio', data: 'attachments:/s/a.wav' };
       const message = { ...say('听'), attachments: [audio, audio] };
       await s.archive.recordArrival(message);
       await s.archive.archiveIncoming(message);
       const [row] = await s.history();
+      audio.description = '早';
       const edited = drop ? row.content!.replace(`\n${pointer}`, '') : row.content!;
       await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, `补注\n${edited}`, row.metadata ?? {});
       gate.resolve(['[音频] 早', '[音频] 早']);
@@ -469,6 +470,29 @@ describe('附件识别没落定时归档不等它', () => {
       const lines = (await s.history())[0].content?.split('\n').slice(2);
       expect(lines).toEqual(Array(drop ? 1 : 2).fill(`${pointer} [音频] 早`));
     }
+  });
+
+  it.each(['改写过', '没改写'])('描述用了存下的，附件清单照记（正文%s）', async how => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const attachment: MessageAttachment = { kind: 'image', data: 'attachments:/s/a.png' };
+    const message = {
+      ...say('看'),
+      attachments: [attachment, { kind: 'image' as const, data: 'attachments:/s/b.png' }],
+    };
+    await s.archive.recordArrival(message);
+    await s.archive.archiveIncoming(message);
+    const [row] = await s.history();
+    if (how === '改写过') {
+      await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, `补注\n${row.content}`, row.metadata ?? {});
+    }
+    Object.assign(attachment, { description: '一只猫', descriptionReused: true });
+    gate.resolve(['[图片描述] 一只猫']);
+    await s.settled();
+    expect((await s.history())[0].metadata?.attachments).toEqual([
+      { kind: 'image', ref: 'attachments:/s/a.png', description: '一只猫', descriptionReused: true },
+      { kind: 'image', ref: 'attachments:/s/b.png' },
+    ]);
   });
 
   it('同一段语音一条里发了两次、只有一次识别出话：正文被改写的，另一处的引用照留', async () => {

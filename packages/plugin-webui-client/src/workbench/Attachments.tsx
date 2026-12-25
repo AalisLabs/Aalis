@@ -16,7 +16,7 @@ import './Attachments.css';
 
 // 条目里的附件（提问、回复与通知带的附件同一种画法）：图片、音频、视频按媒体地址取，外站图片经图片代理；
 // 其余是一行图标、名字与类型，有句柄的点开时弹框、取来按内容判：文本在对话框里预览，不是文本的与太大的关掉对话框、直接下载；
-// 网址的链到网址，没有句柄的只写名字。带描述的附件下面一行折叠，点开是描述，开合随时间线的折叠
+// 网址的链到网址，没有句柄的只写名字。带描述的附件下面一行折叠（描述用了存下的写明），点开是描述，开合随时间线的折叠
 
 type Attachment = Item<'user-message'>['attachments'][number];
 
@@ -52,7 +52,7 @@ export function Attachments({ attachments, sessionId, itemId, fold }: Attachment
           <div key={index} className="attachment-described">
             {view}
             <Disclosure expanded={open} onToggle={() => fold.toggle(key)}>
-              {tr('attachmentDescription')}
+              {tr(attachment.descriptionReused ? 'attachmentDescriptionReused' : 'attachmentDescription')}
             </Disclosure>
             {open && <p className="attachment-description">{attachment.description}</p>}
           </div>

@@ -164,6 +164,8 @@ export interface MessageAttachment {
    * 照记；没识别、识别失败的不写；适配器不填
    */
   description?: string;
+  /** 入站的描述用了同一内容以前识别存下的，这一次没有识别；随 description 一起写，存档的附件清单照记 */
+  descriptionReused?: true;
   /**
    * 稳定的地址（网址或存储地址）。出站：记进会话历史时用它，没有时取 data 里的地址（见 api-message-archive 的
    * outboundAddress），与平台落盘后改写的 data 无关。入站：预处理把 data 留着、另把附件落了盘时写的地址（如媒体识别存下
@@ -872,6 +874,8 @@ export interface ArchivedAttachment {
   ref?: string;
   /** 预处理识别出的描述（入站附件的 description），没有的不写 */
   description?: string;
+  /** 描述用了以前识别存下的（入站附件的 descriptionReused） */
+  descriptionReused?: true;
 }
 
 /** 一段转发给界面的事实（{@link ForwardedChat.facts}）：适配器展开成功时有 */

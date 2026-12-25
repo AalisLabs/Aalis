@@ -72,7 +72,7 @@ it.each(['入站', '补记'])('%s补描述保留转发和附件的人工改写�
   const { host, history, update } = await setup(() => gate.promise);
   const first = 'attachments:/s/first.png';
   const second = 'attachments:/s/second.png';
-  const third = 'attachments:/s/third.png';
+  const third = `attachments:/s/third-${path}.png`;
   const msg: IncomingMessage = {
     ...base,
     content: '<forward id="f">[合并转发消息]</forward>',
@@ -113,7 +113,7 @@ it.each(['入站', '补记'])('%s补描述保留转发和附件的人工改写�
 it.each(['更名', '去掉文件名'])('同一引用在转发里已有描述时，本条附件只补描述并保留%s的结果', async edit => {
   const gate = deferred<string>();
   const { host, history } = await setup(() => gate.promise);
-  const ref = 'attachments:/s/shared.png';
+  const ref = `attachments:/s/shared-${edit}.png`;
   const forwarded = `<forward id="f">[图片: 转发里的说明 | ref:${ref}]</forward>`;
   await host.messageArchive.use.archiveIncoming({
     ...base,
@@ -157,7 +157,7 @@ it.each(['定稿前', '定稿后'])('%s改写一张图，存档保留人工说�
   const { host, history, update } = await setup(() => gate.promise);
   const first = `attachments:/s/edit-${when}.png`;
   const second = `attachments:/s/other-${when}.png`;
-  const audio = 'attachments:/s/voice.wav';
+  const audio = `attachments:/s/voice-${when}.wav`;
   const msg: IncomingMessage = {
     ...base,
     content: `[图片 | ref:${first}] [图片 | ref:${second}]`,
@@ -191,7 +191,7 @@ it.each(['定稿前', '定稿后'])('%s改写一张图，存档保留人工说�
   expect(after.metadata?.attachments).toEqual([
     { kind: 'image', ref: first },
     { kind: 'image', ref: second, description: '自动$&' },
-    { kind: 'audio', ref: audio },
+    { kind: 'audio', ref: audio, description: '今天晴天' },
   ]);
   expect(archived).toEqual([after]);
 });
@@ -267,7 +267,7 @@ it('定稿前已识别且清单被改写，存档保留人工描述并补上其�
   const [after] = await history();
   expect(after.metadata?.attachments).toEqual([
     attachments[0],
-    attachments[1],
+    { ...attachments[1], description: '今天晴天' },
     { ...attachments[2], description: '自动描述' },
   ]);
   expect(after.content).toBe(

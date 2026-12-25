@@ -95,8 +95,15 @@ class NoTranscript extends Error {}
 /** 语音识别服务回了空文字：没有人声。模型的空响应不是（见 docs/services/media.md 第 7 节） */
 class NoSpeech extends NoTranscript {}
 
-/** 识别出的文字。cacheable 为假的不进描述缓存，下次照样识别 */
-type Recognized = { text: string; cacheable: boolean };
+/** 识别出的文字。cacheable 为假的不进描述缓存，下次照样识别；reused 是用了描述缓存里的，没有识别 */
+type Recognized = { text: string; cacheable: boolean; reused?: true };
+
+/** 日志里识别各种内容的叫法 */
+const RECOGNITION = { image: '识图', video: '视频识别', audio: '语音转写' } as const;
+
+/** 日志行写在动作后面的：到达序号与会话，没有的不写；不写正文与昵称 */
+const logWhere = (sessionId: string | undefined, msg: Pick<IncomingMessage, 'arrival'> = {}): string =>
+  `${arrivalTag(msg)}${sessionId ? ` | session=${sessionId}` : ''}`;
 
 /**
  * processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试）。画面与音轨里有一段这一次没识别出来时，
@@ -141,6 +148,8 @@ interface CacheSlot {
 interface RecognitionRun {
   signal: AbortSignal;
   generation: ReturnType<typeof descriptionGeneration>;
+  /** 日志里写明是哪一次的（见 {@link logWhere}） */
+  where: string;
   /** 没有存下的、要等识别模型时调 */
   working?: () => void;
   /** 调过 working */
@@ -151,10 +160,12 @@ interface RecognitionRun {
 type VisionRoute = 'images' | 'describe' | { reason: TextRef };
 
 /**
- * 一个附件写进描述位的结果：text 是写进去的话（没有的不写），description 是图片或视频的识别文字（写回附件的 description）；识图
- * 失败的记原因与引用，前台与后台写回时写法不同
+ * 一个附件写进描述位的结果：text 是写进去的话（没有的不写），description 是识别文字、reused 是它用了描述缓存里的（写回附件的
+ * description 与 descriptionReused）；识图失败的记原因与引用，前台与后台写回时写法不同
  */
-type Outcome = { text: string | undefined; description?: string } | { failure: string; ref: string | null };
+type Outcome =
+  | { text: string | undefined; description?: string; reused?: true }
+  | { failure: string; ref: string | null };
 
 /** 一部分处理的结果：各附件的描述位结果与报告条目（按附件下标），拿到识别文字的个数 */
 interface UnitResult {
@@ -474,7 +485,7 @@ export class MediaServiceImpl implements MediaService {
    */
   async hear(input: TranscribeInput): Promise<string> {
     using generation = descriptionGeneration();
-    return (await this.heard(input, { signal: input.signal, generation })).text;
+    return (await this.heard(input, { signal: input.signal, generation, where: logWhere(input.sessionId) })).text;
   }
 
   private async heard(input: TranscribeInput, run: RecognitionRun): Promise<Recognized> {
@@ -494,7 +505,7 @@ export class MediaServiceImpl implements MediaService {
           contextSession: input.context && listener.usesContext ? input.sessionId : undefined,
           variant: AUDIO_VARIANT,
         };
-    return this.described(attachment.data, '音频', slot, run, async source => {
+    return this.described('audio', attachment.data, slot, run, async source => {
       const data = typeof source === 'string' ? source : dataUrl(source);
       return { text: await this.listen(listener, { ...input, attachment: { ...attachment, data } }), cacheable: true };
     });
@@ -510,11 +521,11 @@ export class MediaServiceImpl implements MediaService {
 
   /**
    * 识别一份内容，描述缓存里有的直接用：不识别，来源定得出内容的也不取，时限到了照样用。slot 是缓存里的哪一条，不读写缓存的不给。
-   * 没有时按 recognize 识别取到的内容，成了的记下（cacheable 为假、内容定不出的不记）。what 是取的什么，没取到时写进原因
+   * 没有时按 recognize 识别取到的内容，成了的记下（cacheable 为假、内容定不出的不记）。用了存下的记一行日志
    */
   private async described<R extends VideoResult>(
+    kind: keyof typeof RECOGNITION,
     source: string,
-    what: string,
     slot: CacheSlot | undefined,
     run: RecognitionRun,
     recognize: (data: string | Uint8Array) => Promise<R>,
@@ -524,22 +535,26 @@ export class MediaServiceImpl implements MediaService {
       run.waits = true;
       run.working?.();
     };
-    const lookup = (hash: string | undefined) =>
-      slot && hash ? lookupCachedDescription(slot.by, hash, slot.contextSession, slot.variant) : null;
+    const stored = (hash: string | undefined): Recognized | undefined => {
+      const text = slot && hash && lookupCachedDescription(slot.by, hash, slot.contextSession, slot.variant);
+      if (!text) return undefined;
+      this.logger.debug(`${RECOGNITION[kind]}命中缓存${run.where}`);
+      return { text, cacheable: true, reused: true };
+    };
     const known = knownContent(source);
-    let saved = lookup(known);
-    if (saved) return { text: saved, cacheable: true };
+    const saved = stored(known);
+    if (saved) return saved;
     let content: Content;
     try {
       signal.throwIfAborted();
-      content = await settleBy(readContent(source, known, what, signal), signal);
+      content = await settleBy(readContent(source, known, ATTACHMENT_REF_KINDS[kind], signal), signal);
     } catch (err) {
       missed();
       throw err;
     }
     const { data, hash } = content;
-    saved = lookup(hash);
-    if (saved) return { text: saved, cacheable: true };
+    const same = stored(hash);
+    if (same) return same;
     missed();
     const result = await settleBy(recognize(data), signal);
     if (slot && hash && 'text' in result && result.cacheable) {
@@ -859,7 +874,7 @@ export class MediaServiceImpl implements MediaService {
         if (att.kind === 'image') continue;
         const item: MediaProcessReport['items'][number] = { kind: att.kind };
         result.items.set(i, item);
-        const run: RecognitionRun = { signal: within, generation, working };
+        const run: RecognitionRun = { signal: within, generation, where: logWhere(sessionId, msg), working };
         try {
           if (att.kind === 'audio') {
             // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。没有文字的补上占位，让主 LLM 知情有附件但未能识别，
@@ -869,20 +884,21 @@ export class MediaServiceImpl implements MediaService {
             signal.throwIfAborted();
             const heard = await this.heard({ attachment: att, context: ctxText, sessionId, signal: within }, run);
             item.cap = 'audio';
-            item.description = `[音频] ${escapeMarkup(heard.text)}`;
-            result.outcomes.set(i, { text: item.description });
+            const description = escapeMarkup(heard.text);
+            item.description = `[音频] ${description}`;
+            result.outcomes.set(i, { text: item.description, description, reused: heard.reused });
             result.success++;
           } else if (att.kind === 'video' && plan) {
             signal.throwIfAborted();
             const slot = this.videoSlot(plan, ctxText, sessionId);
-            const video = await this.described(att.data, '视频', slot, run, data =>
+            const video = await this.described('video', att.data, slot, run, data =>
               this.processVideo({ video: data }, within, plan, { hint: ctxText, sessionId }),
             );
             const recognized = 'text' in video;
             if (!recognized && video.error) throw video.error;
             const text = recognized ? escapeMarkup(video.text) : video.failure;
             item.description = text;
-            result.outcomes.set(i, { text, ...(recognized ? { description: text } : {}) });
+            result.outcomes.set(i, { text, ...(recognized ? { description: text, reused: video.reused } : {}) });
             if (recognized) result.success++;
             else if (video.failure !== VIDEO_FAILURE_TEXTS.noSpeech) unrecognized = true;
             item.cap = 'vision';
@@ -931,11 +947,10 @@ export class MediaServiceImpl implements MediaService {
       // 带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用，否则会把 A 群语境搬进 B 群
       const contextSession = ctxText ? msg.sessionId : undefined;
       let unrecognized = false;
-      /** 一张图识别结束的一行：到达序号、会话、耗时与成败，不记正文与昵称 */
+      const where = logWhere(msg.sessionId, msg);
+      /** 一张图识别结束的一行，另写耗时与成败 */
       const recognitionEnded = (began: number, outcome: '成功' | '失败') =>
-        this.logger.debug(
-          `识图结束${arrivalTag(msg)} | session=${msg.sessionId} | 耗时=${Date.now() - began}ms | ${outcome}`,
-        );
+        this.logger.debug(`识图结束${where} | 耗时=${Date.now() - began}ms | ${outcome}`);
       for (let i = 0; i < attachments.length; i++) {
         const att = attachments[i];
         if (att.kind !== 'image') continue;
@@ -943,7 +958,7 @@ export class MediaServiceImpl implements MediaService {
         result.items.set(i, item);
         /** 这张图落盘后的引用；识别失败时照留 */
         let imageRef: string | null = null;
-        const run: RecognitionRun = { signal: within, generation, working };
+        const run: RecognitionRun = { signal: within, generation, where, working };
         try {
           signal.throwIfAborted();
           // 落盘等待都受时限约束。到时只放弃尚未取得的引用，已有描述仍可用。
@@ -961,16 +976,16 @@ export class MediaServiceImpl implements MediaService {
             continue;
           }
           item.cap = 'vision';
-          const { text: raw } = await this.described(
+          const { text: raw, reused } = await this.described(
+            'image',
             att.data,
-            '图片',
             { by: model.id, contextSession },
             run,
             async source => {
               const began = Date.now();
               item.processor = model.describer.name;
-              // 开始一行与结束那一行配对（动图抽帧与静图同一行）：到达序号与会话，不记正文与昵称
-              this.logger.debug(`识图开始${arrivalTag(msg)} | session=${msg.sessionId}`);
+              // 开始一行与结束那一行配对（动图抽帧与静图同一行）
+              this.logger.debug(`识图开始${where}`);
               try {
                 const bytes = await settleBy(readSourceBytes(source, '图片', within), within);
                 const described = await this.recognizeImage(model, bytes, ctxText, msg.sessionId, within);
@@ -986,7 +1001,7 @@ export class MediaServiceImpl implements MediaService {
           // 缓存只存裸描述，各消费点按自己的形态包装
           const description = escapeMarkup(raw);
           item.description = imageDescription(description, imageRef);
-          result.outcomes.set(i, { text: item.description, description });
+          result.outcomes.set(i, { text: item.description, description, reused });
           result.success++;
         } catch (err) {
           if (run.waits || (model && signal.aborted)) unrecognized = true;
@@ -1045,8 +1060,9 @@ export class MediaServiceImpl implements MediaService {
    * 文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖会把地址
    * 改回原始数据、把文件描述冲掉。识别期间输入阶段的中间件还可能增、删或换了附件的顺序：写回这一刻的附件按种类和 data 对上这次处理的
    * 附件（种类与 data 都相同的按先后一一对上），对不上的（删掉的、新加的、换了 data 的）不写。data 是附件内容的来源，本插件只读
-   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补落盘的地址（ref）与图片或视频的识别文字
-   * （description），描述位只填本插件写了的位（文件、直通音频等保留已有值）。后台写回不覆盖前台已经写好的图位和描述。
+   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补落盘的地址（ref）与识别文字（description，连同
+   * 它是不是用了存下的 descriptionReused），描述位只填本插件写了的位（文件、直通音频等保留已有值）。后台写回不覆盖前台已经写好的
+   * 图位和描述。
    */
   private writeBack(
     { attachments, landed }: Shared,
@@ -1067,14 +1083,16 @@ export class MediaServiceImpl implements MediaService {
     /** 写回这一刻的各个附件是这次处理的第几个；对不上的没有 */
     const origin = current.map(a => unclaimed.get(keyOf(a))?.pop());
     const slots = current.map((_, j) => target._attachmentDescriptions?.[j]);
-    const described = new Map<number, string>();
+    const described = new Map<number, Pick<MessageAttachment, 'description' | 'descriptionReused'>>();
     const fill = (result: UnitResult, role: Role) => {
       origin.forEach((i, j) => {
         const outcome = i === undefined ? undefined : result.outcomes.get(i);
         if (!outcome) return;
         const text = outcomeText(outcome, role);
         if (text !== undefined) slots[j] = text;
-        if ('description' in outcome && outcome.description) described.set(j, outcome.description);
+        if ('description' in outcome && outcome.description) {
+          described.set(j, { description: outcome.description, descriptionReused: outcome.reused });
+        }
       });
     };
     fill(others, 'background');
@@ -1082,11 +1100,7 @@ export class MediaServiceImpl implements MediaService {
     target.attachments = current.map((a, j) => {
       const i = origin[j];
       if (i === undefined) return a;
-      return {
-        ...a,
-        ...(landed[i] ? { ref: landed[i] } : {}),
-        ...(described.has(j) ? { description: described.get(j) } : {}),
-      };
+      return { ...a, ...(landed[i] ? { ref: landed[i] } : {}), ...described.get(j) };
     });
     target._attachmentDescriptions = slots;
   }
@@ -1264,7 +1278,9 @@ export class MediaServiceImpl implements MediaService {
     const settings = this.caps.visionSettings(sessionId);
     for (const ref of [settings.backgroundVisionModel, settings.visionModel]) {
       const hit = ref && lookupCachedDescription(entryIdOf(ref), imageUrl);
-      if (hit) return hit;
+      if (!hit) continue;
+      this.logger.debug(`${RECOGNITION.image}命中缓存${logWhere(sessionId)}`);
+      return hit;
     }
     return null;
   }
@@ -1306,7 +1322,8 @@ export class MediaServiceImpl implements MediaService {
     const slot = opts.hint ? undefined : { by: model.id, variant: detailLevel === 'auto' ? undefined : detailLevel };
     const signal = this.callSignal(opts.signal);
     using generation = descriptionGeneration();
-    const { text } = await this.described(imageUrl, '图片', slot, { signal, generation }, async source => ({
+    const run = { signal, generation, where: logWhere(opts.sessionId) };
+    const { text } = await this.described('image', imageUrl, slot, run, async source => ({
       text: await this.describeBytes(model, await readSourceBytes(source, '图片', signal), detailLevel, opts, signal),
       cacheable: true,
     }));
@@ -1359,7 +1376,8 @@ export class MediaServiceImpl implements MediaService {
     const signal = this.callSignal(opts.signal);
     using generation = descriptionGeneration();
     try {
-      const result = await this.described(videoUrl, '视频', slot, { signal, generation }, data =>
+      const run = { signal, generation, where: logWhere(opts.sessionId) };
+      const result = await this.described('video', videoUrl, slot, run, data =>
         this.processVideo({ video: data }, signal, plan, opts),
       );
       if ('failure' in result) {

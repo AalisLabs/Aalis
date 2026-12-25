@@ -291,7 +291,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
       kind: 'image' as const,
       data: `data:image/png;base64,${Buffer.concat([PNG_BYTES, Buffer.from('<换序>')]).toString('base64')}`,
     };
-    const voice = { kind: 'audio' as const, data: 'data:audio/amr;name=reorder.amr;base64,YQ==' };
+    const voice = { kind: 'audio' as const, data: 'data:audio/amr;name=reorder.amr;base64,cmVvcmRlcg==' };
     const later = stored('reorder');
     const msg = message([inline, voice, later]);
 
@@ -304,7 +304,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     const [first, second, third] = msg.attachments;
     expect(first).toEqual({ ...later, description: '图二' });
     expect(second).toEqual({ ...inline, ref: expect.stringMatching(/^attachments:\//), description: '图一' });
-    expect(third).toEqual(voice);
+    expect(third).toEqual({ ...voice, description: '你好' });
     expect(msg._attachmentDescriptions).toEqual([
       expect.stringContaining('图二'),
       expect.stringContaining(`图一 | ref:${second.ref}`),

@@ -649,7 +649,7 @@ describe('历史归并', () => {
     ]);
   });
 
-  it('存档里的附件清单与发言人写的话按类型取：不是数组、种类不认识、名字与地址不是字符串的项不认，空串的发言照样是发言', () => {
+  it('存档里的附件清单与发言人写的话按类型取：不是数组、种类不认识、名字与地址不是字符串的项不认，描述用了存下的只认 true、没有描述的不带，空串的发言照样是发言', () => {
     const K = WellKnownMetadataKeys;
     const items = mergeByStamp(
       [
@@ -665,6 +665,9 @@ describe('历史归并', () => {
               'data:/y',
               null,
               { kind: 'file', ref: 9 },
+              { kind: 'audio', ref: 'data:/a.wav', description: '你好', descriptionReused: true },
+              { kind: 'audio', ref: 'data:/b.wav', description: '再见', descriptionReused: 'yes' },
+              { kind: 'audio', ref: 'data:/c.wav', descriptionReused: true },
             ],
           },
         },
@@ -673,7 +676,16 @@ describe('历史归并', () => {
       context(),
     );
     expect(items.map(item => item.kind === 'user-message' && [item.text, item.attachments])).toEqual([
-      ['', [{ kind: 'image', src: 'data:/images/cat.png' }, { kind: 'file' }]],
+      [
+        '',
+        [
+          { kind: 'image', src: 'data:/images/cat.png' },
+          { kind: 'file' },
+          { kind: 'audio', src: 'data:/a.wav', description: '你好', descriptionReused: true },
+          { kind: 'audio', src: 'data:/b.wav', description: '再见' },
+          { kind: 'audio', src: 'data:/c.wav' },
+        ],
+      ],
       ['只有字', []],
     ]);
     for (const item of items) expect(SessionItemSchema.safeParse(item).success).toBe(true);

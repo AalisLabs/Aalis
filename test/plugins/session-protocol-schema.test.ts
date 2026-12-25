@@ -585,7 +585,7 @@ const items: SessionItem[] = [
     at: 1,
     text: '帮我看看',
     attachments: [
-      { kind: 'image', src: '/api/media?uri=data%3A%2Fa.png' },
+      { kind: 'image', src: '/api/media?uri=data%3A%2Fa.png', description: '一只猫', descriptionReused: true },
       // 存档只记了文件名的上传：没有可下载的来源
       { kind: 'file', name: 'notes.txt' },
     ],

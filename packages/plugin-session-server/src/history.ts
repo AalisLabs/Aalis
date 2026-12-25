@@ -105,7 +105,7 @@ type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 /** 她说的话，正文还是原文：其中的 @ 与引用标记由 marks.ts 的 drawSaid 换成给界面看的写法 */
 export type Said = Omit<Item<'agent-message'>, 'text'> & { text: string };
 
-type Attachment = { kind: ArchivedAttachment['kind']; src?: string; name?: string; description?: string };
+type Attachment = Pick<ArchivedAttachment, 'kind' | 'name' | 'description' | 'descriptionReused'> & { src?: string };
 
 const OUTBOUND_KINDS: Readonly<Record<string, Attachment['kind']>> = {
   [WellKnownKinds.OutboundImage]: 'image',
@@ -149,9 +149,9 @@ function restored(
   return { kind, name: fileName, src: isWebUrl(ref) ? ref : signFile(ref, fileName) };
 }
 
-/** 附件带上描述，没有的不带 */
-const described = (attachment: Attachment, description: string | undefined): Attachment =>
-  description ? { ...attachment, description } : attachment;
+/** 附件带上描述，用了存下的另标明；没有描述的不带 */
+const described = (attachment: Attachment, description: string | undefined, reused = false): Attachment =>
+  description ? { ...attachment, description, ...(reused ? { descriptionReused: true } : {}) } : attachment;
 
 /**
  * 发出的附件还原成条目里的附件。文件的地址与名字先取存档时元数据里原样记下的（占位符里的地址遇到「]」会截断，
@@ -174,7 +174,7 @@ function sentAttachments(message: Message, signFile: SignFile): Attachment[] | u
 /** 存档里提问的附件清单认得的项：不是数组、种类不认识的项不认，名字、地址与描述不是字符串的当没有 */
 function askedEntries(
   value: unknown,
-): Array<{ kind: Attachment['kind']; ref?: string; name?: string; description?: string }> {
+): Array<{ kind: Attachment['kind']; ref?: string; name?: string; description?: string; reused: boolean }> {
   if (!Array.isArray(value)) return [];
   return value.flatMap(entry =>
     isRecord(entry) && typeof entry.kind === 'string' && ATTACHMENT_KINDS.has(entry.kind)
@@ -184,6 +184,7 @@ function askedEntries(
             ref: text(entry.ref),
             name: text(entry.name),
             description: text(entry.description),
+            reused: entry.descriptionReused === true,
           },
         ]
       : [],
@@ -373,8 +374,8 @@ export function archivedItem(
         forwards,
         asked.flatMap(({ kind, ref }) => (ref ? [{ kind, ref }] : [])),
       ),
-      attachments: asked.map(({ kind, ref, name, description }) =>
-        described(restored(kind, ref, name, signFile), description),
+      attachments: asked.map(({ kind, ref, name, description, reused }) =>
+        described(restored(kind, ref, name, signFile), description, reused),
       ),
       ...(forwards.length > 0 ? { forwards: forwards.map(({ facts }) => (facts ? { facts } : {})) } : {}),
       speaker: speakerOf(message, isOwner),

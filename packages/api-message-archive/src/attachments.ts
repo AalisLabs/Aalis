@@ -24,9 +24,15 @@ function addressOf(value: string | undefined): string | undefined {
  */
 export function archivedAttachments(incoming: IncomingMessage): ArchivedAttachment[] {
   return (incoming.attachments ?? []).map(attachment => {
-    const { kind, name, description } = attachment;
+    const { kind, name, description, descriptionReused } = attachment;
     const ref = addressOf(attachment.data) ?? addressOf(attachment.ref);
-    return { kind, ...(name ? { name } : {}), ...(ref ? { ref } : {}), ...(description ? { description } : {}) };
+    return {
+      kind,
+      ...(name ? { name } : {}),
+      ...(ref ? { ref } : {}),
+      ...(description ? { description } : {}),
+      ...(descriptionReused ? { descriptionReused } : {}),
+    };
   });
 }
 

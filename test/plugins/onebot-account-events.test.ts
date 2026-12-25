@@ -967,7 +967,7 @@ it('存档中的两种引用合计限深，补齐括号并保留本条的附件�
       { kind: 'file', data: 'attachments:/s/a.txt' },
       { kind: 'image', data: '', description: '日出' },
       { kind: 'video', data: 'attachments:/s/sea.mp4', description },
-      { kind: 'audio', data: 'attachments:/s/voice.wav' },
+      { kind: 'audio', data: 'attachments:/s/voice.wav', description: '明天见\n下午两点' },
     ],
     _attachmentDescriptions: [line, doc, '[图片描述] 日出', description, voice],
   });

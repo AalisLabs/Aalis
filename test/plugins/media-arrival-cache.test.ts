@@ -98,6 +98,7 @@ function service({
 }: Setup = {}) {
   const calls = { see: 0, hear: 0 };
   const steps: SessionStepMessage[] = [];
+  const logs: string[] = [];
   const listen = (input?: AsrInput) => {
     calls.hear++;
     return hear(input);
@@ -110,7 +111,8 @@ function service({
         }),
       ]
     : [];
-  const caps = visionMediaCaps(silentLogger(), models);
+  const logger = { ...silentLogger(), debug: (line: string) => void logs.push(line) };
+  const caps = visionMediaCaps(logger, models);
   const lifecycle = new AbortController();
   caps.lifecycle = fixedRef({ signal: lifecycle.signal } as LifecycleCap);
   caps.events = fixedRef({
@@ -130,6 +132,8 @@ function service({
     svc: new MediaServiceImpl(caps, config),
     calls,
     steps,
+    /** 写明用了缓存的那几行（debug） */
+    reusedLines: () => logs.filter(line => line.includes('命中缓存')),
     caps,
     stop: () => lifecycle.abort(new Error('停用')),
   };
@@ -535,5 +539,83 @@ describe('时限与进度', () => {
     web.set(url, bytes);
     expect(await turn(url)).toEqual([]);
     expect(await turn('https://example.invalid/missing')).toEqual(['start', 'error']);
+  });
+});
+
+describe('用了缓存看得见', () => {
+  const NAME = { image: '识图', video: '视频识别', audio: '语音转写' } as const;
+  const TEXT = { image: '一只猫', video: '[画面] 一只猫\n[音轨] 你好', audio: '你好' } as const;
+
+  it.each(
+    KINDS,
+  )('到达的：新识别的不记，附件上只有描述；用了缓存的记一行（到达序号与会话），附件上标明（%s）', async kind => {
+    const { svc, reusedLines } = service();
+    const bytes = fresh(kind);
+    const url = `https://example.invalid/${hashOf(bytes)}`;
+    web.set(url, bytes);
+    const arrive = async (data: string, arrival: number) => {
+      const msg = { ...message(kind, data), arrival };
+      await svc.processMessage(msg);
+      return msg.attachments![0];
+    };
+    const { description, descriptionReused } = await arrive(inline(kind, bytes), 1627);
+    expect({ description, descriptionReused }).toEqual({ description: TEXT[kind], descriptionReused: undefined });
+    expect(reusedLines()).toEqual([]);
+
+    for (const [i, data] of [inline(kind, bytes), url].entries()) {
+      expect(await arrive(data, 1628 + i)).toMatchObject({ description: TEXT[kind], descriptionReused: true });
+    }
+    expect(reusedLines()).toEqual([
+      `${NAME[kind]}命中缓存 #1628 | session=room-a`,
+      `${NAME[kind]}命中缓存 #1629 | session=room-a`,
+    ]);
+  });
+
+  it.each(KINDS)('按需识别的同样记，没有会话的不写会话（%s）', async kind => {
+    const { svc, reusedLines } = service();
+    const data = inline(kind, fresh(kind));
+    const recognize = {
+      image: (sessionId?: string) => svc.describeImage(data, { sessionId }),
+      video: (sessionId?: string) => svc.describeVideo(data, { sessionId }),
+      audio: (sessionId?: string) => svc.transcribe({ kind, data }, { sessionId }),
+    }[kind];
+    await recognize('room-b');
+    expect(reusedLines()).toEqual([]);
+    await recognize('room-b');
+    await recognize();
+    expect(reusedLines()).toEqual([`${NAME[kind]}命中缓存 | session=room-b`, `${NAME[kind]}命中缓存`]);
+  });
+
+  it('只查缓存的：查到了记，没查到不记', async () => {
+    const { svc, reusedLines, caps } = service();
+    caps.visionSettings = () => ({
+      visionMode: 'model',
+      visionModel: { provider: 'p', model: 'eye' },
+      backgroundVisionModel: { provider: 'p', model: 'other' },
+    });
+    const data = inline('image', fresh('image'));
+    expect(svc.lookupDescription(data, 'room-a')).toBeNull();
+    await svc.describeImage(data);
+    expect(reusedLines()).toEqual([]);
+    expect(svc.lookupDescription(data, 'room-a')).toBe('一只猫');
+    expect(reusedLines()).toEqual(['识图命中缓存 | session=room-a']);
+  });
+
+  it('后台用了缓存、她要回的那一轮另用识图模型新识别的：附件上换成新的，不再标用了存下的', async () => {
+    const { svc, caps } = service();
+    const data = inline('image', fresh('image'));
+    caps.llm = ref([visionLLM('p/back', () => '旧的描述'), visionLLM('p/front', () => '新的描述')]);
+    caps.visionSettings = () => ({
+      visionMode: 'model',
+      visionModel: { provider: 'p', model: 'front' },
+      backgroundVisionModel: { provider: 'p', model: 'back' },
+    });
+    await svc.processMessage(message('image', data));
+    const msg = message('image', data);
+    await svc.processMessage(msg);
+    expect(msg.attachments![0]).toMatchObject({ description: '旧的描述', descriptionReused: true });
+    await svc.processMessage(msg, { turn: { id: 't', acceptsImages: false } });
+    expect(msg.attachments![0].description).toBe('新的描述');
+    expect(msg.attachments![0].descriptionReused).toBeUndefined();
   });
 });

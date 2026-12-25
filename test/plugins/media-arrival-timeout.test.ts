@@ -233,7 +233,7 @@ describe('一条消息的识别共用一个上限', () => {
       `[音频] ${shown('语音')}`,
       `[画面] ${shown('视频')}`,
     ]);
-    expect(msg.attachments?.map(a => a.description)).toEqual([shown('图'), undefined, `[画面] ${shown('视频')}`]);
+    expect(msg.attachments?.map(a => a.description)).toEqual([shown('图'), shown('语音'), `[画面] ${shown('视频')}`]);
     const again = webui([ATTACHMENTS.image('forged')]);
     await s.svc.processMessage(again);
     expect(s.calls.image).toBe(1);

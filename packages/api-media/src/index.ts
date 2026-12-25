@@ -64,7 +64,8 @@ export interface MediaService {
   /**
    * 一站式：处理整条 IncomingMessage 的所有 attachments，
    * 把每条附件的文本描述写入 msg._attachmentDescriptions（与 attachments 同长度；
-   * 本服务不写描述的位，如文件，保留调用前已有的值）。图片和视频的识别文字也写入对应附件的 description。
+   * 本服务不写描述的位，如文件，保留调用前已有的值）。识别文字也写入对应附件的 description，用了描述缓存里的另写
+   * descriptionReused。
    * 同一条消息只处理一次：同一个消息对象与它的展开拷贝（`{ ...msg }`，处理途中与之后做的都算）重复调用共享同一次处理（进行中则等
    * 它、返回同一份报告），不重复识别，结果写回这次传进来的那个对象；结构化克隆、JSON 拷贝算另一条消息。
    * 写回时按当前附件的种类（kind）与来源（data）匹配处理开始时的附件，两者都相同的按出现次序一一对应。附件换序时结果跟着附件走，

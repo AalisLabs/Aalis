@@ -938,7 +938,12 @@ describe('条目', () => {
     host.provide.use(media, {
       async processMessage(message: IncomingMessage) {
         await recognized.promise;
-        message.attachments = message.attachments?.map(a => ({ ...a, ref: landed, description: '一只橘猫' }));
+        message.attachments = message.attachments?.map(a => ({
+          ...a,
+          ref: landed,
+          description: '一只橘猫',
+          descriptionReused: true,
+        }));
         message._attachmentDescriptions = [`[图片: 一只橘猫 | ref:${landed}]`];
         return { total: 1, successCount: 1, items: [{ kind: 'image', description: '一只橘猫' }] };
       },
@@ -964,7 +969,9 @@ describe('条目', () => {
         {
           kind: 'user-message',
           text: '看看这个',
-          attachments: [{ kind: 'image', name: 'cat.png', src: landed, description: '一只橘猫' }],
+          attachments: [
+            { kind: 'image', name: 'cat.png', src: landed, description: '一只橘猫', descriptionReused: true },
+          ],
           speaker: { platform: 'webui', userId: 'console', owner: true },
         },
       ]),

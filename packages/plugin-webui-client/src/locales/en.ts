@@ -422,6 +422,7 @@ export default defineLocale<Source>()({
   attachment: 'Attachment',
   attachments: 'Attachments',
   attachmentDescription: 'Description',
+  attachmentDescriptionReused: 'Description (reused)',
   toolName: 'Tool',
   command: 'Command',
   directory: 'Directory',

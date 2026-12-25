@@ -30,8 +30,9 @@ const CFG: ForwardConfig = {
 /** fetch 是实现端对 get_forward_msg 的回应（缺省回 null，即获取失败），cfg 并进展开配置 */
 function setup(fetch: (params: Record<string, unknown>) => Promise<unknown> = async () => null, cfg = {}) {
   const params: Array<Record<string, unknown>> = [];
+  const logs: string[] = [];
   const expander = createForwardExpander<null>({
-    logger: silentLogger(),
+    logger: { ...silentLogger(), debug: line => void logs.push(String(line)) },
     memory: ref(),
     media: ref(),
     llm: ref(),
@@ -48,7 +49,7 @@ function setup(fetch: (params: Record<string, unknown>) => Promise<unknown> = as
       return fetch(sent);
     },
   });
-  return { expander, params };
+  return { expander, params, logs };
 }
 
 const marker = (id: string) => `<forward id="${id}">[合并转发消息]</forward>`;
@@ -249,5 +250,14 @@ describe('合并转发的拉取与缓存', () => {
     expect(withForwards(marker('f1'), [second])).toContain('truncatedNodes');
     expect(first.facts).toBeDefined();
     expect(second.facts).toEqual(first.facts);
+  });
+
+  it('用上一次的展开时记一行：转发 id 与会话，不写正文；第一次展开不记', async () => {
+    const { expander, logs } = setup(async () => ({ messages: [node('<占位原话>')] }));
+    const reused = () => logs.filter(line => line.includes('命中缓存'));
+    await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2', noForwardMedia);
+    expect(reused()).toEqual([]);
+    await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2', noForwardMedia);
+    expect(reused()).toEqual(['合并转发命中缓存 id=f1 | session=onebot:1:group:2']);
   });
 });

@@ -636,7 +636,10 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           }
           await Promise.all(expanded.nested.map(receive));
           if (stopped()) return pendingForward(id);
-          if (cached) return forwardedChat(expanded, view.summary);
+          if (cached) {
+            logger.debug(`合并转发命中缓存 id=${id} | session=${sessionId}`);
+            return forwardedChat(expanded, view.summary);
+          }
           const summary = await summarizeForward(expanded.fullText, expanded);
           if (stopped()) return pendingForward(id);
           const { id: _id, ...forward } = expanded;

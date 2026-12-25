@@ -409,6 +409,7 @@ const SOURCE = {
   attachment: '附件',
   attachments: '附件',
   attachmentDescription: '描述',
+  attachmentDescriptionReused: '描述（用了存下的）',
   toolName: '工具',
   command: '命令',
   directory: '目录',
