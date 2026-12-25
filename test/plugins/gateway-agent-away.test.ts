@@ -224,23 +224,26 @@ describe('宿主里有插件在关或在起', () => {
     expect([s.calls, s.replies]).toEqual([[], []]);
   });
 
-  it.each(['重载', '停用'])('等着时网关%s：放掉，当场落定；之后说的照常', async how => {
+  it.each(['重载', '停用'])('等着时网关%s：不再处理，记进历史、当场落定，指令不记；之后说的照常', async how => {
     const s = await setup();
     s.agentUp();
+    s.archiveUp();
+    s.registry.on('/停', () => {});
     const settle = await s.busy();
-    const said = s.say('<先说的>');
+    const said = Promise.all([s.say('<先说的>'), s.say('/停')]);
     await tick();
     await (how === '重载' ? s.app.plugins.reload(gatewayPlugin.name) : s.app.plugins.disable(gatewayPlugin.name));
     await said;
     settle();
     if (how === '停用') await s.app.plugins.enable(gatewayPlugin.name);
     await s.say('<之后说的>');
-    expect([s.calls, s.replies]).toEqual([['她:<之后说的>'], []]);
+    expect([s.calls, s.replies]).toEqual([['记:<先说的>', '她:<之后说的>'], []]);
   });
 
-  it('判定的途中网关重载：不再往下走，不越过流控直接交给 agent', async () => {
+  it('判定的途中网关重载：不越过流控直接交给 agent，只记进历史', async () => {
     const s = await setup();
     s.agentUp();
+    s.archiveUp();
     const judging = deferred();
     s.host.hooks.use.middleware('inbound:trigger', async (_data, next) => {
       await judging.promise;
@@ -251,7 +254,8 @@ describe('宿主里有插件在关或在起', () => {
     await s.app.plugins.reload(gatewayPlugin.name);
     judging.resolve();
     await said;
-    expect([s.calls, s.replies]).toEqual([[], []]);
+    await tick();
+    expect([s.calls, s.replies]).toEqual([['记:<甲>'], []]);
   });
 });
 
@@ -318,6 +322,20 @@ describe('她不回、照样留在历史里的一句（keep）', () => {
     await said;
     await s.say('<话>');
     expect([s.settled, s.calls]).toEqual([['<闲聊>'], ['记:<闲聊>', '她:<话>']]);
+  });
+
+  it('那时存档在重载：等它回来再记', async () => {
+    const s = await judging();
+    s.agentUp();
+    const said = s.say('<闲聊>');
+    await tick();
+    const settle = await s.busy();
+    s.judged.resolve();
+    await tick();
+    s.archiveUp();
+    settle();
+    await said;
+    expect(s.calls).toEqual(['记:<闲聊>']);
   });
 
   it('前面的一句她还在答：当场记，不等', async () => {

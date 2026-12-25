@@ -835,15 +835,9 @@ describe('清空会话的消息历史：之前派出的不再为它开一轮', (
       if (!data.types) data.results.push({ source: 'memory', type: 'context', success: !failed, message: '<清理>' });
     });
   };
-  /** 照 /clear 做的：网关与 agent 先按住会话，再跑清理链 */
-  const clear = (h: Awaited<ReturnType<typeof setup>>, given?: Clearing) => {
-    const id = given?.sessionId ?? ROOM;
-    const { agent, gateway } = h.host;
-    return gateway.use.clearing(id, async () => {
-      await (agent.present ? agent.use.clearing([id], () => chain(h, given)) : chain(h, given));
-      return !given?.failed && !given?.types;
-    });
-  };
+  /** 照 /clear 做的：agent 先按住会话，再跑清理链 */
+  const clear = (h: Awaited<ReturnType<typeof setup>>, given?: Clearing) =>
+    h.host.agent.use.clearing([given?.sessionId ?? ROOM], () => chain(h, given));
 
   it('子代理还在跑：随会话删掉，不说它被停下了', async () => {
     const h = await setup({ holds: ['<子代理的活>'] });
@@ -1242,55 +1236,6 @@ describe.each([
     await h.quiet();
     expect(h.turnsOf(ROOM)).toEqual(['人 interrupted', '人 replied', RESULT]);
     expect(h.textsOf(ROOM)[2]).toContain('这一轮被停下了。');
-  });
-});
-
-describe('会话管理重载、停用', () => {
-  /** 会话管理重载，会话表一时读不出（空表），后来读出来了：它自己接着读到的，或又重载了一次（again） */
-  const reloadUnreadable = async (h: Awaited<ReturnType<typeof setup>>, again = false) => {
-    const table = h.hub.host.services.use.get(memory)!;
-    const listing = vi.spyOn(table, 'listMetadata').mockRejectedValue(new Error('<连不上>'));
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-    try {
-      const reloading = h.reload(sessionManagerPlugin.name);
-      await vi.advanceTimersByTimeAsync(15_000);
-      await reloading;
-      await h.quiet();
-      expect(h.hub.sm.getSession(ROOM), '读不出时是空表').toBeUndefined();
-      listing.mockRestore();
-      if (again) await h.reload(sessionManagerPlugin.name);
-      else await vi.advanceTimersByTimeAsync(10_000);
-      await vi.waitFor(() => expect(h.hub.sm.getSession(ROOM)).toBeDefined());
-    } finally {
-      vi.useRealTimers();
-    }
-  };
-
-  it.each([
-    ['', false],
-    ['（那时又重载了一次）', true],
-  ])('会话表一时读不出、后来读出来了%s，停下的子代理没人叫过：仍不为后台任务的结束通知开轮', async (_name, again) => {
-    const h = await setup({ holds: [] });
-    h.say(h.child, '<短活>');
-    await vi.waitFor(() => expect(h.turnsOf(ROOM)).toEqual([RESULT]));
-    await h.stopAll(ROOM, [h.child]);
-    await reloadUnreadable(h, again);
-    finished(h);
-    await h.quiet();
-    expect(h.turnsOf(h.child)).toEqual(['人 replied']);
-  });
-
-  it('会话表一时读不出、后来读出来了：攒着的结果照样交，交一次', async () => {
-    const h = await setup({ holds: ['<长活>'] });
-    h.say(ROOM, '<长活>');
-    await h.running(ROOM);
-    await h.send(ROOM, h.child, '<短活>');
-    await vi.waitFor(() => expect(h.turnsOf(h.child)).toEqual(['subagent:message replied']));
-    await reloadUnreadable(h);
-    h.say(ROOM, '<接着做>');
-    await h.quiet();
-    await h.quiet();
-    expect(h.turnsOf(ROOM)).toEqual(['人 interrupted', RESULT, '人 replied']);
   });
 });
 

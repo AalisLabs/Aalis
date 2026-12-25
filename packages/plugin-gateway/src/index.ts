@@ -239,13 +239,14 @@ function runGateway({
       const gone = () => sessionManager.present && !session() && (known || sessionManager.use.isRetired(sessionId));
       /** 记进了聊天记录，随后清掉了：再往下走的话，它开的一轮会把它写回去 */
       const cleared = () => (message.recordedAt ?? Infinity) < (session()?.historyClearedAt ?? 0);
-      /** 不能再往下走了，写一行日志。网关在关时钩子上的登记也在撤，接着走的话封禁、触发与流控那几道就没人守 */
+      /** 不能再往下走了，写一行日志。网关在关时钩子上的登记也在撤，接着走的话封禁、触发与流控那几道就没人守：话只记进历史 */
       const over = (phase: InboundPhase) => {
-        if (lifecycle.use.signal.aborted)
-          logger.use.warn(`[${phase}] 网关在关，这一条不再处理${arrivalTag(message)}: ${where}`);
-        else if (gone() || cleared())
+        if (gone() || cleared())
           logger.use.debug(`[${phase}] 会话删了，或它随消息历史清掉了，放掉${arrivalTag(message)}: ${where}`);
-        else return false;
+        else if (lifecycle.use.signal.aborted) {
+          logger.use.warn(`[${phase}] 网关在关，这一条不再处理${arrivalTag(message)}: ${where}`);
+          if (!commands.present || commands.use.recognize(message) === 'talk') void record(message);
+        } else return false;
         return true;
       };
       let keep = false;
@@ -312,6 +313,7 @@ function runGateway({
           logger.use.debug(`[${phase}] 消息被 swallow${arrivalTag(message)}，未触达 agent: ${where}`);
           if (!passed && keep) {
             await before?.placed;
+            await hostSettled(message); // 存档可能在重载
             if (!gone()) await record(message);
           }
           return;

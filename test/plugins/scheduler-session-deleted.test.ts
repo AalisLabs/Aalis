@@ -31,8 +31,11 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // cron-engine 是替身，tick() 让订阅着的一齐到点。
 // ════════════════════════════════════════════════════════════
 
-const ROOM = 'onebot:10000:group:20001';
-const OTHER = 'onebot:10000:group:20002';
+/** 两个群的房间 */
+const ROOM = 'session-00020001';
+const OTHER = 'session-00020002';
+const groupRoom = (id: string, groupId: string) =>
+  generated(id, { ...storedRoom(`onebot:10000:group:${groupId}`), id });
 /** 按固定 id 建档的本机会话 */
 const LOCAL = 'zz-local';
 /** 网页新建的会话与它的子会话：id 由会话管理给 */
@@ -112,8 +115,8 @@ async function boot(jobs: unknown[] = [], { withSessionManager = true } = {}) {
   const store = memoryStorage();
   host.provide.use(storage, store.service as never);
   const mem = fakeMemory({
-    [ROOM]: generated(ROOM, storedRoom(ROOM)),
-    [OTHER]: generated(OTHER, storedRoom(OTHER)),
+    [ROOM]: groupRoom(ROOM, '20001'),
+    [OTHER]: groupRoom(OTHER, '20002'),
     [WEB]: generated(WEB, { createdFrom: 'webui', children: [CHILD] }),
     [CHILD]: generated(CHILD, { parentId: WEB }),
   });
@@ -381,7 +384,7 @@ describe('配置文件里的任务：目标会话删掉之后不执行、标出�
     await t.sm().deleteSession(ROOM);
     expect(t.pages.notices().map(notice => notice.id)).toEqual(['target-missing:daily']);
 
-    t.switchMemory(fakeMemory({ [ROOM]: generated(ROOM, storedRoom(ROOM)) }));
+    t.switchMemory(fakeMemory({ [ROOM]: groupRoom(ROOM, '20001') }));
     await pluginsSettled(t.app);
     await vi.waitFor(() => expect(t.sm().isRetired(ROOM)).toBe(false));
     await t.tick();
