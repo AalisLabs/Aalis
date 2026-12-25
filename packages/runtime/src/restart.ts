@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import type { RestartRollback, RestartStrategy } from '@aalis/core';
+import { exitProcess } from './exit.js';
 
 // ============================================================
 // ProcessRespawnStrategy —— spawn 新 Node 进程然后退出当前
@@ -57,7 +58,7 @@ export interface RespawnOptions {
    */
   beforeExit?: () => Promise<void>;
   /**
-   * 交接有了结果，以 `code` 结束本进程；不给时是 `process.exit`。宿主在致命错误的收尾已经开始时不退出：进程由那次收尾
+   * 交接有了结果，以 `code` 结束本进程；不给时是 `exitProcess`。宿主在致命错误的收尾已经开始时不退出：进程由那次收尾
    * 写完崩溃记录后结束
    */
   exit?: (code: number) => void;
@@ -168,7 +169,7 @@ export function createServiceRestartStrategy(hooks: Pick<RespawnOptions, 'name' 
     await stopAndSettle(tag, stop, hooks.beforeExit);
     // 最后一个 await 之后才看：停机途中与等收尾期间 abort 的都算数
     if (signal.aborted) return;
-    process.exit(SERVICE_RESTART_EXIT_CODE);
+    exitProcess(SERVICE_RESTART_EXIT_CODE);
   });
 }
 
@@ -219,7 +220,7 @@ export function createProcessRespawnStrategy(
   opts: RespawnOptions,
 ): RestartStrategy & { handoff(): Promise<unknown> | undefined } {
   const readyTimeoutMs = opts.readyTimeoutMs ?? 30_000;
-  const exit = opts.exit ?? (code => process.exit(code));
+  const exit = opts.exit ?? exitProcess;
   const tag = `[${opts.name}]`;
   /** 那一次交接，兑现退出码；被停机打断的兑现 undefined。各步出的错都在里面接住，不拒绝。还没开始时没有 */
   let handoff: Promise<number | undefined> | undefined;

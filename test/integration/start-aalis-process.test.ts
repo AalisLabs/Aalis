@@ -996,6 +996,43 @@ describe('start 数据目录（真实子进程）', () => {
     expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
   });
 
+  it.skipIf(process.platform === 'win32').each([
+    ['以 --service 运行时 /restart', ['--service'], { AALIS_E2E_MODE: 'restart', AALIS_E2E_LINGER_MS: '1' }, 75],
+    ['前台 /restart', [], { AALIS_E2E_MODE: 'restart', AALIS_E2E_LINGER_MS: '1' }, 0],
+    ['收到 SIGTERM', [], {}, 0],
+    ['出了未处理的拒绝', [], { AALIS_E2E_SIGNAL: '', AALIS_E2E_REJECT: '1' }, 1],
+  ] as const)(
+    '%s，退出时还有一次读文件不返回：退出钩子照跑、放掉锁，等 1 秒后以原来的退出码退出',
+    async (_name, argv, env, code) => {
+      const dir = tempDir();
+      writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+      const pipe = join(dir, 'pipe');
+      expect(spawnSync('mkfifo', [pipe]).status).toBe(0);
+      const r = await run(dir, [...argv], { ...env, AALIS_E2E_STUCK_READ: pipe }, 20_000);
+      expect({ code: r.code, signal: r.signal }).toEqual({ code, signal: null });
+      expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+      if ('AALIS_E2E_LINGER_MS' in env && code !== 0) {
+        expect(Date.now() - Number(readFileSync(join(dir, 'gen1-exit-at.txt'), 'utf-8'))).toBeGreaterThanOrEqual(1000);
+      }
+    },
+    45_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '不返回的读占满了读写线程（日志也写不出去）：重启照样退得掉，以 75 退出、放掉锁',
+    async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+      const pipe = join(dir, 'pipe');
+      expect(spawnSync('mkfifo', [pipe]).status).toBe(0);
+      const env = { AALIS_E2E_MODE: 'restart', AALIS_E2E_STUCK_READ: pipe, AALIS_E2E_STUCK_READS: '4' };
+      const r = await run(dir, ['--service'], { ...env, UV_THREADPOOL_SIZE: '4' }, 25_000);
+      expect({ code: r.code, signal: r.signal }).toEqual({ code: 75, signal: null });
+      expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+    },
+    45_000,
+  );
+
   it('前台 /restart 带着回滚凭据，第二代启动途中被关机：第一代不当成新版起不来，不回滚、不再启动进程，exit 0', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');

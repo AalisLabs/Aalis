@@ -24,6 +24,7 @@
 //   AALIS_E2E_CLOCK_JUMP  设了就在调 start 之前把 Date.now 换掉：start 开始等实例锁之后（它在第一次 await 之前取锁）过 200ms
 //                      向前跳一分钟，跳的那一刻写下 cwd/clock-jumped
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数
+//   AALIS_E2E_STUCK_READ  第一代启动后读这个文件：给的是没有写端的命名管道，读一直不返回，退出时线程池里还占着一个线程
 //   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机，写成 host-restart 的经宿主请求重启，
 //                      写成 uncaught 的下一拍抛一个没人接的异常，写成 reject 的留下一个未处理的拒绝、这次 apply 当场返回：只有它一个插件，拒绝
 //                      报出来时它已激活完、启动还没走完，写成 reject-shutdown 的在它报出来、宿主开始收尾之后再请求关机），
@@ -77,6 +78,7 @@ import {
   watch,
   writeFileSync,
 } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { config, definePlugin, defineService, lifecycle, logger, optional, provide, services } from '@aalis/core';
@@ -339,6 +341,9 @@ if (process.env.AALIS_E2E_READY_THROW) {
 }
 const app = await start(opts);
 writeFileSync(resolve(process.cwd(), `started.${gen}`), '');
+if (process.env.AALIS_E2E_STUCK_READ && gen === 1)
+  for (let n = Number(process.env.AALIS_E2E_STUCK_READS ?? 1); n > 0; n--)
+    void readFile(process.env.AALIS_E2E_STUCK_READ);
 if (mode === 'tty') writeFileSync(resolve(process.cwd(), 'ready'), String(process.pid));
 // 'restart' 模式的第一代：守护进程启动后请求重启。前台由重启策略启动第二代进程并交出实例锁，第二代就绪后
 // 第一代退出；以 --service 启动时第一代停掉后以服务重启的退出码结束，由服务管理器重新启动进程（这里没有服务管理器）。

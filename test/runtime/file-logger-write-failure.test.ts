@@ -12,10 +12,11 @@ import { DefaultLogger, type LogEntry, parseLogLine } from '../../packages/schem
 // 写得进去之后照常写。清空就失败、没装上的不记这一条：那次失败已经抛给调用方。
 // ════════════════════════════════════════════════════════════
 
-// 每追加成一条之后调一次 afterAppend：用来造「一直有新日志进来」。failOnce 给了就让下一次追加以它失败
+// 每追加成一条之后调一次 afterAppend：用来造「一直有新日志进来」。failOnce 给了就让下一次追加以它失败，beforeAppend 给了就等它再追加
 const hook = vi.hoisted(() => ({
   afterAppend: undefined as undefined | (() => void),
   failOnce: undefined as undefined | Error,
+  beforeAppend: undefined as undefined | (() => Promise<void>),
 }));
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>();
@@ -25,6 +26,7 @@ vi.mock('node:fs/promises', async original => {
       const failure = hook.failOnce;
       hook.failOnce = undefined;
       if (failure) throw failure;
+      await hook.beforeAppend?.();
       await fs.appendFile(...args);
       hook.afterAppend?.();
     },
@@ -87,6 +89,85 @@ describe('文件日志的冲洗', () => {
       await handle.dispose();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('文件日志排不上写', () => {
+  /** 挂三条日志，每条写之前先等 `beforeAppend`；交回是不是已经冲洗（或放开）完、写进了几条 */
+  async function flushing(beforeAppend: () => Promise<void>, how: 'flush' | 'dispose' = 'flush') {
+    const dir = mkdtempSync(join(tmpdir(), 'aalis-filelog-'));
+    const handle = await setupFileLogger(join(dir, 'latest.log'), 'aalis:runtime');
+    const log = new DefaultLogger('file-log-probe', 'info', logHub);
+    const state = { flushed: false, written: 0 };
+    hook.beforeAppend = beforeAppend;
+    hook.afterAppend = () => void state.written++;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    for (const line of ['one', 'two', 'three']) log.info(line);
+    const done = handle[how]().then(() => {
+      state.flushed = true;
+    });
+    return {
+      state,
+      async end() {
+        vi.useRealTimers();
+        hook.beforeAppend = undefined;
+        await done;
+        await handle.dispose();
+        hook.afterAppend = undefined;
+        rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }
+  /** 等真的读写做完：假的只有定时器 */
+  const until = async (cond: () => boolean): Promise<void> => {
+    while (!cond()) await new Promise(resolve => setImmediate(resolve));
+  };
+
+  it.each([
+    'flush',
+    'dispose',
+  ] as const)('一条都写不动（读写线程全被不返回的读写占着）：%s 等 5 秒就不再等，进程才退得掉', async how => {
+    let release = (): void => {};
+    const stuck = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { state, end } = await flushing(() => stuck, how);
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(state.flushed).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(state).toEqual({ flushed: true, written: 0 });
+    expect(vi.getTimerCount()).toBe(0);
+    release();
+    await end();
+  });
+
+  it('写成一条之后才卡住：从那之后 5 秒没再写成，就不再等', async () => {
+    let release = (): void => {};
+    const stuck = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let n = 0;
+    const { state, end } = await flushing(async () => {
+      if (n++ > 0) await stuck;
+    });
+    await until(() => state.written === 1);
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(state.flushed).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(state).toEqual({ flushed: true, written: 1 });
+    release();
+    await end();
+  });
+
+  it('写得慢但一直在写：等到都写完', async () => {
+    const { state, end } = await flushing(() => new Promise(resolve => setTimeout(resolve, 4_000)));
+    for (const written of [1, 2, 3]) {
+      expect(state.flushed).toBe(false);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await until(() => state.written === written);
+    }
+    await until(() => state.flushed);
+    await end();
   });
 });
 

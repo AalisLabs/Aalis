@@ -8,14 +8,20 @@ import { logHub } from './log-hub.js';
 
 /** 启动时保留的上几轮日志份数：latest.1.log（上一轮）到 latest.5.log，更早的被挤掉。 */
 const LOG_HISTORY_COUNT = 5;
+/** 等排着的写完时，这么久一条都没写成就不再等 */
+const STALLED_MS = 5000;
 
 export interface FileLoggerHandle {
   /** 日志文件的绝对路径 */
   readonly path: string;
-  /** 等调用所在的这一段同步代码结束时已记下的写完（写不进去的，等到点出这种失败的那条也写过）；这之后才记的不等 */
+  /**
+   * 等调用所在的这一段同步代码结束时已记下的写完（写不进去的，等到点出这种失败的那条也写过）；这之后才记的不等。
+   * {@link STALLED_MS} 毫秒里一条都没写成的不再等：读写线程全被不返回的读写占着（断开的网络盘），进程照样要退得掉
+   */
   flush(): Promise<void>;
   /**
-   * 退订 LogHub，再等已排着的写完 —— 与 ConsoleSinkHandle.dispose 对称。调用之后记的不再写进来，兑现之后文件不再变。
+   * 退订 LogHub，再等已排着的写完（一条都写不成的同 {@link flush}，不再等）—— 与 ConsoleSinkHandle.dispose 对称。
+   * 调用之后记的不再写进来，写完了才兑现的，之后文件不再变。
    * 不退订则同进程二次 setupFileLogger 会叠加订阅，每条日志写多遍。
    */
   dispose(): Promise<void>;
@@ -97,6 +103,8 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
   /** 已经点出过的失败（按错误码）：点出它的那条 error 也经日志中枢回到这里再写一次，同样失败时不再记 */
   const reported = new Set<string>();
   let appendFailed = false;
+  /** 试过写的条数，写成没写成都算 */
+  let tried = 0;
   const off = logHub.onEntry(entry => {
     const line = formatLogLine(entry);
     queue = queue.then(async () => {
@@ -109,6 +117,8 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
         if (reported.has(kind)) return;
         reported.add(kind);
         logger.error(`日志文件 ${logFile} 写不进去（${kind}）：这期间的日志不在文件里。同样的失败不再提示`);
+      } finally {
+        tried++;
       }
     });
   });
@@ -125,14 +135,27 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
     logger.warn(`上一轮的日志没能改名保留（${rotateError}），本轮已覆盖写入 ${logFile}`);
   }
 
+  /** 等此刻排着的写完，不追着此后才来的等 */
+  const drained = async (): Promise<void> => {
+    let last = tried;
+    let timer: NodeJS.Timeout | undefined;
+    const stalled = new Promise<void>(resolve => {
+      timer = setInterval(() => {
+        if (tried === last) resolve();
+        last = tried;
+      }, STALLED_MS);
+    });
+    await Promise.race([queue, stalled]);
+    clearInterval(timer);
+  };
   const flush = async (): Promise<void> => {
     // 先让出一拍：在订阅日志的回调里调的，调用之前记的日志可能还在中枢里等着分发，本同步段结束时才排进来
     await undefined;
-    // 等此刻排着的写完，不追着此后才来的等。等的途中点出了新的一种写失败的，那条诊断是这时才排进来的，再等一轮
+    // 等的途中点出了新的一种写失败的，那条诊断是这时才排进来的，再等一轮
     let seen: number;
     do {
       seen = reported.size;
-      await queue;
+      await drained();
     } while (reported.size !== seen);
   };
 
@@ -141,7 +164,7 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
     flush,
     dispose() {
       off();
-      return queue;
+      return drained();
     },
   };
 }

@@ -17,6 +17,7 @@ import {
   pathExists,
   resolveDataDir,
 } from './data-dir.js';
+import { exitProcess } from './exit.js';
 import { appendCrashLog, type FileLoggerHandle, setupFileLogger } from './file-logger.js';
 import { readRecentFrom } from './host-logs.js';
 import { acquireInstanceLock } from './instance-lock.js';
@@ -289,7 +290,7 @@ export async function start(opts: StartOptions): Promise<App> {
     await respawn?.handoff();
     // 宿主已开始停机的，这次退出是有意的，出错在停机之前还是之后都一样：先向父进程回报（理由见下面的 exit）
     if (ending?.aborted) await reportReady();
-    process.exit(1);
+    exitProcess(1);
   };
   process.on('uncaughtException', err => void exitWithFatalLog('Uncaught exception', err));
   process.on('unhandledRejection', reason => void exitWithFatalLog('Unhandled promise rejection', reason));
@@ -322,10 +323,11 @@ export async function start(opts: StartOptions): Promise<App> {
    */
   const exit = (code: number): void => {
     exitCode ??= code;
+    const first = exitCode;
     void flushLogs()
       .then(reportReady)
       .then(() => {
-        if (!fatal) process.exit(exitCode);
+        if (!fatal) exitProcess(first);
       });
   };
   // 安装集之外的插件目录经 plugin-source 的 addDirectory 接在宿主的加载器之后
@@ -339,7 +341,7 @@ export async function start(opts: StartOptions): Promise<App> {
         unstoppedEnv: { [waitEnv]: '1' },
         beforeExit: flushLogs,
         exit: code => {
-          if (!fatal) process.exit(code);
+          if (!fatal) exitProcess(code);
         },
         // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程此后不再按这个路径写，迟到的日志与崩溃记录只打到终端。
         // 退订之后排着的要写完才启动新进程：它们按路径追加，新进程轮转之后才写到的会落进它那一轮的文件。

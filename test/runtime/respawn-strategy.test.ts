@@ -238,6 +238,21 @@ describe('createProcessRespawnStrategy', () => {
     expect(process.listeners('exit')).toHaveLength(exitHooks);
   }, 3000);
 
+  it.skipIf(process.platform === 'win32')(
+    '不给 exit 时，退出时还有没返回的文件读写同样只多等一阵（见 exitProcess）',
+    async () => {
+      spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
+      vi.spyOn(process, 'getActiveResourcesInfo').mockReturnValue(['FSReqPromise']);
+      const before = process.listeners('exit');
+      const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
+      await expect(strategy.restart({ stop: async () => true, signal: running })).rejects.toMatchObject({ code: 0 });
+      const added = process.listeners('exit').filter(listener => !before.includes(listener));
+      for (const listener of added) process.off('exit', listener);
+      expect(added).toHaveLength(1);
+    },
+    3000,
+  );
+
   it('停完了的重启同样先等宿主的收尾落定（文件日志写完）再启动新进程，只等这一次', async () => {
     const order: string[] = [];
     const strategy = createProcessRespawnStrategy({
