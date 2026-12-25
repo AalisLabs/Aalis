@@ -3,14 +3,8 @@ import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TranscribeInput as AsrInput } from '../../packages/api-asr/src/index.js';
 import { type MediaService, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
-import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { LifecycleCap } from '../../packages/core/src/index.js';
-import {
-  clearDescriptionCache,
-  DESCRIPTION_KINDS,
-  flushDescriptionCache,
-  loadDescriptionCache,
-} from '../../packages/plugin-media/src/cache.js';
+import { DESCRIPTION_KINDS, DescriptionCache } from '../../packages/plugin-media/src/cache.js';
 import { getMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage, SessionStepMessage } from '../../packages/schema-message/src/index.js';
@@ -24,12 +18,11 @@ import {
   visionLLM,
   visionMediaCaps,
 } from '../fixtures/service-ref.js';
-import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 收到的图片、视频与语音共用一份描述缓存，按内容认：同一段内容从哪个网址、以哪种写法来都是同一条。带了会话语境识别的只在
-// 本会话复用。缓存是模块级共享的，各用例的内容各不相同。
+// 本会话复用。各用例共用一份缓存，内容各不相同。
 // ════════════════════════════════════════════════════════════
 
 type Kind = 'image' | 'video' | 'audio';
@@ -37,7 +30,7 @@ const KINDS: Kind[] = ['image', 'video', 'audio'];
 const SNAPSHOT = 'data:/media/descriptions.json';
 const LANDED_EXT = { image: 'png', video: 'mp4', audio: 'wav' } as const;
 const MIME = { image: 'image/png', video: 'video/mp4', audio: 'audio/wav' } as const;
-const always = new AbortController().signal;
+let descriptions = new DescriptionCache(silentLogger());
 
 const fresh = (kind: Kind) => Buffer.concat([{ image: PNG_BYTES, video: MP4, audio: WAV }[kind], randomBytes(16)]);
 const hashOf = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
@@ -112,7 +105,7 @@ function service({
       ]
     : [];
   const logger = { ...silentLogger(), debug: (line: string) => void logs.push(line) };
-  const caps = visionMediaCaps(logger, models);
+  const caps = { ...visionMediaCaps(logger, models), descriptions };
   const lifecycle = new AbortController();
   caps.lifecycle = fixedRef({ signal: lifecycle.signal } as LifecycleCap);
   caps.events = fixedRef({
@@ -175,25 +168,17 @@ describe('按内容认', () => {
     expect(fetched, '取过的网址不再取，没见过的取回来算').toEqual([first, second]);
   });
 
-  it.each(KINDS)('落过盘的网址按盘上那份认，不下载（%s）；盘上那份不在了就取网址，按取到的内容记', async kind => {
+  it.each(KINDS)('落过盘、识别过的，再按网址来时不下载、不识别（%s）', async kind => {
     const { svc, calls } = service();
-    const [bytes, other] = [fresh(kind), fresh(kind)];
+    const bytes = fresh(kind);
     const url = `https://example.invalid/${hashOf(bytes)}`;
     const landed = landedAt(kind, bytes);
     files.set(landed, bytes);
     svc.rememberDescriptionAlias(url, landed);
-    await receive(svc, kind, url);
+    await receive(svc, kind, landed);
     await receive(svc, kind, url);
     expect(fetched).toEqual([]);
     expect(calls).toEqual(once[kind]);
-
-    const gone = `https://example.invalid/${hashOf(other)}`;
-    svc.rememberDescriptionAlias(gone, `attachments:/gone/x.0123456789abcdef.${LANDED_EXT[kind]}`);
-    web.set(gone, other);
-    await receive(svc, kind, gone);
-    expect(fetched).toEqual([gone]);
-    await receive(svc, kind, inline(kind, other));
-    expect(calls).toEqual({ see: 2 * once[kind].see, hear: 2 * once[kind].hear });
   });
 
   it.each(KINDS)('按需识别与到达识别共用（%s）', async kind => {
@@ -368,8 +353,7 @@ describe('识别时带了会话语境的只在本会话复用', () => {
 
 describe('落盘与清理', () => {
   it('快照里是定长的键，重启后还在：带语境的照样只在本会话', async () => {
-    await loadDescriptionCache(silentLogger());
-    await clearDescriptionCache(undefined, DESCRIPTION_KINDS, always);
+    descriptions = new DescriptionCache(silentLogger());
     const { svc } = service();
     const inContext = service({ config: withContext, ear: { llm: 'q/ear' } });
     const contents = Object.fromEntries(KINDS.map(kind => [kind, fresh(kind)])) as Record<Kind, Buffer>;
@@ -377,7 +361,7 @@ describe('落盘与清理', () => {
       await receive(svc, kind, inline(kind, contents[kind]));
       await receive(inContext.svc, kind, inline(kind, contents[kind]), 'room:a');
     }
-    await flushDescriptionCache();
+    await descriptions.close();
     const saved = files.get(SNAPSHOT) as string;
     const h = Object.fromEntries(KINDS.map(kind => [kind, hashOf(contents[kind])]));
     expect((JSON.parse(saved) as string[][]).map(([key]) => key).sort()).toEqual(
@@ -391,9 +375,8 @@ describe('落盘与清理', () => {
       ].sort(),
     );
 
-    await clearDescriptionCache(undefined, DESCRIPTION_KINDS, always);
-    files.set(SNAPSHOT, saved);
-    await loadDescriptionCache(silentLogger());
+    descriptions = new DescriptionCache(silentLogger());
+    await descriptions.restore();
     const again = service();
     const againInContext = service({ config: withContext, ear: { llm: 'q/ear' } });
     for (const kind of KINDS) {
@@ -407,7 +390,7 @@ describe('落盘与清理', () => {
   });
 
   it('清会话删掉带它语境的，按种类各报条数；别的会话的与没带语境的留着，全局清理才清掉', async () => {
-    await clearDescriptionCache(undefined, DESCRIPTION_KINDS, always);
+    descriptions = new DescriptionCache(silentLogger());
     const shared = service();
     const inContext = service({ config: withContext, ear: { llm: 'q/ear' } });
     const data = Object.fromEntries(KINDS.map(kind => [kind, inline(kind, fresh(kind))])) as Record<Kind, string>;
@@ -419,65 +402,21 @@ describe('落盘与清理', () => {
       return shared.calls.see + shared.calls.hear + inContext.calls.see + inContext.calls.hear;
     };
     const first = await all();
-    expect(await clearDescriptionCache('room-a', ['audio'], always)).toEqual({ image: 0, audio: 1, video: 0 });
+    expect(await descriptions.clear('room-a', ['audio'])).toEqual({ image: 0, audio: 1, video: 0 });
     expect(await all(), '只有本会话的语音重认').toBe(first + 1);
-    expect(await clearDescriptionCache('room-a', DESCRIPTION_KINDS, always)).toEqual({
+    expect(await descriptions.clear('room-a', DESCRIPTION_KINDS)).toEqual({
       image: 1,
       audio: 1,
       video: 1,
     });
     const afterSession = await all();
     expect(afterSession, '图一次、语音一次、视频两样').toBe(first + 1 + 4);
-    expect(await clearDescriptionCache(undefined, DESCRIPTION_KINDS, always)).toEqual({
+    expect(await descriptions.clear(undefined, DESCRIPTION_KINDS)).toEqual({
       image: 3,
       audio: 3,
       video: 3,
     });
     expect(await all()).toBe(afterSession + first);
-  });
-
-  it.each<[Kind, scope: string]>(
-    KINDS.flatMap(kind => ['room-a', 'all'].map(scope => [kind, scope] as [Kind, string])),
-  )('正在识别时清掉（%s，%s）：识别完不写回，只清别的种类的照样写', async (kind, scope) => {
-    for (const other of [false, true]) {
-      const gate = deferred();
-      const started = deferred();
-      const slow = async () => {
-        started.resolve();
-        await gate.promise;
-        return '清理之前开始的';
-      };
-      const { svc } = service({ config: withContext, ear: { llm: 'q/ear' }, see: slow, hear: slow });
-      const data = inline(kind, fresh(kind));
-      const receiving = receive(svc, kind, data);
-      await started.promise;
-      const kinds = DESCRIPTION_KINDS.filter(k => (k === kind) !== other);
-      await clearDescriptionCache(scope === 'all' ? undefined : scope, kinds, always);
-      gate.resolve();
-      await receiving;
-      const next = service({ config: withContext, ear: { llm: 'q/ear' } });
-      await receive(next.svc, kind, data);
-      expect(next.calls, other ? '没清到的写回了' : '清掉的没写回').toEqual(other ? { see: 0, hear: 0 } : once[kind]);
-    }
-  });
-
-  it.each(KINDS)('清会话时还在取近期聊天的（%s）：用清掉的聊天识别出的不写回', async kind => {
-    const gate = deferred();
-    const { svc, caps } = service({ config: withContext, ear: { llm: 'q/ear' } });
-    caps.memory = fixedRef({
-      getFullHistory: async () => {
-        await gate.promise;
-        return [];
-      },
-    } as unknown as MemoryService);
-    const data = inline(kind, fresh(kind));
-    const receiving = receive(svc, kind, data);
-    await clearDescriptionCache('room-a', DESCRIPTION_KINDS, always);
-    gate.resolve();
-    await receiving;
-    const next = service({ config: withContext, ear: { llm: 'q/ear' } });
-    await receive(next.svc, kind, data);
-    expect(next.calls).toEqual(once[kind]);
   });
 
   it.each(KINDS)('识别期间停用（%s）：结果不写进缓存', async kind => {

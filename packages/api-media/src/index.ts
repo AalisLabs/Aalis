@@ -98,13 +98,12 @@ export interface MediaService {
    * 用不了时抛出原因；后台（background）用后台识图模型：关了生成描述或后台识图、看图方式不识别、模型用不了时返回空串（模型用不了
    * 的同一原因日志只告警一次）。
    * 识别结果为空时返回空串；识别过程出错（识别模型调用失败、图取不到等）时抛出，调用方需自行 try/catch。
-   * 有别名的网址图优先读落盘文件，那份不在了时取网址。带 hint 不读写描述缓存。
+   * 带 hint 不读写描述缓存。
    */
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>;
 
   /**
-   * 主动描述视频。本地视频在 videoUrl 传 file:// 地址，它与带 hint 的不读写描述缓存。网址有落盘别名时优先读落盘文件，那份不在了时
-   * 取网址。有后台识图模型时抽帧，可选音轨转写。停用视频识别或识别失败时返回空串。
+   * 主动描述视频。本地视频在 videoUrl 传 file:// 地址，它与带 hint 的不读写描述缓存。有后台识图模型时抽帧，可选音轨转写。停用视频识别或识别失败时返回空串。
    */
   describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>;
 
@@ -117,7 +116,7 @@ export interface MediaService {
 
   /**
    * 登记「网址 → 落盘的存储地址」别名：由**落盘方**在落盘成功后调一次（如适配器把远端网址存成会话附件 `attachments:/…` 时）。
-   * 此后按这个网址查描述、识别都认得出是落盘的那一份，不必再下载——引用消息只拿得到原始网址时也不必重认。别名按网址相等命中；
+   * 此后按这个网址查得到落盘那一份的描述——引用消息只拿得到原始网址时也不必重认。别名按网址相等命中；
    * 网址里带着会轮换的访问密钥的，由适配器在登记与查询两侧剥掉后再登记、再查一次。别的来源不用登记
    */
   rememberDescriptionAlias(source: string, landedRef: string): void;

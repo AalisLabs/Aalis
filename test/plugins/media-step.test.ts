@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Events } from '../../packages/api-events/src/index.js';
 import { buildInputMiddleware } from '../../packages/plugin-media/src/input-middleware.js';
@@ -107,7 +108,7 @@ const message = (attachments: IncomingMessage['attachments']) =>
   ({ content: '', sessionId: SESSION, platform: 'onebot', attachments }) as IncomingMessage;
 const image = (name: string) => ({
   kind: 'image' as const,
-  data: `data:/images/onebot_10000_group_20001/onebot/${name}.jpg`,
+  data: `attachments:/onebot_10000_group_20001/x.${createHash('sha256').update(name).digest('hex').slice(0, 16)}.jpg`,
 });
 const voice = (name: string) => ({ kind: 'audio' as const, data: `data:audio/amr;base64,${btoa(name)}` });
 const said = (step: SessionStepMessage) => (step.text as TextRef).source;

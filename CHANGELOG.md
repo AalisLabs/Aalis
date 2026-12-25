@@ -492,6 +492,7 @@
 
 ## 未发布
 
+- @aalis/plugin-media：描述缓存读完快照才提供媒体服务，第一条消息来时就用得上。快照读不懂的从空的开始，之后照样存；读不出的之后每次存盘前再读一次，读得出就合着存，原先那次运行都不再存。清理时正在识别的，识别完照样进缓存。落过盘、没识别过的网址，识别时从网址取。
 - @aalis/api-asr、@aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp（破坏性）：语音识别服务只收内联的音频（`attachment.data` 是 base64 的 data URL），写网址、存储地址、`file://` 或本机路径的报「语音识别只收内联的音频」；直接调 `asr` 服务的要先把音频读出来，经媒体服务转写的不用改。写提供者的用新导出的 `inlineAudio` 取内容，不必再下载、读文件。@aalis/plugin-asr-openai 不再用 `process`、`storage`，@aalis/plugin-asr-whisper-cpp 不再用 `network`。契约去掉没有谁用的 `withTimestamps`、`context` 与 `segments`。
 - @aalis/plugin-tool-search：没先用 `search_tools` 搜过的工具也能经 `dispatch_tool` 直接调用，参数不对时由工具服务报出缺哪一项；原先回「工具尚未在此会话发现」，要多花一次请求。会话选的工具、门槛与审批照旧。搜索结果总带参数定义。`maxDiscoveredKeep` 只管 `stableDispatch` 关着的情形；这时回滚对话，撤掉的那几轮里搜到的工具仍然带着定义。去掉导出 `DiscoveredToolsRegistry` 与 `extractDiscoveredTools`，不再依赖 `contributions`。
 - @aalis/util-content-dirs、@aalis/plugin-reach、@aalis/api-sandbox、@aalis/api-reach、@aalis/plugin-storage-local、@aalis/plugin-sandbox-os：一块断开的网络盘不再让整个进程停住。碰项目、附加目录、当前目录之前先看它在的盘回不回话：头一次等 5 秒，之后随即报错、写明是哪一处没有回话，一块盘只占一个读写线程，接回来就恢复。她读写那里的文件、在那里起命令时得到这个原因；附加目录在那里的会话照样调得了工具，受保护的路径写着那里的照样启动，项目里的技能、用户工具保留上一版。原先每次工具调用、每一轮各占住一个线程，几次之后整个进程的文件读写都停住；在那里起命令、比对那里的技能与用户工具时，整个进程当场停住。`ReachCredential.permitted` 与 `require` 碰到没回话的盘抛错。

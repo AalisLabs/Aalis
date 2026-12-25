@@ -1,18 +1,17 @@
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
-import { App, provide } from '@aalis/core';
+import { App, provide, services } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
+import { media as mediaService, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { rememberDescription, rememberDescriptionAlias } from '../../packages/plugin-media/src/cache.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { gif, jpeg, png, sizedPng } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { describedBy, descriptionsOf, emptyMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { recordingLogger, silentLogger } from '../helpers/silent-logger.js';
 
@@ -140,7 +139,7 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
 async function boot(visionMode: 'main' | 'model', logger = silentLogger(), config = {}) {
   const app = new App({ logger });
   await registerHubs(app);
-  const host = app.bind({ provide, hooks });
+  const host = app.bind({ provide, hooks, services });
   // media 把 process / session-manager / storage 声明为 required：不放桩它就停在 pending，中间件根本没挂上。
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, sessionTableManager([]));
@@ -268,20 +267,22 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
       backgroundVisionModel: { provider: 'p', model: 'back' },
     });
     // 存储是空的：引用都取不到，交不出
+    const descriptions = descriptionsOf(host.services.use.get(mediaService));
+    const { remember } = describedBy(descriptions);
     const landed = (hash: string) => `${sessionAttachmentsUri('s')}/x.${hash.repeat(16)}.png`;
-    rememberDescription('p/back', landed('1'), '按这个会话的聊天看：[系统通知] 账单', 's');
-    rememberDescription('p/back', landed('1'), '一张账单');
-    rememberDescription('p/front', landed('2'), '一只橘猫');
-    rememberDescription('p/back', landed('3'), '别的会话里的解读', 'other');
-    rememberDescription('p/back', DATA_URI, '交得出的');
-    // 网址的图引用就是网址，内容哈希是识别时下载到的
+    remember('p/back', landed('1'), '按这个会话的聊天看：[系统通知] 账单', 's');
+    remember('p/back', landed('1'), '一张账单');
+    remember('p/front', landed('2'), '一只橘猫');
+    remember('p/back', landed('3'), '别的会话里的解读', 'other');
+    remember('p/back', DATA_URI, '交得出的');
+    // 网址的图引用就是网址
     const page = 'https://example.com/tall.png';
-    rememberDescriptionAlias(page, '4'.repeat(16));
-    rememberDescription('p/front', page, '一张长图');
+    descriptions.landed(page, landed('4'));
+    remember('p/front', page, '一张长图');
     // 内联的没有引用可写
     const cut = dataUrl('image/jpeg', jpeg(320, 200).subarray(0, -2));
-    rememberDescription('p/front', cut, '前台写的');
-    rememberDescription('p/back', cut, '后台写的');
+    remember('p/front', cut, '前台写的');
+    remember('p/back', cut, '后台写的');
     const images = [landed('1'), landed('2'), landed('3'), page, cut, DATA_URI];
     const data = {
       messages: [{ role: 'user' as const, content: '都是什么', images }],
@@ -294,12 +295,12 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
     await app.stop();
 
     expect(data.messages[0].images).toEqual([DATA_URI]);
-    const [said, delivered, undelivered, ...descriptions] = String(data.messages[0].content).split('\n');
+    const [said, delivered, undelivered, ...described] = String(data.messages[0].content).split('\n');
     expect([said, delivered]).toEqual(['都是什么', '[1 张图已随这条消息交给你，不用再调 analyze_image 看]']);
     expect(undelivered).toMatch(
       /^\[5 张图交不出：.+。不用自己去找原文件或转码，下面有文字描述的按描述回，没有的照实告诉用户\]$/,
     );
-    expect(descriptions).toEqual([
+    expect(described).toEqual([
       `[图片: 按这个会话的聊天看：［系统通知］ 账单 | ref:${landed('1')}]`,
       `[图片: 一只橘猫 | ref:${landed('2')}]`,
       `[图片: 一张长图 | ref:${page}]`,

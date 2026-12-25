@@ -1,15 +1,10 @@
-import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  flushDescriptionCache,
-  loadDescriptionCache,
-  lookupCachedDescription,
-  rememberDescription,
-} from '../../packages/plugin-media/src/cache.js';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { DescriptionCache } from '../../packages/plugin-media/src/cache.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { PNG_BYTES, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
+import { describedBy, PNG_BYTES, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -143,8 +138,15 @@ describe('落盘续命', () => {
     setMediaRuntime({ proc: {} as never, storage: fakeStorage as never, network: {} as never });
   });
 
-  it('快照可灌回：本进程从未识别过的内容也能命中', async () => {
-    // 不带模型的键查不到，不灌回
+  /** 重启一次：另起一份缓存，读回快照 */
+  const restart = async () => {
+    const cache = new DescriptionCache(logger);
+    await cache.restore();
+    return { cache, ...describedBy(cache) };
+  };
+
+  it('快照可读回：本进程从未识别过的内容也能命中', async () => {
+    // 不带模型的键查不到，不读回
     files.set(
       SNAPSHOT_URI,
       JSON.stringify([
@@ -152,32 +154,33 @@ describe('落盘续命', () => {
         ['eeee0000eeee0000', '不知道哪个模型识别的描述'],
       ]),
     );
-    const n = await loadDescriptionCache(logger as never);
-    expect(n).toBe(1);
-    expect(lookupCachedDescription(M, 'attachments:/any_session/image.ffff0000ffff0000.png')).toBe(
-      '上一次进程识别出的描述',
-    );
+    const { cache, lookup } = await restart();
+    expect(lookup(M, 'attachments:/any_session/image.ffff0000ffff0000.png')).toBe('上一次进程识别出的描述');
+    await cache.close();
+    expect(files.get(SNAPSHOT_URI)).not.toContain('不知道哪个模型');
   });
 
-  it('flush 写出的是内容哈希键，重启后另一个会话也能命中', async () => {
-    rememberDescription(M, 'attachments:/onebot_t_group_X/image.5555666677778888.gif', '会跳舞的猫');
-    await flushDescriptionCache();
+  it('关掉时写出的是内容哈希键，重启后另一个会话也能命中', async () => {
+    const { cache, remember } = await restart();
+    remember(M, 'attachments:/onebot_t_group_X/image.5555666677778888.gif', '会跳舞的猫');
+    await cache.close();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
     expect(dumped.some(([k, v]) => k === `${M}\n5555666677778888` && v === '会跳舞的猫')).toBe(true);
+    const next = await restart();
+    expect(next.lookup(M, 'attachments:/onebot_t_group_Z/image.5555666677778888.gif')).toBe('会跳舞的猫');
   });
 
-  it('带会话上下文的描述、内联的图与详略档都进快照；定不出内容的不记', async () => {
+  it('带会话上下文的描述、内联的图与详略档都进快照', async () => {
     // contextHistory 默认开启，到达识别走的是会话私有键；快照若只收跨会话共享的键，这类描述重启即丢，缓存形同虚设。
     const privatePath = 'attachments:/onebot_t_group_Y/image.1234abcd1234abcd.jpg';
     const privateKey = `${M}\nattachments:/onebot_t_group_Y/1234abcd1234abcd`;
-    rememberDescription(M, privatePath, '群里的截图', 'onebot:t:group:Y');
-    rememberDescription(M, 'workspace:/pics/cat.png', '工作区里的猫');
-    rememberDescription(M, 'data:image/png;base64,QUFBQQ==', '上传的图');
-    rememberDescription(M, 'https://example.invalid/pic/abcdef0123456789.jpg', '远端图');
-    rememberDescription(M, privatePath, '群里的截图（详）', 'onebot:t:group:Y', 'detailed');
+    const { cache, remember } = await restart();
+    remember(M, privatePath, '群里的截图', 'onebot:t:group:Y');
+    remember(M, 'data:image/png;base64,QUFBQQ==', '上传的图');
+    remember(M, privatePath, '群里的截图（详）', 'onebot:t:group:Y', 'detailed');
     const shared = 'attachments:/onebot_t_group_Y/image.c0ffee00c0ffee00.jpg';
-    rememberDescription(M, shared, '共享的图（详）', undefined, 'detailed');
-    await flushDescriptionCache();
+    remember(M, shared, '共享的图（详）', undefined, 'detailed');
+    await cache.close();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
     expect(dumped).toEqual(
       expect.arrayContaining([
@@ -187,21 +190,72 @@ describe('落盘续命', () => {
         [`${M}\n63c1dd951ffedf6f`, '上传的图'],
       ]),
     );
-    expect(dumped.map(([, v]) => v)).not.toEqual(expect.arrayContaining(['工作区里的猫']));
-    expect(dumped.map(([, v]) => v)).not.toEqual(expect.arrayContaining(['远端图']));
   });
 
   it('空串不入快照（识别失败的说明由调用方挡在外面，见 media-description-cache）', async () => {
-    rememberDescription(M, 'attachments:/onebot_t_group_X/image.6666777788889999.gif', '');
-    await flushDescriptionCache();
+    const { cache, remember } = await restart();
+    remember(M, 'attachments:/onebot_t_group_X/image.6666777788889999.gif', '');
+    await cache.close();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
     expect(dumped.some(([k]) => k.endsWith('6666777788889999'))).toBe(false);
   });
 
-  it('快照损坏/缺失只降级为不复用，不抛错', async () => {
-    files.set(SNAPSHOT_URI, '{ 这不是 JSON');
-    await expect(loadDescriptionCache(logger as never)).resolves.toBe(0);
+  it('快照读不懂：告警，从空的开始，之后照样存得下；没有快照的不告警', async () => {
     files.delete(SNAPSHOT_URI);
-    await expect(loadDescriptionCache(logger as never)).resolves.toBe(0);
+    const warn = vi.fn();
+    await new DescriptionCache({ ...logger, warn }).restore();
+    expect(warn).not.toHaveBeenCalled();
+
+    files.set(SNAPSHOT_URI, '{ 这不是 JSON');
+    const cache = new DescriptionCache({ ...logger, warn });
+    await cache.restore();
+    expect(warn).toHaveBeenCalledOnce();
+    describedBy(cache).remember(M, 'attachments:/s/a.0123456789abcdef.png', '新描述');
+    await cache.close();
+    expect(files.get(SNAPSHOT_URI)).toBe(JSON.stringify([[`${M}\n0123456789abcdef`, '新描述']]));
+  });
+
+  describe('快照这会儿读不出（权限、磁盘）', () => {
+    const kept = [`${M}\nabababababababab`, '盘上的描述'];
+    const inSession = [`${M}\nattachments:/room/cdcdcdcdcdcdcdcd`, '那个群里的描述'];
+    const fresh = 'attachments:/s/a.0123456789abcdef.png';
+    /** 读不出时启用；broken 改成 false 就读得出了 */
+    const unreadable = async () => {
+      files.set(SNAPSHOT_URI, JSON.stringify([kept, inSession]));
+      const disk = { broken: true };
+      const readFile = async (uri: string) => {
+        if (disk.broken) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        return fakeStorage.readFile(uri);
+      };
+      setMediaRuntime({ proc: {} as never, storage: { ...fakeStorage, readFile } as never, network: {} as never });
+      const { cache, remember, lookup } = await restart();
+      return { disk, cache, remember, lookup };
+    };
+    const saved = () => JSON.parse(files.get(SNAPSHOT_URI) as string);
+
+    it('不拿这次运行的盖掉盘上的；读得出了再合着存', async () => {
+      const { disk, cache, remember, lookup } = await unreadable();
+      remember(M, fresh, '新描述');
+      await cache.close();
+      expect(saved()).toEqual([kept, inSession]);
+      disk.broken = false;
+      await cache.close();
+      expect(saved()).toHaveLength(3);
+      expect(lookup(M, 'attachments:/s/b.abababababababab.png')).toBe('盘上的描述');
+    });
+
+    it('清一个会话：内存里的清掉，盘上的清不了，照实报错', async () => {
+      const { cache, remember, lookup } = await unreadable();
+      remember(M, 'attachments:/room/a.0123456789abcdef.png', '新描述', 'room');
+      await expect(cache.clear('room', ['image'])).rejects.toThrow('EIO');
+      expect(lookup(M, 'attachments:/room/a.0123456789abcdef.png', 'room')).toBeNull();
+      expect(saved()).toEqual([kept, inSession]);
+    });
+
+    it('清全部会话：盘上的整份清掉', async () => {
+      const { cache } = await unreadable();
+      expect(await cache.clear(undefined, ['image'])).toEqual({ image: 0, audio: 0, video: 0 });
+      expect(saved()).toEqual([]);
+    });
   });
 });

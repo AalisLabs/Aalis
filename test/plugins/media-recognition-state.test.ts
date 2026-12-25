@@ -1,4 +1,3 @@
-import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
@@ -7,13 +6,6 @@ import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, type LifecycleCap, provide } from '../../packages/core/src/index.js';
 import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
-import {
-  clearDescriptionCache,
-  closeDescriptionCache,
-  loadDescriptionCache,
-  lookupCachedDescription,
-  rememberDescription,
-} from '../../packages/plugin-media/src/cache.js';
 import { materializeAttachment, selectFrameIndices } from '../../packages/plugin-media/src/ffmpeg.js';
 import { DEFAULT_VISION_BATCH_PROMPT } from '../../packages/plugin-media/src/llm-adapter.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
@@ -31,6 +23,7 @@ import { gif, sizedPng } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import {
+  describedBy,
   fixedRef,
   frameProcess,
   PNG_BYTES,
@@ -112,9 +105,9 @@ it.each([
   } else if (source.startsWith('内联图')) {
     getMediaRuntime().storage.writeFile = () => gate.promise;
   } else {
-    getMediaRuntime().storage.createReadStream = async () => {
+    getMediaRuntime().storage.readFile = async () => {
       await gate.promise;
-      return { stream: Readable.from([PNG_BYTES]) } as never;
+      return PNG_BYTES as never;
     };
   }
   const service = new MediaServiceImpl(caps, { ...cfg, contextHistory: { enabled: true, maxMessages: 1 } });
@@ -174,7 +167,7 @@ it('单图普通描述可复用，指定意图的识别不覆盖它', async () =
   pngMediaRuntime();
   let calls = 0;
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => String(++calls) }), cfg);
-  const key = 'attachments:/single/image.png';
+  const key = 'attachments:/single/image.51915191519151a1.png';
   expect(await svc.describeImage(key)).toBe('1');
   expect(await svc.describeImage(key, { hint: '描述背景' })).toBe('2');
   expect(await svc.describeImage(key)).toBe('1');
@@ -407,30 +400,6 @@ it.each<[what: string, data: string, failure: () => unknown, reason: string]>([
   await expect(svc.describeImage(data)).rejects.toThrow(new Error(reason));
 });
 
-it('网址的图落过盘：盘上那份不在了就取网址，也没取到时报取网址的原因；看盘途中中止的不再取', async () => {
-  const url = 'https://example.invalid/landed.png';
-  const stop = new AbortController();
-  const fetchUntrusted = vi.fn(async () => new Response(null, { status: 404 }));
-  setMediaRuntime({
-    storage: { stat: missing } as never,
-    proc: {} as never,
-    network: { fetchUntrusted } as never,
-  });
-  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '描述' }), cfg);
-  svc.rememberDescriptionAlias(url, 'attachments:/s/image.00112233aabbccdd.png');
-  await expect(svc.describeImage(url)).rejects.toThrow(new Error('图片没取到（example.invalid）：上游返回 404'));
-  expect(fetchUntrusted).toHaveBeenCalledOnce();
-  getMediaRuntime().storage.stat = async () => {
-    stop.abort(new Error('停下了'));
-    return missing();
-  };
-  await expect(svc.describeImage(url, { signal: stop.signal })).rejects.toBe(stop.signal.reason);
-  expect(fetchUntrusted).toHaveBeenCalledOnce();
-  // 没有落盘的取网址：图与视频同样抛中止原因，不当成没取到
-  await expect(svc.describeImage(`${url}?bare`, { signal: stop.signal })).rejects.toBe(stop.signal.reason);
-  await expect(materializeAttachment(`${url}?bare`, '视频', stop.signal)).rejects.toBe(stop.signal.reason);
-});
-
 it('视频抽不出帧时 describeVideo 按服务契约返回空串', async () => {
   setMediaRuntime({
     storage: { resolveLocalPath: async () => '/virtual/v.mp4' } as never,
@@ -481,31 +450,6 @@ it('同一条消息中同图的两种旧描述都换成新描述，回执报两�
   } finally {
     await app.stop();
   }
-});
-
-it('启动灌回 5000 条描述时跳过已有键，容量淘汰优先保留启动期间的新值', async () => {
-  const gate = deferred<string>();
-  const key = 'attachments:/s/image.abcdef0123456789.png';
-  setMediaRuntime({
-    proc: {} as never,
-    network: {} as never,
-    storage: { readFile: () => gate.promise, writeFile: async () => {} } as never,
-  });
-  const loading = loadDescriptionCache(silentLogger());
-  await tick();
-  rememberDescription('p/cache', key, '新描述');
-  expect(lookupCachedDescription('p/cache', key)).toBe('新描述');
-  const added = 'attachments:/s/new.00000000ffffffff.png';
-  rememberDescription('p/cache', added, '新图');
-  const snapshot = Array.from({ length: 4998 }, (_, i) => [`p/cache\n${i.toString(16).padStart(16, '0')}`, '快照描述']);
-  snapshot.push(['p/cache\n1234567890abcdef', '另一张图'], ['p/cache\nabcdef0123456789', '快照描述']);
-  gate.resolve(JSON.stringify(snapshot));
-  await loading;
-  await closeDescriptionCache();
-  rememberDescription('p/cache', 'attachments:/s/later.eeeeeeee00000000.png', '稍后写入');
-  expect(lookupCachedDescription('p/cache', added)).toBe('新图');
-  expect(lookupCachedDescription('p/cache', 'attachments:/s/b.1234567890abcdef.png')).toBe('另一张图');
-  expect(lookupCachedDescription('p/cache', key)).toBe('新描述');
 });
 
 it('图片转内联数据按存储地址或文件网址选择读取方', async () => {
@@ -565,50 +509,6 @@ it('调用方中止转写后，处理器交回文字也以原中止原因拒绝'
   await expect(work).rejects.toBe(stop.signal.reason);
 });
 
-function loadImageCache(keys: string[], proc: ReturnType<typeof getMediaRuntime>['proc'] = {} as never) {
-  setMediaRuntime({
-    storage: memoryStorage(new Map(keys.map(key => [key, PNG_BYTES]))) as BoundStorage,
-    proc,
-    network: {} as never,
-  });
-  return loadDescriptionCache(silentLogger());
-}
-
-it.each([
-  ['本会话图片', 'a1a1a1a1a1a1a1a1'],
-  ['全局图片', 'a2a2a2a2a2a2a2a2'],
-  ['别的会话图片', 'a3a3a3a3a3a3a3a3'],
-  ['本会话视频', 'a4a4a4a4a4a4a4a4'],
-])('清理%s只阻止相应语境的在途识图写回缓存', async (scope, hash) => {
-  const gate = deferred<string>();
-  const see = vi.fn(() => gate.promise);
-  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see }), {
-    ...cfg,
-    recognitionTimeoutMs: 2000,
-    contextHistory: { enabled: true, maxMessages: 0 },
-  });
-  const key = `attachments:/${session}/${scope}.${hash}.png`;
-  const read = () => lookupCachedDescription('p/eye', key, session);
-  await loadImageCache([key]);
-  try {
-    const work = svc.processMessage(pic(key));
-    await tick();
-    expect(see).toHaveBeenCalledOnce();
-    const target = scope === '全局图片' ? undefined : scope === '别的会话图片' ? 'other' : session;
-    await clearDescriptionCache(target, [scope === '本会话视频' ? 'video' : 'image'], new AbortController().signal);
-    gate.resolve('清理前的语境');
-    await work;
-    if (scope === '本会话图片' || scope === '全局图片') {
-      expect(read()).toBeNull();
-      see.mockResolvedValue('清理后的语境');
-      await svc.processMessage(pic(key));
-      expect(read()).toBe('清理后的语境');
-    } else expect(read()).toBe('清理前的语境');
-  } finally {
-    await closeDescriptionCache();
-  }
-});
-
 it('描述视频时文件网址能直接取帧', async () => {
   const inputs: string[] = [];
   pngMediaRuntime();
@@ -656,88 +556,6 @@ it('只看视频帧却没有识图模型时，跳过物化与抽帧，继续转�
   expect(execFile).not.toHaveBeenCalled();
 });
 
-it('清理会话不挡没带语境的在途识别：它们跨会话共享', async () => {
-  const [arrival, tool, video] = ['a.cafe0001cafe0001.png', 'b.cafe0002cafe0002.png', 'c.cafe0003cafe0003.mp4'].map(
-    name => `attachments:/${session}/${name}`,
-  );
-  const gate = deferred<string>();
-  const see = vi.fn(() => gate.promise);
-  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see }), { ...cfg, recognitionTimeoutMs: 2000 });
-  await loadImageCache([arrival, tool, 'tmp:/virtual/frame_0001.png'], frameProcess());
-  getMediaRuntime().storage.resolveLocalPath = async () => '/virtual/clip.mp4';
-  try {
-    const work = Promise.all([svc.processMessage(pic(arrival)), svc.describeImage(tool), svc.describeVideo(video)]);
-    await tick();
-    expect(see).toHaveBeenCalledTimes(3);
-    await clearDescriptionCache(session, ['image', 'video'], new AbortController().signal);
-    gate.resolve('画面');
-    await work;
-    expect([
-      lookupCachedDescription('p/eye', arrival),
-      lookupCachedDescription('p/eye', tool),
-      lookupCachedDescription('p/eye', video, undefined, 'video'),
-    ]).toEqual(['画面', '画面', '画面']);
-  } finally {
-    await closeDescriptionCache();
-  }
-});
-
-it('清会话再清全部后，在途识别不能写回共享哈希，后续会话清理也不能缩小范围', async () => {
-  const uri = `attachments:/${session}/image.1234567890123456.png`;
-  const gate = deferred<string>();
-  const see = vi.fn(() => gate.promise);
-  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see }), { ...cfg, recognitionTimeoutMs: 2000 });
-  await loadImageCache([uri]);
-  try {
-    const work = svc.processMessage(pic(uri));
-    await tick();
-    expect(see).toHaveBeenCalledOnce();
-    const { signal } = new AbortController();
-    await clearDescriptionCache(session, ['image'], signal);
-    await clearDescriptionCache(undefined, ['image', 'video'], signal);
-    await clearDescriptionCache(session, ['image'], signal);
-    gate.resolve('清理前开始的识别');
-    await work;
-    expect(svc.lookupDescription(uri)).toBeNull();
-  } finally {
-    await closeDescriptionCache();
-  }
-});
-
-it('同一会话的识图交错结束，连续清理仍能挡住每一批过期语境', async () => {
-  const keys = ['a', 'b', 'c'].map(name => `attachments:/${session}/${name}.b00b00b00b00b00${name}.png`);
-  const gates = keys.map(() => deferred<string>());
-  let calls = 0;
-  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => gates[calls++].promise }), {
-    ...cfg,
-    recognitionTimeoutMs: 2000,
-    contextHistory: { enabled: true, maxMessages: 0 },
-  });
-  const clear = () => clearDescriptionCache(session, ['image'], new AbortController().signal);
-  await loadImageCache(keys);
-  try {
-    const a = svc.processMessage(pic(keys[0]));
-    const b = svc.processMessage(pic(keys[1]));
-    await tick();
-    gates[1].resolve('乙');
-    await b;
-    await clear();
-    await clearDescriptionCache('other', ['image'], new AbortController().signal);
-    const c = svc.processMessage(pic(keys[2]));
-    await tick();
-    gates[0].resolve('甲');
-    await a;
-    expect(lookupCachedDescription('p/eye', keys[0], session)).toBeNull();
-    await clear();
-    gates[2].resolve('丙');
-    await c;
-    expect(calls).toBe(3);
-    expect(lookupCachedDescription('p/eye', keys[2], session)).toBeNull();
-  } finally {
-    await closeDescriptionCache();
-  }
-});
-
 it('模型以字符串拒绝识图时，报告保留失败原因', async () => {
   pngMediaRuntime();
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => Promise.reject('识图不可用') }), cfg);
@@ -783,8 +601,8 @@ it('缓存已命中，等待内联图落盘期间停用也不记成功', async (
   const gate = deferred();
   const stop = new AbortController();
   getMediaRuntime().storage.writeFile = () => gate.promise;
-  rememberDescription('p/cached', PNG_DATA_URL, '花');
   const caps = visionMediaCaps(silentLogger(), [visionLLM('p/cached', () => '识别')]);
+  describedBy(caps.descriptions).remember('p/cached', PNG_DATA_URL, '花');
   caps.lifecycle = fixedRef({ signal: stop.signal } as LifecycleCap);
   const svc = new MediaServiceImpl(caps, cfg);
   const work = svc.processMessage(pic(PNG_DATA_URL));
@@ -810,7 +628,7 @@ it('模型已经返回、识图结果尚未写回时停用，不计成功也不�
   await Promise.resolve();
   stop.abort();
   expect((await work).successCount).toBe(0);
-  expect(lookupCachedDescription('p/stop', key)).toBeNull();
+  expect(describedBy(caps.descriptions).lookup('p/stop', key)).toBeNull();
 });
 
 it('带参数的内联图按原字节识别并保存，存储路径中的编码标记不算内联数据', async () => {
@@ -1047,81 +865,6 @@ it('没有落盘别名的网址取图失败时只请求一次，成功后按这�
   expect(svc.lookupDescription(url)).toBe('海面');
 });
 
-it.each([
-  '到达',
-  '按需',
-])('%s识图优先读网址已落盘的图，那份不在了就取网址、按取到的内容记，不记到落盘那张上', async path => {
-  const url = `https://example.invalid/alias-${path}.png`;
-  const local = Buffer.from(sizedPng(3, 2));
-  const remote = Buffer.from(sizedPng(2, 3));
-  const files = new Map<string, Uint8Array>();
-  const fetchUntrusted = vi.fn(async () => new Response(remote));
-  setMediaRuntime({
-    storage: memoryStorage(files) as BoundStorage,
-    network: { fetchUntrusted } as never,
-    proc: {} as never,
-  });
-  const model = visionLLM(`p/alias-${path}`, req => {
-    const image = req.messages[0].images?.[0];
-    if (image === `data:image/png;base64,${local.toString('base64')}`) return '落盘图';
-    if (image === `data:image/png;base64,${remote.toString('base64')}`) return '网址新图';
-    return '其他图片';
-  });
-  const caps = visionMediaCaps(silentLogger(), [model]);
-  const svc = new MediaServiceImpl(caps, cfg);
-  const ref = await caps.attachments.use.write(session, { kind: 'image', bytes: local }, { from: 'test' });
-  svc.rememberDescriptionAlias(url, ref);
-  const describe = async () => {
-    if (path === '按需') return svc.describeImage(url);
-    const msg = pic(url);
-    await svc.processMessage(msg);
-    return msg.attachments![0].description;
-  };
-
-  expect(await describe()).toBe('落盘图');
-  expect(fetchUntrusted).not.toHaveBeenCalled();
-  await clearDescriptionCache(undefined, ['image'], new AbortController().signal);
-  svc.rememberDescriptionAlias(url, ref);
-  files.delete(ref);
-  expect(await describe()).toBe('网址新图');
-  expect(svc.lookupDescription(ref)).toBeNull();
-  expect(await describe()).toBe('网址新图');
-  expect(fetchUntrusted).toHaveBeenCalledOnce();
-});
-
-it.each(['到达', '按需'])('%s识图期间网址指向另一张图，描述只写给开始时的图', async path => {
-  const first = Buffer.from(sizedPng(3, 5));
-  const second = Buffer.from(sizedPng(5, 3));
-  const url = `https://example.invalid/${path}.png`;
-  const gate = deferred<string>();
-  const seen = deferred<void>();
-  const model = visionLLM(`p/${path}`, req => {
-    seen.resolve();
-    expect(req.messages[0].images).toEqual([`data:image/png;base64,${first.toString('base64')}`]);
-    return gate.promise;
-  });
-  const caps = visionMediaCaps(silentLogger(), [model]);
-  const svc = new MediaServiceImpl(caps, { ...cfg, recognitionTimeoutMs: 2000 });
-  setMediaRuntime({
-    storage: memoryStorage(new Map()) as BoundStorage,
-    network: { fetchUntrusted: async () => new Response(first) } as never,
-    proc: {} as never,
-  });
-  const land = async (bytes: Buffer) => {
-    const ref = await caps.attachments.use.write(session, { kind: 'image', bytes }, { from: 'onebot' });
-    svc.rememberDescriptionAlias(url, ref);
-    return ref;
-  };
-  const a = await land(first);
-  const pending = path === '到达' ? svc.processMessage(pic(url)) : svc.describeImage(url);
-  await seen.promise;
-  const b = await land(second);
-  gate.resolve('甲图');
-  await pending;
-  expect(svc.lookupDescription(b)).toBeNull();
-  expect(svc.lookupDescription(a)).toBe('甲图');
-});
-
 it('同图同时落到两个会话，各自的语境描述记在各自的地址上', async () => {
   pngMediaRuntime();
   const caps = recognitionCaps(silentLogger(), { see: () => '语境描述' });
@@ -1129,59 +872,8 @@ it('同图同时落到两个会话，各自的语境描述记在各自的地址�
   const messages = ['session-left', 'session-right'].map(sessionId => ({ ...pic(PNG_DATA_URL), sessionId }));
   await Promise.all(messages.map(msg => svc.processMessage(msg)));
   for (const msg of messages) {
-    expect(lookupCachedDescription('p/eye', msg.attachments![0].ref!, msg.sessionId)).toBe('语境描述');
+    expect(describedBy(caps.descriptions).lookup('p/eye', PNG_DATA_URL, msg.sessionId)).toBe('语境描述');
   }
-});
-
-it('网址视频优先读落盘的那份；那份不在了就取网址，不把结果记到落盘那段上', async () => {
-  const files = videoFiles();
-  const inputs: string[] = [];
-  const runtime = getMediaRuntime();
-  runtime.proc = frameProcess(inputs);
-  const fetchUntrusted = vi.fn(async () => new Response('new'));
-  runtime.network = { fetchUntrusted } as never;
-  const url = 'https://example.invalid/clip.mp4';
-  const ref = 'attachments:/s/clip.0123456789abcdef.mp4';
-  const path = '/virtual/landed.mp4';
-  const svc = new MediaServiceImpl(
-    recognitionCaps(silentLogger(), { see: () => (inputs.at(-1) === path ? '落盘画面' : '网址画面') }),
-    cfg,
-  );
-  runtime.storage.resolveLocalPath = async uri => {
-    expect(uri).toBe(ref);
-    return path;
-  };
-  const gone = 'https://example.invalid/gone.mp4';
-  svc.rememberDescriptionAlias(gone, ref);
-  expect(await svc.describeVideo(gone)).toBe('网址画面');
-  expect(lookupCachedDescription('p/eye', ref, undefined, 'video')).toBeNull();
-  files.set(ref, Buffer.from('clip'));
-  svc.rememberDescriptionAlias(url, ref);
-  expect(await svc.describeVideo(url)).toBe('落盘画面');
-  expect(await svc.describeVideo(ref)).toBe('落盘画面');
-  const msg: IncomingMessage = { ...base, attachments: [{ kind: 'video', data: url }] };
-  await svc.processMessage(msg);
-  expect(msg.attachments?.[0].description).toBe('落盘画面');
-  expect(fetchUntrusted).toHaveBeenCalledOnce();
-  expect(inputs).toEqual(['/virtual/source.bin', path]);
-});
-
-it('按需读视频时网址尚未登记，识别期间落盘的另一段视频不继承描述', async () => {
-  videoFiles();
-  getMediaRuntime().network = { fetchUntrusted: async () => new Response('clip') } as never;
-  const url = 'https://example.invalid/first.mp4';
-  const other = 'attachments:/s/other.0777077707770777.mp4';
-  const svc = new MediaServiceImpl(
-    recognitionCaps(silentLogger(), {
-      see: () => {
-        svc.rememberDescriptionAlias(url, other);
-        return '原画面';
-      },
-    }),
-    cfg,
-  );
-  expect(await svc.describeVideo(url)).toBe('原画面');
-  expect(lookupCachedDescription('p/eye', other, undefined, 'video')).toBeNull();
 });
 
 it.each([

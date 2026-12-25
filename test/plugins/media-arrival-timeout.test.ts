@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
+import { DescriptionCache } from '../../packages/plugin-media/src/cache.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -9,6 +10,7 @@ import { type IncomingMessage, parseAttachmentRefs } from '../../packages/schema
 import { gif } from '../fixtures/file-heads.js';
 import { MP4 } from '../fixtures/onebot-media.js';
 import { PNG_BYTES, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 一条消息的识别共用一个上限（recognitionTimeoutMs，默认 60 秒）：从开始处理这条消息算，图、语音、视频要等模型的都接它（图与
@@ -120,11 +122,18 @@ function models(pace: { image?: Pace; video?: Pace; audio?: Pace }, answers = AN
   return { eye, ear, signals, calls };
 }
 
+/** 各例的内容各不相同，共用一份描述缓存 */
+const descriptions = new DescriptionCache(silentLogger());
+
 function service(pace: { image?: Pace; video?: Pace; audio?: Pace }, answers = ANSWERS) {
   const written = landInMemory();
   const { warns, debugs, logger } = recorder();
   const m = models(pace, answers);
-  const caps = { ...visionMediaCaps(logger, [m.eye]), asr: ref([{ instance: m.ear, contextId: 'paced-ear' }]) };
+  const caps = {
+    ...visionMediaCaps(logger, [m.eye]),
+    asr: ref([{ instance: m.ear, contextId: 'paced-ear' }]),
+    descriptions,
+  };
   const svc = new MediaServiceImpl(caps, cfg());
   return { svc, written, warns, debugs, ...m };
 }

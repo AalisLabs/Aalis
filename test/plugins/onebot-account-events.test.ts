@@ -21,9 +21,8 @@ import { sessionHistory } from '../../packages/api-session-history/src/index.js'
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import flow from '../../packages/plugin-flow-control/src/index.js';
-import { VIDEO_FAILURE_TEXTS } from '../../packages/plugin-media/src/cache.js';
 import { getMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
-import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import { MediaServiceImpl, VIDEO_FAILURE_TEXTS } from '../../packages/plugin-media/src/service.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';

@@ -93,7 +93,6 @@ const SOURCE = {
   undeliverableDescribedNote:
     '[{count, number} 张图交不出：{reasons}。不用自己去找原文件或转码，下面有文字描述的按描述回，没有的照实告诉用户]',
   unrecognizedBecause: '获取或识别失败（{reason}），内容未知',
-  snapshotUnreadable: '内存中已删除 {count, number} 条，但本次运行未能读取描述快照，磁盘上的快照未改写，重启后会恢复',
   visionReady: '识图可用，识图模型：{model}',
   clearTypeImage: '图片缓存',
   clearTypeAudio: '语音缓存',

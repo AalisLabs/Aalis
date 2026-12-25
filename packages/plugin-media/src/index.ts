@@ -28,7 +28,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import { clearDescriptionCache, closeDescriptionCache, DESCRIPTION_KINDS, loadDescriptionCache } from './cache.js';
+import { DESCRIPTION_KINDS, DescriptionCache } from './cache.js';
 import { buildInputMiddleware } from './input-middleware.js';
 import { DEFAULT_AUDIO_PROMPT, DEFAULT_VISION_BATCH_PROMPT, DEFAULT_VISION_PROMPT } from './llm-adapter.js';
 import { setMediaRuntime } from './runtime.js';
@@ -316,14 +316,17 @@ export default definePlugin({
   apply: run,
 });
 
-function run(caps: Caps): void {
+async function run(caps: Caps): Promise<void> {
   const parsed = parseConfig(configSchema, caps.config.use, caps.logger.use);
   const cfg = resolveCfg(parsed);
   const logger = caps.logger.use;
   setMediaRuntime({ proc: caps.proc.use, storage: caps.storage.use, network: caps.network.use });
   const fields = caps.sessionFields.use.fields(configSchema, caps);
   const visionSettings = (sessionId?: string, platform?: string) => fields.get(sessionId, { platform });
-  const svc = new MediaServiceImpl({ ...caps, visionSettings }, cfg);
+  const descriptions = new DescriptionCache(logger);
+  await descriptions.restore();
+  caps.lifecycle.use.onDispose(() => descriptions.close());
+  const svc = new MediaServiceImpl({ ...caps, visionSettings, descriptions }, cfg);
 
   caps.provide.use(media, svc);
 
@@ -349,16 +352,8 @@ function run(caps: Caps): void {
     },
   });
 
-  // 描述缓存续命：识别一次动辄十几秒（动图近一分钟），纯内存缓存重启即全丢。
-  // 启动时快照不存在可新建，其他读取失败使本次激活禁写，会话清理可能报错，内存缓存仍可用。
-  void loadDescriptionCache(logger).then(n => {
-    if (n > 0) logger.info(`描述缓存已恢复 ${n} 条（跨重启复用，免去重复识别）`);
-  });
-  caps.lifecycle.use.onDispose(() => closeDescriptionCache());
-
   // 参与 memory:clear（/clear 与删除会话），按所选类型清描述缓存，各行标 type：语音的转写归 audio，视频的描述归 video，其余
-  // 描述归 image，各回一行。全局清理删掉所选类型的内存条目与别名，各类都清时删掉快照、只清一部分时重写快照；会话级只删带本会话
-  // 语境的描述，没带语境的跨会话共享、无从按会话归属，保留。
+  // 描述归 image，各回一行。
   // 三个类型都登记，/clear -t 才选得中（会话附件也登记同名类型，帮助里只列一次）。
   caps.contributions.use.contribute('memory:clear-type', { id: 'image', label: t('clearTypeImage') });
   caps.contributions.use.contribute('memory:clear-type', { id: 'audio', label: t('clearTypeAudio') });
@@ -370,7 +365,7 @@ function run(caps: Caps): void {
       if (kinds.length > 0) {
         const source = 'media-description';
         try {
-          const removed = await clearDescriptionCache(sessionId, kinds, caps.lifecycle.use.signal);
+          const removed = await descriptions.clear(sessionId, kinds);
           for (const type of kinds) {
             const params = { kind: t(DESCRIPTION_KIND_NOUNS[type]), count: removed[type] };
             const message = t(sessionId ? 'descriptionsClearedSession' : 'descriptionsClearedAll', params);

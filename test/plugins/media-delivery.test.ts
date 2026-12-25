@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { App, services } from '@aalis/core';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { SessionAttachmentsService } from '../../packages/api-media/src/index.js';
@@ -11,6 +12,7 @@ import {
 } from '../../packages/api-session-manager/src/index.js';
 import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
+import { DescriptionCache } from '../../packages/plugin-media/src/cache.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, VisionSettings } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -75,9 +77,16 @@ function fakeVision() {
 }
 
 /** 有识图替身的服务：settings 是看图设置 */
+/** 一条用例里各次起的服务共用一份描述缓存 */
+let descriptions: DescriptionCache;
+beforeEach(() => {
+  descriptions = new DescriptionCache(logger);
+});
+
 function visionService(vision: Partial<MediaConfigResolved['vision']>, settings: Partial<VisionSettings> = {}) {
   const eye = fakeVision();
-  const svc = new MediaServiceImpl(visionMediaCaps(logger, [eye.entry], settings), visionConfig(vision));
+  const caps = { ...visionMediaCaps(logger, [eye.entry], settings), descriptions };
+  const svc = new MediaServiceImpl(caps, visionConfig(vision));
   return { svc, calls: eye.calls };
 }
 
@@ -398,7 +407,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
   }
 
   it('看图工具按落盘引用复用到达识别的默认描述', async () => {
-    const uri = 'attachments:/s/image.0123456789abcdef.png';
+    const uri = `attachments:/s/image.${createHash('sha256').update(PNG).digest('hex').slice(0, 16)}.png`;
     setMediaRuntime({ proc: {} as never, storage: { readFile: async () => PNG } as never, network: {} as never });
     const { svc, calls } = visionService({});
     await svc.processMessage({

@@ -36,14 +36,9 @@ import { completeImageSize, type MediaFormatName } from '@aalis/util-file-signat
 import {
   AUDIO_VARIANT,
   type Content,
-  descriptionGeneration,
-  knownContent,
-  lookupCachedDescription,
-  readContent,
-  rememberDescription,
-  rememberDescriptionAlias,
+  type DescriptionCache,
+  type DescriptionSlot,
   VIDEO_ASR_VARIANT,
-  VIDEO_FAILURE_TEXTS,
   VIDEO_VARIANT,
 } from './cache.js';
 import { buildIncomingImageContext } from './context.js';
@@ -80,6 +75,13 @@ const hasImage = (msg: IncomingMessage): boolean => msg.attachments?.some(a => a
 
 /** 附件取不到或识别失败（含识别返回空串）时写进描述位的实话 */
 const UNRECOGNIZED = '获取或识别失败，内容未知';
+
+/** 视频取不到、抽不出关键帧，或只转写音轨而没有转写出文字时写进描述位的说明（给模型看），不进描述缓存 */
+export const VIDEO_FAILURE_TEXTS = {
+  noUrl: '[视频] 来源没有给出视频文件地址，无法获取内容',
+  noFrames: '[视频] 已收到视频文件但未能抽取关键帧或音轨（可能缺少 ffmpeg/ffprobe，或视频解码失败）',
+  noSpeech: '[视频] 画面没有识别，声音里没有转写出文字（可能没有音轨或没有人声）',
+} as const;
 
 /** 能描述图片的识图处理器 */
 type ImageDescriber = MediaProcessor & Required<Pick<MediaProcessor, 'describe'>>;
@@ -137,17 +139,9 @@ interface VideoPlan {
   listener?: Listener;
 }
 
-/** 描述缓存里的哪一条（内容之外的部分，见 cache.ts 文件头） */
-interface CacheSlot {
-  by: string;
-  contextSession?: string;
-  variant?: string;
-}
-
-/** 一次识别：接的中止信号，与挡住期间清理的登记（见 cache.descriptionGeneration） */
+/** 一次识别 */
 interface RecognitionRun {
   signal: AbortSignal;
-  generation: ReturnType<typeof descriptionGeneration>;
   /** 日志里写明是哪一次的（见 {@link logWhere}） */
   where: string;
   /** 没有存下的、要等识别模型时调 */
@@ -198,7 +192,7 @@ interface Unit {
 interface Shared {
   msg: IncomingMessage;
   attachments: MessageAttachment[];
-  /** 交给识别模型的近期聊天：没开、构造失败时为 undefined。带了它的描述只在本会话复用（见 cache.rememberDescription） */
+  /** 交给识别模型的近期聊天：没开、构造失败时为 undefined。带了它的描述只在本会话复用（见 cache.ts） */
   context: Promise<string | undefined>;
   /** 落盘第 i 个附件（同一个附件只落一次），交回写进描述位的引用：正文里已有的不再写，为 null */
   land: (i: number, within: AbortSignal) => Promise<string | null>;
@@ -295,6 +289,7 @@ export interface MediaServiceCaps {
   lifecycle: ServiceSelection<LifecycleCap>;
   events: ServiceSelection<Events>;
   attachments: ServiceSelection<SessionAttachmentsService>;
+  descriptions: DescriptionCache;
   visionSettings: (sessionId?: string, platform?: string) => VisionSettings;
 }
 
@@ -485,8 +480,7 @@ export class MediaServiceImpl implements MediaService {
    * 下载、抽音轨）接到同一个信号上
    */
   async hear(input: TranscribeInput): Promise<string> {
-    using generation = descriptionGeneration();
-    return (await this.heard(input, { signal: input.signal, generation, where: logWhere(input.sessionId) })).text;
+    return (await this.heard(input, { signal: input.signal, where: logWhere(input.sessionId) })).text;
   }
 
   private async heard(input: TranscribeInput, run: RecognitionRun): Promise<Recognized> {
@@ -527,7 +521,7 @@ export class MediaServiceImpl implements MediaService {
   private async described<R extends VideoResult>(
     kind: keyof typeof RECOGNITION,
     source: string,
-    slot: CacheSlot | undefined,
+    slot: DescriptionSlot | undefined,
     run: RecognitionRun,
     recognize: (data: string | Uint8Array) => Promise<R>,
   ): Promise<R | Recognized> {
@@ -537,18 +531,17 @@ export class MediaServiceImpl implements MediaService {
       run.working?.();
     };
     const stored = (hash: string | undefined): Recognized | undefined => {
-      const text = slot && hash && lookupCachedDescription(slot.by, hash, slot.contextSession, slot.variant);
+      const text = slot && hash && this.caps.descriptions.lookup(slot, hash);
       if (!text) return undefined;
       this.logger.debug(`${RECOGNITION[kind]}命中缓存${run.where}`);
       return { text, cacheable: true, reused: true };
     };
-    const known = knownContent(source);
-    const saved = stored(known);
+    const saved = stored(this.caps.descriptions.hashOf(source));
     if (saved) return saved;
     let content: Content;
     try {
       signal.throwIfAborted();
-      content = await settleBy(readContent(source, known, ATTACHMENT_REF_KINDS[kind], signal), signal);
+      content = await settleBy(this.caps.descriptions.read(source, ATTACHMENT_REF_KINDS[kind], signal), signal);
     } catch (err) {
       missed();
       throw err;
@@ -558,9 +551,7 @@ export class MediaServiceImpl implements MediaService {
     if (same) return same;
     missed();
     const result = await settleBy(recognize(data), signal);
-    if (slot && hash && 'text' in result && result.cacheable) {
-      rememberDescription(slot.by, hash, result.text, slot.contextSession, slot.variant, run.generation);
-    }
+    if (slot && hash && 'text' in result && result.cacheable) this.caps.descriptions.remember(slot, hash, result.text);
     return result;
   }
 
@@ -857,7 +848,7 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /** 视频的描述记在哪一条：转写音轨的也算识别它的。context 是交给识别的语境，带了它的那一样用语境时只在本会话复用 */
-  private videoSlot({ vision, listener }: VideoPlan, context?: string, sessionId?: string): CacheSlot {
+  private videoSlot({ vision, listener }: VideoPlan, context?: string, sessionId?: string): DescriptionSlot {
     return {
       by: [vision?.id, listener && listenerId(listener)].filter(Boolean).join('\n'),
       contextSession: context && (vision?.describer.usesContext || listener?.usesContext) ? sessionId : undefined,
@@ -876,7 +867,6 @@ export class MediaServiceImpl implements MediaService {
     deadline: AbortSignal,
   ): Unit {
     return this.unit(sessionId, { start: t('recognizing'), done: t('recognized') }, undefined, async working => {
-      using generation = descriptionGeneration();
       const { msg, attachments, context } = await sharing;
       const { signal, within, failureReason, result, recognized, text } = this.unitContext(context, deadline);
       const ctxText = await text;
@@ -887,7 +877,7 @@ export class MediaServiceImpl implements MediaService {
         if (att.kind === 'image') continue;
         const item: MediaProcessReport['items'][number] = { kind: att.kind };
         result.items.set(i, item);
-        const run: RecognitionRun = { signal: within, generation, where: logWhere(sessionId, msg), working };
+        const run: RecognitionRun = { signal: within, where: logWhere(sessionId, msg), working };
         const usable = att.kind === 'video' ? plan : this.pickListener();
         const startedAt = Date.now();
         try {
@@ -956,7 +946,6 @@ export class MediaServiceImpl implements MediaService {
   ): Unit {
     const texts = { start: t('recognizingImage'), done: t('recognizedImage') };
     return this.unit(sessionId, texts, model?.id, async working => {
-      using generation = descriptionGeneration();
       const { msg, attachments, context, land } = await sharing;
       const { signal, within, failureReason, result, recognized, text } = this.unitContext(context, deadline);
       const ctxText = await text;
@@ -974,7 +963,7 @@ export class MediaServiceImpl implements MediaService {
         result.items.set(i, item);
         /** 这张图落盘后的引用；识别失败时照留 */
         let imageRef: string | null = null;
-        const run: RecognitionRun = { signal: within, generation, where, working };
+        const run: RecognitionRun = { signal: within, where, working };
         const startedAt = Date.now();
         try {
           signal.throwIfAborted();
@@ -1317,9 +1306,11 @@ export class MediaServiceImpl implements MediaService {
     sessionId: string | undefined,
     contexts: Array<string | undefined>,
   ): string | null {
+    const hash = this.caps.descriptions.hashOf(image);
+    if (!hash) return null;
     for (const ref of [settings.backgroundVisionModel, settings.visionModel]) {
-      for (const context of contexts) {
-        const hit = ref && lookupCachedDescription(entryIdOf(ref), image, context);
+      for (const contextSession of contexts) {
+        const hit = ref && this.caps.descriptions.lookup({ by: entryIdOf(ref), contextSession }, hash);
         if (!hit) continue;
         this.logger.debug(`${RECOGNITION.image}命中缓存${logWhere(sessionId)}`);
         return hit;
@@ -1329,7 +1320,7 @@ export class MediaServiceImpl implements MediaService {
   }
 
   rememberDescriptionAlias(source: string, landedRef: string): void {
-    rememberDescriptionAlias(source, landedRef);
+    this.caps.descriptions.landed(source, landedRef);
   }
 
   /**
@@ -1364,8 +1355,7 @@ export class MediaServiceImpl implements MediaService {
     const detailLevel = opts.detailLevel ?? 'auto';
     const slot = opts.hint ? undefined : { by: model.id, variant: detailLevel === 'auto' ? undefined : detailLevel };
     const signal = this.callSignal(opts.signal);
-    using generation = descriptionGeneration();
-    const run = { signal, generation, where: logWhere(opts.sessionId) };
+    const run = { signal, where: logWhere(opts.sessionId) };
     const { text } = await this.described('image', imageUrl, slot, run, async source => ({
       text: await this.describeBytes(model, await readSourceBytes(source, '图片', signal), detailLevel, opts, signal),
       cacheable: true,
@@ -1417,9 +1407,8 @@ export class MediaServiceImpl implements MediaService {
     if (!plan) return '';
     const slot = opts.hint ? undefined : this.videoSlot(plan);
     const signal = this.callSignal(opts.signal);
-    using generation = descriptionGeneration();
     try {
-      const run = { signal, generation, where: logWhere(opts.sessionId) };
+      const run = { signal, where: logWhere(opts.sessionId) };
       const result = await this.described('video', videoUrl, slot, run, data =>
         this.processVideo({ video: data }, signal, plan, opts),
       );

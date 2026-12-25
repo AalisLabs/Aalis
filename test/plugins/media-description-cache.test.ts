@@ -14,14 +14,10 @@ import { sessionSettings } from '../../packages/api-session-settings/src/index.j
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
-import {
-  lookupCachedDescription,
-  rememberDescription,
-  VIDEO_FAILURE_TEXTS,
-} from '../../packages/plugin-media/src/cache.js';
+import { DescriptionCache } from '../../packages/plugin-media/src/cache.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
-import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import { MediaServiceImpl, VIDEO_FAILURE_TEXTS } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -30,6 +26,8 @@ import { gif } from '../fixtures/file-heads.js';
 import { MP4 } from '../fixtures/onebot-media.js';
 import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 import {
+  describedBy,
+  descriptionsOf,
   fixedRef,
   PNG_BYTES,
   pngMediaRuntime,
@@ -112,12 +110,12 @@ describe('描述缓存键空间一致性（裸描述入库、消费点包装）'
     expect(report.items[0].description).toContain('猫在沙发上');
     expect(report.items[0].description).toContain('ref:');
     // 缓存里必须是裸描述——格式化文本入库即双层包裹回归
-    expect(lookupCachedDescription('p/eye', key)).toBe('猫在沙发上');
+    expect(svc.lookupDescription(key)).toBe('猫在沙发上');
   });
 
   it('归档路径缓存命中：不再调模型，且描述位重新包装出 ref（命中≠丢格式）', async () => {
     const { svc, describeCount } = makeSvc();
-    const key = 'attachments:/onebot_t_group_1/cachetest2.jpg';
+    const key = 'attachments:/onebot_t_group_1/x.cace0002cace0002.jpg';
     await svc.processMessage(msgWith(key));
     expect(describeCount()).toBe(1);
     const second = await svc.processMessage(msgWith(key));
@@ -128,7 +126,7 @@ describe('描述缓存键空间一致性（裸描述入库、消费点包装）'
 
   it('跨路径命中：describeImage 拿到的是裸描述，不含归档侧的 ref 包装', async () => {
     const { svc, describeCount } = makeSvc();
-    const key = 'attachments:/onebot_t_group_1/cachetest3.jpg';
+    const key = 'attachments:/onebot_t_group_1/x.cace0003cace0003.jpg';
     await svc.processMessage(msgWith(key)); // 归档先识别并入缓存
     const viaTool = await svc.describeImage(key);
     expect(describeCount()).toBe(1); // 共用缓存，模型零新调用
@@ -137,7 +135,7 @@ describe('描述缓存键空间一致性（裸描述入库、消费点包装）'
 
   it('识别模型给出的描述以「[图片: 」开头也照常进缓存：第二次命中，不再调模型', async () => {
     const { svc, describeCount } = makeSvc('[图片: 一只猫]');
-    const key = 'attachments:/onebot_t_group_1/bracket-desc.jpg';
+    const key = 'attachments:/onebot_t_group_1/x.cace0004cace0004.jpg';
     expect(await svc.describeImage(key)).toBe('[图片: 一只猫]');
     expect(await svc.describeImage(key)).toBe('[图片: 一只猫]');
     expect(describeCount()).toBe(1);
@@ -178,7 +176,7 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
   const FRAME = 'tmp:/virtual/frame_0001.png';
   /** 按文件头认得出是 MP3 的音轨：交给模型的音频要认得出格式 */
   const MP3 = Buffer.concat([Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00', 'latin1'), Buffer.alloc(512)]);
-  /** 每例一段各不相同的视频：描述缓存是模块级的 */
+  /** 每例一段各不相同的视频：描述缓存是共用的 */
   let video: string;
   let seq = 0;
   let files: Map<string, Uint8Array>;
@@ -186,8 +184,9 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
   let audioStreams: () => string;
   const see = vi.fn(() => '画面');
   const hear = vi.fn(() => '声音');
+  const descriptions = new DescriptionCache(logger);
   const make = (senses: Parameters<typeof recognitionCaps>[1] = { see, hear }) =>
-    new MediaServiceImpl(recognitionCaps(logger, senses), both);
+    new MediaServiceImpl({ ...recognitionCaps(logger, senses), descriptions }, both);
   /** 听语音的是模型 */
   const modelEar = () =>
     new MediaServiceImpl(visionMediaCaps(logger, [visionLLM('p/eye', see), visionLLM('p/ear', hear, ['audio'])]), both);
@@ -601,7 +600,7 @@ describe('内联图的缓存键是内容的摘要', () => {
 describe('描述缓存按详略档分键', () => {
   it('detailed 不命中 auto 条目、自己一条可复用；auto 条目不被覆盖；显式 auto 等于默认', async () => {
     const { svc, describeCount } = makeSvc();
-    const key = 'attachments:/onebot_t_group_1/detail-level.jpg';
+    const key = 'attachments:/onebot_t_group_1/x.cace0005cace0005.jpg';
     expect(await svc.describeImage(key)).toBe('猫在沙发上');
     await svc.describeImage(key);
     expect(describeCount(), 'auto 命中缓存').toBe(1);
@@ -617,10 +616,10 @@ describe('描述缓存按详略档分键', () => {
     expect(describeCount(), '显式 auto 与默认同一条目').toBe(3);
     // 内容哈希键同样分档：档位后缀加在哈希之后，跨会话共享与快照对各档一致
     const hashed = (group: number) => `attachments:/onebot_t_group_${group}/image.0123456789abcdef.jpg`;
-    expect(lookupCachedDescription('p/eye', hashed(1), undefined, 'detailed')).toBeNull();
-    rememberDescription('p/eye', hashed(1), '详细版', undefined, 'detailed');
-    expect(lookupCachedDescription('p/eye', hashed(2), undefined, 'detailed')).toBe('详细版');
-    expect(lookupCachedDescription('p/eye', hashed(2))).toBeNull();
+    const { lookup, remember } = describedBy(descriptionsOf(svc));
+    remember('p/eye', hashed(1), '详细版', undefined, 'detailed');
+    expect(lookup('p/eye', hashed(2), undefined, 'detailed')).toBe('详细版');
+    expect(lookup('p/eye', hashed(2))).toBeNull();
   });
 });
 

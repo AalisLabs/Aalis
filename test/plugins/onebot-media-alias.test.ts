@@ -5,23 +5,24 @@ import {
   rememberLandedAlias,
   stripRkey,
 } from '../../packages/plugin-adapter-onebot/src/media-alias.js';
-import {
-  lookupCachedDescription,
-  rememberDescription,
-  rememberDescriptionAlias,
-} from '../../packages/plugin-media/src/cache.js';
+import { DescriptionCache } from '../../packages/plugin-media/src/cache.js';
+import { describedBy } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // QQ 媒体直链的 rkey 是访问密钥，定期轮换但不改变文件：引用消息经 get_msg 反查拿到的是换过
 // rkey 的另一条串，别名按完整串相等就永远不命中，引用里只留图片占位。契约：登记时同时登记剥掉
-// rkey 的键，查询时先原串、再剥 rkey 的键。用 plugin-media 真实的缓存/别名表验证端到端。
-// 各用例用不同 fileid，互不依赖模块级缓存状态。
+// rkey 的键，查询时先原串、再剥 rkey 的键。用 plugin-media 真实的描述缓存验证端到端。
+// 各用例用不同 fileid，共用一份缓存。
 // ════════════════════════════════════════════════════════════
 
 /** 识图模型的条目 id：描述缓存按它分键 */
 const M = 'p/eye';
+const descriptions = new DescriptionCache(silentLogger());
+const { remember, lookup } = describedBy(descriptions);
+const rememberDescriptionAlias = (source: string, landed: string) => descriptions.landed(source, landed);
 const media = {
-  lookupDescription: (key: string) => lookupCachedDescription(M, key),
+  lookupDescription: (key: string) => lookup(M, key),
   rememberDescriptionAlias,
 } as unknown as MediaService;
 
@@ -44,8 +45,8 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     const a = qq('EhQcat', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.0123456789abcdef.jpg';
     rememberLandedAlias(media, a, landed);
-    rememberDescription(M, a, '一只猫');
-    expect(lookupCachedDescription(M, landed)).toBe('一只猫');
+    remember(M, a, '一只猫');
+    expect(lookup(M, landed)).toBe('一只猫');
     expect(lookupDescriptionByUrl(media, qq('EhQcat', 'CAQSKAB2')), 'rkey 轮换后仍应命中').toBe('一只猫');
     expect(lookupDescriptionByUrl(media, a)).toBe('一只猫');
     expect(
@@ -57,26 +58,26 @@ describe('落盘别名跨 rkey 轮换命中', () => {
   it('按会话查：两次查询都带上会话，查到的是这个会话的识图模型写的描述', () => {
     const sessions = {
       lookupDescription: (key: string, sessionId?: string) =>
-        lookupCachedDescription(sessionId === 'onebot_1_group_3' ? 'p/other' : M, key),
+        lookup(sessionId === 'onebot_1_group_3' ? 'p/other' : M, key),
       rememberDescriptionAlias,
     } as unknown as MediaService;
     const a = qq('EhQown', 'CAQSKAB1');
     rememberLandedAlias(sessions, a, 'attachments:/onebot_1_group_3/image.1111111111111111.jpg');
-    rememberDescription('p/other', a, '这个会话的模型写的');
+    remember('p/other', a, '这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, a, 'onebot_1_group_3')).toBe('这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, qq('EhQown', 'CAQSKAB2'), 'onebot_1_group_3')).toBe('这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, a)).toBeNull();
     // 没有 rkey 的网址只查原串一次
     const plain = 'https://example.invalid/pic/own.jpg';
     rememberDescriptionAlias(plain, 'attachments:/onebot_1_group_3/image.2222222222222222.jpg');
-    rememberDescription('p/other', plain, '原串只查一次');
+    remember('p/other', plain, '原串只查一次');
     expect(lookupDescriptionByUrl(sessions, plain, 'onebot_1_group_3')).toBe('原串只查一次');
   });
 
   it('先查原串：只登记过原串的仍命中；换了 rkey 则不命中', () => {
     const raw = 'https://example.invalid/pic/only-raw.jpg?rkey=k1';
     rememberDescriptionAlias(raw, 'attachments:/onebot_1_group_2/image.3333333333333333.jpg');
-    rememberDescription(M, raw, '原串条目');
+    remember(M, raw, '原串条目');
     expect(lookupDescriptionByUrl(media, raw)).toBe('原串条目');
     expect(lookupDescriptionByUrl(media, 'https://example.invalid/pic/only-raw.jpg?rkey=k2')).toBeNull();
   });
@@ -85,7 +86,7 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     const a = qq('EhQctx', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.fedcba9876543210.jpg';
     rememberLandedAlias(media, a, landed);
-    rememberDescription(M, a, '带语境的描述', 'onebot:1:group:2');
+    remember(M, a, '带语境的描述', 'onebot:1:group:2');
     expect(lookupDescriptionByUrl(media, a)).toBeNull();
     expect(lookupDescriptionByUrl(media, qq('EhQctx', 'CAQSKAB2'))).toBeNull();
   });

@@ -103,8 +103,6 @@ export default defineLocale<Source>()({
   undeliverableDescribedNote:
     '[{count, plural, one {# image} other {# images}} could not be delivered: {reasons}. No need to look for the original file or convert it yourself; for those with a text description below, answer from the description; for the rest, tell the user as it is]',
   unrecognizedBecause: 'Could not fetch or recognize ({reason}); content unknown',
-  snapshotUnreadable:
-    '{count, plural, one {# entry was} other {# entries were}} deleted from memory, but this run could not read the description snapshot, so the snapshot on disk was not rewritten and {count, plural, one {it} other {they}} will come back after a restart',
   visionReady: 'Image recognition is available; vision model: {model}',
   clearTypeImage: 'Image cache',
   clearTypeAudio: 'Voice cache',

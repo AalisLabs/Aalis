@@ -7,6 +7,7 @@ import type { ChatModelRequest, LLMModel, ModelRef } from '../../packages/api-ll
 import { type SessionAttachmentsService, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import type { LifecycleCap, Logger, ServiceSelection, ServiceView } from '../../packages/core/src/index.js';
+import { DescriptionCache } from '../../packages/plugin-media/src/cache.js';
 import type { TranscribeInput } from '../../packages/plugin-media/src/llm-adapter.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps, VisionSettings } from '../../packages/plugin-media/src/service.js';
@@ -74,9 +75,24 @@ export function emptyMediaCaps(logger: Logger): MediaServiceCaps {
     lifecycle: fixedRef({ signal: new AbortController().signal } as LifecycleCap),
     events: fixedRef({ emit: async () => {} } as unknown as Events),
     attachments: fixedRef(mediaRuntimeAttachments()),
+    descriptions: new DescriptionCache(logger),
     visionSettings: () => ({ visionMode: 'auto' }),
   };
 }
+
+/** 按来源写、查一份描述缓存；定得出内容哈希的来源之外也收哈希本身 */
+export function describedBy(cache: DescriptionCache) {
+  const at = (source: string) => cache.hashOf(source) ?? source;
+  return {
+    remember: (by: string, source: string, text: string, contextSession?: string, variant?: string) =>
+      cache.remember({ by, contextSession, variant }, at(source), text),
+    lookup: (by: string, source: string, contextSession?: string, variant?: string) =>
+      cache.lookup({ by, contextSession, variant }, at(source)) ?? null,
+  };
+}
+
+/** 媒体服务用的那一份描述缓存 */
+export const descriptionsOf = (svc: unknown): DescriptionCache => (svc as { caps: MediaServiceCaps }).caps.descriptions;
 
 /** `<提供者>/<模型>` 拆成模型引用 */
 export function modelRef(id: string): ModelRef {
@@ -146,7 +162,6 @@ export function pngMediaRuntime(written: string[] = []): string[] {
     proc: {} as never,
     storage: {
       readFile,
-      stat: async () => ({}),
       createReadStream: async (uri: string) => ({ stream: Readable.from([await readFile(uri)]) }),
       writeFile: async (uri: string) => void written.push(uri),
     } as never,
