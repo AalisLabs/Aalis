@@ -598,7 +598,7 @@ describe('只装了一家模型插件，agent 随它停下：经网关来的话'
     expect(sent).toEqual(['该用的答']);
   });
 
-  it('它起不来：都落定了就回「没有 agent 服务」', async () => {
+  it('它起不来：都落定了就回一句 agent 不在', async () => {
     const { sent, reload, tell, underway } = await boot('session', 'starting', { only: true });
     const { finish, done } = reload();
     await underway();
@@ -607,7 +607,7 @@ describe('只装了一家模型插件，agent 随它停下：经网关来的话'
     expect(sent).toEqual([]);
     finish(new Error('起不来'));
     await Promise.all([done, said]);
-    expect(sent).toEqual([expect.stringContaining('没有 agent 服务')]);
+    expect(sent).toEqual([expect.stringContaining('agent 服务这会儿不在')]);
   });
 
   /**
@@ -649,15 +649,10 @@ describe('只装了一家模型插件，agent 随它停下：经网关来的话'
     return { asked: [...asked], sent, turns };
   }
 
-  it('等着时敲 /stop：等 agent 回来再执行，停下前面那一句，不当成话交给模型', async () => {
-    const { asked, sent, turns } = await typing(['/stop']);
-    expect([asked, sent, turns]).toEqual([[], ['已停下这一轮'], ['把那份文件删掉 aborted']]);
-  });
-
-  it('中间还夹着一条要排队的指令：/stop 不等它，照样停下前面那一句', async () => {
-    const { asked, sent, turns } = await typing(['/clear', '/stop']);
-    expect([asked, turns]).toEqual([[], ['把那份文件删掉 aborted']]);
-    expect(sent).toEqual(['已停下这一轮', expect.stringContaining('已清空')]);
+  it('等着时敲 /stop：等 agent 回来再执行，不当成话交给模型', async () => {
+    const { asked, turns } = await typing(['/stop']);
+    expect(asked).toEqual([expect.stringContaining('把那份文件删掉')]);
+    expect(turns).toEqual([expect.stringContaining('把那份文件删掉')]);
   });
 
   it('等着时敲排队的 /model：等 agent 回来、前面那一句答完再执行', async () => {

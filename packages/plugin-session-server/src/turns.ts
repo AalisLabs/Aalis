@@ -177,7 +177,7 @@ export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandle
       ensureNotRewinding(sessionId);
       const { lastTurn } = requireSession(sessionId);
       if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
-      // agent 不在时网关把它留到 agent 回来，会话里什么都不说：点的人当场知道接不上
+      // agent 不在时网关只把这条通知记进历史，会话里什么都不说：点的人当场知道接不上
       if (!deps.agent.present) throw failure('unsupported', t('noAgentToResume'));
       const origin = lastTurn?.outcome === 'interrupted' ? lastTurn.origin : undefined;
       if (!origin) throw failure('conflict', t('notInterrupted'));

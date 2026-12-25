@@ -165,16 +165,15 @@ interface CommandCaller { sessionId: string; platform: string; people: TurnPeopl
 interface CommandListing { name: string; summary: string }
 ```
 
-`recognize` 与 `execute` 由网关在指令相位里调（见 [api-gateway 的「指令相位」](./api-gateway.md#指令相位)）。`recognize` 不执行、不回话，也不结算在等的意图确认，等的时候可以反复问：
+`recognize` 与 `execute` 由网关在指令相位里调（见 [api-gateway 的「指令相位」](./api-gateway.md#指令相位)）。`recognize` 不执行、不回话，也不结算在等的意图确认：
 
 | 交回 | 是什么 |
 |---|---|
-| `talk` | 普通的话：没有指令前缀的、没有文字的，与不是人亲手写的注入（带 `source` 而没有声明 `ownerApproved`） |
+| `talk` | 普通的话：没有指令前缀的、没有文字的，带前缀而没有谁登记的，与不是人亲手写的注入（带 `source` 而没有声明 `ownerApproved`） |
 | `immediate` | 认得，不排队：声明了 `immediate` 的指令，与发出者对意图确认的回复 |
 | `queued` | 认得，等这个会话里排在它前面的都处理完再执行（见上文「先后」） |
-| `unknown` | 带指令前缀而此刻没有登记。登记方随重载撤回登记，此刻没有不等于没有这条指令 |
 
-`execute` 只对在同一拍里认出是 `immediate` 或 `queued` 的调：排不排队由调用方先等好，中间隔了等待的要重新问。回话由指令服务发进这个会话，出错的它自己告警、算处理掉了。处理函数交回接着走的，`message` 就地换成那段话与预设的触发类型，交回 `false`，由调用方当普通的话接着往下走；排队的交回它不生效，记一条错误，算处理掉了。
+`execute` 只对认出是 `immediate` 或 `queued` 的调，排队的由调用方先等好。回话由指令服务发进这个会话，出错的它自己告警、算处理掉了。处理函数交回接着走的，`message` 就地换成那段话与预设的触发类型，交回 `false`，由调用方当普通的话接着往下走；排队的交回它不生效，记一条错误，算处理掉了。
 
 指令按这一行的原文（含前缀）拆出参数：引号没闭合按它判，`raw` 类型的位置参数从它里面取。
 

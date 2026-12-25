@@ -30,7 +30,7 @@
 **最小必须实现**：`CommandService` 全部方法（列在 [api-commands](../api/api-commands.md) 的「服务接口」，含给输入框指令菜单的 `listFor`）。
 
 - `command()` 返回可用的 builder，`unregister(name, contextId)` 只摘这一个 `contextId` 那一层。记下 builder 调用、提供者在场时同步转发、换人时重放到新提供者的是绑定门面（经资源口的 `registrar`），provider 不必自己记录；provider 拒收登记时抛错，提供者在场时这个错误原样交给调用方（规则见 [api-commands](../api/api-commands.md)）。
-- `recognize(message)` 不能有后果：网关等的时候反复问。要分清带前缀但没人登记的（`unknown`，网关在宿主还没落定时等登记方回来）与普通的话（`talk`，不等）；要排队的交 `queued`，由网关先等前面的处理完。
+- `recognize(message)` 不能有后果。带前缀但没人登记的与普通的话一样交 `talk`；要排队的交 `queued`，由网关先等前面的处理完。
 - `execute(message)` 调用 handler 之前必须先执行已注入的 `ExecutionGuard`；handler 交回接着走的，照 [plugin-commands 的「接着走」](../plugins/plugin-commands.md#接着走) 就地换正文，交回 `false`。
 
 ```ts

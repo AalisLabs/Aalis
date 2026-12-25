@@ -7,7 +7,7 @@ import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
-import { type ClearTypeContribution, copyMemory, historyCleared, memory } from '@aalis/api-memory';
+import { type ClearTypeContribution, copyMemory, memory } from '@aalis/api-memory';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
@@ -194,8 +194,8 @@ function registerCommands({
   // 时限内不回也取消。问的是「确定要这么做吗」，不是 owner 审批：非 owner 的发出者本人确认即可。
   const INTENT_TIMEOUT_MS = 30_000;
   const YES = /^\s*(?:y|yes)\s*$/i;
-  /** 等回复的意图确认：键是会话与发出者；settle 结算，done 在问它的那次调用把回复发出之后兑现 */
-  const intents = new Map<string, { settle: (confirmed: boolean) => void; done: Promise<void> }>();
+  /** 等回复的意图确认：键是会话与发出者；settle 结算，done 在问它的那次调用把回复发出之后兑现，askedAt 是问出的时刻 */
+  const intents = new Map<string, { settle: (confirmed: boolean) => void; done: Promise<void>; askedAt: number }>();
   /**
    * 问过的一问按取消结算了、还没把回复发完的调用（兑现 done 时移出）：关闭时等它们。取消可以先于本插件关闭，这时它已不在
    * intents 里：停机时先关的权限插件、撤回登记的那一层交来的信号断开，在等的这一问先一步作废
@@ -232,6 +232,7 @@ function registerCommands({
             resolve(confirmed);
           },
           done,
+          askedAt: Date.now(),
         };
         const cancel = () => entry.settle(false);
         const timer = setTimeout(cancel, INTENT_TIMEOUT_MS);
@@ -250,9 +251,11 @@ function registerCommands({
     await Promise.all(cancelled);
   }, '取消等待中的意图确认，等按取消结算的调用发完回复');
 
-  /** 这一条是在回哪一个等着的意图确认 */
-  const answered = (message: IncomingMessage) =>
-    message.source === undefined ? intents.get(intentKey(message)) : undefined;
+  /** 这一条是在回哪一个等着的意图确认：问出之前收到的不算 */
+  const answered = (message: IncomingMessage) => {
+    const intent = message.source === undefined ? intents.get(intentKey(message)) : undefined;
+    return intent && intent.askedAt <= (message.receivedAt ?? Date.now()) ? intent : undefined;
+  };
   /** 这一条里的指令。带 source 又没声明 ownerApproved 的注入不是人亲手写的，与没有文字的消息一样不参与指令解析 */
   const parse = ({ content, source, ownerApproved }: IncomingMessage) =>
     content && (source === undefined || ownerApproved) ? registry.parseCommand(withoutEdgeMentions(content)) : null;
@@ -260,8 +263,7 @@ function registerCommands({
   registry.recognize = message => {
     if (answered(message)) return 'immediate';
     const parsed = parse(message);
-    if (!parsed) return 'talk';
-    if (!registry.hasMatch(parsed.name)) return 'unknown';
+    if (!parsed || !registry.hasMatch(parsed.name)) return 'talk';
     return registry.immediate(parsed.name, parsed.args) ? 'immediate' : 'queued';
   };
 
@@ -448,23 +450,9 @@ function registerCommands({
         // 附件、向量、人设、用户档案等子系统的清理由各自的 memory:clear 中间件处理（附件归写入它的插件）。
         // runClear 仅负责调度 hook 与处理 memory 主体。
       });
-    // 清消息历史时先经网关留住这些会话里还没交给 agent 的、清成了放掉早到的，再经 agent 停下在跑的一轮、按住它们，里面跑整条清理链：这两样都在
-    // 各家清理之外，不看它们在清理链上的位置
-    if (clearsMessages) {
-      const sessionId = isGlobal ? undefined : cmdCtx.sessionId;
-      // 消息历史清成之后别家的清理才出错（如子会话没删成）的，早到的照样放掉，错误照样报
-      let failure: { error: unknown } | undefined;
-      await gateway.use.clearing(sessionId, async () => {
-        await (agent.present
-          ? agent.use.clearing(sessionId === undefined ? undefined : [sessionId], run)
-          : run()
-        ).catch(error => {
-          failure = { error };
-        });
-        return historyCleared(clearData);
-      });
-      if (failure) throw failure.error;
-    } else await run();
+    // 清消息历史时先经 agent 停下在跑的一轮、按住这些会话，再跑整条清理链：不看它在清理链上的位置
+    if (clearsMessages && agent.present) await agent.use.clearing(isGlobal ? undefined : [cmdCtx.sessionId], run);
+    else await run();
 
     // 每行就是各家的说明，成败已写在说明里
     const lines: (string | TextRef)[] = clearData.results.map(r => r.message);

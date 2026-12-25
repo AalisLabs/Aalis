@@ -1817,7 +1817,7 @@ describe('还有缺口的房间又有一条有了着落：不等重新连上，�
     expect(await heard(await roomId())).toEqual(['早', '漏掉的', '没记下的']);
   });
 
-  it('补着时清空过，重来的一遍还在等清完：又来的不重复排', async () => {
+  it('补着时清空过、清理链还没走完：重来过一遍，又来的不重复排，清掉的不写回来', async () => {
     const t = await gap();
     onHistory = undefined;
     await minute();
@@ -1850,7 +1850,7 @@ describe('还有缺口的房间又有一条有了着落：不等重新连上，�
     cleared.resolve();
     await settle();
     await flush();
-    expect(asked).toHaveLength(before + 1);
+    expect(asked).toHaveLength(before);
     expect(await heard(room)).toEqual([]);
   });
 
@@ -3357,7 +3357,7 @@ describe.each(unsettled)('群里还有没落定的（%s）', (_what, start) => {
   });
 });
 
-it('等着指令时别处清了全部；清着时又说一句再掉线，清着时、清完后各漏收一条，指令跑完又连上：清着时说的在前，清之前说的与清着时漏收的不回来', async () => {
+it('等着指令时别处清了全部；清着时又说一句再掉线，清着时、清完后各漏收一条，指令跑完又连上：还没记进历史的两句照先后记下，清着时漏收的不回来', async () => {
   const t = await boot({ hold: '/慢指令' });
   await say('早');
   await say('/慢指令');
@@ -3365,13 +3365,10 @@ it('等着指令时别处清了全部；清着时又说一句再掉线，清着�
   await say('先说的');
   const results: HookContextMap['memory:clear']['results'] = [];
   const held = deferred<void>();
-  const cleared = t.host.gateway.use.clearing(undefined, async () => {
-    await t.host.hooks.use.run('memory:clear', { scope: 'all', results }, async () => {
-      await store.clearAll();
-      results.push({ source: 'memory', type: 'context', success: true, message: '' });
-      await held.promise;
-    });
-    return true;
+  const cleared = t.host.hooks.use.run('memory:clear', { scope: 'all', results }, async () => {
+    await store.clearAll();
+    results.push({ source: 'memory', type: 'context', success: true, message: '' });
+    await held.promise;
   });
   await settle();
   await say('清着时说的');
@@ -3385,7 +3382,7 @@ it('等着指令时别处清了全部；清着时又说一句再掉线，清着�
   await settle();
   online(true);
   await settle();
-  expect(await heard(await roomId())).toEqual(['清着时说的', '清完漏的']);
+  expect(await heard(await roomId())).toEqual(['先说的', '清着时说的', '清完漏的']);
 });
 
 describe('平台的钟比本机慢几秒', () => {
@@ -3774,6 +3771,7 @@ describe('平台的钟比本机快几秒', () => {
     early(stuck('接着说的'));
     await settle();
     await t.app.plugins.unload(onebotPlugin.name);
+    await settle();
     const room = await roomId();
     expect(await heard(room)).toEqual(['早', '接着说的']);
     await clearFromWebui(t, room);

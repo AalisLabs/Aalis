@@ -113,11 +113,17 @@ async function boot({
     } as never);
   }
   const local = { id: LOCAL, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
-  /** 会话的代号：删会话时加一 */
+  /** 会话的代号：删会话时加一；删掉之后表里没有，再有话来时按同一个 id 建回来 */
   let generation = 0;
+  let deleted = false;
+  const table = sessionTableManager([storedRoom(ROOM), local]);
   host.provide.use(sessionManager, {
-    ...sessionTableManager([storedRoom(ROOM), local]),
-    recordInbound: async () => true,
+    ...table,
+    getSession: id => (deleted && id === ROOM ? undefined : table.getSession(id)),
+    recordInbound: async () => {
+      deleted = false;
+      return true;
+    },
     generationOf: () => generation,
   });
   const model = new StepModel((request, n) =>
@@ -195,11 +201,12 @@ async function boot({
   /** 记忆服务的提供者本身（不经活句柄） */
   const backend = () => host.services.use.get(memory) as MemoryService;
   /**
-   * 像会话管理那样删掉 sessionId：换一代，发 session:deleted，再清它的数据。用到它的用例里删的时候
+   * 像会话管理那样删掉 sessionId：从表里去掉、换一代，发 session:deleted，再清它的数据。用到它的用例里删的时候
    * 没有在跑的一轮，不叫停会话名下的事
    */
   const deleteSession = async (sessionId: string) => {
     generation++;
+    deleted = true;
     await host.events.use.emit('session:deleted', sessionId);
     await host.hooks.use.run(
       'memory:clear',
@@ -660,7 +667,7 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     expect(summary).toContain('<吞掉>');
   });
 
-  it('判定期间删了这个会话：派发时按代号放掉，不交给她；之后的话照常，上文里没有它', async () => {
+  it('判定期间删了这个会话：派发时放掉，不交给她；之后的话照常，上文里没有它', async () => {
     const s = await boot();
     const held = s.holdAtTrigger('<甲>');
     const handled = s.ingress('<甲>');
@@ -693,21 +700,20 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
   });
 
   it.each([
-    ['存档停用期间网关处理完了它（agent 必需存档，随之关，派发时交不进去）', 'archive'],
-    ['网关在处理它的途中被停用（存档一直在）', 'gateway'],
-  ] as const)('一到就记下、还在判定里的一句，%s：之后一轮的上文里有它且只一次，压缩压过它', async (_name, which) => {
+    ['存档停用期间网关处理完了它（agent 必需存档，随之关，派发时交不进去）', messageArchivePlugin],
+    ['网关在处理它的途中被停用', gatewayPlugin],
+  ])('一到就记下、还在判定里的一句，%s：之后一轮的上文里有它且只一次，压缩压过它', async (_name, plugin) => {
     const s = await boot({ summary: true, vector: { window: 0, topK: 5 } });
     const held = s.holdAtTrigger('<猫>');
     const handled = s.ingress('<猫>').catch(() => {});
     await held.reached;
-    const plugin = which === 'archive' ? messageArchivePlugin : gatewayPlugin;
     await s.app.plugins.disable(plugin.name);
     held.release();
     await handled;
     await new Promise(resolve => setTimeout(resolve, 20));
     await s.app.plugins.enable(plugin.name);
     await pluginsSettled(s.app);
-    await turn(s, '<狗>', which === 'archive' ? 1 : 2);
+    await turn(s, '<狗>', 1);
     expect(inLastTurn(s, '<猫>')).toBe(1);
     expect(await summarized(s)).toContain('<猫>');
     // 没定稿的后面有了别的话就不再等，照记下的样子收一次

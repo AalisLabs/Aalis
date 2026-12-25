@@ -59,7 +59,7 @@ export interface MessageArchiveService {
 
 - `ArchiveNoticeOptions`：`sessionId` / `noticeType` / `content` 必填（`content` 为人类可读描述，作为 `notice` 消息正文写入）；`text?` 是给人看的那句（文字对象，`content` 写它按原文渲染的整句），记成元数据 `Text`，界面按读者语言显示；`subType` / `platform` / `userId` / `targetId` / `groupId` / `operatorId` / `timestamp` / `data` 可选，`data` 整体透传进 `metadata`。字段语义对齐 OneBot v11/v12 notice 规范。
 - `Message`（来自 `@aalis/schema-message`，`packages/schema-message/src/index.ts`）：`role` + `content: string | null` + 可选 `name` / `kind` / `timestamp` / `metadata`。
-- `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message & { timestamp: number } }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（没交给 agent 的由网关交：相位里不回、照样留下的与叫停时放掉的；交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下、agent 停下之后没有再交的）不发，聊天记录里留着到的时候那一条。判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。向量记忆从历史收录消息，若已收录识别完成前的正文，收到定稿通知后按原位置更新。
+- `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message & { timestamp: number } }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（没交给 agent 的由网关交：相位里不回、照样留下的，与 agent 不在时的内部注入；交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下、agent 停下之后没有再交的）不发，聊天记录里留着到的时候那一条。判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。向量记忆从历史收录消息，若已收录识别完成前的正文，收到定稿通知后按原位置更新。
 
 > `@aalis/api-message-archive` 是契约包（keywords 含 `aalis-api`），导出类型、`messageArchive` 描述符（`defineService<MessageArchiveService>('message-archive')`）、入站正文的说话人 `speakerOf` 与 `recordOutbound` 记法里的两样：`outboundAddress(att)`（出站附件的地址，没有时 `undefined`）与 `unaddressedText(att)`（没有地址的附件记成的那一句，文字对象）。发送前要改写 `data` 的适配器（如 onebot 换成自己落盘的副本）先按 `outboundAddress` 把原来的地址留在 `ref` 上。运行时服务由 `plugin-message-archive` 提供。
 
@@ -83,7 +83,7 @@ export interface MessageArchiveService {
 - `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言与全部停止放掉的在那一轮收尾时归档（不带回合 id，还没交给它的由网关经 `archiveIncoming` 归档；会话删除与清消息历史放掉的不归档，消息历史没清成的除外），停下时还没进一轮的经 `recordArrival` 照到的样子记下、由网关再交，并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
 - `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文与被撤回的原文；`saveMessage` 入档投递失败提示（一处）；`backfillIncoming` 补记从实现端取回的、断开期间或收到了却没能记下的消息。
 - `plugin-gateway`：她发进房间的消息没有适配器接手时，`saveMessage` 入档投递失败提示。
-- `plugin-gateway`：没交给 agent 而要留在历史里的入站消息做 **shadow 归档**，一到就记过的只补那一条。有两种：被流控、触发判定「吞掉」的与被封禁的人说的（各插件经相位数据的 `keep` 交来，见 [api-gateway](../api/api-gateway.md#关键类型)），叫停时放掉的。
+- `plugin-gateway`：没交给 agent 而要留在历史里的入站消息做 **shadow 归档**，一到就记过的只补那一条。有两种：被流控、触发判定「吞掉」的与被封禁的人说的（各插件经相位数据的 `keep` 交来，见 [api-gateway](../api/api-gateway.md#关键类型)），与 agent 不在时的内部注入。
 - `plugin-webui-server`：发往 WebUI 自己会话的出站消息经 `recordOutbound` 记进历史，记成了回执才算送达（WebUI 的收件箱就是会话历史）。
 - `plugin-memory-summary`：`saveMessage` 写摘要条目（`plugin-memory-summary/src/index.ts`）。
 - `plugin-user-profile`：不直接调服务，而是监听 `inbound:message:archived` 事件做后台事实提取。

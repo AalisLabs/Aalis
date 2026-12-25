@@ -44,11 +44,13 @@ async function boot({ whileBusy }: { whileBusy?: 'queue' } = {}) {
   const { app } = hostedApp();
   apps.push(app);
   await registerHubs(app);
-  const generations = new Map<string, number>();
+  const table = sessionTableManager([{ id: WEBUI.sessionId, children: [] }]);
+  let deleted = false;
   app.bind({ provide }).provide.use(sessionManager, {
-    ...sessionTableManager([]),
+    ...table,
     recordInbound: async () => true,
-    generationOf: (id: string) => generations.get(id) ?? 0,
+    getSession: (id: string) => (deleted ? undefined : table.getSession(id)),
+    generationOf: () => Number(deleted),
   });
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
   await app.plugins.register(stepModelPlugin(model));
@@ -93,7 +95,9 @@ async function boot({ whileBusy }: { whileBusy?: 'queue' } = {}) {
     untilWaiting: (count: number) => vi.waitFor(() => expect(waiting.get(WEBUI.sessionId)).toBe(count)),
     history: async () => (await host.memory.use.getHistory(WEBUI.sessionId, 100)).map(text),
     /** 会话管理开始删这个会话：换它的代号 */
-    retire: () => generations.set(WEBUI.sessionId, (generations.get(WEBUI.sessionId) ?? 0) + 1),
+    retire: () => {
+      deleted = true;
+    },
   };
 }
 

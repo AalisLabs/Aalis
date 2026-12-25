@@ -39,10 +39,8 @@ export interface InboundPhaseData {
    */
   chat?: ChatScope;
   /**
-   * 不往下走（不调 next）而这句话要留在历史里的一方在返回之前调：判下来她不回的，说话的人被封禁的。只登记；这个相位没走到底的，由网关
-   * 在这条入站处理结束之前经消息存档的 archiveIncoming 记（哪些不落档由它定），走到底了的不算。记之前等同会话里更早到的都定了位置（见
-   * GatewayService 的 placed），历史里照到达的先后。正在清消息历史的等清完，随清空放掉的（见 GatewayService 的 clearing）与会话删过的
-   * 不记；存档、会话管理在重载的等它们回来，至多 30 秒，等不到存档的不记。写不进时网关告警
+   * 挡下这一条（不调 next）而它要留在历史里的一方，返回之前调：判下来她不回的，说话的人被封禁的。由网关在前面的话都定了位置之后经消息
+   * 存档记（哪些不落档由存档定）
    */
   keep(): void;
 }
@@ -100,10 +98,9 @@ export interface GatewayService {
   /**
    * 主动注入一条入站消息（用于 idle-trigger、webui 直发、内部自检等）。
    * 与直接 `emit('inbound:message')` 一样走 gateway 入站相位链，返回时这条输入已落定：在相位里被挡下，或交给 agent 之后它所在的
-   * 一轮结束、它被放掉。注入方据此知道它没开轮（返回时还没认到这一轮的结局）。带 source 的在 agent 不在时留到它回来再交，gateway 在这
-   * 期间停下过的，等它也回来，期间都不返回。
-   * 收下时打上到达序号与收到的时刻（schema-message 的 arrival 与 receivedAt）：等过前面的指令、等过清空才记进历史的，消息存档也按
-   * 收到的时刻记；补漏收消息的平台适配器据它们认出哪些收到过
+   * 一轮结束、它被放掉。注入方据此知道它没开轮（返回时还没认到这一轮的结局）。
+   * 宿主里有插件在关或在起时先等它们落定，至多 30 秒（agent 在时 5 秒）。那之后 agent 仍不在的，人说的回一句，带 source 的只记进历史。
+   * 收下时打上到达序号与收到的时刻（schema-message 的 arrival 与 receivedAt）：等过才记进历史的，消息存档也按收到的时刻记
    */
   ingressMessage(message: IncomingMessage): Promise<void>;
 
@@ -117,31 +114,12 @@ export interface GatewayService {
    */
   dispatchOutbound(message: OutgoingMessage): Promise<void>;
 
-  /**
-   * 清一个会话（sessionId 不给即全部会话）的消息历史时，由发起清理的一方包着整条清理调；clear 交回消息历史清成了没有，抛的错照样
-   * 交给调用方、算没清成。从调用到清完，这些会话里还没交给 agent 的输入都先不往历史里写、不交，agent 在不在都一样；调用时已经在判的，判完也
-   * 等清完。清成了的，比发起清空的那条入站早到的放掉、标上 cleared（schema-message），不再往下走，也不回没有 agent 服务的那句：人说的与
-   * 宿主注入（带 source）、走到哪一步的都一样，排在没做完的指令后面的、等 agent 回来的、agent 停下时交回来的都算。晚到的与没清成的照到达的
-   * 先后记、判、交。指令不是历史里的话，早到的也照样执行；它交回来接着走的那段话算话。在处理入站时调的按那条入站认早晚，不在的（那条处理完之后才到点的定时器也算）把调用时已经
-   * 到了的都算早到。清空途中网关重载过也一样。会话管理在时（在重载的先等它回来，至多 30 秒），整次清空包在它的 clearing 里：往历史里补写旧消息的
-   * 一方、agent 停下时还在写的收尾（它的 betweenClears）据此与清空错开。在跑的一轮与已交给 agent 的由它自己停下、按住（AgentService 的 clearing），两样都要调。
-   * 删会话不用经它：删掉的会话按代号认
-   */
-  clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;
-
-  /**
-   * 叫停这个会话此刻还没落定的话：人说的与宿主注入（带 source），走到哪一步的都一样，agent 停下时交回来、等着再交的也算。它们不再交给
-   * agent，也不回没有 agent 服务的那句，同 InboundPhaseData 的 keep 一样记进历史。这样记的（叫停之后判下来不回、经 keep 记的也算）先等同会话
-   * 里更早的话落定，历史里照到达的先后；与等存档回来合在一起，从叫停起至多 30 秒，到时存档在就照记。指令照样执行，它交回来接着走的那段话算话；
-   * 调用之后到的照常。在跑的一轮与已交给 agent 的由它自己停（AgentService 的 abort）：叫停连排着的一起放掉时两样都要调，agent 在不在都
-   * 一样。返回这个会话里有没有这样的话，还没认出是不是指令的不算
-   */
+  /** 不做事，恒为 false：叫停一个会话只调 AgentService 的 abort */
   abort(sessionId: string): boolean;
 
   /**
    * 此刻之前到这个会话的各条入站都定了位置时落定：记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在）。往历史里
-   * 补写旧消息的一方写之前等它，先收到的才排得到补的前面。前面的指令跑多久、清空按住多久、等 agent 回来等多久，就等多久；不能在会话管理的
-   * betweenClears 的那一步里等：清空等那一步做完，按住的等清空
+   * 补写旧消息的一方写之前等它，先收到的才排得到补的前面
    */
   placed(sessionId: string): Promise<void>;
 }
@@ -155,18 +133,17 @@ export interface GatewayService {
  * 同一相位内部的多个 handler 按 **登记方的位次** 执行洋葱模型 (next 语义)，
  * 跨相位则由 gateway 的提供者顺序调度，无需任何优先级数字。
  *
- *   COMMAND  → 中间件只管拦截（说话的人被封禁、审批的应答），走到底之后由网关问指令服务这一条是什么（api-commands 的 recognize，
- *              没有后果），指令与对意图确认的回复当场执行（execute），标上 takenAsCommand、不进入后续相位：中间件等 next 返回之后
- *              看得到。排队的指令先等这个会话里排在它前面的都判完、其中人说的都落定（所在的一轮结束）、agent 那里空闲（AgentService 的
- *              idle），等过重新问。认不出的（带指令前缀而没有登记）与指令服务不在的，登记方可能正随重载停着：宿主里还有插件在关或
- *              在起时，每动一下再问，认出了等排在前面的话都交给了 agent 再执行；从头一次要等起至多 30 秒（派发时等 agent 也算在里面），
- *              都落定了还认不出的当普通的话
+ *   COMMAND  → 中间件只管拦截（说话的人被封禁、审批的应答），走到底之后由网关问指令服务这一条是什么（api-commands 的 recognize），
+ *              指令与对意图确认的回复经它的 execute 执行，标上 takenAsCommand、不进入后续相位：中间件等 next 返回之后看得到。
+ *              排队的指令先等这个会话里排在它前面的都判完、agent 那里空闲（AgentService 的 idle）。没有登记的当普通的话
  *   TRIGGER  → 要不要开口：禁言关键词、点名识别与判定，结果写入 message.triggerType（由生效的触发插件
  *              占据，即 trigger 服务胜者）。预设了 immediate 的真人消息是已定为点名她的（只有指令服务的接着走
  *              会这样预设，平台适配器仍不设）：不再判要不要开口，禁言期与禁言关键词照查
  *   FLOW     → 节流硬闸：禁言期一律吞；回复后冷却与限速只挡非 immediate 触发，其中带 source 的
  *              内部注入不过冷却、仍受限速（由流控服务的提供者占据）
  *   DISPATCH → 默认派发到 agent.handleMessage（gateway 的提供者给出 default action）
+ *
+ * 每个相位之前，宿主里有插件在关或在起的先等它们落定（至多 30 秒，agent 在时 5 秒）：上面几方都可能在其中
  *
  * 任一相位的 handler 不调用 next() 即视为"我已处理"，
  * 整个入站管道立即停止（不再进入后续相位）。

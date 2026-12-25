@@ -27,7 +27,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 网关按先后：同一个会话的入站等收录之前就排进一条队。记进聊天记录（agent 的 arrive）等前面的都定了位置（记下了；没记的到交给
 // agent、或在指令相位里处理掉为止），交给 agent 等它前面的都判完（被挡下、出错、放掉，或已交给 agent）。排队的指令等前面的都判完、
-// agent 那里这个会话空了才执行；它处理完之前后到的不交给 agent。别的会话不等；网关重载时在途的旧一条与新到的照样排在同一条队里。
+// agent 那里这个会话空了才执行；它处理完之前后到的不交给 agent。别的会话不等。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';
@@ -51,7 +51,7 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
   let at = 0;
   /** 卡住 agent 的 idle 的门：不给时当场落定 */
   let idleGate: Promise<void> | undefined;
-  let generation = 0;
+  let retired = false;
   const withdraw = host.provide.use(agent, {
     async idle() {
       calls.push('idle');
@@ -68,7 +68,8 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
       message.handedOver = Date.now();
     },
   } as never);
-  const sm = { ...sessionTableManager([storedRoom(ROOM)]), recordInbound, generationOf: () => generation };
+  const table = sessionTableManager([storedRoom(ROOM)]);
+  const sm = { ...table, recordInbound, getSession: (id: string) => (retired ? undefined : table.getSession(id)) };
   let withdrawSm = host.provide.use(sessionManager, sm as never);
   await app.plugins.register(gatewayPlugin);
   await pluginsSettled(app);
@@ -104,11 +105,11 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
     holdIdle(gate: Promise<void>) {
       idleGate = gate;
     },
-    /** 会话管理开始删这个会话：换代号 */
+    /** 会话管理开始删这个会话 */
     retire() {
-      generation++;
+      retired = true;
     },
-    /** 会话管理下线（重载的空档）；smBack 让它回来，代号照旧 */
+    /** 会话管理下线（重载的空档）；smBack 让它回来 */
     smGone: () => withdrawSm(),
     smBack() {
       withdrawSm = host.provide.use(sessionManager, sm as never);
@@ -128,7 +129,10 @@ describe('网关按先后', () => {
     gate.release();
     await first;
     await send('乙');
-    expect(replies).toEqual([expect.stringContaining('没有 agent 服务'), expect.stringContaining('没有 agent 服务')]);
+    expect(replies).toEqual([
+      expect.stringContaining('agent 服务这会儿不在'),
+      expect.stringContaining('agent 服务这会儿不在'),
+    ]);
     expect(calls).toEqual(['arrive:甲']);
   });
 
@@ -234,7 +238,7 @@ describe('网关按先后', () => {
   it.each([
     'inbound:flow',
     'inbound:dispatch',
-  ] as const)('%s 等待期间会话换代，后续派发中间件或默认动作不接收这条入站', async phase => {
+  ] as const)('%s 等待期间会话删了，后续派发中间件或默认动作不接收这条入站', async phase => {
     const s = await setup();
     const held = s.holdAt(phase, '删除前');
     const dispatched: string[] = [];
@@ -261,6 +265,23 @@ describe('网关按先后', () => {
     s.retire();
     await pending;
     expect(s.calls).toEqual([]);
+  });
+
+  it('不排队的指令执行到一半（如等意图确认）：后到的照样记、照样判，等它做完才交给 agent', async () => {
+    const s = await setup();
+    const running = deferred();
+    s.registry.on('<指令>', () => running.promise);
+    const judged: string[] = [];
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      judged.push(message.content);
+      await next();
+    });
+    const said = [s.send('<指令>'), s.send('<乙>')];
+    await tick();
+    expect([s.calls, judged]).toEqual([['arrive:<乙>'], ['<乙>']]);
+    running.resolve();
+    await Promise.all(said);
+    expect(s.calls).toEqual(['arrive:<乙>', 'handle:<乙>']);
   });
 
   it('没记进聊天记录的一条（带来源的注入）：后到的话等它交给 agent 才记', async () => {
@@ -344,7 +365,7 @@ describe('网关按先后', () => {
     expect([s.calls, phases]).toEqual([['idle'], ['inbound:command']]);
   });
 
-  it('处理途中会话管理与 agent 一起下线（重载的空档）：会话没删，不按代号放掉，照常回服务不可用', async () => {
+  it('处理途中会话管理与 agent 一起下线（重载的空档）：会话没删，不放掉，照常回服务不可用', async () => {
     const s = await setup();
     const replies: string[] = [];
     s.host.events.use.on('outbound:message', msg => void replies.push(msg.content));
@@ -356,10 +377,10 @@ describe('网关按先后', () => {
     held.release();
     await pending;
     expect(s.calls).toEqual(['arrive:<甲>']);
-    expect(replies).toEqual([expect.stringContaining('没有 agent 服务')]);
+    expect(replies).toEqual([expect.stringContaining('agent 服务这会儿不在')]);
   });
 
-  it('到达时会话管理不在、处理途中它回来：不按代号放掉，照常交给 agent', async () => {
+  it('到达时会话管理不在、处理途中它回来：不放掉，照常交给 agent', async () => {
     const s = await setup();
     s.smGone();
     const held = s.holdAt('inbound:trigger', '<乙>');
@@ -432,19 +453,6 @@ describe('网关按先后', () => {
     await said;
   });
 
-  /** 清消息历史（不给会话即全部会话），做到交回的函数调了为止 */
-  const clearing = (s: Awaited<ReturnType<typeof setup>>, sessionId?: string, success = true) => {
-    const held = deferred();
-    const done = s.host.gateway.use.clearing(sessionId, async () => {
-      await held.promise;
-      return success;
-    });
-    return () => {
-      held.resolve();
-      return done;
-    };
-  };
-
   it('收下时打上收到的时刻；在指令相位里处理掉的标上 takenAsCommand，之后的相位里挡下的、交给 agent 的不标', async () => {
     const { host, consume, send } = await setup();
     const seen: IncomingMessage[] = [];
@@ -465,132 +473,6 @@ describe('网关按先后', () => {
       ['甲', undefined],
     ]);
     for (const { receivedAt } of seen) expect(receivedAt).toBeGreaterThanOrEqual(before);
-  });
-
-  it('过指令相位时 agent 不在、派发时它回来了：先记下再交，这时开始清、没清成的等清完；到的时候记过的只记一次', async () => {
-    const { host, calls, holdAt, send, withdraw } = await setup();
-    withdraw();
-    const gate = holdAt('inbound:trigger', '甲');
-    const first = send('甲');
-    await gate.reached;
-    const recorded = deferred();
-    host.provide.use(agent, {
-      idle: async () => {},
-      arrive: async ({ content }: IncomingMessage) => {
-        calls.push(`arrive:${content}`);
-        await recorded.promise;
-      },
-      handleMessage: async ({ content }: IncomingMessage) => void calls.push(`handle:${content}`),
-    } as never);
-    gate.release();
-    await tick();
-    expect(calls).toEqual(['arrive:甲']);
-    const cleared = deferred();
-    const clearing = host.gateway.use.clearing(ROOM, async () => {
-      await cleared.promise;
-      return false;
-    });
-    recorded.resolve();
-    await tick();
-    expect(calls).toEqual(['arrive:甲']);
-    cleared.resolve();
-    await Promise.all([first, clearing]);
-    await send('乙');
-    expect(calls).toEqual(['arrive:甲', 'handle:甲', 'arrive:乙', 'handle:乙']);
-  });
-
-  it('派发的途中 agent 回来，不论在哪一拍：交给它的先记下过', async () => {
-    for (let beat = 0; beat < 30; beat++) {
-      const { host, calls, holdAt, send, withdraw } = await setup();
-      withdraw();
-      const gate = holdAt('inbound:dispatch', '甲');
-      const first = send('甲');
-      await gate.reached;
-      gate.release();
-      for (let i = 0; i < beat; i++) await Promise.resolve();
-      host.provide.use(agent, {
-        arrive: async ({ content }: IncomingMessage) => void calls.push(`arrive:${content}`),
-        handleMessage: async ({ content }: IncomingMessage) => void calls.push(`handle:${content}`),
-      } as never);
-      await first;
-      expect([[], ['arrive:甲', 'handle:甲']], `第 ${beat} 拍`).toContainEqual(calls);
-    }
-  });
-
-  it('正在清消息历史时到的：叠着的几次都清完才记', async () => {
-    const s = await setup();
-    const [one, other] = [clearing(s, ROOM), clearing(s)];
-    const said = s.send('<甲>');
-    await tick();
-    await one();
-    await tick();
-    expect(s.calls).toEqual([]);
-    await other();
-    await said;
-    expect(s.calls).toEqual(['arrive:<甲>', 'handle:<甲>']);
-  });
-
-  it.each<[string, boolean, string[]]>([
-    ['没清成：清完才记、才交', false, ['arrive:<甲>', 'handle:<甲>']],
-    ['清成了：不记、不判、不交', true, []],
-  ])('排在一条指令后面的，还没记下，指令做完时正在清消息历史，%s', async (_name, success, calls) => {
-    const s = await setup();
-    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
-      judged.push(message.content);
-      await next();
-    });
-    const judged: string[] = [];
-    const running = deferred();
-    s.registry.on('<指令>', () => running.promise);
-    void s.send('<指令>');
-    const said = s.send('<甲>');
-    await tick();
-    const finish = clearing(s, undefined, success);
-    running.resolve();
-    await tick();
-    expect(s.calls).toEqual([]);
-    await finish();
-    await said;
-    expect(s.calls).toEqual(calls);
-    expect(judged).toEqual(success ? [] : ['<甲>']);
-  });
-
-  it('还在收录时清成了消息历史：一句话不记、不交，指令照样执行', async () => {
-    const recorded = deferred();
-    const s = await setup(() => recorded.promise.then(() => true));
-    s.consume('<指令>');
-    const said = [s.send('<甲>'), s.send('<指令>')];
-    await tick();
-    await clearing(s)();
-    recorded.resolve();
-    await Promise.all(said);
-    expect(s.calls).toEqual(['idle', '指令']);
-  });
-
-  it('等消息历史清完的途中会话开始删了：不记、不交', async () => {
-    const s = await setup();
-    const finish = clearing(s);
-    const said = s.send('<甲>');
-    await tick();
-    s.retire();
-    await finish();
-    await said;
-    expect(s.calls).toEqual([]);
-  });
-
-  it('网关重载时还在判定里的一条：重载之后到的话照样等它判完', async () => {
-    const s = await setup();
-    const held = s.holdAt('inbound:trigger', '<甲>');
-    const first = s.send('<甲>');
-    await held.reached;
-    await s.app.plugins.reload(gatewayPlugin.name);
-    await pluginsSettled(s.app);
-    const second = s.send('<乙>');
-    await tick();
-    expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual([]);
-    held.release();
-    await Promise.all([first, second]);
-    expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<甲>', 'handle:<乙>']);
   });
 
   it('交接完记的是时刻：网关处理完、没交给 agent 的（被相位挡下）补上', async () => {

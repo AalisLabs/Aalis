@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -9,7 +9,6 @@ import { App, definePlugin, lifecycle, provide } from '../../packages/core/src/i
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
-import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
@@ -18,8 +17,7 @@ import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 敲指令时，指令服务、指令的登记方或网关正随重载停着：等它们回来照样执行一次，不当成一句话交给 agent。普通的话不等，不排队的指令不等
-// 前面在等人确认的。
+// 敲指令时，指令服务或指令的登记方正随重载停着：等它们回来照样执行一次，不当成一句话交给 agent。不排队的指令不等前面在等人确认的。
 // 网关、指令服务是真的，agent 与会话管理是替身
 // ════════════════════════════════════════════════════════════
 
@@ -97,14 +95,6 @@ async function setup() {
   } as never);
   const send = (content: string, more: Partial<IncomingMessage> = { userId: '30001' }) =>
     host.gateway.use.ingressMessage({ sessionId: ROOM, platform: 'onebot', content, ...more });
-  /** 宿主里另有一个插件停在初始化里，返回放行它的函数 */
-  const busy = async () => {
-    const gate = deferred();
-    held.push(gate.resolve);
-    void app.plugins.register(definePlugin({ name: 'zz-busy', apply: () => gate.promise }));
-    await tick();
-    return gate.resolve;
-  };
   /** 靠网关的一个插件关得慢（像断开连接、写盘那样）：网关等它关完才关。返回放行它的函数 */
   const slowClosing = async () => {
     const gate = deferred();
@@ -118,13 +108,12 @@ async function setup() {
     );
     return gate.resolve;
   };
-  return { app, host, calls, registrar, asker, turn, send, busy, slowClosing };
+  return { app, host, calls, registrar, asker, turn, send, slowClosing };
 }
 
 describe('敲指令时登记它的插件不在', () => {
-  it('它正在起：等它登记了照常执行一次，不等别的还在起的插件，agent 一直在也一样', async () => {
+  it('它正在起：等它登记了照常执行一次', async () => {
     const s = await setup();
-    await s.busy();
     const up = deferred();
     void s.app.plugins.register(s.registrar(() => up.promise));
     await tick();
@@ -139,30 +128,20 @@ describe('敲指令时登记它的插件不在', () => {
   it.each([
     ['它', 'zz-registrar'],
     ['指令插件', commandsPlugin.name],
-    ['网关', gatewayPlugin.name],
   ])('正重载%s，不论过了几拍敲', async (_name, plugin) => {
-    let tried = 0;
     for (let beats = 0; beats < 25; beats++) {
       const s = await setup();
       await s.app.plugins.register(s.registrar());
       const reloading = s.app.plugins.reload(plugin);
       for (let i = 0; i < beats; i++) await Promise.resolve();
-      // 网关自己停着的那几拍没有谁收
-      if (!s.host.gateway.present) {
-        await reloading;
-        continue;
-      }
-      tried++;
       await Promise.all([reloading, s.send('/go 一')]);
       expect(s.calls, `第 ${beats} 拍`).toEqual(['执行:一']);
     }
-    expect(tried).toBeGreaterThan(5);
   });
 
   it.each([
     ['登记它的插件', 'zz-registrar'],
     ['指令插件', commandsPlugin.name],
-    ['网关', gatewayPlugin.name],
   ])('排着等前面的一轮时重载了%s：轮到时照样执行一次，后到的话跟在它后面', async (_name, plugin) => {
     const s = await setup();
     await s.app.plugins.register(s.registrar());
@@ -179,8 +158,6 @@ describe('敲指令时登记它的插件不在', () => {
   });
 
   it.each([
-    ['网关', gatewayPlugin.name],
-    ['网关靠的钩子插件', hooksPlugin.name],
     ['指令插件', commandsPlugin.name],
     ['登记它的插件', 'zz-registrar'],
   ])('排着的轮到时，%s正重载到一半：照样执行一次', async (_name, plugin) => {
@@ -200,35 +177,6 @@ describe('敲指令时登记它的插件不在', () => {
     await reloading;
     await said;
     expect(s.calls).toEqual(['执行:一']);
-  });
-
-  it('到的时候等过登记它的插件、又排了很久的，轮到时那个插件又在重载：从这时起再等，不当成话', async () => {
-    const s = await setup();
-    await s.busy();
-    let up = deferred();
-    held.push(() => up.resolve());
-    void s.app.plugins.register(s.registrar(() => up.promise));
-    const turn = deferred();
-    s.turn.until = turn.promise;
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-    try {
-      const said = s.send('/go 一');
-      await tick();
-      up.resolve();
-      await tick();
-      await vi.advanceTimersByTimeAsync(60_000);
-      up = deferred();
-      void s.app.plugins.reload('zz-registrar');
-      await tick();
-      turn.resolve();
-      await vi.advanceTimersByTimeAsync(29_000);
-      expect(s.calls).toEqual([]);
-      up.resolve();
-      await said;
-      expect(s.calls).toEqual(['执行:一']);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it('排在它前面的一条正等人确认：它是不排队的，登记它的插件回来了当场执行，不等前面的确认完', async () => {
@@ -297,24 +245,9 @@ describe('都在的时候敲不排队的指令', () => {
   });
 });
 
-describe('普通的话：宿主里有插件在起也当场交给 agent', () => {
-  it.each<[string, Partial<IncomingMessage>]>([
-    ['没有指令前缀的', { userId: '30001', content: '<话>' }],
-    ['没有文字的', { userId: '30001', content: '' }],
-    ['宿主注入的，像指令也一样', { source: 'scheduler', content: '/go 一' }],
-  ])('%s', async (_name, more) => {
-    const s = await setup();
-    await s.app.plugins.register(s.registrar());
-    await s.busy();
-    await s.send(more.content!, more);
-    expect(s.calls).toEqual([`她:${more.content}`]);
-  });
-
-  it('指令执行完接着走的那段话：不再执行一遍', async () => {
-    const s = await setup();
-    await s.app.plugins.register(s.registrar(undefined, '<接着的话>'));
-    await s.busy();
-    await s.send('/go 一');
-    expect(s.calls).toEqual(['执行:一', '她:<接着的话>']);
-  });
+it('指令执行完接着走的那段话：不再执行一遍', async () => {
+  const s = await setup();
+  await s.app.plugins.register(s.registrar(undefined, '<接着的话>'));
+  await s.send('/go 一');
+  expect(s.calls).toEqual(['执行:一', '她:<接着的话>']);
 });

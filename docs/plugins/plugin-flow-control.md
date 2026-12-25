@@ -24,7 +24,6 @@ export default definePlugin({
     sessionManager: optional(sessionManager),
     sessionFields: optional(sessionFields),
     agent: optional(agent),
-    gateway: optional(gateway),
     authority: optional(authority), // 认 owner：他叫多少次都不算太勤
     document: optional(ownHostConfig),
     webui: optional(webuiServer),   // 禁言表读不懂时的「需要处理」
@@ -33,7 +32,7 @@ export default definePlugin({
 });
 ```
 
-`agent` 用来在禁言时停下这个会话在跑的一轮、放掉排着的，`gateway` 用来放掉还没交给 agent 的（见「禁言」）。
+`agent` 用来在禁言时停下这个会话在跑的一轮、放掉排着的（见「禁言」）。
 
 ## 注册的服务
 
@@ -68,7 +67,7 @@ inbound:flow   （由 plugin-gateway 在 inbound:trigger 之后、inbound:dispat
 
 ## 禁言
 
-- `setMuted(sessionId, sec, platform)`：`sec > 0` 禁言到 `now + sec`，同时经 agent 的 `abort(sessionId, { queued: true })` 停下这个会话在跑的一轮（不外发、不落库回复），排着的不再开轮（在那一轮收尾时归档）；`sec <= 0` 解除，不停什么。会话尚无状态时须给出 `platform` 才会建立状态。还没交给 agent 的话经网关的 `abort(sessionId)` 一并放掉、记进历史：agent 正在重载时排着的，它回来不再答，禁言随即解除的也一样。
+- `setMuted(sessionId, sec, platform)`：`sec > 0` 禁言到 `now + sec`，同时经 agent 的 `abort(sessionId, { queued: true })` 停下这个会话在跑的一轮（不外发、不落库回复），排着的不再开轮（在那一轮收尾时归档）；`sec <= 0` 解除，不停什么。会话尚无状态时须给出 `platform` 才会建立状态。
 - 调用方：触发插件命中禁言关键词时；OneBot 适配器收到 bot 自身被禁言/解禁的 notice，或重连后按 `shut_up_timestamp` 恢复时。关键词禁言不看说话人的等级：群里任何没被封禁的人（0 级也算）说出禁言关键词，都会停下这个会话在跑的一轮（不论是谁开的，执行中的工具收到中止信号）并放掉排着的输入（记进历史，不再回）。
 - 禁言状态落盘到 `data:/flow-control-mutes.json`，重启后恢复未过期的禁言。冷却与限速是秒级短期状态，不落盘。
 - 这个文件读不出（不存在以外的读取错误）、解析失败或顶层不是对象时，本次运行不再写入它：里面的禁言没有生效，新设与解除的禁言只在内存里，原文件保持原样。本插件记一条告警，并发一条「需要处理」（id `mutes-load`，级别 `error`），写明文件、后果、修法与原因：修好它，或不要里面的禁言就把它移走，再重载本插件。提示随重载撤回，重读仍读不懂的再发；WebUI 不在时只记日志，WebUI 晚上线或重载后提示照样在。

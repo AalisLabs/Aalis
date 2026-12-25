@@ -531,7 +531,7 @@ describe('/status：只给计数', () => {
     );
   });
 
-  it('激活失败、回滚还卡在清理上（deactivating）的插件：从失败那一刻起算出错', async () => {
+  it('激活失败、回滚还卡在清理上（deactivating）的插件：等满 30 秒照答，从失败那一刻起算出错', async () => {
     const { app, ask } = await setup();
     const rollback = deferred();
     const slowBroken = definePlugin({
@@ -542,11 +542,15 @@ describe('/status：只给计数', () => {
         throw new Error('坏了');
       },
     });
-    await app.plugins.register(slowBroken);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     try {
+      await app.plugins.register(slowBroken);
       expect(app.plugins.getPlugin(slowBroken.name)?.state, '前置：回滚卡在清理上').toBe('deactivating');
-      expect(await ask(MEMBER, '/status')).toContain('- 插件：在跑 7 个，出错 1 个');
+      const answer = ask(MEMBER, '/status');
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await answer).toContain('- 插件：在跑 7 个，出错 1 个');
     } finally {
+      vi.useRealTimers();
       rollback.resolve();
     }
   });

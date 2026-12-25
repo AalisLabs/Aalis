@@ -4,7 +4,8 @@ import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '消息流网关',
-  agentUnavailable: '[系统] 没有 agent 服务，请检查插件配置，或用指令 doctor 查看原因。',
+  agentUnavailable:
+    '[系统] agent 服务这会儿不在，或还在重载，这句没有处理，稍后再说一遍；一直这样，用指令 doctor 查看原因。',
   noAdapterNote: '[投递回报] 刚才这条没有发出：没有平台适配器接手。',
 } as const;
 export type Source = typeof SOURCE;

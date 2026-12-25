@@ -112,8 +112,8 @@ interface Shown {
   approval: Approval;
   /** 发起它的会话记下的聊天窗口：审批消息与之后的话都发到这里 */
   address: ChatAddress;
-  /** 平台确认收下了审批消息 */
-  delivered?: true;
+  /** 平台确认收下审批消息的时刻；还没有的那里的人看不到 */
+  deliveredAt?: number;
 }
 
 function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, sessionManager }: Caps): void {
@@ -150,12 +150,13 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
   }
 
   /**
-   * 这个聊天窗口里送达了、还没结的那张审批。没送达、结果未知与还在发的那里的人看不到，窗口里的应答不认它：在 WebUI 或终端处理，
-   * 否则等满时限过期
+   * 这个聊天窗口里 at 那一刻送达了、还没结的那张审批。没送达、结果未知与还在发的那里的人看不到，窗口里的应答不认它：在 WebUI 或终端
+   * 处理，否则等满时限过期
    */
-  function waitingIn(address: RoomAddress): string | undefined {
+  function waitingIn(address: RoomAddress, at: number): string | undefined {
     const key = roomKey(address);
-    for (const entry of shown.values()) if (entry.delivered && roomKey(entry.address) === key) return entry.approval.id;
+    for (const entry of shown.values())
+      if ((entry.deliveredAt ?? Infinity) <= at && roomKey(entry.address) === key) return entry.approval.id;
     return undefined;
   }
 
@@ -205,7 +206,7 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     const { approval, address } = entry;
     const messageIds = await send(address, requestText(approval, address.multiParty, Date.now()), approval.id);
     if (!messageIds) return;
-    entry.delivered = true;
+    entry.deliveredAt = Date.now();
     for (const id of messageIds) quoted.set(keyOf(address, id), approval.id);
   }
 
@@ -223,7 +224,7 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
       shown.delete(approvalId);
       // 只给送达过的、只在过期与撤销时说一句：在这里回的与在别处处理的，回合自己的回复会说明结果；撤销的（回合被停下、会话
       // 被删、/clear）那一轮不一定有回复。要的人自己批不了却回了同意的，另说一句这张已按拒绝结算、要做就让她再申请、新卡要谁批
-      if (!entry?.delivered) return;
+      if (entry?.deliveredAt === undefined) return;
       const { approval, address } = entry;
       if (source === 'unqualified')
         void send(
@@ -240,7 +241,7 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
   // 一句这里不再受理（网关是必需的，它等本插件关完才关）
   lifecycle.use.onDispose(async () => {
     const notices = [...shown.values()]
-      .filter(({ delivered }) => delivered)
+      .filter(({ deliveredAt }) => deliveredAt !== undefined)
       .map(({ approval, address }) =>
         post(address, t('closed', { tool: sanitizeForCard(approval.tool) }), undefined, approval.id),
       );
@@ -259,7 +260,9 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     const { replyTo } = message;
     const approvalId =
       (replyTo && quoted.get(keyOf(address, replyTo.messageId))) ??
-      (address.multiParty && !AT_SELF_PATTERN.test(message.content) ? undefined : waitingIn(address));
+      (address.multiParty && !AT_SELF_PATTERN.test(message.content)
+        ? undefined
+        : waitingIn(address, message.receivedAt ?? Date.now()));
     if (!approvalId) return next();
     if (message.messageId !== undefined) {
       const key = keyOf(address, message.messageId);

@@ -289,10 +289,10 @@ describe('指令回复按会话的语言', () => {
   it('网关自己的兜底回复（没有 agent）按会话的语言，指向指令 doctor 查原因', async () => {
     const s = await setup();
     expect((await s.ask(await s.session(['en']), '在吗')).content).toBe(
-      '[System] No agent service; check the plugin configuration, or use the doctor command to see why.',
+      '[System] The agent service is unavailable or still reloading, so this message was not handled; say it again in a moment. If it keeps happening, use the doctor command to see why.',
     );
     expect((await s.ask(await s.session(['zh-CN']), '在吗')).content).toBe(
-      '[系统] 没有 agent 服务，请检查插件配置，或用指令 doctor 查看原因。',
+      '[系统] agent 服务这会儿不在，或还在重载，这句没有处理，稍后再说一遍；一直这样，用指令 doctor 查看原因。',
     );
   });
 });
