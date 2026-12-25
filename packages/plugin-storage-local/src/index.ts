@@ -777,7 +777,7 @@ async function renewFiles(top: string, renewed: RenewedFile[], signal: AbortSign
 
 /** 另写 path 这个文件一份换上 */
 async function renewFile(path: string, signal: AbortSignal | undefined): Promise<RenewedFile> {
-  const { s, id: was } = await identityOf(path, true);
+  const { s, id } = await identityOf(path, true);
   let now!: LocalItem;
   const file = await openRegular(path);
   try {
@@ -797,7 +797,7 @@ async function renewFile(path: string, signal: AbortSignal | undefined): Promise
   } finally {
     await file.close();
   }
-  return { was, now };
+  return { was: { id, birthtime: s.birthtime.toISOString() }, now };
 }
 
 /** 没做成的一次改动动过没有：删到一半、写到一半的错带着 partial */

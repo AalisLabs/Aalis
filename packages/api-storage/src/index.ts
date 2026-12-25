@@ -168,9 +168,9 @@ export type MutationReader = Pick<LocalFiles, 'lstat' | 'createReadStream'>;
  */
 export type MutationOutcome = 'done' | 'undone' | 'partial';
 
-/** 移动时另写了一份换上的一个普通文件（见 {@link LocalFiles.move}）：was 是原来的编号，now 是换上的，path 是它此刻在哪 */
+/** 移动时另写了一份换上的一个普通文件（见 {@link LocalFiles.move}）：was 是原来那一份的，now 是换上的，path 是它此刻在哪 */
 export interface RenewedFile {
-  readonly was: string;
+  readonly was: Pick<LocalItem, 'id' | 'birthtime'>;
   readonly now: LocalItem;
 }
 
