@@ -758,22 +758,6 @@ it('停用的一次性任务按页面原值编辑只改正文，仍停用且未�
   expect(messages).toEqual([]);
 });
 
-it.each([
-  '3',
-  -1,
-  0.5,
-  Number.MAX_SAFE_INTEGER + 1,
-  null,
-])('显式非法的删除代数 %j 阻止整份存档加载和写入', async targetGeneration => {
-  const original = JSON.stringify({ jobs: [{ ...basic, runAt: soon, targetGeneration }], onceFired: {} });
-  const { svc, mem, messages, pages } = await boot([], memoryStorage({ [path]: original }));
-  expect(pages.notices().map(n => n.id)).toContain('jobs-load');
-  svc.addJob({ ...basic, name: 'another', interval: 5 });
-  await vi.advanceTimersByTimeAsync(1100);
-  expect(messages).toEqual([]);
-  expect(mem.files.get(path)).toBe(original);
-});
-
 it.each(['bad-date', '1', [soon]])('执行记录中有无效时间 %s 时保留原文件且不补发', async at => {
   const original = JSON.stringify({ jobs: [], onceFired: { probe: at } });
   const { mem, messages } = await boot([{ ...basic, runAt: soon }], memoryStorage({ [path]: original }));
@@ -1078,31 +1062,6 @@ it.each(['写入期间', '开始事件中'])('静态任务记账%s永久删除�
   expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual({ other: soon });
 });
 
-it.each(['写入期间', '开始事件中'])('动态任务在%s发现目标已换代，保留同名静态任务的执行记录', async when => {
-  const onceFired = { [basic.name]: soon };
-  const mem = memoryStorage({ [path]: JSON.stringify({ jobs: [], onceFired }) });
-  const { app, svc, host, messages } = await boot([], mem);
-  svc.addJob({ ...basic, runAt: soon });
-  const sessions = host.services.use.get(sessionManager);
-  if (!sessions) throw new Error('会话管理未激活');
-  const generation = vi.spyOn(sessions, 'generationOf');
-  if (when === '开始事件中') {
-    host.events.use.on('scheduler:job:start', () => {
-      generation.mockReturnValue(1);
-    });
-  }
-  await vi.advanceTimersByTimeAsync(0);
-  const write = vi.spyOn(mem.service, 'writeFile');
-  const running = svc.triggerJob(basic.name);
-  if (when === '写入期间') generation.mockReturnValue(1);
-  expect(await running).toBe(false);
-  await app.plugins.reload(schedulerPlugin.name);
-  expect(messages).toEqual([]);
-  // 记账移除动态任务和清理失效目标各写一次，不为同名静态任务另写。
-  expect(write).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(mem.files.get(path) ?? '{}')).toEqual({ jobs: [], onceFired });
-});
-
 it.each([
   ['  ', '5', basic.name],
   [basic.name, '1e400', 'other'],
@@ -1147,20 +1106,6 @@ it('删除工具找不到任务时说明原因并保留其他任务的状态', a
   const result = await handlers.get('scheduler_remove_job')!({ name: 'missing' }, toolContext({ sessionId: 's' }));
   expect(JSON.parse(String(result))).toEqual({ error: '任务不存在' });
   expect(svc.getJobs()).toMatchObject([{ name: basic.name, paused: false }]);
-});
-
-it('手动重跑已完成的静态任务时删除目标，保留上一次投递的记录', async () => {
-  const { app, host, svc, mem, messages } = await boot([{ ...basic, sessionId: generatedId, runAt: soon }]);
-  expect(await svc.triggerJob(basic.name)).toBe(true);
-  const write = vi.spyOn(mem.service, 'writeFile');
-  host.events.use.on('scheduler:job:start', async () => {
-    await app.bind({ sessionManager }).sessionManager.use.deleteSession(generatedId);
-  });
-  expect(await svc.triggerJob(basic.name)).toBe(false);
-  await app.plugins.reload(schedulerPlugin.name);
-  expect(messages).toEqual(['first']);
-  expect(write).not.toHaveBeenCalled();
-  expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual({ [basic.name]: soon });
 });
 
 it('服务按固定间隔调度 @every，保留调用方传入的表达式', async () => {

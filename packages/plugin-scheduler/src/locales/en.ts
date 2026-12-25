@@ -79,9 +79,7 @@ export default defineLocale<Source>()({
   jobMissing: 'Task {name} does not exist',
   triggerNow: 'Run now',
   jobRunning: 'Task {name} is running, so it was not triggered again',
-  targetDeletedTrigger: 'The target session of task {name} has been deleted, so it did not run',
-  targetDeletedDropped:
-    'The target session of task {name} has been deleted, so it did not run and the task has been deleted',
+  targetMissingTrigger: 'The target session of task {name} cannot be found right now, so it did not run',
   triggered: 'Ran {name}',
   pause: 'Pause',
   oneShotRunning: 'One-time task {name} is running and cannot be edited',
@@ -118,7 +116,7 @@ export default defineLocale<Source>()({
   statusRunning: 'Running',
   statusUnscheduled: 'Not scheduled',
   statusReady: 'Ready',
-  targetDeleted: 'Target session deleted',
+  targetMissing: 'Target session not found',
   jobHandedOver: 'Sent to the session',
   badShape:
     'The persisted task file has the wrong structure: it must be an object whose jobs is an array of tasks and whose onceFired maps task names to run times',
@@ -131,16 +129,16 @@ export default defineLocale<Source>()({
   unscheduledInConfig:
     "Fix this task's scheduling method or timeZone in the configuration file; it takes effect once saved. Reason: {error}",
   unscheduledOnPage: 'Edit this task on the scheduled task page, fix its scheduling method and save. Reason: {error}',
-  targetDeletedTitle: 'The target session of scheduled task “{name}” has been deleted, so it will not run',
-  targetDeletedDetail:
-    "Session {sessionId} has been deleted and will not come back. Change this task's target session in the configuration file; it takes effect once saved.",
+  targetMissingTitle: 'The target session of scheduled task “{name}” cannot be found, so it does not run when due',
+  targetMissingDetail:
+    "Session {sessionId} cannot be found right now. If it was deleted, change this task's target session in the configuration file; it takes effect once saved. If sessions are now stored elsewhere, the task runs as usual once you switch back.",
   duplicateStatic: 'Task “{name}” at jobs[{index}] was skipped because an earlier task has the same name',
   badPeopleTitle: 'Scheduled task “{name}” was not loaded: its run-as identity is malformed',
   badPeopleDetail:
     "In the configuration file, write each entry of this task's people as “platform:user ID” (neither part empty), or delete people (to run as the owner); it takes effect once saved.",
   fromConfig: 'Task “{name}” comes from the configuration file; change it there',
   disposed: 'The scheduler service has been closed, so task {name} was not accepted',
-  targetRetired: 'Session {sessionId} has been deleted and will not come back: choose another target session',
+  targetNotFound: 'Session {sessionId} cannot be found: choose another target session',
   jobSaved: 'Saved task {name}',
   notPersisted:
     'only effective for this run, not written to {uri}: it could not be read; see Needs attention for how to fix it',
