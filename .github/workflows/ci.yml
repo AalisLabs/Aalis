@@ -94,6 +94,12 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # 动图与视频的抽帧测试经真的 ffmpeg
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Build (produce dist for runtime imports)
         run: pnpm -r build
 
