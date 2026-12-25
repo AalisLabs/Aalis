@@ -3,7 +3,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
 import type { SessionMethodResult } from '../../packages/api-session-protocol/src/index.js';
-import { type App, config, definePlugin, hostConfig, optional } from '../../packages/core/src/index.js';
+import { type App, config, definePlugin, optional } from '../../packages/core/src/index.js';
 import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { ALL, modelPlugin } from '../fixtures/session-settings.js';

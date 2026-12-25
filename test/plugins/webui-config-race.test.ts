@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { expect, it, onTestFinished } from 'vitest';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
+import { hostConfig } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { hostedApp, tempConfig } from '../fixtures/app.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';

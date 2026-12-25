@@ -2,8 +2,21 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
-import type { DependencyNode, MarketplacePackage, MarketplaceUpdatesResponse, PackageCategory, SystemComponent } from '@aalis/api-webui';
-import { declaredProvidesOf, liveSeats, type Logger, type PluginManagerService, type PluginStatusEntry, type Services, type ServiceSelection } from '@aalis/core';
+import type {
+  DependencyNode,
+  MarketplacePackage,
+  MarketplaceUpdatesResponse,
+  PackageCategory,
+  SystemComponent,
+} from '@aalis/api-webui';
+import {
+  type Logger,
+  liveSeats,
+  type PluginManagerService,
+  type PluginStatusEntry,
+  type ServiceSelection,
+  type Services,
+} from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import {
   classifyDepSpec,

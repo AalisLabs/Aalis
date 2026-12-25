@@ -47,7 +47,18 @@ import { type SessionFieldReader, sessionFields } from '@aalis/api-session-setti
 import { storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import type { OptionItem } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, pluginsService, provide, services } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  logger,
+  optional,
+  ownHostConfig,
+  pluginsService,
+  provide,
+  services,
+} from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { asText, TextError, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
 import type { FromTurn, IncomingMessage, Message } from '@aalis/schema-message';

@@ -683,6 +683,7 @@ describe('install（只有一条路径：写根依赖）', () => {
           }),
       },
       store,
+      NO_CONFIG_SYNC,
     );
     deps.pluginStatus = () => app.plugins.getStatus();
     deps.loaded = discovery.loaded;

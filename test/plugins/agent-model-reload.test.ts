@@ -4,7 +4,6 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import {
   type ChatModelRequest,
   entryIdOf,
@@ -16,7 +15,7 @@ import {
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
-import { type App, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
+import { type App, definePlugin, hostConfig, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';

@@ -1,5 +1,5 @@
 import type { PluginManagerService } from '@aalis/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type App,
   type ConfigDocument,
@@ -189,9 +189,11 @@ describe('DELETE /api/plugins/:instanceId/leftover', () => {
     });
     const removing = w.removeLeftover('gone');
     expect((await w.scan()).status).toBe(200);
-    expect((await w.configure('gone', { url: 'ws://new' })).status).toBe(200);
+    const configuring = w.configure('gone', { url: 'ws://new' });
+    await vi.waitFor(() => expect(w.doc.getPluginConfig('gone')).toEqual({ url: 'ws://new' }));
     fail(new Error('磁盘满了'));
     expect((await removing).status).toBe(500);
+    expect((await configuring).status).toBe(200);
     expect(w.doc.getPluginConfig('gone')).toEqual({ url: 'ws://new' });
     expect(w.doc.isPluginDisabled('gone')).toBe(false);
   });
@@ -222,11 +224,14 @@ describe('DELETE /api/plugins/:instanceId/leftover', () => {
   it('原来没停用、等落盘期间扫描装上并停用了它，随后落盘失败：保持停用，不被盖成启用', async () => {
     const w = await world();
     w.doc.setPluginEnabled('gone', true);
+    let disabling!: ReturnType<typeof w.disable>;
     const removed = await failedWhile(w, async () => {
       expect((await w.scan()).status).toBe(200);
-      expect((await w.disable('gone')).status).toBe(200);
+      disabling = w.disable('gone');
+      await vi.waitFor(() => expect(w.doc.isPluginDisabled('gone')).toBe(true));
     });
     expect(removed.status).toBe(500);
+    expect((await disabling).status).toBe(200);
     expect(w.doc.isPluginDisabled('gone')).toBe(true);
     expect(Object.hasOwn(w.doc.get('plugins'), 'gone')).toBe(false);
     expect(w.pm.getPlugin('gone')?.state).toBe('disabled');

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { declaresPlugin } from '../../packages/api-plugin-source/src/index.js';
 import type { SystemComponent } from '../../packages/api-webui/src/index.js';
+import { declaresPlugin } from '../../packages/core/src/index.js';
 import { nonMarketKind } from '../../packages/plugin-package-manager/src/index.js';
 import {
   augmentInstalled,

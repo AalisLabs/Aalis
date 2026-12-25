@@ -4,7 +4,7 @@ import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { memory, type MemoryService, recentBefore, visibleText } from '@aalis/api-memory';
+import { type MemoryService, memory, recentBefore, visibleText } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的键类型
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
 import { accessOf, SESSIONS_PARAM, sessionManager, sessionsToSearch, sessionTreeOf } from '@aalis/api-session-manager';
@@ -12,7 +12,16 @@ import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { type VectorSearchResult, vectorstore } from '@aalis/api-vectorstore';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, type ServiceSelection } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  logger,
+  optional,
+  ownHostConfig,
+  type ServiceSelection,
+} from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';

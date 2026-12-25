@@ -112,11 +112,11 @@ plugin-gateway 入站相位链（任一相位吞掉即终止，消息不交给 A
   │     └─ 全部通过 → defaultAction() 把这条记成处理完
   │
   ├─ 2. buildMessages()
-  │     └─ [系统提示词] + [历史消息(≤50)] + [这一轮的输入（可以有几条）]
+  │     └─ [系统提示词] + [历史消息] + [这一轮的输入（可以有几条）]
   │
   ├─ 3. 组装 agent:prompt 贡献 → 物化为带归属标识的 system 块
-  │     ├─ plugin-memory-vector / memory-summary: 语义记忆、摘要（context 槽）
-  │     ├─ plugin-user-profile / user-relation: 档案、关系（identity 槽）
+  │     ├─ plugin-memory-summary: 摘要（context 槽）
+  │     ├─ plugin-memory-vector / user-profile / user-relation: 语义记忆、档案、关系（turn-context 槽）
   │     └─ plugin-skills: 技能清单与已激活正文（knowledge 槽）
   │
   ├─ 4. hooks.use.run('agent:llm:before') ← 拦截者审已成型的 messages
@@ -472,27 +472,6 @@ core 自己不发事件。
 
 ## 向量语义记忆
 
-### 索引流程
-
-以会话历史为准：真人说的话（定稿之后）与助手对外可见的回复都收。存档与记忆的事件只告诉插件哪里变了，正文从历史里读；停下、失败与崩溃之后怎样补，见 [plugin-memory-vector](plugins/plugin-memory-vector.md#停下与崩溃之后追上)。
-
-```
-message-archive:written → memory.readEntries → vectorstore.list 核对 → embedding.embed → vectorstore.add(vector, metadata)
-```
-
-### 检索与注入
-
-检索通过 `agent:prompt` 贡献（context 槽）完成，非独立 hook、无优先级数字；token 干跑（dryRun）跳过真实检索。
-
-```
-agent:prompt 贡献 (context 槽):
-  1. 提取最后一条用户消息
-  2. embedding.embed(query)
-  3. vectorstore.search(queryVector, topK*4)  ← 粗召回
-  4. 阈值过滤 + 跨会话模式过滤
-  5. 时间加权重排：
-     finalScore = (1-timeWeight) * semanticScore + timeWeight * recencyScore
-     recencyScore = exp(-0.1 * daysSince)
-  6. 取前 topK，扩展上下文窗口并去重
-  7. 物化为 system 块（带日期和来源标注）
-```
+对方的发言与她对外可见的回复都建索引，宿主通知与内部注入不建。每一轮组装请求时按这一轮的输入检索，按相似度与时间加权排序，
+取前几条连同前后的消息放进 `turn-context` 槽，已经在上文里的不重复带出。流程与各项设置见
+[plugin-memory-vector](plugins/plugin-memory-vector.md)。

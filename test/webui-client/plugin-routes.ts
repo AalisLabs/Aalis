@@ -1,6 +1,5 @@
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import type { PluginListResponse } from '../../packages/api-webui/src/index.js';
-import { type App, pluginsService, services } from '../../packages/core/src/index.js';
+import { type App, hostConfig, pluginsService, services } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';

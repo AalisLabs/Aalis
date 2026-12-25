@@ -1,14 +1,12 @@
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
 import { packageManager } from '../../packages/api-package-manager/src/index.js';
-import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
-import { definePlugin, provide, services } from '../../packages/core/src/index.js';
+import { definePlugin, hostRestart, pluginSource, provide, services } from '../../packages/core/src/index.js';
 import { createPluginDiscovery } from '../../packages/core/src/plugin-discovery.js';
 import pm from '../../packages/plugin-package-manager/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import { hostedApp } from '../fixtures/app.js';
+import { hostedApp, NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { fileBytes, marketFileCommand } from '../fixtures/package-manager.js';
 
@@ -106,6 +104,7 @@ async function boot(
       },
     },
     store,
+    NO_CONFIG_SYNC,
   );
   host.provide.use(pluginSource, discovery);
   await discovery.loadAll();

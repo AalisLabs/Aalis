@@ -14,8 +14,23 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
-import { BUILTIN_THEMES, DEFAULT_THEMES, type FrameClient, type PageHandle, type TableRow, type ThemeToken, webuiServer } from '../../packages/api-webui/src/index.js';
-import { config, type ConfigDocument, definePlugin, hostConfig, logger, type PluginDefinition } from '../../packages/core/src/index.js';
+import {
+  BUILTIN_THEMES,
+  DEFAULT_THEMES,
+  type FrameClient,
+  type PageHandle,
+  type TableRow,
+  type ThemeToken,
+  webuiServer,
+} from '../../packages/api-webui/src/index.js';
+import {
+  type ConfigDocument,
+  config,
+  definePlugin,
+  hostConfig,
+  logger,
+  type PluginDefinition,
+} from '../../packages/core/src/index.js';
 import { generate } from '../../packages/create-aalis-plugin/src/cli.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';

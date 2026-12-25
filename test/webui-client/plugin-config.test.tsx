@@ -2,7 +2,7 @@
 import type { ConfigSchema } from '@aalis/schema-config';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type App, config, definePlugin, hostConfig } from '../../packages/core/src/index.js';
+import { type App, config, definePlugin } from '../../packages/core/src/index.js';
 import { linesExpressible } from '../../packages/plugin-webui-client/src/settings/FieldInput.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';

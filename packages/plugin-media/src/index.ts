@@ -14,7 +14,7 @@ import { contributions } from '@aalis/api-contributions';
 import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { llm, LLMCapabilities, MODEL_REF_TEXT } from '@aalis/api-llm';
+import { LLMCapabilities, llm, MODEL_REF_TEXT } from '@aalis/api-llm';
 import { media, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';

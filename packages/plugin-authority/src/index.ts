@@ -13,7 +13,16 @@ import { storage as storageService } from '@aalis/api-storage';
 import { APPROVAL_PARAM, tools as toolsService } from '@aalis/api-tools';
 import { archiveSwallowed } from '@aalis/api-trigger';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
-import { type BoundOf, definePlugin, type HostConfig, hostConfig, lifecycle, logger, optional, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  definePlugin,
+  type HostConfig,
+  hostConfig,
+  lifecycle,
+  logger,
+  optional,
+  provide,
+} from '@aalis/core';
 import { isUnsafeConfigKey, readFieldValue, type WireSchemaField } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { arrivalTag, onePerson, sameIdentity } from '@aalis/schema-message';
