@@ -52,9 +52,10 @@ function commandResult(
 ): Promise<string>;
 
 /** 把一条命令交给系统的 shell，交回的展开进要起的命令 */
-function shellCommand(command: string, cwd: string): Pick<SandboxCommand, 'cmd' | 'args' | 'cwd' | 'env' | 'verbatim'>;
+function shellCommand(command: string, cwd: string, platform: HostPlatform): Pick<SandboxCommand, 'cmd' | 'args' | 'cwd' | 'env' | 'verbatim'>;
 /** 基础环境叠上命令另加的 */
 function overlayEnv(
+  platform: HostPlatform,
   base: Readonly<Record<string, string>>,
   extra?: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined>;
@@ -73,7 +74,7 @@ function overlayEnv(
   - 经沙箱起的带上 `approveCreated`：沙箱交来新出现、换掉或删掉了的受保护路径时，按申请写这些路径本身再交一次判定（同一个 `approve`；是链接的不按它指到的地方判），卡上另写明它们已经在了，模型没写原因的写「命令结束后才查得出」；没有 `approve` 的不留。只看不写的命令，起它的一方写 `readOnly`（`/diff` 的 git），也就没有新建的要问。
 
 - `commandResult`：跑一条命令、收它的结果，交回给模型的 JSON 文本，跑命令的工具共用（`exec` 与用户工具用它）。`launch` 起命令（含它之前的取目录、`prepareCommand`）；它抛出的是没有执行，回 `{ error }`、没有退出码：`error` 是它抛出的话（等判定时中止的，判定写明是回合停下了还是工具撤回了登记、没有执行），起进程时才发现已中止的写「命令已中止，未执行」。起了的输出边跑边写进 `output`（给了的话），结束后回 `{ exitCode, stdout, stderr }`。有一路超过 `maxOutputSize` 个字，或整份放不进 `resultMaxTokens` 时，两路各给同样多的字，尽量多给：短的给全，长的给开头与末尾，中间写明略去多少字；全文先经 `keep` 留下，怎么取写在 `hint` 里（见 [plugin-tools 的「留下全文」](../plugins/plugin-tools.md#留下全文)）。结果取自进程服务 `wait()` 的累积，它没收全的带 `truncated` 写明这里的末尾不是真的末尾。`signal` 断开时被信号结束的另带 `aborted: true` 与 `message`，中止前已正常退出的按实际退出回报、另带 `note: '调用已中止'`；没中止而被信号结束的 `note` 写明是哪个信号。
-- `shellCommand`：模型或用户写的一整条命令，要在 `cwd` 里执行时怎么交给系统的 shell，`exec` 与用户工具用它。macOS、Linux 上是 `/bin/sh -c`。Windows 上是 `cmd`：引号、`%`、`!` 原样，代码页换成 UTF-8，命令与 Python 的输出都按 UTF-8 出；`cmd` 一次只执行一行，太长的什么都不执行，`cwd` 在网络位置（`\\` 开头）的改到系统目录里执行，退出码都看不出来，所以多行的、长到一行放不下的（约八千个字符）与 `cwd` 在网络位置的抛错。交回的 `env` 里有它要的几项，自己另加的环境变量合在一起给。
+- `shellCommand`：模型或用户写的一整条命令，要在 `cwd` 里执行时怎么交给系统的 shell，`exec` 与用户工具用它；`platform` 取凭据的。macOS、Linux 上是 `/bin/sh -c`。Windows 上是 `cmd`：引号、`%`、`!` 原样，代码页换成 UTF-8，命令与 Python 的输出都按 UTF-8 出；`cmd` 一次只执行一行，太长的什么都不执行，`cwd` 在网络位置（`\\` 开头）的改到系统目录里执行，退出码都看不出来，所以多行的、长到一行放不下的（约八千个字符）与 `cwd` 在网络位置的抛错。交回的 `env` 里有它要的几项，自己另加的环境变量合在一起给。
 - `overlayEnv`：后端在凭据给的环境上叠命令的 `env` 用它，同名的以命令的为准，值为 `undefined` 的不设；Windows 上变量名不分大小写。
 
 ## 2. 消费方
@@ -86,7 +87,7 @@ const start = await prepareCommand(
   { sandbox: caps.sandbox, proc: caps.process.use },
   { credential, approve: callCtx.approveFor, escape: callCtx.escape },
 );
-const child = await start({ ...shellCommand(command, cwd), signal: callCtx.signal });
+const child = await start({ ...shellCommand(command, cwd, credential.platform), signal: callCtx.signal });
 const result = await child.wait();
 ```
 

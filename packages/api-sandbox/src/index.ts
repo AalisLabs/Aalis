@@ -8,7 +8,7 @@
 
 import { estimateTextTokens, largestFitting } from '@aalis/api-llm';
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';
-import type { ReachCredential, ReachRequest } from '@aalis/api-reach';
+import type { HostPlatform, ReachCredential, ReachRequest } from '@aalis/api-reach';
 import type { SandboxEscape, ToolCallContext } from '@aalis/api-tools';
 import { defineService, type ServiceSelection } from '@aalis/core';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
@@ -73,13 +73,14 @@ const CMD_MAX = 8170;
  * 把一条要在 cwd 里执行的命令交给系统的 shell。Windows 上外面一层 cmd 把代码页换成 UTF-8，里面一层才执行命令：cmd 起来时定下它的提示用
  * 哪种编码，系统缺省的（如 GBK）读出来是乱码。命令经环境变量交进去：延迟展开（!…!）出来的内容不再当作语法，命令里的引号、& 与 % 只由里面
  * 一层解释，与直接交给它一样。Python 的输出不看代码页，另用环境变量定成 UTF-8。cmd 只执行第一行，太长的什么都不跑，cwd 在网络位置（两条
- * 反斜杠开头）时改到系统目录里执行，退出码都照给：这几种抛错
+ * 反斜杠开头）时改到系统目录里执行，退出码都照给：这几种抛错。platform 是命令跑在哪种系统上，取凭据的
  */
 export function shellCommand(
   command: string,
   cwd: string,
+  platform: HostPlatform,
 ): Pick<LaunchCommand, 'cmd' | 'args' | 'cwd' | 'env' | 'verbatim'> {
-  if (process.platform !== 'win32') return { cmd: '/bin/sh', args: ['-c', command], cwd };
+  if (platform !== 'win32') return { cmd: '/bin/sh', args: ['-c', command], cwd };
   const line = command.trim();
   if (/[\r\n]/.test(line) || line.length > CMD_MAX)
     throw new Error(
@@ -176,7 +177,7 @@ export async function prepareCommand(
     if (credential.exec !== 'sandbox' || hostApproved)
       return services.proc.spawn(command.cmd, command.args, {
         cwd: command.cwd,
-        env: overlayEnv(await credential.processEnv('host'), command.env),
+        env: overlayEnv(credential.platform, await credential.processEnv('host'), command.env),
         signal: command.signal,
         verbatim: command.verbatim,
       });
@@ -185,23 +186,26 @@ export async function prepareCommand(
     return offline === undefined ? handle : noted(handle, () => `[这条命令没联网：${offline}]`);
   };
   return async command => {
-    const { limits } = credential;
+    const { limits, platform } = credential;
     if (!limits) return spawn(command);
     const late = new AbortController();
     const signal = command.signal ? AbortSignal.any([command.signal, late.signal]) : late.signal;
     // 一次只设一项：dash 不收一条里写两项。文件大小按块算，macOS 的 sh 一块 1024 字节，别的系统照 POSIX 是 512 字节
-    const blocks = Math.floor(limits.bytes / (process.platform === 'darwin' ? 1024 : 512));
+    const blocks = Math.floor(limits.bytes / (platform === 'darwin' ? 1024 : 512));
     const rlimits = `ulimit -t ${limits.cpuSeconds} && ulimit -f ${blocks} && exec "$0" "$@"`;
-    let timer: NodeJS.Timeout | undefined;
+    let ended = false;
     const handle = await spawn(
-      process.platform === 'win32'
+      platform === 'win32'
         ? { ...command, signal }
         : { ...command, cmd: '/bin/sh', args: ['-c', rlimits, command.cmd, ...command.args], signal },
-      () => clearTimeout(timer),
+      () => {
+        ended = true;
+      },
     );
     // 起来了才开始算：沙箱起它之前要在盘上找路径，隔一阵的头一条可以要几秒到几十秒
-    timer = setTimeout(() => late.abort(), limits.seconds * 1000);
-    timer.unref();
+    AbortSignal.timeout(limits.seconds * 1000).addEventListener('abort', () => {
+      if (!ended) late.abort();
+    });
     // 到了时长上限、调用方自己没先中止的：命令自己接住停止信号照常退出的也写明
     return noted(handle, () =>
       late.signal.aborted && !command.signal?.aborted
@@ -216,10 +220,11 @@ export async function prepareCommand(
  * 时起进程只取其中一个，不一定是 extra 的。extra 里值为 undefined 的照样留着，进程服务起进程时不设它
  */
 export function overlayEnv(
+  platform: HostPlatform,
   base: Readonly<Record<string, string>>,
   extra: Readonly<Record<string, string | undefined>> = {},
 ): Record<string, string | undefined> {
-  const fold = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name);
+  const fold = (name: string) => (platform === 'win32' ? name.toUpperCase() : name);
   const names = new Set(Object.keys(extra).map(fold));
   return { ...Object.fromEntries(Object.entries(base).filter(([name]) => !names.has(fold(name)))), ...extra };
 }

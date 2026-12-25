@@ -92,7 +92,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         async () => {
           const local = await localCall(config, callCtx);
           const cwd = local.credential.at(args.cwd as string | undefined);
-          const shell = shellCommand(command, cwd);
+          const shell = shellCommand(command, cwd, local.credential.platform);
           logger.debug(`exec: ${command} (cwd: ${cwd})`);
           // 中止（前台时随回合，转后台之后随停止、撤回与停用）经 signal 按进程组停掉命令；已中止时起进程抛出
           const start = await prepareCommand(

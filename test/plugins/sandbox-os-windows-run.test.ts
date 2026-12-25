@@ -269,6 +269,7 @@ async function run(
 ) {
   const credential = Object.defineProperty(
     {
+      platform: 'win32',
       sandboxPolicy: typeof p === 'function' ? p : () => p,
       processEnv: async () => ({ PATH: '', TMPDIR: T, ...env }),
       sessionTmp: T,

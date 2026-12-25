@@ -160,7 +160,7 @@ class OsSandbox implements SandboxService {
     // 工具链目录只按凭据给的 PATH 算：命令另加的环境变量不放宽读的范围
     const { write, dirs } = policyOf(command);
     const toolchain = await toolchainDirs(given.PATH, [...write, ...dirs]);
-    const env = overlayEnv(given, extra);
+    const env = overlayEnv(credential.platform, given, extra);
     const signal = caller ? AbortSignal.any([caller, this.activation]) : this.activation;
     if (this.located) return this.located.spawn({ command, env, PATH: given.PATH, toolchain, signal });
     // 策略在起进程的同一拍取：等环境的期间改了档位，按改过的

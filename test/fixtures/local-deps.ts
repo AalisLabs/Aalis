@@ -17,6 +17,7 @@ export function localDeps(home: string, files: Partial<LocalFiles> = {}): LocalD
   const forCall = async ({ sessionId }: { sessionId: string }) => {
     const cwd = dirs.get(sessionId) ?? home;
     return {
+      platform: process.platform,
       exec: 'host',
       home,
       cwd,

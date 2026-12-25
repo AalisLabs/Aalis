@@ -105,15 +105,29 @@ export type PathMatcher =
  */
 export type PathRule = PathMatcher & { readonly except?: readonly PathMatcher[]; readonly byName?: true };
 
+/** 主机的操作系统，取值同 Node 的 `process.platform` */
+export type HostPlatform =
+  | 'aix'
+  | 'android'
+  | 'cygwin'
+  | 'darwin'
+  | 'freebsd'
+  | 'haiku'
+  | 'linux'
+  | 'netbsd'
+  | 'openbsd'
+  | 'sunos'
+  | 'win32';
+
 /** 路径落在这条规则里：命中它、且不在它的例外里 */
-export function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): boolean {
+export function matchesRule(rule: PathRule, path: string, platform: HostPlatform): boolean {
   return hit(rule, path, platform) && !excepted(rule, path, platform);
 }
 
-const excepted = (rule: PathRule, path: string, platform: NodeJS.Platform) =>
+const excepted = (rule: PathRule, path: string, platform: HostPlatform) =>
   rule.except?.some(matcher => hit(matcher, path, platform)) ?? false;
 
-function hit(matcher: PathMatcher, path: string, platform: NodeJS.Platform): boolean {
+function hit(matcher: PathMatcher, path: string, platform: HostPlatform): boolean {
   const key = keyOf(path, platform);
   // 点号也中换行：沙箱里的点号中任一个字节，名字里带换行的路径两边才对得上
   const matches = (source: string, text: string) => new RegExp(source, foldsCase(platform) ? 'si' : 's').test(text);
@@ -130,7 +144,7 @@ function below(root: string, key: string): string | undefined {
 }
 
 /** 这个平台上比路径不分大小写，先按 {@link foldPath} 折叠再比（macOS 与 Windows 的卷默认不分） */
-export function foldsCase(platform: NodeJS.Platform): boolean {
+export function foldsCase(platform: HostPlatform): boolean {
   return platform === 'darwin' || platform === 'win32';
 }
 
@@ -147,7 +161,7 @@ export function sourceOf(matcher: PathMatcher, written = (dir: string) => dir): 
  * 中不中 rules 里的一条，同逐条 {@link matchesRule}，判很多路径时用它：正则先编好，路径只折叠一次。多数路径一条都不中，合成一条先筛；
  * 筛到的再分开判，例外只免它自己那一条
  */
-export function matching(rules: readonly PathRule[], platform: NodeJS.Platform): (path: string) => boolean {
+export function matching(rules: readonly PathRule[], platform: HostPlatform): (path: string) => boolean {
   const keyed = (path: string) => keyOf(path, platform);
   const anyOf = (matchers: readonly PathMatcher[]): ((key: string) => boolean) => {
     if (matchers.length === 0) return () => false;
@@ -164,8 +178,8 @@ export function matching(rules: readonly PathRule[], platform: NodeJS.Platform):
   };
 }
 
-const slash = (path: string, platform: NodeJS.Platform) => (platform === 'win32' ? path.replaceAll('\\', '/') : path);
-const keyOf = (path: string, platform: NodeJS.Platform) =>
+const slash = (path: string, platform: HostPlatform) => (platform === 'win32' ? path.replaceAll('\\', '/') : path);
+const keyOf = (path: string, platform: HostPlatform) =>
   foldsCase(platform) ? foldPath(slash(path, platform)) : slash(path, platform);
 
 /**
@@ -181,7 +195,7 @@ export function foldPath(path: string): string {
 }
 
 export interface ProtectedLists {
-  readonly platform: NodeJS.Platform;
+  readonly platform: HostPlatform;
   /**
    * 读写都要批的：命令在沙箱里跑的档位读写它都要问，沙箱里读写不了；在宿主上执行的命令（命令在宿主上跑的档位，以及批准过的
    * 宿主执行）约束不到
@@ -256,7 +270,7 @@ function leadingRests(rest: string): string[] {
  * 整个换掉 path 就换掉了 rule 管的那一截：rule 写成具体位置（按名字匹配的、整条正则的不算），path 不在它的例外里，是具体路径
  * 或目录加余下一截的那个目录本身或它的上级，或是余下一截开头整段的几级之一（{@link leadingRests}）
  */
-function holds(rule: PathRule, path: string, platform: NodeJS.Platform): boolean {
+function holds(rule: PathRule, path: string, platform: HostPlatform): boolean {
   if (rule.byName || 'pattern' in rule || excepted(rule, path, platform)) return false;
   if (hit({ path }, 'path' in rule ? rule.path : rule.under, platform)) return true;
   return 'under' in rule && leadingRests(rule.rest).some(rest => hit({ under: rule.under, rest }, path, platform));
@@ -274,7 +288,7 @@ export function ancestorsOf(path: string): string[] {
  * 里面照写（根目录改不了名、删不掉，不给）。具体的几级（规则的具体路径的上级，目录加余下一截的那个目录与它的上级）只给在可写的根 write 里、不在规则的例外里
  * 的，根外本来写不了；余下一截开头整段的几级照给，带着规则的例外
  */
-function holdersIn(rules: readonly PathRule[], write: readonly string[], platform: NodeJS.Platform): PathRule[] {
+function holdersIn(rules: readonly PathRule[], write: readonly string[], platform: HostPlatform): PathRule[] {
   const holders = new Map<string, PathRule>();
   const add = (holder: PathRule) => holders.set(JSON.stringify(holder), holder);
   for (const rule of rules) {
@@ -700,6 +714,8 @@ export type ReachVerdict = { readonly allowed: true } | { readonly allowed: fals
  */
 export interface ReachCredential {
   readonly [REACH_CREDENTIAL]: true;
+  /** 命令跑在哪种系统上：起命令的照它选 shell、比环境变量名 */
+  readonly platform: HostPlatform;
   /** 命令此刻在哪执行；none 即没有本地效果 */
   readonly exec: 'none' | 'sandbox' | 'host';
   /** 场所的主目录；签发时没有本地效果的不带 */

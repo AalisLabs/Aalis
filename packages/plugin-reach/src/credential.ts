@@ -76,6 +76,7 @@ export function issueCredential(
   const canonicalOf = async (request: ReachRequest): Promise<ReachRequest> =>
     'path' in request ? { ...request, path: await judgedPath(request.path, request.whole) } : request;
   const credential: Omit<ReachCredential, typeof REACH_CREDENTIAL> = {
+    platform: process.platform,
     get exec() {
       return now().exec;
     },

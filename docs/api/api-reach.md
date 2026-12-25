@@ -147,17 +147,19 @@ type PathMatcher =
 type PathRule = PathMatcher & { except?: readonly PathMatcher[]; byName?: true }; // byName：按名字匹配写的
 
 interface ProtectedLists {
-  platform: NodeJS.Platform;
+  platform: HostPlatform;
   guardReadWrite: readonly PathRule[]; // 读写都要批的
   guardWrite: readonly PathRule[];     // 只有写要批的
 }
 
 const GIT_DIR_LANDING: string; // git 目录里写了就会被执行或读作配置的地方，接在 git 目录后面的正则
 function withRealRoots(lists: ProtectedLists, realOf: (path: string) => string | undefined): ProtectedLists;
-function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): boolean;
-function matching(rules: readonly PathRule[], platform: NodeJS.Platform): (path: string) => boolean; // 同逐条 matchesRule，判很多路径时用
+type HostPlatform = // 主机的操作系统，取值同 Node 的 process.platform
+  'aix' | 'android' | 'cygwin' | 'darwin' | 'freebsd' | 'haiku' | 'linux' | 'netbsd' | 'openbsd' | 'sunos' | 'win32';
+function matchesRule(rule: PathRule, path: string, platform: HostPlatform): boolean;
+function matching(rules: readonly PathRule[], platform: HostPlatform): (path: string) => boolean; // 同逐条 matchesRule，判很多路径时用
 function sourceOf(matcher: PathMatcher, written?: (dir: string) => string): string; // 去掉例外后的正则源码，给沙箱的生成器
-function foldsCase(platform: NodeJS.Platform): boolean; // macOS 与 Windows 为真：比路径不分大小写，先折叠
+function foldsCase(platform: HostPlatform): boolean; // macOS 与 Windows 为真：比路径不分大小写，先折叠
 function foldPath(path: string): string;   // 按不分大小写的文件系统认作同名的规则折叠
 function ancestorsOf(path: string): string[]; // 各级上级，由近到远；不含它自己与根目录
 function stagedName(): string;             // 整份写的临时文件的名字：先写它再改名换上，macOS 上沙箱里的命令碰不得它
@@ -224,6 +226,7 @@ const REACH_CREDENTIAL: unique symbol; // Symbol.for('@aalis/api-reach/credentia
 
 interface ReachCredential {
   readonly [REACH_CREDENTIAL]: true;          // 不可枚举
+  readonly platform: HostPlatform; // 命令跑在哪种系统上：起命令的照它选 shell、比环境变量名
   readonly exec: 'none' | 'sandbox' | 'host';
   readonly home?: string;    // 场所的主目录
   readonly sessionTmp?: string; // 本会话临时区

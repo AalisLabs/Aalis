@@ -33,15 +33,7 @@ const DEBTS: Record<string, Record<string, number>> = {
     'Stream.Duplex': 2,
   },
   'api-process': { '"node:stream"': 1, NodeJS: 2, 'NodeJS.Signals': 2, 'Stream.Duplex': 2, 'Stream.Readable': 3 },
-  'api-reach': { NodeJS: 10, 'NodeJS.Platform': 10 },
-  'api-sandbox': {
-    NodeJS: 1,
-    'NodeJS.Process.platform': 4,
-    'NodeJS.Timeout': 1,
-    'NodeJS.Timeout.unref': 1,
-    'Stream.Readable.on': 1,
-    process: 4,
-  },
+  'api-sandbox': { 'Stream.Readable.on': 1 },
 };
 
 /** 用到的 Web 标准全局。加一个之前，确认浏览器、Node、Deno、Bun 与 Workers 都提供 */

@@ -20,7 +20,6 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { SandboxEscape } from '../../packages/api-tools/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { textLines, toSource } from '../../packages/schema-i18n/src/index.js';
-import { onPlatform } from '../helpers/on-platform.js';
 import { alive } from '../helpers/processes.js';
 
 // ════════════════════════════════════════════════════════════
@@ -37,6 +36,7 @@ const HANDLE = {
 
 function fakes(opts: {
   exec: 'sandbox' | 'host';
+  platform?: ReachCredential['platform'];
   sandbox?: SandboxStatus;
   allowed?: boolean;
   limits?: CommandLimits;
@@ -52,6 +52,7 @@ function fakes(opts: {
     allowed: opts.allowed !== false,
   };
   const fake = {
+    platform: opts.platform ?? process.platform,
     get exec() {
       return state.exec;
     },
@@ -186,10 +187,8 @@ describe('prepareCommand：先交判定，准了再起', () => {
       ['win32', { ZZ_KEEP: '2', ...env }],
       ['linux', { ...base, ...env }],
     ] as const) {
-      const host = fakes({ exec: 'host', env: base });
-      await onPlatform(value, async () =>
-        (await prepareCommand(host.services, { credential: host.credential }))({ ...COMMAND, env }),
-      );
+      const host = fakes({ exec: 'host', env: base, platform: value });
+      await (await prepareCommand(host.services, { credential: host.credential }))({ ...COMMAND, env });
       expect(host.procCalls[0].opts.env).toStrictEqual(expected);
     }
   });

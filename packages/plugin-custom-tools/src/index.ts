@@ -276,7 +276,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       commandResult(
         async () => {
           const credential = await caps.reach.use.forCall(callCtx);
-          const shell = shellCommand(def.command, credential.at(undefined));
+          const shell = shellCommand(def.command, credential.at(undefined), credential.platform);
           const start = await prepareCommand(
             { sandbox: caps.sandbox, proc: caps.process.use },
             { credential, approve: callCtx.approveFor, escape: callCtx.escape },

@@ -25,8 +25,8 @@ it('载入进程服务：Windows 上宿主自己的环境里设上，别的系�
   expect(process.env[SWITCH]).toBe('1');
 });
 
-it('一行命令交给 cmd 时：它自己的环境里也设上（环境可以来自终端，里面没有）', async () => {
-  const { env } = await onPlatform('win32', () => shellCommand('git status', 'D:\\proj'));
+it('一行命令交给 cmd 时：它自己的环境里也设上（环境可以来自终端，里面没有）', () => {
+  const { env } = shellCommand('git status', 'D:\\proj', 'win32');
   expect(env).toMatchObject({ [SWITCH]: '1' });
 });
 
@@ -39,7 +39,7 @@ describe.runIf(process.platform === 'win32')('工作目录里放着同名的程�
   const plant = (name: string) => copyFileSync(`${process.env.SystemRoot}\\System32\\whoami.exe`, join(W, name));
   const run = async (line: string) => {
     const { LocalProcessService } = await load();
-    const { cmd, args, env, ...rest } = shellCommand(line, W);
+    const { cmd, args, env, ...rest } = shellCommand(line, W, 'win32');
     const { [SWITCH]: _, ...own } = process.env;
     return (
       await new LocalProcessService({} as StorageService).spawn(cmd, args, { ...rest, env: { ...own, ...env } }).wait()

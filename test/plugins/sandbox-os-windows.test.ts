@@ -785,7 +785,7 @@ describe.runIf(windows)('MXC 沙箱的环境、网络与进程', () => {
   it('交给系统的 shell 的一条命令：带引号的程序名与参数、中文、管道照常', async () => {
     put(join(W, '一 二', 'argv.mjs'), 'console.log(JSON.stringify(process.argv.slice(2)))');
     const line = `"${NODE}" "一 二\\argv.mjs" "a & b" 中文 && dir /b | findstr .`;
-    expect(await run(policy(), '', shellCommand(line, W))).toMatchObject({
+    expect(await run(policy(), '', shellCommand(line, W, 'win32'))).toMatchObject({
       code: 0,
       stdout: '["a & b","中文"]\n一 二\r\n',
       stderr: '',

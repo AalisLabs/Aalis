@@ -456,6 +456,7 @@ describe('主目录、附加目录与档位', () => {
       'limits',
       'networkUnavailable',
       'permitted',
+      'platform',
       'processEnv',
       'require',
       'sandboxPolicy',
