@@ -463,24 +463,25 @@ export function Market() {
             </>
           ))}
       </Dialog>
-      <VersionDialog
-        pkg={detail}
-        channel={channel}
-        canChoose={!!detail && (detail.installed ? detail.origin === 'registry' : INSTALLABLE.has(detail.category))}
-        busy={busy}
-        onClose={() => setDetail(undefined)}
-        onChoose={version => {
-          if (!detail) return;
-          if (!detail.installed) {
-            setInstalling({ ...detail, version });
-            setDetail(undefined);
-            return;
-          }
-          void applyUpdates([{ name: detail.name, version }]).finally(() =>
-            setDetail(current => (current === detail ? undefined : current)),
-          );
-        }}
-      />
+      {detail && (
+        <VersionDialog
+          pkg={detail}
+          channel={channel}
+          canChoose={detail.installed ? detail.origin === 'registry' : INSTALLABLE.has(detail.category)}
+          busy={busy}
+          onClose={() => setDetail(undefined)}
+          onChoose={version => {
+            if (!detail.installed) {
+              setInstalling({ ...detail, version });
+              setDetail(undefined);
+              return;
+            }
+            void applyUpdates([{ name: detail.name, version }]).finally(() =>
+              setDetail(current => (current === detail ? undefined : current)),
+            );
+          }}
+        />
+      )}
       {uninstalling !== undefined && (
         <UninstallDialog
           size="form"

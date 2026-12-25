@@ -154,7 +154,6 @@ export default defineLocale<Source>()({
   searchStale: 'The npm category index is unavailable; showing an expired snapshot that may be incomplete',
   packageNameInvalid: 'name must be a valid npm package name',
   marketVersionInvalid: 'version must be a valid version number',
-  marketVersionMissing: 'The selected version does not exist',
   marketChannelInvalid: 'channel must be stable, beta or prerelease',
   marketInstallVersionUnavailable:
     'The selected version does not exist on the install registry, is not in the selected channel, or does not upgrade the installed version',

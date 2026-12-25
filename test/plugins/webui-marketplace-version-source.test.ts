@@ -949,7 +949,7 @@ describe('市场的版本来源与安装源一致', () => {
     const detail = (await get('/api/marketplace/versions', { name: 'zz-plugin-c', channel: 'prerelease' })).body as {
       versions: Array<{ version: string; maturity: string; upgradable: boolean }>;
     };
-    expect(detail.versions).toEqual([
+    expect(detail.versions).toMatchObject([
       { version: '2.2.0-alpha.1', maturity: 'alpha', upgradable: true },
       { version: '2.1.0-beta.10', maturity: 'beta', upgradable: true },
       { version: '2.1.0-beta.2', maturity: 'beta', upgradable: true },
@@ -979,31 +979,29 @@ describe('市场的版本来源与安装源一致', () => {
       body: { error: '暂时无法读取安装源的版本信息' },
     });
   });
-  it('只按所选版本返回发布日期、依赖区间与服务声明', async () => {
+  it('每一版带发布日期、依赖区间与服务声明，远端清单里不成形的不给', async () => {
     const { get } = mount(installSource);
-    const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.1.0-beta.10' });
-    expect(reply.status).toBe(200);
-    expect(reply.body).toEqual({
+    const { versions } = (await get('/api/marketplace/versions', { name: 'zz-plugin-c', channel: 'beta' })).body as {
+      versions: Array<{ version: string }>;
+    };
+    expect(versions.find(row => row.version === '2.1.0-beta.10')).toEqual({
       version: '2.1.0-beta.10',
+      maturity: 'beta',
+      upgradable: true,
       publishedAt: '2026-12-07T08:00:00.000Z',
       dependencies: { '@aalis/core': '>=0.2.0 <1.0.0' },
       peerDependencies: { '@aalis/api-network': '>=0.2.0 <1.0.0' },
       optionalDependencies: { 'optional-lib': '^1.0.0' },
       service: { required: ['network'], optional: ['memory'], provides: ['browser'] },
     });
-    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '9.9.9' })).status).toBe(404);
-    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '../bad' })).status).toBe(400);
-    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '../bad' })).body).toEqual({
-      error: 'version 必须是合法版本号',
+    expect(versions.find(row => row.version === '2.0.0')).toEqual({
+      version: '2.0.0',
+      maturity: 'stable',
+      upgradable: true,
+      dependencies: {},
+      peerDependencies: {},
+      optionalDependencies: {},
     });
-    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '9.9.9' })).body).toEqual({
-      error: '所选版本不存在',
-    });
-    const older = (await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.0.0' })).body as Record<
-      string,
-      unknown
-    >;
-    expect(older).toEqual({ version: '2.0.0', dependencies: {}, peerDependencies: {}, optionalDependencies: {} });
   });
   it('安装源不可用时给可读错误，不把故障说成包名无效', async () => {
     const { get } = mount({
@@ -1012,19 +1010,21 @@ describe('市场的版本来源与安装源一致', () => {
       },
       serviceDependents: () => [],
     });
-    const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.0.0' });
+    const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c' });
     expect(reply.status).toBe(503);
     expect(reply.body).toEqual({ error: '暂时无法读取安装源的版本信息' });
   });
-  it('精确版本的依赖区间不静默截断', async () => {
+  it('版本表里的依赖区间不静默截断', async () => {
     const manifest = (
       PACKUMENTS[`${INSTALL}/zz-plugin-c`] as { versions: Record<string, { dependencies?: Record<string, string> }> }
     ).versions['2.0.0'];
     manifest.dependencies = Object.fromEntries(Array.from({ length: 205 }, (_, i) => [`dep-${i}`, '^1.0.0']));
     try {
       const { get } = mount(installSource);
-      const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.0.0' });
-      expect(Object.keys((reply.body as { dependencies: Record<string, string> }).dependencies)).toHaveLength(205);
+      const { versions } = (await get('/api/marketplace/versions', { name: 'zz-plugin-c' })).body as {
+        versions: Array<{ version: string; dependencies: Record<string, string> }>;
+      };
+      expect(Object.keys(versions.find(row => row.version === '2.0.0')?.dependencies ?? {})).toHaveLength(205);
     } finally {
       delete manifest.dependencies;
     }

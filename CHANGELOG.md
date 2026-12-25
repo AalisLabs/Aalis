@@ -979,6 +979,7 @@
 
 - @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：装着的系统组件并进市场列表。`GET /api/marketplace` 的 `kind` 是 `all` 或 `system` 时，检索源上没有的内核、工具链、契约、规范与工具库接在检索结果后面，同样筛选、搜索与分页；`category` 多了 `core` 与 `runtime`，只按本地清单认。去掉 `GET /api/system-components`、`SystemComponent` 与 `SystemComponentsResponse`。
 - @aalis/api-webui（破坏性）、@aalis/plugin-webui-server：`GET /api/marketplace/depgraph` 不再回两棵依赖树，改回两份名单：`missing` 是它依赖的、本机还没有的 `@aalis/` 包，`dependents` 是依赖它的已装包。去掉 `DependencyNode`。
+- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server：`GET /api/marketplace/versions` 的每一版带上发布日期、依赖范围与服务声明，去掉只取一版详情的 `version` 参数。
 - @aalis/plugin-webui-client：界面画不出来时整页写「这一页出错了」、原因与「刷新」，原先是一张空白页。管理面的回应按路由表的类型直接用，形状由服务端照同一份类型保证，网页不再逐字段核。
 - @aalis/plugin-webui-client：设置的「外观」里可以选一张图当壁纸，铺在会话与新会话页的文字后面，上面盖一层主题的底色，两侧盖得更厚，显露程度分淡、适中、明显三档。与主题分开，换主题时图不变；图存在本浏览器里，别的设备上另选。
 - @aalis/plugin-webui-client：会话列表里工作区组与房间组的开合记在本浏览器，刷新页面、离开会话区再回来都照上次的；原先每次回到默认（工作区展开、房间折叠）。

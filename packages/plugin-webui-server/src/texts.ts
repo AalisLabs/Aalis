@@ -146,7 +146,6 @@ const SOURCE = {
   searchStale: 'npm 类型目录暂不可用，显示上次成功的过期快照，结果可能不完整',
   packageNameInvalid: 'name 必须是合法 npm 包名',
   marketVersionInvalid: 'version 必须是合法版本号',
-  marketVersionMissing: '所选版本不存在',
   marketChannelInvalid: 'channel 必须是 stable、beta 或 prerelease',
   marketInstallVersionUnavailable: '所选版本在安装源上不存在、不属于所选渠道，或不比已装的版本新',
   marketUpdateVersionUnavailable: '所选的更新版本已不在这个渠道里',

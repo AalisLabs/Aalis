@@ -864,15 +864,11 @@ export function registerMarketplaceRoutes(
     });
   });
 
+  // 安装源上这一档收的各版，每一版带发布日期、依赖范围与服务声明；远端清单是外来数据，不成形的不给
   route(expressApp, 'GET /api/marketplace/versions', async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name : '';
-    const version = typeof req.query.version === 'string' ? req.query.version : undefined;
     if (!PKG_NAME_RE.test(name)) {
       res.status(400).json({ error: t('packageNameInvalid') });
-      return;
-    }
-    if (version !== undefined && compareVersions(version, version) === undefined) {
-      res.status(400).json({ error: t('marketVersionInvalid') });
       return;
     }
     try {
@@ -881,57 +877,41 @@ export function registerMarketplaceRoutes(
         res.status(503).json({ error: t('marketVersionsUnavailable') });
         return;
       }
-      if (version !== undefined) {
-        const raw = packument.versions?.[version] as
-          | {
-              dependencies?: unknown;
-              peerDependencies?: unknown;
-              optionalDependencies?: unknown;
-              aalis?: { service?: unknown };
-            }
-          | undefined;
-        if (!raw) {
-          res.status(404).json({ error: t('marketVersionMissing') });
-          return;
-        }
-        const dependencies = (value: unknown): Record<string, string> =>
-          isRecord(value)
-            ? Object.fromEntries(
-                Object.entries(value).filter(
-                  (entry): entry is [string, string] => PKG_NAME_RE.test(entry[0]) && typeof entry[1] === 'string',
-                ),
-              )
-            : {};
-        const service = raw.aalis?.service;
-        const time = (packument as typeof packument & { time?: Record<string, unknown> }).time?.[version];
-        res.json({
-          version,
-          ...(typeof time === 'string' && !Number.isNaN(Date.parse(time)) ? { publishedAt: time } : {}),
-          dependencies: dependencies(raw.dependencies),
-          peerDependencies: dependencies(raw.peerDependencies),
-          optionalDependencies: dependencies(raw.optionalDependencies),
-          ...(isRecord(service)
-            ? {
-                service: {
-                  required: strings(service.required),
-                  optional: strings(service.optional),
-                  provides: strings(service.provides),
-                },
-              }
-            : {}),
-        });
-        return;
-      }
       const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(name) : undefined;
       const channel = channelOf(req.query.channel);
       const latest = latestTag(packument);
-      const versions = Object.keys(packument.versions ?? {})
-        .filter(version => allowedInChannel(version, channel, latest))
-        .map(version => ({
-          version,
-          maturity: versionMaturity(version) ?? ('other' as const),
-          upgradable: !local?.version || isUpgrade(local.version, version),
-        }))
+      const { time } = packument as { time?: unknown };
+      const ranges = (value: unknown) =>
+        Object.fromEntries(
+          Object.entries(isRecord(value) ? value : {}).filter(
+            (entry): entry is [string, string] => PKG_NAME_RE.test(entry[0]) && typeof entry[1] === 'string',
+          ),
+        );
+      const versions = Object.entries(packument.versions ?? {})
+        .filter(([version]) => allowedInChannel(version, channel, latest))
+        .map(([version, raw]) => {
+          const manifest: Record<string, unknown> = isRecord(raw) ? raw : {};
+          const service = isRecord(manifest.aalis) ? manifest.aalis.service : undefined;
+          const at = isRecord(time) ? time[version] : undefined;
+          return {
+            version,
+            maturity: versionMaturity(version) ?? ('other' as const),
+            upgradable: !local?.version || isUpgrade(local.version, version),
+            ...(typeof at === 'string' && !Number.isNaN(Date.parse(at)) ? { publishedAt: at } : {}),
+            dependencies: ranges(manifest.dependencies),
+            peerDependencies: ranges(manifest.peerDependencies),
+            optionalDependencies: ranges(manifest.optionalDependencies),
+            ...(isRecord(service)
+              ? {
+                  service: {
+                    required: strings(service.required),
+                    optional: strings(service.optional),
+                    provides: strings(service.provides),
+                  },
+                }
+              : {}),
+          };
+        })
         .sort((a, b) => compareVersions(b.version, a.version) ?? 0);
       res.json({ versions, installed: local?.version });
     } catch (err) {

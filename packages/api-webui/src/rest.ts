@@ -575,24 +575,21 @@ export interface WebuiRestRoutes {
   };
   'GET /api/marketplace/updates': { query: { channel?: string }; response: MarketplaceUpdatesResponse };
   'GET /api/marketplace/versions': {
-    query: { name: string; channel?: string; version?: string };
-    response:
-      | {
-          versions: Array<{
-            version: string;
-            maturity: 'stable' | 'rc' | 'beta' | 'alpha' | 'other';
-            upgradable: boolean;
-          }>;
-          installed?: string;
-        }
-      | {
-          version: string;
-          publishedAt?: string;
-          dependencies: Record<string, string>;
-          peerDependencies: Record<string, string>;
-          optionalDependencies: Record<string, string>;
-          service?: { required: string[]; optional: string[]; provides: string[] };
-        };
+    query: { name: string; channel?: string };
+    response: {
+      versions: Array<{
+        version: string;
+        maturity: 'stable' | 'rc' | 'beta' | 'alpha' | 'other';
+        upgradable: boolean;
+        /** 源上没有记录时没有 */
+        publishedAt?: string;
+        dependencies: Record<string, string>;
+        peerDependencies: Record<string, string>;
+        optionalDependencies: Record<string, string>;
+        service?: { required: string[]; optional: string[]; provides: string[] };
+      }>;
+      installed?: string;
+    };
   };
   'GET /api/marketplace/depgraph': { query: { name: string; version?: string }; response: DependencyGraphResponse };
   /** 包管理拒绝时也回 200，ok 为 false、message 写原因 */

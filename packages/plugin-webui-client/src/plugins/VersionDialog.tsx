@@ -1,20 +1,16 @@
 import type { MarketplacePackage, PackageRequest, WebuiRestResponse } from '@aalis/api-webui';
 import type { TextRef } from '@aalis/schema-i18n';
 import { LoaderCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Select } from '../components/Select';
 import { fullTime, partsText } from '../format';
 import { text, tr } from '../language';
-import { getJson } from '../rest';
+import { useJson } from '../rest';
 import { t } from '../texts';
 
-/** 给了 version 时回那一版的详情，没给时回版本表 */
-type Reply = WebuiRestResponse<'GET /api/marketplace/versions'>;
-type Versions = Extract<Reply, { versions: unknown }>;
-type VersionRow = Versions['versions'][number];
-type Details = Extract<Reply, { version: string }>;
+type VersionRow = WebuiRestResponse<'GET /api/marketplace/versions'>['versions'][number];
 /** 版本下拉里每一版后面写的成熟度 */
 const MATURITY: Record<VersionRow['maturity'], TextRef> = {
   stable: t('marketMaturityStable'),
@@ -49,7 +45,7 @@ export function VersionDialog({
   onClose,
   onChoose,
 }: {
-  pkg?: Pick<MarketplacePackage, 'name' | 'version' | 'installed'>;
+  pkg: Pick<MarketplacePackage, 'name' | 'version' | 'installed'>;
   /** 市场所选的档：版本表只列这一档收的版本，选中的按这一档装或更新 */
   channel: NonNullable<PackageRequest['channel']>;
   busy: boolean;
@@ -57,146 +53,81 @@ export function VersionDialog({
   onClose(): void;
   onChoose(version: string): void;
 }) {
-  const [versions, setVersions] = useState<VersionRow[]>([]);
-  const [installedVersion, setInstalledVersion] = useState('');
-  const [chosen, setChosen] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [details, setDetails] = useState<Details>();
-  const [detailsError, setDetailsError] = useState('');
-  const [detailsLoading, setDetailsLoading] = useState(false);
-  useEffect(() => {
-    setChosen('');
-    if (!pkg) return;
-    const controller = new AbortController();
-    setVersions([]);
-    setInstalledVersion('');
-    setError('');
-    setLoading(true);
-    getJson<'GET /api/marketplace/versions'>(
-      `/api/marketplace/versions?${new URLSearchParams({ name: pkg.name, channel })}`,
-      controller.signal,
-    )
-      .then(body => {
-        if (controller.signal.aborted) return;
-        const { versions: rows, installed = '' } = body as Versions;
-        setVersions(rows);
-        setInstalledVersion(installed);
-        setChosen(
-          rows.find(row => row.version === installed)?.version ??
-            rows.find(row => row.version === pkg.version)?.version ??
-            rows.find(row => row.upgradable)?.version ??
-            rows[0]?.version ??
-            '',
-        );
-        setLoading(false);
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) {
-          setError((err as Error).message);
-          setLoading(false);
-        }
-      });
-    return () => controller.abort();
-  }, [pkg, channel]);
-  useEffect(() => {
-    if (!pkg || !chosen) return;
-    const controller = new AbortController();
-    setDetails(undefined);
-    setDetailsError('');
-    setDetailsLoading(true);
-    getJson<'GET /api/marketplace/versions'>(
-      `/api/marketplace/versions?${new URLSearchParams({ name: pkg.name, version: chosen })}`,
-      controller.signal,
-    )
-      .then(body => {
-        if (!controller.signal.aborted) setDetails(body as Details);
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setDetailsError((err as Error).message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setDetailsLoading(false);
-      });
-    return () => controller.abort();
-  }, [pkg, chosen]);
-  const selected = pkg && versions.find(row => row.version === chosen);
-  const published = Date.parse(details?.publishedAt ?? '');
-  const spinner = (
-    <p className="market-dialog-loading" role="status">
-      <LoaderCircle aria-hidden className="spin" />
-      {tr('dependenciesLoading')}
-    </p>
+  const { value, error } = useJson<'GET /api/marketplace/versions'>(
+    `/api/marketplace/versions?${new URLSearchParams({ name: pkg.name, channel })}`,
+    0,
   );
+  const [picked, setPicked] = useState<string>();
+  const { versions = [], installed } = value ?? {};
+  // 没选过时：装着的那一版，再是卡片上的，再是能升到的头一个
+  const row = (version?: string) => versions.find(each => each.version === version);
+  const selected =
+    row(picked) ?? row(installed) ?? row(pkg.version) ?? versions.find(each => each.upgradable) ?? versions[0];
+  const published = Date.parse(selected?.publishedAt ?? '');
   return (
     <Dialog
-      open={pkg !== undefined}
-      title={pkg ? tr('marketVersionsFor', { name: pkg.name }) : ''}
+      open
+      title={tr('marketVersionsFor', { name: pkg.name })}
       size="form"
       onClose={onClose}
       footer={
-        pkg && (
-          <>
-            <Button onClick={onClose}>{tr('cancel')}</Button>
-            <Button
-              variant="primary"
-              disabled={!canChoose || !selected?.upgradable || busy}
-              onClick={() => selected && onChoose(selected.version)}
-            >
-              {tr(pkg.installed ? 'marketUpdateVersion' : 'install')}
-            </Button>
-          </>
-        )
+        <>
+          <Button onClick={onClose}>{tr('cancel')}</Button>
+          <Button
+            variant="primary"
+            disabled={!canChoose || !selected?.upgradable || busy}
+            onClick={() => selected && onChoose(selected.version)}
+          >
+            {tr(pkg.installed ? 'marketUpdateVersion' : 'install')}
+          </Button>
+        </>
       }
     >
-      {error && <p role="alert">{error}</p>}
-      {!error && loading && spinner}
-      {!error && !loading && versions.length === 0 && <p>{tr('marketNoVersions')}</p>}
-      {pkg && versions.length > 0 && (
+      {error && <p role="alert">{error.message}</p>}
+      {!error && !value && (
+        <p className="market-dialog-loading" role="status">
+          <LoaderCircle aria-hidden className="spin" />
+          {tr('dependenciesLoading')}
+        </p>
+      )}
+      {value && versions.length === 0 && <p>{tr('marketNoVersions')}</p>}
+      {selected && (
         <Select
           aria-label={tr('marketChooseVersion')}
-          value={chosen}
+          value={selected.version}
           options={versions.map(row => ({
             value: row.version,
             label: partsText([
               row.version,
               text(MATURITY[row.maturity]),
-              row.version === installedVersion
-                ? tr('marketInstalledVersion')
-                : !row.upgradable && tr('marketNoDowngrade'),
+              row.version === installed ? tr('marketInstalledVersion') : !row.upgradable && tr('marketNoDowngrade'),
             ]),
           }))}
-          onChange={setChosen}
+          onChange={setPicked}
         />
       )}
       {selected && (
         <div className="market-version-details" aria-live="polite">
-          {detailsLoading && spinner}
-          {detailsError && <p role="alert">{detailsError}</p>}
-          {details && (
-            <>
-              <section className="market-version-section">
-                <h3>{tr('marketPublishedAt')}</h3>
-                <p>
-                  {Number.isFinite(published) ? (
-                    <time dateTime={details.publishedAt}>{fullTime(published)}</time>
-                  ) : (
-                    tr('marketPublishedUnknown')
-                  )}
-                </p>
-              </section>
-              <DetailList label={tr('marketDependencies')} items={details.dependencies} />
-              <DetailList label={tr('marketPeerDependencies')} items={details.peerDependencies} />
-              <DetailList label={tr('marketOptionalDependencies')} items={details.optionalDependencies} />
-              <DetailList label={tr('marketRequires')} items={details.service?.required ?? []} />
-              <DetailList label={tr('marketOptionalServices')} items={details.service?.optional ?? []} />
-              <DetailList label={tr('marketProvides')} items={details.service?.provides ?? []} />
-              {Object.keys(details.dependencies).length +
-                Object.keys(details.peerDependencies).length +
-                Object.keys(details.optionalDependencies).length ===
-                0 && <p>{tr('marketNoDependencies')}</p>}
-            </>
-          )}
+          <section className="market-version-section">
+            <h3>{tr('marketPublishedAt')}</h3>
+            <p>
+              {Number.isFinite(published) ? (
+                <time dateTime={selected.publishedAt}>{fullTime(published)}</time>
+              ) : (
+                tr('marketPublishedUnknown')
+              )}
+            </p>
+          </section>
+          <DetailList label={tr('marketDependencies')} items={selected.dependencies} />
+          <DetailList label={tr('marketPeerDependencies')} items={selected.peerDependencies} />
+          <DetailList label={tr('marketOptionalDependencies')} items={selected.optionalDependencies} />
+          <DetailList label={tr('marketRequires')} items={selected.service?.required ?? []} />
+          <DetailList label={tr('marketOptionalServices')} items={selected.service?.optional ?? []} />
+          <DetailList label={tr('marketProvides')} items={selected.service?.provides ?? []} />
+          {Object.keys(selected.dependencies).length +
+            Object.keys(selected.peerDependencies).length +
+            Object.keys(selected.optionalDependencies).length ===
+            0 && <p>{tr('marketNoDependencies')}</p>}
         </div>
       )}
     </Dialog>
