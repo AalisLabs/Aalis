@@ -61,7 +61,8 @@ function Search({ onClose }: { onClose(): void }) {
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Found>();
   const [error, setError] = useState<Error>();
-  const [active, setActive] = useState(0);
+  /** 选着的那一项去哪；没选过的、不在结果里的是第一项 */
+  const [chosen, setChosen] = useState<string>();
 
   // 按搜索词查一次；断线后重连再查，期间在别处删了的不再列出
   useEffect(() => {
@@ -79,7 +80,6 @@ function Search({ onClose }: { onClose(): void }) {
           groups: [...next.groups, ...(archived?.archivedGroups ?? [])],
         });
         setError(undefined);
-        setActive(0);
       },
       (err: Error) => {
         if (!stale) setError(err);
@@ -134,7 +134,10 @@ function Search({ onClose }: { onClose(): void }) {
   ].filter(section => section.options.length > 0);
   const options = sections.flatMap(section => section.options);
   let nextIndex = 0;
-  const current = Math.min(active, options.length - 1);
+  const current = Math.max(
+    0,
+    options.findIndex(option => option.to === chosen),
+  );
   const optionId = (index: number) => `${listId}-${index}`;
 
   const notes = [
@@ -155,7 +158,8 @@ function Search({ onClose }: { onClose(): void }) {
     if (event.key === 'Enter') {
       event.preventDefault();
       choose(options[current]);
-    } else if (moveOption(event.key, current, options.length, optionId, setActive)) event.preventDefault();
+    } else if (moveOption(event.key, current, options.length, optionId, i => setChosen(options[i].to)))
+      event.preventDefault();
   };
 
   return (
@@ -174,7 +178,7 @@ function Search({ onClose }: { onClose(): void }) {
           setQuery(event.target.value);
           setFound(undefined);
           setError(undefined);
-          setActive(0);
+          setChosen(undefined);
         }}
         onKeyDown={onKeyDown}
       />
@@ -205,7 +209,7 @@ function Search({ onClose }: { onClose(): void }) {
                   tabIndex={-1}
                   className="quick-switch-option"
                   onClick={() => choose(option)}
-                  onMouseMove={() => setActive(index)}
+                  onMouseMove={() => setChosen(option.to)}
                 >
                   <span className="quick-switch-title">{option.title}</span>
                   {option.where && <span className="quick-switch-where">{option.where}</span>}

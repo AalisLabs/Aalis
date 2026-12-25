@@ -645,6 +645,27 @@ describe('搜索', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('方向键已经选好的，会话的结果后到时照样选着它', async () => {
+    stubViewport(1440);
+    const plugins = [plugin('alpha', { displayName: '模型甲' }), plugin('beta', { displayName: '模型乙' })];
+    app = await renderApp('/', { 'sessions/list': lists(() => []) }, { '/api/plugins': { plugins } });
+    press({ key: 'k', metaKey: true });
+    const server = FakeWebSocket.at('/session');
+    server.serve({ 'sessions/list': undefined });
+    type('模型');
+    await within(dialog()).findByRole('option', { name: /模型乙/ });
+    fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    const pending = server.frames.filter(f => f.method === 'sessions/list' && f.params?.query === '模型');
+    await act(async () => {
+      for (const { id, params } of pending)
+        server.push({ jsonrpc: '2.0', id, result: lists(p => (p.archived ? [] : [summary('s1')]))(params ?? {}) });
+    });
+    expect(groups().map(([label]) => label)).toEqual(['会话', '插件']);
+    expect(within(dialog()).getByRole('option', { selected: true }).textContent).toContain('模型乙');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(app.where()).toBe('/plugins/beta');
+  });
+
   it('会话、页面与插件分组列出：页面按名字找、插件按显示名与 id 找，不分大小写，会话面板的页面不列；方向键跨组选，回车打开', async () => {
     stubViewport(1440);
     app = await renderApp('/', found, REST);

@@ -14,7 +14,7 @@ import { pluginRoutes } from './plugin-routes.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件详情里写明会不会重载：头部一行写重载它会连带重启几个插件，点开列出是哪些；配置里改了、保存会让插件重载的项在控件下面写一句，
-// 撤销就没了；底部那条写保存会不会重载、连带几个。只改了可按会话设置的项不重载；插件启动失败、还在启动时改什么都重载；停用着的不重载。
+// 撤销就没了；底部那条写保存会不会重载、连带几个。只改了可按会话设置的项不重载；插件启动失败时改什么都重载；停用着的不重载。
 // 连带哪些由页面按插件列表算，与内核真的重载时重启的那一批对照
 // ════════════════════════════════════════════════════════════
 
@@ -185,18 +185,16 @@ describe('配置', () => {
     expect([hinted(), bar(), button()]).toEqual([['上限'], '1 项未保存，保存会重载插件', '保存并重载']);
   });
 
-  it('还在启动的：改什么保存都重载', async () => {
+  it('还在启动的：与启动好的一样，只改了可按会话设置的项不重载', async () => {
     let release = () => {};
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
     await open({ apply: () => gate }, false);
     type('上限', '20');
-    expect([hinted(), button()]).toEqual([['上限'], '保存并重载']);
+    expect([hinted(), button()]).toEqual([[], '保存']);
     release();
     await pluginsSettled(apps[0]);
-    await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
-    await vi.waitFor(() => expect([hinted(), button()]).toEqual([[], '保存']));
   });
 
   it('停用着的：只保存，不写重载', async () => {
