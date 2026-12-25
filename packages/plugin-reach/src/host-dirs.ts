@@ -171,7 +171,7 @@ export async function readRegular(real: string, limit: number): Promise<Buffer |
 /**
  * 清单里以具体路径给的各处（规则的根、只看某个目录下面的正则规则的那个目录，与按正则写的规则的例外）规整后的真实路径，
  * 交给 api-reach 的 withRealRoots。还不存在的照 realOf 取：它的上级是链接时，之后建出来的落在链接指向处，那里同样要认。
- * 取不了的（没有权限、链接成环）记 warn，这一条只按写法拦
+ * 取不了的（没有权限、链接成环、在的盘没回话）记 warn，这一条只按写法拦
  */
 export async function realRootsOf(lists: ProtectedLists, logger: Pick<Logger, 'warn'>): Promise<Map<string, string>> {
   const roots = new Set(
@@ -186,10 +186,12 @@ export async function realRootsOf(lists: ProtectedLists, logger: Pick<Logger, 'w
   );
   const real = new Map<string, string>();
   for (const root of roots) {
-    const resolved = await realOf(root, lists.platform).catch(err => {
-      logger.warn(`取不到 ${root} 的真实路径，受保护清单里它只按写法拦:`, err);
-      return undefined;
-    });
+    const resolved = await diskAnswers(root)
+      .then(() => realOf(root, lists.platform))
+      .catch(err => {
+        logger.warn(`取不到 ${root} 的真实路径，受保护清单里它只按写法拦:`, err);
+        return undefined;
+      });
     if (resolved) real.set(root, resolved);
   }
   return real;

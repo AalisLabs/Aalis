@@ -59,6 +59,7 @@ function fakes(opts: {
       approvers.push(approve);
       return opts.allowed === false ? { allowed: false, message: '<不准的原因>' } : { allowed: true };
     },
+    permitted: async () => undefined,
     async processEnv(mode: 'sandbox' | 'host') {
       order.push(`env:${mode}`);
       if (state.exec === 'none') throw new Error('<没有本地效果>');

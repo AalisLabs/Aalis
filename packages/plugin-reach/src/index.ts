@@ -37,6 +37,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
+import { diskAnswers } from '@aalis/util-content-dirs';
 import { issueCredential, refusalOf } from './credential.js';
 import { type GuardContext, guardField, guardRules, protectedNote, type ReachPaths } from './guards.js';
 import { canonicalPath, codeDirsOf, ensureDir, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
@@ -483,7 +484,7 @@ async function run(caps: Caps): Promise<void> {
             snapshot() ? undefined : workspaceEnv.get(call.sessionId, service.homeOf(place), login, shellCredential),
         }),
         owner: caps.authority.present && caps.authority.use.meetsLevel(call.people, 'owner'),
-        canonical: (path: string) => realOf(path, lists.platform),
+        canonical: (path: string) => diskAnswers(path).then(() => realOf(path, lists.platform)),
         currentDir: session?.currentDir,
         noSandbox,
         touched: (path: string) => {
@@ -547,7 +548,9 @@ async function run(caps: Caps): Promise<void> {
       // 规整后的写法对得上照列出的写法给的（目录已从磁盘上删掉、原处换成了链接也一样）；没有写法对得上的，才拿它现在的真实
       // 路径找经链接给出的。写法对得上的优先：照列出的写法点的是那一条，它的真实路径碰巧是另一条记下的目录时不连带去掉。
       // 记下的条目不取真实路径：记下的写法就是可写范围认的那一份
-      const real = await canonicalPath(written, lists.platform).catch(() => undefined);
+      const real = await diskAnswers(written)
+        .then(() => canonicalPath(written, lists.platform))
+        .catch(() => undefined);
       // 读与写之间不再等待，同 addDir
       const extraRoots = extraOf(place);
       const named = (form: string) => extraRoots.filter(dir => sameDir(form, dir, lists.platform));

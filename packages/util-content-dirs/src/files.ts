@@ -1,12 +1,13 @@
 // 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删与挪，以及按工作区列表取各项目里的目录
 
 // biome-ignore lint/style/noRestrictedImports: 内容目录在插件包里与项目里，不在存储根里；监听要递归，存储的监听只认存储地址
-import { constants, existsSync, statSync, watch } from 'node:fs';
+import { constants, existsSync, watch } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径、删与挪的内容目录在插件包里与项目里，不在存储根里
 import { lstat, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { CST, Lexer, Parser, parseDocument } from 'yaml';
+import { diskAnswers } from './disk.js';
 
 /** 错误码是 ENOENT（不存在）的错误 */
 export function isNotFound(err: unknown): boolean {
@@ -21,6 +22,7 @@ function inside(root: string, path: string): boolean {
 
 /** 目录下的真实子目录（不收符号链接与点开头的），交回真实路径，按名字的码元序；目录不存在时为空，别的读错抛出 */
 export async function listFolders(dir: string): Promise<string[]> {
+  await diskAnswers(dir);
   let base: string;
   try {
     base = await realpath(dir);
@@ -113,8 +115,11 @@ export async function itemAt<T>(
 }
 
 /** 目录此刻是哪一个：删掉、挪走之后又建的是另一个（编号会重用，带上建立时间）；没有的为空串，别的看不了的抛出 */
-export function identityOf(dir: string): string {
-  const s = statSync(dir, { throwIfNoEntry: false });
+export async function identityOf(dir: string): Promise<string> {
+  await diskAnswers(dir);
+  const s = await stat(dir).catch(err => {
+    if (!isNotFound(err)) throw err;
+  });
   return s ? `${s.dev} ${s.ino} ${s.birthtimeMs}` : '';
 }
 

@@ -8,6 +8,7 @@ import { stat } from 'node:fs/promises';
 import { dirname, isAbsolute, sep } from 'node:path';
 import { type DirCheck, matchesRule, type ProtectedLists } from '@aalis/api-reach';
 import type { TextRef } from '@aalis/schema-i18n';
+import { diskAnswers } from '@aalis/util-content-dirs';
 import { canonicalPath, DATA_VOLUME } from './host-dirs.js';
 import { t } from './texts.js';
 
@@ -45,6 +46,8 @@ export async function checkWorkDir(given: string, ctx: WorkDirContext): Promise<
   // 写法
   const written = expandDir(given, userHome);
   if (written === undefined) return { refusal: t('dirForm', { path: given }) };
+
+  await diskAnswers(written);
 
   // 存在且是目录
   let path: string;

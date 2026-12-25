@@ -17,6 +17,7 @@ import { type ProcessService, proxyVariables, withoutProxyVariables } from '@aal
 import type { ReachCredential } from '@aalis/api-reach';
 import type { SandboxService } from '@aalis/api-sandbox';
 import type { Logger, ServiceSelection } from '@aalis/core';
+import { diskAnswers } from '@aalis/util-content-dirs';
 import { isMissing, noFollow, readRegular } from './host-dirs.js';
 
 export type Env = Record<string, string>;
@@ -211,6 +212,8 @@ export function workspaceEnvs(deps: {
   return {
     get(sessionId: string, dir: string, login: Readonly<Env>, shellCredential: ShellCredential): Promise<Env> {
       const capture = async () => {
+        // 在断开的网络盘上的目录里起进程，主线程停在那里
+        await diskAnswers(dir);
         const credential = await shellCredential(daemonEnv());
         const signal = AbortSignal.any([deps.signal, AbortSignal.timeout(CAPTURE_TIMEOUT_MS)]);
         const [home, here] = await Promise.all(
@@ -341,7 +344,10 @@ export async function sandboxEnv(
 async function nodeDirOf(path: string | undefined): Promise<string | undefined> {
   for (const dir of (path ?? '').split(delimiter)) {
     if (!dir) continue;
-    const bin = await realpath(join(dir, 'node')).catch(() => undefined);
+    const node = join(dir, 'node');
+    const bin = await diskAnswers(node)
+      .then(() => realpath(node))
+      .catch(() => undefined);
     if (!bin) continue;
     const prefix = dirname(dirname(bin));
     return access(join(prefix, 'include', 'node', 'node.h')).then(

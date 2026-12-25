@@ -8,7 +8,7 @@
 
 它不经[触及](../plugins/plugin-reach.md)判定：调用方只拿它读自己交出或收到的目录，删与挪只给 owner 在管理页上亲手点的那一下（点下去本身就是批准）；模型写本机文件经存储的本机文件视图（api-storage 的 `localCall`）交判定。用 `node:fs` 的理由见 [node 用法政策](../architecture/node-usage-policy.md)。
 
-源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录，`disk.ts` 看盘回不回话）。消费者：技能的契约（api-skills）与注册表（plugin-skills）、用户技能（plugin-custom-skills）、用户工具（plugin-custom-tools）、子代理的类型（plugin-subagent）；只用看盘的：触及（plugin-reach）。
+源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录，`disk.ts` 看盘回不回话）。消费者：技能的契约（api-skills）与注册表（plugin-skills）、用户技能（plugin-custom-skills）、用户工具（plugin-custom-tools）、子代理的类型（plugin-subagent）；只用看盘的：触及（plugin-reach）、存储（plugin-storage-local）、系统沙箱（plugin-sandbox-os）。
 
 ## 导出 API
 
@@ -17,7 +17,7 @@
 | `diskAnswers(path)` | 从根起一级一级看过去，跟着链接走，途经的盘都回话了才兑现；有一级 5 秒没回话的抛错，消息写明是哪一级，盘回来之前后来的随即得到同一个错。断开的网络盘上一次系统调用不回来、一直占着线程池的一个线程，经它看的在整个进程里只占一个。回话之后盘才断开的拦不住 |
 | `onceAtATime(what, work, freshMs?)` | 做 `what`（写进报错的话），同一件同一时刻至多做一次，后来的共用；5 秒没回来的抛错，真的回来之前不再另做 |
 | `isNotFound(err)` | 错误码是 `ENOENT` |
-| `listFolders(dir)` | 目录下的真实子目录（不收符号链接与点开头的），交回真实路径，按名字的码元序；目录不存在时为空，别的读错抛出 |
+| `listFolders(dir)` | 目录下的真实子目录（不收符号链接与点开头的），交回真实路径，按名字的码元序；目录不存在时为空，在的盘没回话的与别的读错抛出 |
 | `listFiles(dir)` | 文件夹下的全部文件（递归，不跟随符号链接），相对路径用 `/` 分段，按码元序；读不出的子目录跳过 |
 | `checkRelPath(rel)` | 校验相对路径，交回 `/` 分段的写法：不能为空、不能是绝对路径（含盘符），不能有空段、`.` 与 `..` 段；不合格时抛错 |
 | `checkExactRelPath(rel)` | 校验同 `checkRelPath`，但原样使用：不去首尾空白，不把反斜杠换成 `/`，含反斜杠或空字符时抛错；合格时原样交回 |

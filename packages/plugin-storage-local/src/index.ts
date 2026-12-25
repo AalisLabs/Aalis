@@ -49,6 +49,7 @@ import {
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, type Logger, lifecycle, logger, optional, provide, type Services, services } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
+import { diskAnswers } from '@aalis/util-content-dirs';
 import { t } from './texts.js';
 import { watchPath } from './watch.js';
 
@@ -799,15 +800,16 @@ class LocalView implements LocalFiles {
   async list(path: string): Promise<LocalEntry[]> {
     const dir = await this.readable(path);
     if (!(await stat(noFollow(dir))).isDirectory()) throw new TextError(t('notDirectory'));
-    // dir 是判过的真实路径，它下面不是链接的项直接拼就是真实路径，只有链接取真实路径。断掉的链接、读不了的跳过；跟随链接后读
-    // 不得的（读写都要批的、指到范围外的）不列。一批 LIST_STATS 项同时判、取属性，按目录里的次序收
+    // dir 是判过的真实路径，它下面不是链接的项直接拼就是真实路径，只有链接取真实路径。断掉的链接、读不了的、指到没回话的盘上的
+    // 跳过；跟随链接后读不得的（读写都要批的、指到范围外的）不列。一批 LIST_STATS 项同时判、取属性，按目录里的次序收
     const items = await readdir(noFollow(dir), { withFileTypes: true });
     const entries: LocalEntry[] = [];
     for (let start = 0; start < items.length; start += LIST_STATS) {
       const batch = await Promise.all(
         items.slice(start, start + LIST_STATS).map(async item => {
           const child = join(dir, item.name);
-          const real = item.isSymbolicLink() ? await realpath(child).catch(() => undefined) : child;
+          const followed = () => diskAnswers(child).then(() => realpath(child));
+          const real = item.isSymbolicLink() ? await followed().catch(() => undefined) : child;
           const judged = real === undefined ? undefined : await this.credential.permitted('read', real);
           if (judged === undefined) return undefined;
           const s = await stat(noFollow(judged)).catch(() => undefined);
@@ -993,12 +995,14 @@ class LocalView implements LocalFiles {
 
   /** 读的路径：跟随链接取真实路径，凭据此刻许读，changing 见 {@link permitRead} */
   private async readable(path: string, changing?: readonly string[]): Promise<string> {
-    return this.permitRead(await realpath(absolute(path)), changing);
+    await diskAnswers(absolute(path));
+    return this.permitRead(await realpath(path), changing);
   }
 
   /** 路径本身的信息：判许不许读也按它自己的路径 */
   private async itemOf(path: string, changing?: readonly string[]): Promise<LocalItem> {
-    const found = await identityOf(absolute(path));
+    await diskAnswers(dirname(absolute(path)));
+    const found = await identityOf(path);
     const at = await onDisk(found.at, found.s);
     const real = await this.permitRead(at, changing, true);
     // 判的那一刻上级是链接的，判的是另一处：按那一处另取
@@ -1118,6 +1122,7 @@ function absolute(path: string): string {
  */
 async function landing(path: string): Promise<string> {
   const abs = absolute(path);
+  await diskAnswers(dirname(abs));
   const { real, stat } = await identify(dirname(abs));
   for (let at = real; !stat && dirname(at) !== at; at = dirname(at)) {
     const found = await lstatOf(at);

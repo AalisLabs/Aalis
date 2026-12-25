@@ -78,6 +78,7 @@ function stubReach(asks: boolean): ReachService {
     sessionTmp: join(cwd, '.zz-tmp'),
     at: (input: string | undefined) => resolve(cwd, input || '.'),
     processEnv: async () => ({ PATH: process.env.PATH ?? '', HOME: cwd, LANG: 'C' }),
+    permitted: async (_: string, path: string) => path,
     async require(requests: readonly unknown[], approve?: (judgments: readonly Judgment[]) => Promise<Verdict>) {
       if (!approve) return asks ? { allowed: false, message: REFUSED } : { allowed: true };
       const verdict = await approve(requests.map(() => ({ ok: true, inRange: !asks, ...(asks && { ask: ASK }) })));

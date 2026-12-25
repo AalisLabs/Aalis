@@ -60,8 +60,8 @@ export function followDir<T>(
   }
 
   /** 监听挂在此刻的那个目录上，交回它是哪一个 */
-  function rewatch(): string {
-    const which = identityOf(dir);
+  async function rewatch(): Promise<string> {
+    const which = await identityOf(dir);
     if (closed || watching?.which === which) return which;
     watching?.close();
     watching = undefined;
@@ -86,7 +86,7 @@ export function followDir<T>(
     let now: string;
     try {
       // 先挂监听再看：看过之后的变动有事件
-      const which = rewatch();
+      const which = await rewatch();
       now = `${which}\n${await snapshot(dir, opts.file, opts.includeFiles)}`;
     } catch (err) {
       now = `error:${String(err)}`;

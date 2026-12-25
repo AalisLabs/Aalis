@@ -689,7 +689,8 @@ export interface ReachCredential {
   /**
    * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整（whole 的同样只取上级的真实路径）；whole 同 {@link ReachRequest}
    * （整个换掉这个路径：改名、删除、移走的两端）。认这次调用批过的一次性目标（{@link withApproved}）。许的交回判的那个真实路径，
-   * 不许的交回 undefined：要碰就按交回的碰，交进来的那个写法上级可能在判的那一刻是指到别处的链接、判完又换了回来
+   * 不许的交回 undefined：要碰就按交回的碰，交进来的那个写法上级可能在判的那一刻是指到别处的链接、判完又换了回来。路径在的盘没
+   * 有回话（如断开的网络盘）时抛错，消息是原因：要在一个目录里起进程的，起之前先经它判一次
    */
   permitted(effect: 'read' | 'write', path: string, whole?: true): Promise<string | undefined>;
   /** 这条命令的沙箱策略，带上这次调用批过的目标（见 {@link sandboxPolicyOf}）；只在 exec 为 sandbox 时可取 */

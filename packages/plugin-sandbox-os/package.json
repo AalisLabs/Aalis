@@ -32,7 +32,8 @@
     "@aalis/api-process": "workspace:>=0.10.2 <1.0.0",
     "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-sandbox": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0"
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",

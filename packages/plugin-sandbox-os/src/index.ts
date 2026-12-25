@@ -16,6 +16,7 @@ import { type SandboxCommand, type SandboxService, type SandboxStatus, sandbox }
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
+import { diskAnswers } from '@aalis/util-content-dirs';
 import { seatbeltProfile } from './seatbelt.js';
 import { t } from './texts.js';
 
@@ -90,7 +91,9 @@ async function toolchainDirs(path: string | undefined, write: readonly string[])
   const dirs = new Set<string>();
   for (const entry of (path ?? '').split(delimiter)) {
     if (!isAbsolute(entry)) continue;
-    const real = await realpath(entry).catch(() => undefined);
+    const real = await diskAnswers(entry)
+      .then(() => realpath(entry))
+      .catch(() => undefined);
     if (!real || (await stepsOf(entry)).some(movable)) continue;
     if (['bin', 'sbin'].includes(basename(real)) && !wide(dirname(real))) dirs.add(dirname(real));
     else if (!wide(real)) dirs.add(real);

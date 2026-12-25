@@ -90,6 +90,8 @@ export async function prepareCommand(
   // 在沙箱档里批过在本机执行的（申请了 host，或沙箱不在、不能用）：之后仍是沙箱档时照批过的在本机起
   const hostApproved = !sandboxed && exec === 'sandbox';
   const spawn = async (command: Omit<SandboxCommand, 'credential'>) => {
+    // 在断开的网络盘上的目录里起进程，主线程停在那里：凭据判路径之前先看盘回不回话，没回话时抛错。判的结果不用
+    await credential.permitted('read', command.cwd);
     if (credential.exec !== 'sandbox' || hostApproved)
       return services.proc.spawn(command.cmd, command.args, {
         cwd: command.cwd,
