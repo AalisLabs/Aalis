@@ -1657,6 +1657,28 @@ it('几个会话的提取先后写完、都看到超配额：在跑的自动整�
   await ctx.app.stop();
 });
 
+it('提取写下之后淘汰出错：告警，这一批不再提取一遍', async () => {
+  // 第二次的窗口里没有第一句，举它当证据的不认
+  const again = eventReply('m1').replace('测试事件', '另一件事');
+  const ctx = await setup([{ content: eventReply('m1') }, { content: again }], {
+    triggerEveryNMessages: 1,
+    evictionEnabled: true,
+    maxEvents: 1,
+  });
+  await createEvent(ctx.service, { title: '早先的事件', sessionScope: 'global', evidence: [] });
+  vi.spyOn(ctx.service, 'evictByQuota').mockRejectedValue(new Error('<占位淘汰错误>'));
+  await say(ctx, 's', line(1));
+  await extracted(ctx.extractor);
+  expect(ctx.warns).toContainEqual(expect.stringContaining('<占位淘汰错误>'));
+  await say(ctx, 's', line(2));
+  await extracted(ctx.extractor);
+  expect(ctx.calls).toHaveLength(2);
+  const { events } = await ctx.service.loadAll();
+  const cited = Object.fromEntries(events.map(e => [e.title, e.evidence.length]));
+  expect(cited).toEqual({ 早先的事件: 0, 测试事件: 1, 另一件事: 0 });
+  await ctx.app.stop();
+});
+
 it('首批失败后只收到更早的迟到消息，重试窗口仍包含失败的批尾', async () => {
   const ctx = await setup([{ content: '非 JSON' }, { content: '非 JSON' }, { content: eventReply('m3') }], {
     triggerEveryNMessages: 1,
@@ -1997,7 +2019,7 @@ it.each([
     },
   ],
   ['事件至实体缺事件', { eventEntityEdges: [{ eventRefKey: 'x', entityRefKey: 'g', relationType: 'about' }] }],
-] as const)('%s时不写入无效边及仅由它引用的节点', async (label, edges) => {
+] as const)('%s时不写入无效边及仅由它引用的节点', async (_, edges) => {
   const ctx = await setup(
     JSON.stringify({ persons: [{ platform: 'onebot', userId: 'a' }], events: [trip], entities: [park], ...edges }),
     { triggerEveryNMessages: 1 },
@@ -2008,9 +2030,7 @@ it.each([
   await ctx.app.stop();
   expect(ctx.calls).toHaveLength(1);
   expect(graph).toEqual({ persons: [], events: [], entities: [], edges: [] });
-  if (label.endsWith('引用缺失') || label.endsWith('角色无效'))
-    expect(ctx.debug).toContainEqual(expect.stringContaining('丢弃 person-'));
-  if (label === '实体种类无效') expect(ctx.debug).toContainEqual(expect.stringContaining('丢弃 entity'));
+  expect(ctx.debug).toContainEqual(expect.stringContaining('提取结果里丢掉的'));
 });
 
 it('关闭严格自证时仍过滤空关系词，多个有效引用只记一次提及', async () => {

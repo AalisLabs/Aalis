@@ -12,6 +12,7 @@ import { RelationService, RelationStore } from '../../packages/plugin-user-relat
 import {
   computeEdgeStats,
   edgeDedupKey,
+  edgeEndpoints,
   edgeReferences,
   getEdgeOtherEnd,
   isEdgeSelfLoop,
@@ -406,21 +407,29 @@ it('超长事实截断后也不能超过字符数上限', async () => {
   expect(profile.facts).toHaveLength(1);
   expect(profile.facts[0].text.length).toBeLessThanOrEqual(20);
 });
-it('同一批次先合并别名，后面引用它的边应连到主节点', async () => {
-  const { service, extract } = await setup({
-    entities: ['甲地', '乙地', '地区'].map(name => ({ refKey: name, name, entityKind: 'place' })),
-    entityEntityEdges: [
-      { fromEntityRefKey: '甲地', toEntityRefKey: '乙地', relationType: 'is-alias-of', directed: true },
-      { fromEntityRefKey: '甲地', toEntityRefKey: '地区', relationType: 'part-of', directed: true },
-    ],
-  });
+it.each([
+  'entity',
+  'event',
+] as const)('同一批次先合并别名（%s），后面引用它的边连到主节点，两者之间的不写', async kind => {
+  const names = ['甲地', '乙地', '地区'];
+  const link = (from: string, to: string, relationType: string) =>
+    kind === 'entity'
+      ? { fromEntityRefKey: from, toEntityRefKey: to, relationType }
+      : { fromEventRefKey: from, toEventRefKey: to, relationType };
+  const links = [link('甲地', '乙地', 'is-alias-of'), link('甲地', '乙地', 'related'), link('甲地', '地区', 'part-of')];
+  const { service, extract } = await setup(
+    kind === 'entity'
+      ? { entities: names.map(name => ({ refKey: name, name, entityKind: 'place' })), entityEntityEdges: links }
+      : { events: names.map(title => ({ refKey: title, title })), eventEventEdges: links },
+  );
   await extract();
-  const graph = await service.loadAll();
-  const primary = graph.entities.find(n => n.name === '乙地');
-  expect(primary?.aliases).toContain('甲地');
-  expect(graph.edges.find(e => e.kind === 'entity-entity' && e.relationType === 'part-of')).toMatchObject({
-    fromEntityId: primary?.id,
-  });
+  const { entities, events, edges } = await service.loadAll();
+  const nodes = [...entities.map(e => ({ ...e, title: e.name })), ...events];
+  const primary = nodes.find(n => n.title === '乙地');
+  expect(primary?.aliases).toEqual(['甲地']);
+  expect(nodes).toHaveLength(2);
+  const area = nodes.find(n => n.title === '地区')?.id;
+  expect(edges.map(e => [e.kind, ...edgeEndpoints(e)])).toEqual([[`${kind}-${kind}`, primary?.id, area]]);
 });
 it('证据混有窗口外消息 id 时整条证据作废', async () => {
   const { service, extract } = await setup({

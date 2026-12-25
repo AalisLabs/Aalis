@@ -512,6 +512,7 @@
 - @aalis/plugin-user-relation：整理时一对一对问是不是同一个，判是的当场合并。判过「不是同一个」的两个不再经第三个并到一起：原先甲乙判是、乙丙判是、甲丙判不是时，三个照样并成一个，撤不回来。这条判定跟着合并走，下次整理不再问。
 - @aalis/plugin-user-relation：整理时，别名核验判过「不是」的一对不再为「是不是从属」问模型第二遍：别名那一问已经包括了从属。
 - @aalis/plugin-user-relation（破坏性）：整理的结果里 `aliasEdgesCreated` 改名为 `entitiesMerged`，回执里「已建 N 条 is-alias-of 边」「N 边」改为「合并 N 个实体」：判成同一个的不再写边。
+- @aalis/plugin-user-relation：模型给的人物、事件、实体与边里丢掉的，日志按原因各记几条，合成一行（debug）；提取之后清孤儿、查配额出错的改记告警，原先只在开了 `debug` 时记。
 - @aalis/plugin-draw：Chromium 沙箱起不来的几种情形补上 Ubuntu 23.10 起的缺省设置，设置里的说明与报错都写明。
 - @aalis/plugin-gateway、@aalis/api-gateway（破坏性）、@aalis/plugin-agent、@aalis/api-agent、@aalis/plugin-session-server、@aalis/plugin-subagent、@aalis/plugin-flow-control：叫停连还没交给 agent 的话一起放掉。agent 正在重载时按后台页的「全部停止」、她用 `subagent_stop` 叫停、设了禁言（禁言关键词、平台禁言）的，排着等它回来的话与提醒不再接着做，照到达的先后记进历史；agent 在时排在没做完的指令后面的，与清空消息历史没清成（如记忆后端出错）、她还在收尾时到的一样。原先按了停，它回来照样一件件做下去。叫停之后到的照常，排着的指令照样执行。agent 不在时「全部停止」照样停，汇总列出放掉了话的子会话，不再回 `unsupported`；`subagent_stop` 也不再回错误。`GatewayService` 加必需的方法 `abort(sessionId)`，自己实现这个服务的要补上；叫停一个会话、连排着的一起放掉的一方，`AgentService.abort` 之外还要调它。自己实现 agent 服务的，`abort` 带 `queued` 时把等按住的会话放开的也交回 `'returned'`。
 - @aalis/plugin-user-relation：整张关系图留在内存里，第一次用到时从记忆后端读一次，之后不再整张读库；注入只看发言者周围的边，注入的文字不变。原先每次注入、每写一条边都整张重读：图有三千多条、用「文件记忆」时，她回话前先等四百多毫秒，现在 1 毫秒上下（写过边之后头一次要把边表过一遍，算在内）；写一条边从四百多毫秒降到几毫秒至十几毫秒，剩下的是写盘。不经本插件改了库里的图（直接改数据库、手改「文件记忆」的 JSON 文件、`/memory copy` 往读过图的那一家里拷），要重载本插件才保证看得到；图还空着时拷进去的随即看得到。边到 10,000 条的图占二三十 MB 内存。插件关闭时，已经提交的改图与清空等落库，之后再来的被拒绝。

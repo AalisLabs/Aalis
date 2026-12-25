@@ -34,6 +34,9 @@ import {
   addEvent,
   addLink,
   addPerson,
+  type EdgeInput,
+  type EntityInput,
+  type EventInput,
   findEntity,
   findEvent,
   type Graph,
@@ -46,8 +49,6 @@ import type {
   EntityNode,
   EventNode,
   EvidenceRef,
-  PersonEntityRole,
-  PersonEventRole,
   PersonHierarchy,
   PersonNode,
   RelationEdge,
@@ -251,40 +252,14 @@ interface ExtractorCaps {
   lifecycle: ServiceSelection<LifecycleCap>;
 }
 
-// 与按名创建的判定一致，规整后为空的名字不参与匹配。
-function nodeNameKey(scope: string, name: string, refKey: string) {
-  const normalized = normalizeName(name);
-  return normalized ? JSON.stringify([scope, normalized]) : `ref:${refKey}`;
-}
-
-// 按编号复用的节点以编号为准。按名字创建的节点按服务的去重规则归组。
-// 两种引用混用且主名相交时，查明按名字创建会命中哪个编号，避免把同名的不同节点当成一个。
-function groupReferences<T extends { refKey: string; id?: string; nameKey: string }>(
-  rows: T[],
-  findByName: (row: T) => { id: string } | undefined,
-) {
-  const byName = new Map<string, string | null>();
-  for (const row of rows) if (row.id) byName.set(row.nameKey, null);
-  const groups = new Map<string, T[]>();
-  const refs = new Map<string, T[]>();
-  for (const row of rows) {
-    let key = row.id ? `id:${row.id}` : byName.get(row.nameKey);
-    if (key === null) {
-      const node = findByName(row);
-      key = node ? `id:${node.id}` : row.nameKey;
-      byName.set(row.nameKey, key);
-    }
-    key ??= row.nameKey;
-    let group = groups.get(key);
-    if (!group) {
-      group = [];
-      groups.set(key, group);
-    }
-    group.push(row);
-    refs.set(row.refKey, group);
-  }
-  return { groups: groups.values(), refs };
-}
+/**
+ * 一个引用要写成的节点。一批里几个引用指同一个节点的共用一份，证据、别名并在一起，只写一次；编号对上了名字的，名字换成这次的写法。
+ * id 是写好之后的编号，被并掉的换成留下的那个
+ */
+type Draft<T> = { -readonly [K in keyof T]: T[K] } & { key: string; existing?: string; id?: string };
+type EntityDraft = Draft<EntityInput>;
+/** related：编号指着的是另一件事，写好之后与它连一条 */
+type EventDraft = Draft<EventInput & { related: { id: string; evidence: EvidenceRef[] }[] }>;
 
 export class RelationExtractor {
   private readonly sessions = new Map<string, SessionBatches>();
@@ -463,6 +438,9 @@ export class RelationExtractor {
     this.maintaining = true;
     try {
       await this.maintain();
+    } catch (err) {
+      // 这一批已经写下，不再提取一遍；停用、停机时中止的不告警
+      if (!signal.aborted) this.caps.logger.use.warn(`[user-relation] 提取之后的维护失败: ${stringifyErr(err)}`);
     } finally {
       this.maintaining = false;
     }
@@ -570,9 +548,9 @@ export class RelationExtractor {
       });
     }
     const logger = this.caps.logger.use;
-    const debugSkip = (label: string, reason: string) => {
-      logger.debug(`[user-relation] 丢弃 ${label}: ${reason}`);
-    };
+    /** 丢掉的各有几条，按原因记一行 */
+    const skipped = new Map<string, number>();
+    const skip = (why: string) => skipped.set(why, (skipped.get(why) ?? 0) + 1);
     const now = Date.now();
     // ── 写入守卫：人物只认确定的事实——窗口里说话的人（真人，与带账号的她自己）、存档记下的被 @ 的账号（按那条消息的平台）、
     //    图里已有的人。模型凭空写出的人（自指的占位、编的账号、只在别人话里提到名字的人）连同他的边一起丢掉，
@@ -596,65 +574,11 @@ export class RelationExtractor {
     }
     // 等模型的时候删掉的人（如 `/relation forget-me`）不再建回来
     for (const { id } of ctxInfo.known) if (!graph.person.has(id)) allowedPersons.delete(id);
-    const isOutsider = (platform?: string, userId?: string): boolean =>
-      !platform || !userId || !allowedPersons.has(identityKey(platform, userId));
-    // 聚合计数：模型一次输出常含好几个这样的人物与边，逐条记会刷屏，按类型计数、最多 2 个样本记一行 debug
-    const dropCounts: Record<string, { count: number; samples: string[] }> = {};
-    const dropOutsider = (label: string, pid: string): void => {
-      let bucket = dropCounts[label];
-      if (!bucket) {
-        bucket = { count: 0, samples: [] };
-        dropCounts[label] = bucket;
-      }
-      bucket.count++;
-      if (bucket.samples.length < 2) bucket.samples.push(pid);
-    };
-    const keepPerson = (label: string, platform: string, userId: string) => {
-      if (!isOutsider(platform, userId)) return true;
-      dropOutsider(label, identityKey(platform, userId));
+    const known = (platform: string, userId: string) => {
+      if (allowedPersons.has(identityKey(platform, userId))) return true;
+      skip('人物不在窗口与图里');
       return false;
     };
-    parsed.persons = parsed.persons?.filter(p => keepPerson('person', p.platform, p.userId));
-    parsed.personEventEdges = parsed.personEventEdges?.filter(e =>
-      keepPerson('person-event', e.personPlatform, e.personUserId),
-    );
-    parsed.personEntityEdges = parsed.personEntityEdges?.filter(e =>
-      keepPerson('person-entity', e.personPlatform, e.personUserId),
-    );
-    if (parsed.personPersonEdges?.length) {
-      parsed.personPersonEdges = parsed.personPersonEdges.filter(pp => {
-        if (isOutsider(pp.fromPlatform, pp.fromUserId) || isOutsider(pp.toPlatform, pp.toUserId)) {
-          dropOutsider(
-            'person-person',
-            `${identityKey(pp.fromPlatform, pp.fromUserId)} ↔ ${identityKey(pp.toPlatform, pp.toUserId)}`,
-          );
-          return false;
-        }
-        return true;
-      });
-    }
-    const dropEntries = Object.entries(dropCounts);
-    if (dropEntries.length > 0) {
-      const total = dropEntries.reduce((s, [, v]) => s + v.count, 0);
-      const summary = dropEntries.map(([k, v]) => `${k}×${v.count}`).join(' + ');
-      this.caps.logger.use.debug(
-        `[user-relation] LLM 输出含 ${total} 个不在窗口与图里的人物，已丢弃 (${summary})。` +
-          `典型示例: ${dropEntries
-            .flatMap(([k, v]) => v.samples.map(s => `${k}=${s}`))
-            .slice(0, 3)
-            .join(', ')}`,
-      );
-    }
-    // 人物之间没有别名：两个账号是不是同一个人，凭对话里的一句话判不准，合并又删掉一方、不可逆。模型自创的关系词原样落库，
-    // 只删提示里的说法挡不住，规整后是这两个词的人际关系在这里丢掉，也就不算引用了两端的人
-    if (parsed.personPersonEdges?.length) {
-      const kept = parsed.personPersonEdges.filter(
-        pp => !PERSON_ALIAS_RELATIONS.has(normalizeRelationType(pp.relationType)),
-      );
-      const dropped = parsed.personPersonEdges.length - kept.length;
-      if (dropped > 0) this.caps.logger.use.debug(`[user-relation] LLM 输出含 ${dropped} 条人物之间的别名关系，已丢弃`);
-      parsed.personPersonEdges = kept;
-    }
     // 证据只认本次窗口里的消息。严格自证还要求同一条消息同时匹配发起人和引文。
     const evidenceOf = (raw?: ExtractedEvidence, speaker?: string): EvidenceRef[] => {
       if (!raw) return [];
@@ -675,157 +599,92 @@ export class RelationExtractor {
       return [{ sessionId: ctxInfo.sessionId, messageIds: ids, quote, extractedAt: now }];
     };
 
-    // 写入队列内先解析编号与名称，失效的编号不能再充当边的端点。
-    const eventRows = [];
+    // 引用先各找到要写成的节点；编号不在图里的不要，用到它的边随之丢掉
+    const events = new Map<string, EventDraft>();
     for (const e of parsed.events ?? []) {
       const title = e.title.trim();
-      if (!e.refKey || !title) continue;
-      const existing = e.existingEventId ? graph.event.get(e.existingEventId) : undefined;
-      if (e.existingEventId && !existing) continue;
-      const local = existing?.sessionScope === ctxInfo.sessionId || existing?.sessionScope === 'global';
-      const target = local && matchName(existing, title, logger) ? existing : undefined;
-      eventRows.push({
-        ...e,
-        title,
-        id: target?.id,
-        nameKey: nodeNameKey(target?.sessionScope ?? ctxInfo.sessionId, target?.title ?? title, e.refKey),
-        category: EventCategories.find(c => c === e.category),
-        evidence: evidenceOf(e.evidence),
-        relatedId: local && !target ? existing.id : undefined,
-      });
-    }
-    const events = groupReferences(eventRows, e => findEvent(graph, e.title, ctxInfo.sessionId));
-    const entityRows = [];
-    for (const e of parsed.entities ?? []) {
-      const name = e.name.trim();
-      if (!e.refKey || !name) continue;
-      const entityKind = EntityKinds.find(kind => kind === e.entityKind);
-      if (!entityKind) {
-        debugSkip('entity', `refKey=${e.refKey} 的种类无效`);
+      const pointed = e.existingEventId ? graph.event.get(e.existingEventId) : undefined;
+      if (!e.refKey || !title || (e.existingEventId && !pointed)) {
+        skip('事件没有标题，或编号不在图里');
         continue;
       }
-      const existing = e.existingEntityId ? graph.entity.get(e.existingEntityId) : undefined;
-      if (e.existingEntityId && !existing) continue;
-      const target = existing && matchName(existing, name, logger) ? existing : undefined;
-      if (target && target.entityKind !== entityKind) {
+      const local = pointed && [ctxInfo.sessionId, 'global'].includes(pointed.sessionScope) ? pointed : undefined;
+      const matched = local && matchName(local, title, logger);
+      const existing = matched ? local : findEvent(graph, title, ctxInfo.sessionId);
+      const key = existing?.id ?? (normalizeName(title) || `ref:${e.refKey}`);
+      const draft = [...events.values()].find(d => d.key === key) ?? {
+        key,
+        existing: existing?.id,
+        title: existing?.title ?? title,
+        sessionScope: ctxInfo.sessionId,
+        evidence: [],
+        related: [],
+      };
+      events.set(e.refKey, draft);
+      const evidence = evidenceOf(e.evidence);
+      draft.title = matched || draft.title;
+      draft.summary = e.summary ?? draft.summary;
+      draft.category = EventCategories.find(c => c === e.category) ?? draft.category;
+      draft.evidence = [...draft.evidence, ...evidence];
+      // 本会话或全局的编号指向另一件事时，保留两件事的关联
+      if (local && !matched) draft.related.push({ id: local.id, evidence });
+    }
+    const entities = new Map<string, EntityDraft>();
+    for (const e of parsed.entities ?? []) {
+      const name = e.name.trim();
+      const entityKind = EntityKinds.find(kind => kind === e.entityKind);
+      const pointed = e.existingEntityId ? graph.entity.get(e.existingEntityId) : undefined;
+      if (!e.refKey || !name || !entityKind || (e.existingEntityId && !pointed)) {
+        skip('实体没有名字、种类无效，或编号不在图里');
+        continue;
+      }
+      const matched = pointed && matchName(pointed, name, logger);
+      const existing = matched ? pointed : findEntity(graph, entityKind, name);
+      if (existing && existing.entityKind !== entityKind) {
         logger.warn(
-          `[user-relation] 忽略 entityKind 改动：entity=${target.id} name="${target.name}" ${target.entityKind}→${entityKind}`,
+          `[user-relation] 忽略 entityKind 改动：entity=${existing.id} name="${existing.name}" ${existing.entityKind}→${entityKind}`,
         );
       }
-      entityRows.push({
-        ...e,
-        name,
+      const key = existing?.id ?? `${entityKind}:${normalizeName(name) || `ref:${e.refKey}`}`;
+      const draft = [...entities.values()].find(d => d.key === key) ?? {
+        key,
+        existing: existing?.id,
+        name: existing?.name ?? name,
         entityKind,
-        id: target?.id,
-        nameKey: nodeNameKey(target?.entityKind ?? entityKind, target?.name ?? name, e.refKey),
-        evidence: evidenceOf(e.evidence),
-      });
+        evidence: [],
+      };
+      entities.set(e.refKey, draft);
+      draft.name = matched || draft.name;
+      draft.aliases = [...(draft.aliases ?? []), ...(e.aliases ?? [])];
+      draft.summary = e.summary ?? draft.summary;
+      draft.evidence = [...draft.evidence, ...evidenceOf(e.evidence)];
     }
-    const entities = groupReferences(entityRows, e => findEntity(graph, e.entityKind, e.name));
-    const personEventEdges = (parsed.personEventEdges ?? []).filter(
-      (pe): pe is typeof pe & { role: PersonEventRole } => {
-        if (events.refs.has(pe.eventRefKey) && PersonEventRoles.some(r => r === pe.role)) return true;
-        debugSkip('person-event', '事件引用或角色无效');
-        return false;
-      },
-    );
-    const personEntityEdges = (parsed.personEntityEdges ?? []).filter(
-      (pe): pe is typeof pe & { role: PersonEntityRole } => {
-        if (entities.refs.has(pe.entityRefKey) && RecommendedPersonEntityRoles.some(r => r === pe.role)) return true;
-        debugSkip('person-entity', '实体引用或角色无效');
-        return false;
-      },
-    );
-    function distinctGroups(refs: ReadonlyMap<string, unknown[]>, from: string, to: string) {
-      const a = refs.get(from);
-      const b = refs.get(to);
-      return a !== undefined && b !== undefined && a !== b;
+    // 有边用到才写，没有边的新节点不建；模型给了编号的是又提到了它，没有边也写
+    const eventId = (draft: EventDraft) => {
+      if (draft.id) return draft.id;
+      const existing = draft.existing && graph.event.get(draft.existing);
+      const { id } = existing ? reinforceEvent(graph, existing, draft) : addEvent(graph, draft);
+      draft.id = id;
+      for (const { id: toEventId, evidence } of draft.related)
+        addEdge(graph, { kind: 'event-event', fromEventId: id, toEventId, relationType: 'related', evidence });
+      return id;
+    };
+    const entityId = (draft: EntityDraft) => {
+      const existing = draft.existing && graph.entity.get(draft.existing);
+      draft.id ??= (existing ? reinforceEntity(graph, existing, draft) : addEntity(graph, draft)).id;
+      return draft.id;
+    };
+    for (const e of parsed.events ?? []) {
+      const draft = e.existingEventId && events.get(e.refKey);
+      if (draft) eventId(draft);
     }
-    const eventEventEdges = (parsed.eventEventEdges ?? []).filter(
-      e => e.relationType.trim() && distinctGroups(events.refs, e.fromEventRefKey, e.toEventRefKey),
-    );
-    const entityEntityEdges = (parsed.entityEntityEdges ?? []).filter(
-      e => e.relationType.trim() && distinctGroups(entities.refs, e.fromEntityRefKey, e.toEntityRefKey),
-    );
-    const eventEntityEdges = (parsed.eventEntityEdges ?? []).filter(
-      e => e.relationType.trim() && events.refs.has(e.eventRefKey) && entities.refs.has(e.entityRefKey),
-    );
+    for (const e of parsed.entities ?? []) {
+      const draft = e.existingEntityId && entities.get(e.refKey);
+      if (draft) entityId(draft);
+    }
 
     const names = new Map((parsed.persons ?? []).map(p => [identityKey(p.platform, p.userId), p.displayName]));
-    const personPersonEdges = (parsed.personPersonEdges ?? []).flatMap(pp => {
-      const from = identityKey(pp.fromPlatform, pp.fromUserId);
-      const to = identityKey(pp.toPlatform, pp.toUserId);
-      if (!pp.relationType.trim() || from === to) return [];
-      const evidence = evidenceOf(pp.evidence, this.cfg.strictSelfAssertion ? from : undefined);
-      if (this.cfg.strictSelfAssertion && !evidence.length) {
-        this.caps.logger.use.info(
-          `[user-relation] 严格自证丢弃 person-person ${names.get(from) || '?'}(${from})→${names.get(to) || '?'}(${to}) ${pp.relationType}，证据中未找到发起方的原话`,
-        );
-        return [];
-      }
-      return [{ ...pp, evidence }];
-    });
-
-    const referencedEventRefKeys = new Set(personEventEdges.map(e => e.eventRefKey));
-    const referencedEntityRefKeys = new Set(personEntityEdges.map(e => e.entityRefKey));
-    for (const e of eventEventEdges) referencedEventRefKeys.add(e.fromEventRefKey).add(e.toEventRefKey);
-    for (const e of entityEntityEdges) referencedEntityRefKeys.add(e.fromEntityRefKey).add(e.toEntityRefKey);
-    for (const e of eventEntityEdges) {
-      referencedEventRefKeys.add(e.eventRefKey);
-      referencedEntityRefKeys.add(e.entityRefKey);
-    }
-
-    // 同一节点在一批里只写一次，保留各引用提供的证据、别名和有效边。
-    function observation<T extends { id?: string; summary?: string; evidence: EvidenceRef[] }>(group: T[]) {
-      let summary: string | undefined;
-      for (const e of group) summary = e.summary ?? summary;
-      return { target: group.find(e => e.id) ?? group[0], summary, evidence: group.flatMap(e => e.evidence) };
-    }
-    const refToEventId = new Map<string, string>();
-    for (const group of events.groups) {
-      if (!group.some(e => e.existingEventId || referencedEventRefKeys.has(e.refKey))) continue;
-      const { target, ...fields } = observation(group);
-      let category: EventNode['category'];
-      for (const e of group) category = e.category ?? category;
-      const input = { ...fields, title: target.title, category };
-      const existing = target.id ? graph.event.get(target.id) : undefined;
-      const node = existing
-        ? reinforceEvent(graph, existing, { ...input, title: matchName(existing, target.title, logger) })
-        : addEvent(graph, { ...input, sessionScope: ctxInfo.sessionId });
-      for (const e of group) {
-        refToEventId.set(e.refKey, node.id);
-        // 本会话或全局的编号指向另一件事时，保留两件事的关联。
-        if (e.relatedId) {
-          addEdge(graph, {
-            kind: 'event-event',
-            fromEventId: node.id,
-            toEventId: e.relatedId,
-            relationType: 'related',
-            evidence: e.evidence,
-          });
-        }
-      }
-    }
-
-    const refToEntityId = new Map<string, string>();
-    for (const group of entities.groups) {
-      if (!group.some(e => e.existingEntityId || referencedEntityRefKeys.has(e.refKey))) continue;
-      const { target, ...fields } = observation(group);
-      const { name, entityKind } = target;
-      const input = {
-        name,
-        entityKind,
-        aliases: group.flatMap(e => e.aliases ?? []),
-        ...fields,
-      };
-      const existing = target.id ? graph.entity.get(target.id) : undefined;
-      const node = existing
-        ? reinforceEntity(graph, existing, { ...input, name: matchName(existing, name, logger) })
-        : addEntity(graph, input);
-      for (const e of group) refToEntityId.set(e.refKey, node.id);
-    }
-
-    // 另一端落库后再写人物。模型可以漏列人物。这批里没说过带昵称的话的人，名字用模型给的、不记时间
+    // 模型可以漏列人物。这批里没说过带昵称的话的人，名字用模型给的、不记时间
     const observed = new Set<string>();
     const observe = (platform: string, userId: string) => {
       const id = identityKey(platform, userId);
@@ -836,35 +695,62 @@ export class RelationExtractor {
       }
       return id;
     };
+    let edges = 0;
+    const add = (input: EdgeInput) => {
+      addEdge(graph, input);
+      edges++;
+    };
     const roleFields = (edge: ExtractedRole) => ({
       sentiment: Sentiments.find(s => s === edge.sentiment),
       description: edge.description,
       evidence: evidenceOf(edge.evidence),
     });
-    for (const pe of personEventEdges) {
-      const eventId = refToEventId.get(pe.eventRefKey);
-      if (!eventId) continue;
-      addEdge(graph, {
-        kind: 'person-event',
-        fromPersonId: observe(pe.personPlatform, pe.personUserId),
-        toEventId: eventId,
-        role: pe.role,
-        ...roleFields(pe),
-      });
+    for (const pe of parsed.personEventEdges ?? []) {
+      if (!known(pe.personPlatform, pe.personUserId)) continue;
+      const event = events.get(pe.eventRefKey);
+      const role = PersonEventRoles.find(r => r === pe.role);
+      if (!event || !role) {
+        skip('事件引用或角色无效');
+        continue;
+      }
+      const toEventId = eventId(event);
+      const fromPersonId = observe(pe.personPlatform, pe.personUserId);
+      add({ kind: 'person-event', fromPersonId, toEventId, role, ...roleFields(pe) });
     }
-    for (const pe of personEntityEdges) {
-      const entityId = refToEntityId.get(pe.entityRefKey);
-      if (!entityId) continue;
-      addEdge(graph, {
-        kind: 'person-entity',
-        fromPersonId: observe(pe.personPlatform, pe.personUserId),
-        toEntityId: entityId,
-        role: pe.role,
-        ...roleFields(pe),
-      });
+    for (const pe of parsed.personEntityEdges ?? []) {
+      if (!known(pe.personPlatform, pe.personUserId)) continue;
+      const entity = entities.get(pe.entityRefKey);
+      const role = RecommendedPersonEntityRoles.find(r => r === pe.role);
+      if (!entity || !role) {
+        skip('实体引用或角色无效');
+        continue;
+      }
+      const toEntityId = entityId(entity);
+      const fromPersonId = observe(pe.personPlatform, pe.personUserId);
+      add({ kind: 'person-entity', fromPersonId, toEntityId, role, ...roleFields(pe) });
     }
-    for (const pp of personPersonEdges) {
-      addEdge(graph, {
+    for (const pp of parsed.personPersonEdges ?? []) {
+      if (!known(pp.fromPlatform, pp.fromUserId) || !known(pp.toPlatform, pp.toUserId)) continue;
+      const from = identityKey(pp.fromPlatform, pp.fromUserId);
+      const to = identityKey(pp.toPlatform, pp.toUserId);
+      // 人物之间没有别名：两个账号是不是同一个人，凭对话里的一句话判不准，合并又删掉一方、不可逆。模型自创的关系词原样落库，
+      // 只删提示里的说法挡不住
+      if (
+        !pp.relationType.trim() ||
+        from === to ||
+        PERSON_ALIAS_RELATIONS.has(normalizeRelationType(pp.relationType))
+      ) {
+        skip('人物之间没有关系词、两端是同一个人，或说的是别名');
+        continue;
+      }
+      const evidence = evidenceOf(pp.evidence, this.cfg.strictSelfAssertion ? from : undefined);
+      if (this.cfg.strictSelfAssertion && !evidence.length) {
+        logger.info(
+          `[user-relation] 严格自证丢弃 person-person ${names.get(from) || '?'}(${from})→${names.get(to) || '?'}(${to}) ${pp.relationType}，证据中未找到发起方的原话`,
+        );
+        continue;
+      }
+      add({
         kind: 'person-person',
         fromPersonId: observe(pp.fromPlatform, pp.fromUserId),
         toPersonId: observe(pp.toPlatform, pp.toUserId),
@@ -872,151 +758,101 @@ export class RelationExtractor {
         directed: pp.directed,
         hierarchy: pp.hierarchy,
         description: pp.description,
-        evidence: pp.evidence,
+        evidence,
       });
     }
 
-    for (const ee of eventEntityEdges) {
-      const eventId = refToEventId.get(ee.eventRefKey);
-      const entityId = refToEntityId.get(ee.entityRefKey);
-      if (!eventId || !entityId) continue;
-      addEdge(graph, {
-        kind: 'event-entity',
-        fromEventId: eventId,
-        toEntityId: entityId,
-        relationType: ee.relationType,
-        description: ee.description,
-        evidence: evidenceOf(ee.evidence),
-      });
+    const linkFields = (
+      edge: { relationType: string; directed?: boolean } & Pick<ExtractedRole, 'description' | 'evidence'>,
+    ) => ({
+      relationType: edge.relationType,
+      directed: edge.directed,
+      description: edge.description,
+      evidence: evidenceOf(edge.evidence),
+    });
+    for (const ee of parsed.eventEntityEdges ?? []) {
+      const [event, entity] = [events.get(ee.eventRefKey), entities.get(ee.entityRefKey)];
+      if (!event || !entity || !ee.relationType.trim()) {
+        skip('事件与实体之间引用无效或没有关系词');
+        continue;
+      }
+      add({ kind: 'event-entity', fromEventId: eventId(event), toEntityId: entityId(entity), ...linkFields(ee) });
+    }
+    // 说是同一个的当场并掉，同批里指着被并的那个的引用随之改指留下的
+    for (const ee of parsed.eventEventEdges ?? []) {
+      const [from, to] = [events.get(ee.fromEventRefKey), events.get(ee.toEventRefKey)];
+      if (!from || !to || from === to || !ee.relationType.trim()) {
+        skip('事件之间引用无效或没有关系词');
+        continue;
+      }
+      const [fromEventId, toEventId] = [eventId(from), eventId(to)];
+      if (fromEventId === toEventId) continue;
+      edges++;
+      if (addLink(graph, { kind: 'event-event', fromEventId, toEventId, ...linkFields(ee) }, logger)) continue;
+      for (const draft of events.values()) if (draft.id === fromEventId) draft.id = toEventId;
+    }
+    for (const ee of parsed.entityEntityEdges ?? []) {
+      const [from, to] = [entities.get(ee.fromEntityRefKey), entities.get(ee.toEntityRefKey)];
+      if (!from || !to || from === to || !ee.relationType.trim()) {
+        skip('实体之间引用无效或没有关系词');
+        continue;
+      }
+      const [fromEntityId, toEntityId] = [entityId(from), entityId(to)];
+      if (fromEntityId === toEntityId) continue;
+      edges++;
+      if (addLink(graph, { kind: 'entity-entity', fromEntityId, toEntityId, ...linkFields(ee) }, logger)) continue;
+      for (const draft of entities.values()) if (draft.id === fromEntityId) draft.id = toEntityId;
     }
 
-    // 说是同一个的当场并掉，同批中指向被并节点的引用随之改指主节点
-    function redirect(refs: Map<string, string>, from: string, to: string) {
-      for (const [key, id] of refs) if (id === from) refs.set(key, to);
-    }
-    for (const ee of eventEventEdges) {
-      const fromId = refToEventId.get(ee.fromEventRefKey);
-      const toId = refToEventId.get(ee.toEventRefKey);
-      if (!fromId || !toId || fromId === toId) continue;
-      const input = {
-        kind: 'event-event',
-        fromEventId: fromId,
-        toEventId: toId,
-        relationType: ee.relationType,
-        directed: ee.directed,
-        description: ee.description,
-        evidence: evidenceOf(ee.evidence),
-      } as const;
-      if (!addLink(graph, input, logger)) redirect(refToEventId, fromId, toId);
-    }
-
-    for (const ee of entityEntityEdges) {
-      const fromId = refToEntityId.get(ee.fromEntityRefKey);
-      const toId = refToEntityId.get(ee.toEntityRefKey);
-      if (!fromId || !toId || fromId === toId) continue;
-      const input = {
-        kind: 'entity-entity',
-        fromEntityId: fromId,
-        toEntityId: toId,
-        relationType: ee.relationType,
-        directed: ee.directed,
-        description: ee.description,
-        evidence: evidenceOf(ee.evidence),
-      } as const;
-      if (!addLink(graph, input, logger)) redirect(refToEntityId, fromId, toId);
-    }
-
+    if (skipped.size)
+      logger.debug(`[user-relation] 提取结果里丢掉的：${[...skipped].map(([why, n]) => `${why} ${n} 条`).join('；')}`);
     const persons = observed.size;
-    const edges =
-      personEventEdges.length +
-      personEntityEdges.length +
-      personPersonEdges.length +
-      eventEventEdges.length +
-      eventEntityEdges.length +
-      entityEntityEdges.length;
-    if (persons || refToEventId.size || refToEntityId.size) {
-      this.caps.logger.use.info(
-        `[user-relation] 关系图已更新 (session=${ctxInfo.sessionId}): persons=${persons}, events=${refToEventId.size}, entities=${refToEntityId.size}, edges=${edges}`,
+    const written = [events, entities].map(drafts => new Set([...drafts.values()].flatMap(d => d.id ?? [])).size);
+    if (persons || written.some(Boolean)) {
+      logger.info(
+        `[user-relation] 关系图已更新 (session=${ctxInfo.sessionId}): persons=${persons}, events=${written[0]}, entities=${written[1]}, edges=${edges}`,
       );
     } else if (this.cfg.debug) {
-      this.caps.logger.use.debug(`[user-relation] ${ctxInfo.sessionId} 提取完成，本批次无变动`);
+      logger.debug(`[user-relation] ${ctxInfo.sessionId} 提取完成，本批次无变动`);
     }
   }
 
+  /** 没配上限的只清孤儿；配了的，某类满到触发线才整理一遍再淘汰：去重之后的图上，重要度算得更准 */
   private async maintain(): Promise<void> {
-    if (!hasGraphQuota(this.cfg)) {
+    const { cfg, service } = this;
+    const logger = this.caps.logger.use;
+    if (!hasGraphQuota(cfg)) {
+      const orphans = await service.pruneOrphans();
+      if (cfg.debug && Object.values(orphans).some(Boolean))
+        logger.debug(
+          `[user-relation] 自动孤儿清理: persons=${orphans.deletedPersons} events=${orphans.deletedEvents} entities=${orphans.deletedEntities} dangling_edges=${orphans.deletedDanglingEdges}`,
+        );
+      return;
+    }
+    const quota = buildEvictQuota(cfg);
+    if (!(await service.isOverQuota(quota))) return;
+    if (cfg.consolidateAfterEviction) {
       try {
-        const orphans = await this.service.pruneOrphans();
-        if (
-          this.cfg.debug &&
-          (orphans.deletedPersons || orphans.deletedEvents || orphans.deletedEntities || orphans.deletedDanglingEdges)
-        ) {
-          this.caps.logger.use.debug(
-            `[user-relation] 自动孤儿清理: persons=${orphans.deletedPersons} events=${orphans.deletedEvents} entities=${orphans.deletedEntities} dangling_edges=${orphans.deletedDanglingEdges}`,
-          );
-        }
+        await service.consolidate({
+          autoLink: cfg.consolidateAutoLink,
+          triggerSource: 'eviction',
+          skipLowScorePairs: cfg.consolidateSkipLowScorePairs,
+          lowScoreThreshold: cfg.consolidateLowScoreThreshold,
+          ...(cfg.consolidateLLMModelRef && {
+            llm: { models: this.caps.llm, modelRef: cfg.consolidateLLMModelRef },
+          }),
+        });
       } catch (err) {
-        if (this.cfg.debug) this.caps.logger.use.debug(`[user-relation] 孤儿清理失败: ${stringifyErr(err)}`);
-      }
-    } else {
-      // 节流：仅在达到配额触发线时才走 consolidate → evict 双步。
-      // - isOverQuota 与 evictByQuota 共用滞回公式（count >= ceil(cap·(1+hysteresisPct))），
-      //   不会和 evict 的内部判定漂移。
-      // - 顺序与 /relation maintain 一致：先 consolidate（合并别名/层级/事件去重）→ 再 evict
-      //   （在去重后的图上跑 PageRank 淘汰），使 PageRank 入出度更完整、决策更稳。
-      // - 配额未超时直接跳过，避免每次提取都跑 PageRank / consolidate。
-      const quota = buildEvictQuota(this.cfg);
-      let overQuota = false;
-      try {
-        overQuota = await this.service.isOverQuota(quota);
-      } catch (err) {
-        if (this.cfg.debug) this.caps.logger.use.debug(`[user-relation] isOverQuota 检查失败: ${stringifyErr(err)}`);
-      }
-      if (overQuota) {
-        if (this.cfg.consolidateAfterEviction) {
-          try {
-            const cr = await this.service.consolidate({
-              autoLink: this.cfg.consolidateAutoLink,
-              triggerSource: 'eviction',
-              skipLowScorePairs: this.cfg.consolidateSkipLowScorePairs,
-              lowScoreThreshold: this.cfg.consolidateLowScoreThreshold,
-              ...(this.cfg.consolidateLLMModelRef
-                ? {
-                    llm: {
-                      models: this.caps.llm,
-                      modelRef: this.cfg.consolidateLLMModelRef,
-                    },
-                  }
-                : {}),
-            });
-            if (this.cfg.debug) {
-              this.caps.logger.use.debug(
-                `[user-relation] 淘汰前 consolidate 完成: 边整理=${cr.eventEdgesNormalized} 层级候选=${cr.entityHierarchyCandidates} 层级边=${cr.entityHierarchyEdgesCreated}`,
-              );
-            }
-          } catch (err) {
-            // 停用、停机时中止：整理停在当前这一步，不告警，也不接着淘汰（交给提取入口按中止收尾）
-            if (this.caps.lifecycle.use.signal.aborted) throw err;
-            this.caps.logger.use.warn(`[user-relation] 淘汰前 consolidate 失败: ${(err as Error).message}`);
-          }
-        }
-        try {
-          const evicted = await this.service.evictByQuota(quota);
-          if (
-            this.cfg.debug &&
-            (evicted.deletedPersons || evicted.deletedEvents || evicted.deletedEntities || evicted.deletedEdges)
-          ) {
-            this.caps.logger.use.debug(
-              `[user-relation] 自动老化: 删除 persons=${evicted.deletedPersons} events=${evicted.deletedEvents} entities=${evicted.deletedEntities} edges=${evicted.deletedEdges}`,
-            );
-          }
-        } catch (err) {
-          // 停用、停机时没发起的淘汰不是老化失败：不告警，交给提取入口按中止收尾
-          if (this.caps.lifecycle.use.signal.aborted) throw err;
-          this.caps.logger.use.warn(`[user-relation] 自动老化失败: ${(err as Error).message}`);
-        }
+        // 整理一直不成（如向量服务坏了）也照样淘汰，图不会一直涨；停用、停机时中止的不接着淘汰
+        if (this.caps.lifecycle.use.signal.aborted) throw err;
+        logger.warn(`[user-relation] 淘汰前整理失败，照样淘汰: ${stringifyErr(err)}`);
       }
     }
+    const evicted = await service.evictByQuota(quota);
+    if (cfg.debug && Object.values(evicted).some(Boolean))
+      logger.debug(
+        `[user-relation] 自动老化: 删除 persons=${evicted.deletedPersons} events=${evicted.deletedEvents} entities=${evicted.deletedEntities} edges=${evicted.deletedEdges}`,
+      );
   }
 }
 
