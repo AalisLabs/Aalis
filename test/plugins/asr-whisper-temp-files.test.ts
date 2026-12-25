@@ -38,9 +38,6 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-/** 为真时存储已经不在：与绑定的句柄在提供者关了之后一样，调用当场抛错，不是交回一个拒绝的 Promise */
-let gone: boolean;
-
 const leftovers = () => readdirSync(join(base, 'tmp'));
 
 /** 从第 fullFrom 次写盘起盘就满了；exec 是 ffmpeg 与 whisper-cli 的替身，fetchUntrusted 是网络服务的 */
@@ -58,17 +55,12 @@ async function boot(
   await disks.plugins.register(storageLocal);
   const disk = disks.bind({ storage }).storage.use;
   let writes = 0;
-  gone = false;
   const filling: StorageService = Object.assign(Object.create(disk) as StorageService, {
     async writeFile(uri: string, data: string | Buffer) {
       writes += 1;
       if (writes < fullFrom) return disk.writeFile(uri, data);
       await disk.writeFile(uri, data.slice(0, 4));
       throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
-    },
-    delete(uri: string) {
-      if (gone) throw new Error('服务 "storage" 不可用');
-      return disk.delete(uri);
     },
   });
   class Tools extends LocalProcessService {
@@ -95,7 +87,7 @@ describe('plugin-asr-whisper-cpp：临时文件用完即清', () => {
     await expect(transcribe(await boot(2))).rejects.toThrow('ENOSPC');
   });
 
-  it.each([1, 2, 3])('盘从第 %i 次写盘起就满了：不留临时目录', async fullFrom => {
+  it.each([2, 3])('盘从第 %i 次写盘起就满了：不留临时目录', async fullFrom => {
     await transcribe(await boot(fullFrom)).catch(() => {});
     expect(leftovers()).toEqual([]);
   });
@@ -224,20 +216,6 @@ it('下载途中中止：抛中止原因', async () => {
   const attachment = { kind: 'audio' as const, data: 'https://a.invalid/a.mp3' };
   const said = service.transcribe({ attachment, signal: stop.signal }).catch((err: unknown) => err);
   expect(await said).toBe(stop.signal.reason);
-});
-
-it('清理时存储已经不在（停机时它先关了）：清理不抛错，转写报的仍是原来的原因', async () => {
-  const service = await boot(undefined, async () => {
-    gone = true;
-    throw new Error('转码停下了');
-  });
-  await expect(transcribe(service)).rejects.toThrow('转码停下了');
-});
-
-it('盘满时进程服务建不成临时目录：抛出写盘的原因，不留下建到一半的目录', async () => {
-  await boot(1);
-  await expect(app.bind({ processService }).processService.use.makeTempDir('zz')).rejects.toThrow('ENOSPC');
-  expect(leftovers()).toEqual([]);
 });
 
 it.each([

@@ -81,7 +81,7 @@ interface TempDirHandle {
 
 ### 2.4 导出的工具函数
 
-- `makeTempDirViaStorage(storage, prefix): Promise<TempDirHandle>` ——**供 provider 使用的辅助**。基于一个支持 `resolveLocalPath` 的 `StorageService`（传 `caps.storage.use` 即可）。途中失败（如盘满）时先清掉建了的目录再抛；`cleanup()` 删不掉时不抛，不盖掉调用方原来的错误。
+- `makeTempDirViaStorage(storage, prefix): Promise<TempDirHandle>` ——**供 provider 使用的辅助**。基于一个支持 `resolveLocalPath` 的 `StorageService`（传 `caps.storage.use` 即可）。`cleanup()` 删不掉时不抛。
 
 消费方没有单独的入口函数，直接经业务句柄 `caps.process.use` 调用（见 §5）。
 
