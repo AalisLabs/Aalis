@@ -1006,12 +1006,8 @@ describe('详情', () => {
       pluginRest(undefined, {
         '/api/plugins': () => ({ plugins: rows, secretRefCounts: { 'zz-mongo.uri': 1 } }),
         '/api/marketplace/depgraph?name=zz-mongo': {
-          upstream: { name: 'zz-mongo', present: true, children: [] },
-          downstream: {
-            name: 'zz-mongo',
-            present: true,
-            children: [{ name: 'zz-agent', present: true, children: [] }],
-          },
+          missing: [],
+          dependents: ['zz-agent'],
           services: { required: [], provides: ['zz-store'] },
           serviceDependents: ['zz-agent'],
         },
@@ -1199,22 +1195,8 @@ describe('市场', () => {
     },
   ];
   const GRAPH = {
-    upstream: {
-      name: '@aalis/plugin-zz-notes',
-      present: false,
-      children: [
-        { name: '@aalis/api-zz-notes', present: false, children: [] },
-        {
-          name: 'zz-installed',
-          present: true,
-          children: [
-            { name: '@aalis/api-zz-notes', present: false, children: [] },
-            { name: 'zz-format', present: false, children: [] },
-          ],
-        },
-      ],
-    },
-    downstream: { name: '@aalis/plugin-zz-notes', present: false, children: [] },
+    missing: ['@aalis/api-zz-notes', 'zz-format'],
+    dependents: [],
     services: { required: [{ service: 'zz-store', providedBy: 'zz-mongo' }], provides: ['zz-notes'] },
     serviceDependents: [],
   };
@@ -1341,20 +1323,20 @@ describe('市场', () => {
       category: 'plugin',
       provides: ['zz-store'],
     };
-    const empty = (name: string) => ({
-      upstream: { name, present: true, children: [] },
-      downstream: { name, present: true, children: [] },
+    const empty = {
+      missing: [],
+      dependents: [],
       services: { required: [], provides: [] },
       serviceDependents: [],
-    });
+    };
     app = await renderApp(
       '/market',
       {},
       marketRest({
         '/api/plugins': () => ({ plugins: rows, secretRefCounts: { 'zz-mongo.uri': 2, shared: 2 } }),
         '/api/marketplace?q=': { packages: [mongo, PACKAGES[1]] },
-        '/api/marketplace/depgraph?name=zz-mongo': empty('zz-mongo'),
-        '/api/marketplace/depgraph?name=zz-theme-ui': empty('zz-theme-ui'),
+        '/api/marketplace/depgraph?name=zz-mongo': empty,
+        '/api/marketplace/depgraph?name=zz-theme-ui': empty,
         '/api/marketplace/uninstall': { ok: true, message: '插件 zz-mongo 已卸载' },
       }),
     );
@@ -1428,8 +1410,8 @@ describe('市场', () => {
 
   it('装卸更新没成：「查看日志」链到提供包管理服务的插件，失败的原因记在它那里；没有它时链到提供界面的实例', async () => {
     const empty = {
-      upstream: { name: 'zz-theme-ui', present: true, children: [] },
-      downstream: { name: 'zz-theme-ui', present: true, children: [] },
+      missing: [],
+      dependents: [],
       services: { required: [], provides: [] },
       serviceDependents: [],
     };

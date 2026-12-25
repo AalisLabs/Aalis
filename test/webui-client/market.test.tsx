@@ -38,15 +38,12 @@ const pkg = (name: string) => ({
   provides: [],
 });
 
-function emptyGraph(name: string) {
-  const node = { name, children: [] };
-  return {
-    upstream: node,
-    downstream: node,
-    services: { required: [], provides: [] },
-    serviceDependents: [],
-  };
-}
+const EMPTY_GRAPH = {
+  missing: [],
+  dependents: [],
+  services: { required: [], provides: [] },
+  serviceDependents: [],
+};
 
 const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
 const second = first.replace('page=1', 'page=2');
@@ -243,7 +240,7 @@ it('详情按市场所选的档取版本表，从版本表装选中的版本时�
         peerDependencies: {},
         optionalDependencies: {},
       },
-      [`/api/marketplace/depgraph?name=first&version=${rc}`]: emptyGraph('first'),
+      [`/api/marketplace/depgraph?name=first&version=${rc}`]: EMPTY_GRAPH,
       '/api/marketplace/install': { ok: true },
     },
   );
@@ -281,7 +278,7 @@ it('默认档的卡片是 latest 指着的预发布号认不出的版本时，�
         peerDependencies: {},
         optionalDependencies: {},
       },
-      [`/api/marketplace/depgraph?name=first&version=${next}`]: emptyGraph('first'),
+      [`/api/marketplace/depgraph?name=first&version=${next}`]: EMPTY_GRAPH,
       '/api/marketplace/install': { ok: true },
     },
   );
@@ -520,7 +517,7 @@ it('安装回执读不出来、无法确认成功时保留对话框并提示原�
     {
       [first]: { packages: [item], total: 1 },
       [`${first}&fresh=1`]: { packages: [{ ...item, description: '刷新后的包说明' }], total: 1 },
-      '/api/marketplace/depgraph?name=zz-package&version=1.0.0': emptyGraph(item.name),
+      '/api/marketplace/depgraph?name=zz-package&version=1.0.0': EMPTY_GRAPH,
       '/api/marketplace/install': () => new Response('{"ok":fal', { status: 200 }),
     },
   );
@@ -572,7 +569,7 @@ it('安装期间关掉确认框并返回其他页面，成功回执不跳回插�
         packages: [pkg(name)],
         total: 1,
       },
-      '/api/marketplace/depgraph?name=zz-package&version=1.0.0': emptyGraph(name),
+      '/api/marketplace/depgraph?name=zz-package&version=1.0.0': EMPTY_GRAPH,
       '/api/marketplace/install': () => post.promise,
     },
   );
@@ -667,7 +664,7 @@ it('从含 RC、Beta 渠道发起安装，确认时提交该渠道与选中版�
     {
       [first]: { packages: [], total: 0 },
       [first.replace('stable', 'beta')]: { packages: [item], total: 1 },
-      '/api/marketplace/depgraph?name=zz-package&version=1.1.0-beta.1': emptyGraph(item.name),
+      '/api/marketplace/depgraph?name=zz-package&version=1.1.0-beta.1': EMPTY_GRAPH,
       '/api/marketplace/install': { ok: true, plugin: item.name },
     },
   );
@@ -815,7 +812,7 @@ it('在市场里关掉甲的安装确认并打开乙详情，甲的成功回执�
     {},
     {
       [first]: { packages: [pkg('zz-a'), pkg('zz-b')], total: 2 },
-      '/api/marketplace/depgraph?name=zz-a&version=1.0.0': emptyGraph('zz-a'),
+      '/api/marketplace/depgraph?name=zz-a&version=1.0.0': EMPTY_GRAPH,
       ...versionsOf('zz-b'),
       '/api/marketplace/install': () => post.promise,
       '/api/plugins': () => ({ plugins: installed ? [pluginRow('zz-a')] : [], secretRefCounts: {} }),
@@ -878,7 +875,7 @@ it.each(['安装', '卸载'])('%s期间离开再回市场，回执到达前不�
     {
       [first]: list,
       [`${first}&fresh=1`]: list,
-      [`/api/marketplace/depgraph?name=pkg-a${installing ? '&version=1.0.0' : ''}`]: emptyGraph(name),
+      [`/api/marketplace/depgraph?name=pkg-a${installing ? '&version=1.0.0' : ''}`]: EMPTY_GRAPH,
       [path]: () => pending.promise,
     },
   );
@@ -982,7 +979,7 @@ it('在插件详情里发起卸载后回到市场，回执到达前不能再提�
       '/api/plugins': { plugins: [pluginRow(name)] },
       [first]: page,
       [`${first}&fresh=1`]: page,
-      [`/api/marketplace/depgraph?name=${name}`]: emptyGraph(name),
+      [`/api/marketplace/depgraph?name=${name}`]: EMPTY_GRAPH,
       [path]: () => pending.promise,
     },
   );

@@ -416,20 +416,11 @@ export interface MarketplaceResponse {
   warning?: string | TextRef;
 }
 
-/** 依赖链路的一个节点：present 为 false 是本地没有这个包，链路在此中断 */
-export interface DependencyNode {
-  name: string;
-  present: boolean;
-  /** 已加载的插件才有：它的包清单声明要提供的服务与它要用的服务 */
-  services?: { provides: string[]; requires: string[] };
-  children: DependencyNode[];
-}
-
 export interface DependencyGraphResponse {
-  /** 它依赖谁 */
-  upstream: DependencyNode;
-  /** 谁依赖它 */
-  downstream: DependencyNode;
+  /** 它依赖的、本机还没有的 `@aalis/` 包，装它时一并装上：沿依赖往下找，依赖的依赖也在内 */
+  missing: string[];
+  /** 依赖它的已装包，沿依赖往上找 */
+  dependents: string[];
   /** 它要用的服务由谁提供（宿主提供的写「宿主」，没人提供为 null），与它的包清单声明要提供的服务 */
   services: { required: Array<{ service: string; providedBy: string | TextRef | null }>; provides: string[] };
   /** 卸载它会断掉服务的插件 */

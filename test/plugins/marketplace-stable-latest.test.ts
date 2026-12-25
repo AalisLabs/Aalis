@@ -149,8 +149,8 @@ it('latest 挂着 rc 时，默认档的卡片、依赖图与按版本装、更�
     expect(await market.card('stable')).toBe('2.0.0-rc.1');
     const graph = (
       await market.invoke('GET /api/marketplace/depgraph', { query: { name: 'zz-demo', version: '2.0.0-rc.1' } })
-    ).body as { upstream: { children: Array<{ name: string }> } };
-    expect(graph.upstream.children.map(node => node.name)).toContain('@aalis/rc-dep');
+    ).body as { missing: string[] };
+    expect(graph.missing).toContain('@aalis/rc-dep');
     expect(await market.installStatus('2.0.0-rc.1', 'stable')).toBe(200);
     expect(market.install).toHaveBeenCalledWith('zz-demo@2.0.0-rc.1');
     expect(await market.updateStatus('2.0.0-rc.1', 'stable')).toBe(200);

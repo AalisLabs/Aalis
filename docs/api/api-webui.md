@@ -852,16 +852,10 @@ interface MarketplacePackage {
   links?: { npm?: string; homepage?: string; repository?: string };
 }
 interface DependencyGraphResponse {
-  upstream: DependencyNode; // 它依赖谁
-  downstream: DependencyNode; // 谁依赖它
+  missing: string[]; // 它依赖的、本机还没有的 @aalis/ 包，沿依赖一直往下找；装它时一并装上
+  dependents: string[]; // 依赖它的已装包，沿依赖一直往上找
   services: { required: Array<{ service: string; providedBy: string | TextRef | null }>; provides: string[] }; // provides 是它的包清单声明要提供的服务
   serviceDependents: string[]; // 卸载它会断掉服务的插件
-}
-interface DependencyNode {
-  name: string;
-  present: boolean; // false：本地没有这个包，链路在此中断
-  services?: { provides: string[]; requires: string[] }; // 已加载的插件才有：它的包清单声明要提供的服务与它要用的服务
-  children: DependencyNode[];
 }
 ```
 

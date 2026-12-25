@@ -1112,15 +1112,12 @@ describe('市场的版本来源与安装源一致', () => {
     peerDependencies: { '@aalis/b': '*' },
     optionalDependencies: { '@aalis/a': '*', '@aalis/c': '*' },
   };
-  const expectedChildren = [{ name: '@aalis/a' }, { name: '@aalis/b' }, { name: '@aalis/c' }];
+  const missing = ['@aalis/a', '@aalis/b', '@aalis/c'];
 
-  it('扫描到但未登记实例的包在依赖树和汇总里都列出本地声明的服务', async () => {
+  it('扫描到但未登记实例的包列出本地声明的服务', async () => {
     const name = 'zz-plugin-a';
     const { get } = mount(installSource, [name]);
-    const services = { provides: ['zz-local'], requires: [] };
     expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
-      upstream: { present: true, services },
-      downstream: { services },
       services: { provides: ['zz-local'], required: [] },
     });
     expect(requested).toEqual([]);
@@ -1141,15 +1138,13 @@ describe('市场的版本来源与安装源一致', () => {
       }),
     );
     const { get } = mount(installSource, [], undefined, undefined, appDir);
-    const services = { requires: ['local'], provides: ['here'] };
     expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
-      upstream: { present: true, services, children: expectedChildren },
-      downstream: { services },
+      missing,
       services: { required: [{ service: 'local' }], provides: ['here'] },
     });
     expect(requested).toEqual([]);
     expect((await get('/api/marketplace/depgraph', { name, version: '3.0.0' })).body).toMatchObject({
-      upstream: { present: true, children: [{ name: '@aalis/zz-dep' }] },
+      missing: ['@aalis/zz-dep'],
       services: { required: [], provides: ['zz-svc'] },
     });
   });
@@ -1165,41 +1160,33 @@ describe('市场的版本来源与安装源一致', () => {
     const name = '@zz/api-b';
     expect((await get('/api/marketplace/versions', { name })).body).toMatchObject({ installed: '0.1.0' });
     const lookups = vi.mocked(realpathSync).mockClear();
-    expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
-      upstream: { name, present: true },
-      downstream: { name, present: true },
-    });
+    const names = async (name: string) => {
+      const { missing, dependents } = (await get('/api/marketplace/depgraph', { name })).body as {
+        missing: string[];
+        dependents: string[];
+      };
+      return { missing, dependents };
+    };
+    expect(await names(name)).toEqual({ missing: [], dependents: [] });
     const manifest = join(project, 'node_modules', name, 'package.json');
     expect(lookups.mock.calls.filter(([path]) => path === manifest)).toHaveLength(1);
-    expect((await get('/api/marketplace/depgraph', { name: 'zz-plugin-a' })).body).toMatchObject({
-      upstream: { children: [{ name: dep.name, present: true }] },
-    });
-    expect((await get('/api/marketplace/depgraph', { name: dep.name })).body).toMatchObject({
-      upstream: { name: dep.name, present: true, children: [{ name: 'zz-plugin-a' }] },
-      downstream: { name: dep.name, present: true, children: [{ name: 'zz-plugin-a', present: true, children: [] }] },
-    });
-    const empty = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-c' })).body;
-    expect(empty).toMatchObject({ downstream: { present: true } });
-    expect(JSON.parse(JSON.stringify(empty))).not.toHaveProperty('downstream.services');
+    expect(await names('zz-plugin-a')).toEqual({ missing: [], dependents: [] });
+    expect(await names(dep.name)).toEqual({ missing: [], dependents: ['zz-plugin-a'] });
+    expect(await names('zz-plugin-c')).toEqual({ missing: [], dependents: [] });
     expect(lookups).not.toHaveBeenCalledWith(join(appDir, 'node_modules', 'zz-plugin-c', 'package.json'));
   });
 
-  it('远端清单展开的未装包在上下游和循环引用处都标为未安装', async () => {
+  it('没装的包：清单里装着的依赖不列，依赖它自己的也不列', async () => {
     const name = 'example-remote';
     const version = '3.0.0';
     const { get } = mount(installSource, ['zz-plugin-a']);
     vi.mocked(fetch).mockResolvedValueOnce(
       json({ versions: { [version]: { dependencies: { [name]: '*', 'zz-plugin-a': '*' } } } }),
     );
+    // 装着的 zz-plugin-a 依赖没装的 @aalis/local-dep
     expect((await get('/api/marketplace/depgraph', { name, version })).body).toMatchObject({
-      upstream: {
-        present: false,
-        children: [
-          { name, present: false },
-          { name: 'zz-plugin-a', present: true, services: { provides: ['zz-local'], requires: [] } },
-        ],
-      },
-      downstream: { present: false },
+      missing: ['@aalis/local-dep'],
+      dependents: [],
     });
   });
 
@@ -1208,11 +1195,11 @@ describe('市场的版本来源与安装源一致', () => {
     const version = '3.0.0';
     vi.mocked(fetch).mockResolvedValueOnce(json({ versions: { [version]: dependencySample } }));
     expect((await get('/api/marketplace/depgraph', { name: 'example', version })).body).toMatchObject({
-      upstream: { children: expectedChildren },
+      missing,
     });
   });
 
-  it('已加载的包按指定版本显示两棵树的根服务和汇总，清单没有服务时不借用已装版', async () => {
+  it('已加载的包按指定版本显示服务，清单没有服务时不借用已装版', async () => {
     const name = 'zz-plugin-a';
     const status = [name, '@aalis/extra', '@aalis/local-dep'].map(id => ({
       name: id,
@@ -1224,7 +1211,7 @@ describe('市场的版本来源与安装源一致', () => {
     const version = '3.0.0';
     const graph = () => get('/api/marketplace/depgraph', { name, version });
     expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
-      upstream: { children: [{ name: '@aalis/local-dep', services: { provides: [] } }] },
+      missing: ['@aalis/local-dep'],
       services: { required: [{ service: 'local' }], provides: ['zz-local'] },
     });
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -1237,21 +1224,16 @@ describe('市场的版本来源与安装源一致', () => {
         },
       }),
     );
-    const services = { requires: ['next'], provides: ['new'] };
     expect((await graph()).body).toMatchObject({
-      upstream: { services, children: [{ name: '@aalis/extra', services: { provides: [], requires: ['local'] } }] },
-      downstream: { services },
+      missing: ['@aalis/extra'],
       services: { required: [{ service: 'next' }], provides: ['new'] },
     });
     vi.mocked(fetch).mockResolvedValueOnce(json({ versions: { [version]: { aalis: { service: {} } } } }));
-    const empty = { provides: [], requires: [] };
-    expect((await graph()).body).toMatchObject({ upstream: { services: empty }, downstream: { services: empty } });
+    const none = { missing: [], services: { required: [], provides: [] } };
+    expect((await graph()).body).toMatchObject(none);
     for (const response of [json({ versions: { [version]: {} } }), new Response(null, { status: 503 })]) {
       vi.mocked(fetch).mockResolvedValueOnce(response);
-      const body = JSON.parse(JSON.stringify((await graph()).body));
-      expect(body).toMatchObject({ services: { required: [], provides: [] }, upstream: { children: [] } });
-      expect(body).not.toHaveProperty('upstream.services');
-      expect(body).not.toHaveProperty('downstream.services');
+      expect((await graph()).body).toMatchObject(none);
     }
   });
 
@@ -1259,7 +1241,7 @@ describe('市场的版本来源与安装源一致', () => {
     const { get } = mount(installSource);
     for (const name of ['zz-unavailable', 'zz-plugin-remote']) {
       expect((await get('/api/marketplace/depgraph', { name, version: '1.0.0' })).body).toMatchObject({
-        upstream: { present: false, children: [] },
+        missing: [],
       });
     }
     const system = await systemOf(get);
@@ -1267,24 +1249,24 @@ describe('市场的版本来源与安装源一致', () => {
     expect(system.packages.find(p => p.name === '@zz/api-b')).toMatchObject({ version: '0.2.0', updatable: true });
 
     const graph = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-remote' })).body as {
-      upstream: { children: Array<{ name: string }> };
+      missing: string[];
       services: { provides: string[] };
     };
-    expect(graph.upstream.children.map(c => c.name)).toEqual(['@aalis/zz-dep']);
+    expect(graph.missing).toEqual(['@aalis/zz-dep']);
     expect(graph.services.provides).toEqual(['zz-svc']);
     expect(requested).toContain(`${INSTALL}/zz-plugin-remote`);
   });
 
   it('依赖图里本地已有的包：不带版本时只按本地图、不向安装源取；带版本时取安装源上那一版的直接依赖', async () => {
     const { get } = mount(installSource, ['zz-plugin-c']);
-    type Graph = { upstream: { children: Array<{ name: string }> } };
+    type Graph = { missing: string[] };
     const local = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-c' })).body as Graph;
-    expect(local.upstream.children).toEqual([]);
+    expect(local.missing).toEqual([]);
     expect(requested).toEqual([]);
 
     const pinned = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-c', version: '2.1.0-beta.10' }))
       .body as Graph;
-    expect(pinned.upstream.children.map(c => c.name).sort()).toEqual(['@aalis/api-network', '@aalis/core']);
+    expect([...pinned.missing].sort()).toEqual(['@aalis/api-network', '@aalis/core']);
     expect(requested).toEqual([`${INSTALL}/zz-plugin-c`]);
   });
 
@@ -1381,10 +1363,8 @@ describe('市场的版本来源与安装源一致', () => {
     ];
     const { get } = mount(installSource, ['zz-plugin-a'], fixedRef({ getStatus: () => status } as never));
     const graph = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-a' })).body as {
-      upstream: { services?: { provides: string[]; requires: string[] } };
       services: { required: Array<{ service: string; providedBy: unknown }>; provides: string[] };
     };
-    expect(graph.upstream.services).toEqual({ provides: ['zz-local'], requires: ['zz-db'] });
     expect(graph.services).toEqual({ required: [{ service: 'zz-db', providedBy: null }], provides: ['zz-local'] });
   });
 

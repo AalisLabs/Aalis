@@ -4,12 +4,12 @@ import { declaresPlugin } from '../../packages/core/src/index.js';
 import { nonMarketKind } from '../../packages/plugin-package-manager/src/index.js';
 import {
   augmentInstalled,
-  buildDependencyChain,
   buildSearchUrl,
   classifyPackage,
   findPackageDependents,
   type LocalPkgInfo,
   queryMatcher,
+  reachable,
   resolveLocalInfo,
   toLocalPackages,
   toManifest,
@@ -134,55 +134,11 @@ describe('findPackageDependents（import 依赖：谁的 deps 含 target）', ()
   });
 });
 
-describe('buildDependencyChain（import 链路树：传递、环/深度守卫、缺失中断）', () => {
-  // a → b → c(util) ；d → c ；e → f(缺失，本地无)
-  const depMap = new Map<string, string[]>([
-    ['@aalis/plugin-a', ['@aalis/plugin-b', 'express']],
-    ['@aalis/plugin-b', ['@aalis/util-c']],
-    ['@aalis/util-c', []],
-    ['@aalis/plugin-d', ['@aalis/util-c']],
-    ['@aalis/plugin-e', ['@aalis/plugin-f']], // f 不在图中（缺失）
-  ]);
-  const names = (n: { children: { name: string }[] }) => n.children.map(c => c.name);
-  const installed = (name: string) => depMap.has(name);
-  it('upstream：传递展开依赖；滤掉图外的普通第三方库', () => {
-    const t = buildDependencyChain('@aalis/plugin-a', depMap, 'upstream', installed);
-    expect(names(t)).toEqual(['@aalis/plugin-b']); // express 被滤
-    expect(t.children[0].children.map(c => c.name)).toEqual(['@aalis/util-c']); // 传递到 c
-  });
-  it('upstream：依赖缺失 → present=false 且不再下钻（中断）', () => {
-    const t = buildDependencyChain('@aalis/plugin-e', depMap, 'upstream', installed);
-    expect(t.children[0]).toMatchObject({ name: '@aalis/plugin-f', present: false, children: [] });
-  });
-  it('downstream：谁依赖它，传递；不因 target 未装而中断', () => {
-    const t = buildDependencyChain('@aalis/util-c', depMap, 'downstream', installed);
-    expect(names(t).sort()).toEqual(['@aalis/plugin-b', '@aalis/plugin-d']);
-    // b 的上游依赖者是 a → 传递展开
-    expect(t.children.find(c => c.name === '@aalis/plugin-b')?.children.map(c => c.name)).toEqual(['@aalis/plugin-a']);
-  });
-  it('downstream：target 本地未装也能查依赖者（装前场景）', () => {
-    const t = buildDependencyChain('@aalis/plugin-f', depMap, 'downstream', installed);
-    expect(t.present).toBe(false);
-    expect(names(t)).toEqual(['@aalis/plugin-e']); // e 依赖 f
-  });
-  it('环检测：a↔b 互依不死循环', () => {
-    const cyclic = new Map<string, string[]>([
-      ['a', ['b']],
-      ['b', ['a']],
-    ]);
-    const t = buildDependencyChain('a', cyclic, 'upstream', name => cyclic.has(name));
-    expect(t.children[0].name).toBe('b');
-    expect(t.children[0].children[0]).toMatchObject({ name: 'a', present: true, children: [] }); // 回到 a 即停
-  });
-  it('根为第零层，依赖树展开到第八层为止', () => {
-    const chain = new Map<string, string[]>();
-    for (let i = 0; i < 10; i++) chain.set(String(i), [String(i + 1)]);
-    let node = buildDependencyChain('0', chain, 'upstream', name => chain.has(name));
-    for (let i = 1; i <= 8; i++) {
-      expect(names(node)).toEqual([String(i)]);
-      node = node.children[0];
-    }
-    expect(node).toMatchObject({ present: true, children: [] });
+describe('reachable（沿依赖一直找下去）', () => {
+  it('按先走到的先后，各列一次，不含自己；依赖成环也走得完', () => {
+    const edges: Record<string, string[]> = { a: ['b', 'd'], b: ['c', 'a'], c: ['b'], d: ['c', 'e'] };
+    expect(reachable('a', name => edges[name] ?? [])).toEqual(['b', 'c', 'd', 'e']);
+    expect(reachable('没有', () => [])).toEqual([]);
   });
 });
 

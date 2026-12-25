@@ -1,4 +1,3 @@
-import type { WebuiRestResponse } from '@aalis/api-webui';
 import { isSecretRef } from '@aalis/schema-config';
 import { type ReactElement, type ReactNode, useState } from 'react';
 import { Button } from '../components/Button';
@@ -11,21 +10,6 @@ import { usePlugins } from './list';
 // 装卸前的依赖披露（市场的 depgraph）：装之前列出会一并装上的包、要用的服务由谁提供、它提供什么；卸之前列出依赖它提供的
 // 服务的插件（卸载会被拒）与引用了它的已装包（卸掉后它们可能无法启动），并写明卸载删掉什么、留下什么：配置默认留着，
 // 配置文件里有它的配置段时可以勾上一并删除。没查到不拦着装卸，写明原因
-
-type ChainNode = WebuiRestResponse<'GET /api/marketplace/depgraph'>['upstream'];
-
-/** 树里挑出的包名，去重、按先后 */
-function namesIn(node: ChainNode, pick: (node: ChainNode) => boolean): string[] {
-  const names = new Set<string>();
-  function visit(parent: ChainNode) {
-    for (const child of parent.children) {
-      if (pick(child)) names.add(child.name);
-      visit(child);
-    }
-  }
-  visit(node);
-  return [...names];
-}
 
 function useGraph(name: string, version?: string) {
   return useJson<'GET /api/marketplace/depgraph'>(
@@ -61,7 +45,7 @@ export function InstallDisclosure({ name, version }: { name: string; version: st
   return (
     <Lines
       lines={[
-        [tr('installAlso'), namesIn(graph.upstream, node => !node.present)],
+        [tr('installAlso'), graph.missing],
         [
           tr('installServices'),
           graph.services.required.map(({ service, providedBy }) =>
@@ -71,7 +55,7 @@ export function InstallDisclosure({ name, version }: { name: string; version: st
           ),
         ],
         [tr('providedServices'), graph.services.provides],
-        [tr('installDependents'), namesIn(graph.downstream, () => true)],
+        [tr('installDependents'), graph.dependents],
       ]}
     />
   );
@@ -131,7 +115,7 @@ export function UninstallDialog({ name, label = name, size, busy, onClose, onCon
         <Lines
           lines={[
             [tr('uninstallServiceDependents'), graph.serviceDependents],
-            [tr('uninstallDependents'), namesIn(graph.downstream, () => true)],
+            [tr('uninstallDependents'), graph.dependents],
           ]}
         />
       ) : (

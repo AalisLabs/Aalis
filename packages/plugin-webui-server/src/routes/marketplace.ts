@@ -2,7 +2,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
-import type { DependencyNode, MarketplacePackage, MarketplaceUpdatesResponse, PackageCategory } from '@aalis/api-webui';
+import type { MarketplacePackage, MarketplaceUpdatesResponse, PackageCategory } from '@aalis/api-webui';
 import { liveSeats, type Logger, type PluginManagerService, type PluginStatusEntry, type Services, type ServiceSelection } from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import {
@@ -168,31 +168,18 @@ export function findPackageDependents(target: string, depMap: ReadonlyMap<string
   return out.sort();
 }
 
-/**
- * 构建 target 的 import 依赖链路树（纯函数，只看 import 边，不碰服务）。
- * direction='upstream'：children=该节点的依赖（它需要谁）；缺失依赖标 present=false 且停止下钻（中断）。
- * direction='downstream'：children=依赖该节点的包（谁需要它），复用 findPackageDependents；不因 target 自身未装而中断。
- * 上游保留图内包和 @aalis/ 下的缺失依赖。远端清单只用来展开依赖，present 始终查本地安装表。
- * 环检测（路径内重复即停）+ 深度上限。
- */
-export function buildDependencyChain(
-  target: string,
-  depMap: ReadonlyMap<string, string[]>,
-  direction: 'upstream' | 'downstream',
-  installed: (name: string) => boolean,
-): DependencyNode {
-  const build = (name: string, depth: number, path: ReadonlySet<string>): DependencyNode => {
-    const node: DependencyNode = { name, present: installed(name), children: [] };
-    if (depth >= 8 || path.has(name)) return node; // 深度 / 环 → 不下钻
-    const nextPath = new Set(path).add(name);
-    const edges =
-      direction === 'upstream'
-        ? (depMap.get(name) ?? []).filter(n => depMap.has(n) || isOfficial(n))
-        : findPackageDependents(name, depMap);
-    for (const child of edges) node.children.push(build(child, depth + 1, nextPath));
-    return node;
+/** 从 start 沿 next 走得到的包，不含它自己，按先走到的先后。纯函数，便于单测。 */
+export function reachable(start: string, next: (name: string) => string[]): string[] {
+  const seen = new Set([start]);
+  const visit = (name: string) => {
+    for (const each of next(name)) {
+      if (seen.has(each)) continue;
+      seen.add(each);
+      visit(each);
+    }
   };
-  return build(target, 0, new Set());
+  visit(start);
+  return [...seen].slice(1);
 }
 
 type LocalMeta = Omit<LocalScanEntry, 'deps'> & { manifest?(): PluginManifest };
@@ -952,9 +939,8 @@ export function registerMarketplaceRoutes(
     }
   });
 
-  // 依赖图：本地 import 依赖图（name→deps 扫描）+ 运行时服务图（getStatus）合成，供装/卸/装前展示。
-  // 两类边：import（链路树，可传递）+ service（每节点直接标注 + 根的提供者解析）。
-  // 装前（target 本地不存在）：下载一次 packument 取其直接依赖作根种子，深层仍走本地图。
+  // 依赖图：供装前、卸载前展示。包之间的依赖取自本地扫描，服务取自运行时登记与包清单。装前（target 本地不存在）下载一次
+  // packument 取它的直接依赖，再往下仍走本地扫描。
   route(expressApp, 'GET /api/marketplace/depgraph', async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
     const version = typeof req.query.version === 'string' ? req.query.version.trim() : undefined;
@@ -977,37 +963,26 @@ export function registerMarketplaceRoutes(
     }
     // 插件状态在上面的等待之后读：与下面读的服务登记是同一刻的
     const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
-    const svcOf = new Map<string, NonNullable<DependencyNode['services']>>();
-    const setLocalServices = (pkg: string, provides: string[], requires: string[] = []) => {
-      if (!version || pkg !== name) svcOf.set(pkg, { provides, requires });
-    };
-    // 已登记的包从实例取必需服务，从本地清单取提供的服务。扫描结果再补上未登记的包声明提供的服务。
-    for (const p of status) {
-      const requires = p.uses.filter(use => use.kind === 'required').map(use => use.service);
-      setLocalServices(p.name, (p.name === name ? root : local.get(p.name))?.provides ?? [], requires);
-    }
-    const depMap = new Map<string, string[]>();
-    for (const [pkg, { deps, provides }] of local) {
-      depMap.set(pkg, deps);
-      if (provides.length && !svcOf.has(pkg)) setLocalServices(pkg, provides);
-    }
-    if (manifest?.service && !svcOf.has(name)) {
-      svcOf.set(name, { provides: manifest.service.provides, requires: manifest.service.required });
-    }
-    const annotate = (node: DependencyNode): DependencyNode => ({
-      ...node,
-      services: svcOf.get(node.name),
-      children: node.children.map(annotate),
-    });
-    const installed = (pkg: string) => local.has(pkg) || localOf?.(pkg) !== undefined;
-    // 下游只看本地依赖，建好后再按请求的版本替换上游根包的依赖。
-    const downstream = annotate(buildDependencyChain(name, depMap, 'downstream', installed));
-    if (manifest || (version && depMap.has(name))) depMap.set(name, manifest?.dependencies ?? []);
-    const upstream = annotate(buildDependencyChain(name, depMap, 'upstream', installed));
+    // 已登记的包从实例取必需服务，从本地清单取提供的服务；未登记的取扫描结果，再取包清单。指定版本的只看安装源上那一版。
+    const plugin = version ? undefined : status.findLast(p => p.name === name);
+    const scanned = version ? undefined : local.get(name)?.provides;
+    const own = plugin
+      ? {
+          provides: root?.provides ?? [],
+          required: plugin.uses.filter(use => use.kind === 'required').map(use => use.service),
+        }
+      : scanned?.length
+        ? { provides: scanned, required: [] }
+        : manifest?.service;
+    const depMap = new Map([...local].map(([pkg, { deps }]) => [pkg, deps]));
+    const dependents = reachable(name, pkg => findPackageDependents(pkg, depMap));
+    if (manifest || version) depMap.set(name, manifest?.dependencies ?? []);
+    // 只跟本地有的与 @aalis/ 下的：别的第三方库不列
+    const needs = reachable(name, pkg => (depMap.get(pkg) ?? []).filter(dep => depMap.has(dep) || isOfficial(dep)));
     // 实际服务表包含根上登记的服务；只读登记元数据，不取服务实例，按当前偏好的次序展示第一家条目算数的提供者：
     // 与判缺同样只认 liveSeats 给的登记方，已被拿下、条目还没撤回的不点名
     const live = liveSeats(status);
-    const required = (svcOf.get(name)?.requires ?? []).map(svc => {
+    const required = (own?.required ?? []).map(svc => {
       const provider = caps.services.inspect(svc).find(info => live.has(info.seat));
       return {
         service: svc,
@@ -1016,9 +991,9 @@ export function registerMarketplaceRoutes(
       };
     });
     res.json({
-      upstream,
-      downstream,
-      services: { required, provides: svcOf.get(name)?.provides ?? [] },
+      missing: needs.filter(pkg => !local.has(pkg) && !localOf?.(pkg)),
+      dependents,
+      services: { required, provides: own?.provides ?? [] },
       // 卸载会断服务的依赖者，供卸载弹窗预警；与 package-manager 卸载闸同一份判定。
       // 服务缺席时卸载本就不可用（503），不需要预警。
       serviceDependents: caps.packageManager.present ? caps.packageManager.use.serviceDependents(name) : [],
