@@ -417,7 +417,7 @@ export interface MarketplaceResponse {
 }
 
 export interface DependencyGraphResponse {
-  /** 它依赖的、本机还没有的 `@aalis/` 包，装它时一并装上：沿依赖往下找，依赖的依赖也在内 */
+  /** 它依赖的、本机还没有的 `@aalis/` 包，装它时一并装上：沿依赖往下找，找到本机没有的包为止 */
   missing: string[];
   /** 依赖它的已装包，沿依赖往上找 */
   dependents: string[];

@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-asr-openai
 `definePlugin` 默认导出：
 
 - 提供：`asr`
-- uses：`logger`、`config`、`lifecycle`、`provide`、`network`；可选 `proc`（`process`）、`storage`
+- uses：`logger`、`config`、`lifecycle`、`provide`、`network`
 
 ## 文档
 

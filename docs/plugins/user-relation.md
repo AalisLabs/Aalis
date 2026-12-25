@@ -64,7 +64,7 @@ export default definePlugin({
 
 ## 存储结构
 
-存储基于 `MemoryService.saveMetadata`（namespace `user-relation`），key schema：
+存在记忆元数据里（namespace `user-relation`），改图经 `MemoryService.commitMetadata` 一次提交，key schema：
 
 | 前缀 | 形式 | 说明 |
 |---|---|---|

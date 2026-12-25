@@ -852,7 +852,7 @@ interface MarketplacePackage {
   links?: { npm?: string; homepage?: string; repository?: string };
 }
 interface DependencyGraphResponse {
-  missing: string[]; // 它依赖的、本机还没有的 @aalis/ 包，沿依赖一直往下找；装它时一并装上
+  missing: string[]; // 它依赖的、本机还没有的 @aalis/ 包，沿依赖往下找，找到本机没有的包为止；装它时一并装上
   dependents: string[]; // 依赖它的已装包，沿依赖一直往上找
   services: { required: Array<{ service: string; providedBy: string | TextRef | null }>; provides: string[] }; // provides 是它的包清单声明要提供的服务
   serviceDependents: string[]; // 卸载它会断掉服务的插件

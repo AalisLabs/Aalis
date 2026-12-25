@@ -307,7 +307,7 @@ export default definePlugin({
 | `'professional'` | 专业题目（严格 LaTeX、几何坐标、反幻觉）——数理化题 | `DEFAULT_VISION_PROFESSIONAL_PROMPT` |
 | `'auto'`（默认） | 单次推理自路由：模型看图自判类型并按类型给相应详略（拿不准按文字密集图完整识别） | `cfg.vision.prompt \|\| DEFAULT_VISION_AUTO_PROMPT` |
 
-服务按这四档为静图和抽不出帧时退回整图识别的动图选择提示词，每次识别只调用一次模型。`cfg.vision.prompt` 只覆盖 auto 与 casual 两档。动图抽出帧时，服务使用 `video.animatedPrompt`，留空时用内置多图模板。
+服务按这四档为静图和抽不出帧时退回整图识别的动图选择提示词，每次识别调用一次模型；动图看了帧而模型没返回内容的，再按整图识别一次。`cfg.vision.prompt` 只覆盖 auto 与 casual 两档。动图抽出帧时，服务使用 `video.animatedPrompt`，留空时用内置多图模板。
 
 ### 描述缓存
 

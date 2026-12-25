@@ -24,7 +24,7 @@ owner 的客户端经传输层（WebUI 的 WebSocket 端点 `/session`，见 [pl
   - 批量逐个执行：开始前就不存在的、执行出错的列进 `failed`，其余照常；轮到时已被删除的（如随父会话删掉的子会话）跳过，不算失败。
   - 删之前看会一起停掉的（`sessions/holdings`，只读）：给会话的，各连同下面各级子会话（重复的只算一次，开始前就不存在的跳过）；给工作区（场所键）的，取场所是它的根会话（含已归档的，与取消登记删的是同一批）连同各级子会话。回给的会话（给工作区时为根会话）之外的子会话个数，与贡献点 `session:holdings` 登记的每一份对这些会话 `count` 出的个数，只列大于 0 的，称呼按读者的语言渲染；一份数的时候抛错只少它那一行、记一条 warn。没有这个工作区回 `not-found`，贡献点服务不在回 `unsupported`。
 - **会话设置**：转给会话设置的管理面（[plugin-session-settings](./plugin-session-settings.md)），本插件不认识具体的项。查询设置等待入口平台期间，会话被删除或由同 ID 的另一条记录替换时回 `not-found`。一行的身份是 `(plugin, key)`：实例 id 与字段名。`session/config/get` 给出适用于这个会话的各行（只能设到场所为止的项不列）：字段声明（去掉函数成员）、显眼程度（`composer` 同一组最多三项、多出的退到 `common`）、本会话的值、生效值与来源（层名），没设的另带 `actual`（声明字段的插件给出的此刻实际在用的值，如没设模型时此刻用的模型），另带 `platform`：平台档按哪个平台取（房间是根会话的出生平台；其余是入口平台，按根会话取：接管根会话 id 的平台适配器，没有时取这条连接的平台）。`session/config/update` 写本会话这一层的一项，`null` 恢复继承。`session/config/layers` 回可以设的各层与层表 `order`（取自 api-session-settings 的 `SESSION_LAYERS`，本插件不另写层表）；`layer/get`、`layer/update` 按层读写全局（插件配置）、平台档、平台类型档与场所，各行带解析到这一层为止的生效值与来源；`layer/get` 带 `newSession` 时给这条连接在这个工作区新建的会话此刻会有的各行，入口平台取这条连接身份的平台（与这条连接建出的会话读设置时同一来源），回包另带 `platform`，场所键不是登记着的工作区回 `not-found`。`session/config/overrides` 回一个实例的各项在全局之外写过的各处，按项分组，子会话逐个列出、带父会话。写宿主配置文档的几层落盘失败时回包另带 `unsaved`（与插件详情保存的回执同一句）。写入被拒（没有这一项、不合字段的值、不适用的项、不合法的层、没有记录的场所键）回 `invalidParams`；会话设置不在时这些方法回 `unsupported`，握手的功能位 `settings` 为假。收到 `session-settings:changed` 或宿主配置文档变了（host-config 的 `watch`）时，以及登记、取消登记工作区之后（见上文「工作区」），给每条连接推 `session/config/changed`。
-- **已读**：`session/markSeen` 记下 owner 看过某个会话的时刻，落在 `pluginData:/session-server/seen.json`。「我的」区的会话在她最近一次开口（`SessionInfo.lastReplyAt`）晚于这个时刻时为完成未读；房间不记未读。会话删除后丢掉它的记录：本插件在运行时收到 `session:deleted` 当场丢；停用、重载或没启用期间删掉的，下次激活读回记录时丢（见下文「已读记录」）。
+- **已读**：`session/markSeen` 记下 owner 看过某个会话的时刻，落在 `pluginData:/session-server/seen.json`。「我的」区的会话在她最近一次开口（`SessionInfo.lastReplyAt`）晚于这个时刻时为完成未读；房间不记未读。本插件在运行时删掉的会话，它的记录当场丢；停用期间删掉的留在文件里，不影响别的会话（见下文「已读记录」）。
 - **订阅与条目**：`session/subscribe` 回快照，之后把 agent、工具与存档的事件拼成条目推给订阅的连接，见下文「条目从哪里来」。
 - **文件句柄**：条目里存储里的文件不给存储地址，给本插件签发的句柄（网址的文件直接给网址）；传输层下发文件之前经 `resolveFile` 核验，见下文「文件句柄」。
 - **历史**：`session/history` 从存档归并条目、分页，见下文「历史归并」。
@@ -74,7 +74,7 @@ definePlugin({
 })
 ```
 
-- `sessionManager`：会话表与增删改都经它；审批按会话认它是不是子会话、是不是聊天窗口（记了聊天窗口的根会话）；签发文件句柄时判别的会话的附件判不判得出来历；读回已读记录时判哪些会话已经删掉。
+- `sessionManager`：会话表与增删改都经它；审批按会话认它是不是子会话、是不是聊天窗口（记了聊天窗口的根会话）；签发文件句柄时判别的会话的附件判不判得出来历。
 - `attachments`：发来的附件存成会话附件（见下文「发来的附件」）；与会话管理同一个插件提供，不在时本插件不起。
 - `sessionSettings`：会话设置的管理面：设置的各行、各层、写入与写过的各处，建子会话时写下的那一层；缺席时这些方法与建子会话回 `unsupported`。
 - `document`（宿主配置的只读窄面）：宿主配置文档变了（它的 `watch`）也推 `session/config/changed`。
@@ -83,8 +83,8 @@ definePlugin({
 - `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局、结束这一轮的审批（见下文「审批」的结算）；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清掉消息历史之后通知订阅的客户端重新取快照，只清别的类型时只重报用量。
 - `plugins`：房间分组的组名取适配器实例的显示名。
 - `platform`：没有出生平台的会话按哪个入口平台取平台档。
-- `gateway`：`turn/send`、`turn/continue`、`turn/resume` 发的入站消息只有它收；缺席时这三个方法回 `unsupported`、不发消息，界面按发送失败显示。网关在、`agent` 不在时前两个照收，它在重载时网关等它回来再交，等不到就在会话里回一句 agent 服务不在；`turn/resume` 注入的宿主通知等不到时只记进历史、不出声，所以当场回 `unsupported`。全部停止经它的 `abort` 放掉子会话里还没交给 agent 的话。
-- `agent`、`checkpoint`、`compression`、`todoList`：接着做被打断的一轮、停止回合（含全部停止里子会话的回合）、能回滚的回合（`rewind` 条目）、回滚与撤销回滚、改动、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`（全部停止例外，照样放掉网关里排着的、停后台任务），功能位对应的一项为 false，快照不带能回滚的回合、计划与压缩线。
+- `gateway`：`turn/send`、`turn/continue`、`turn/resume` 发的入站消息只有它收；缺席时这三个方法回 `unsupported`、不发消息，界面按发送失败显示。网关在、`agent` 不在时前两个照收，它在重载时网关等它回来再交，等不到就在会话里回一句 agent 服务不在；`turn/resume` 注入的宿主通知等不到时只记进历史、不出声，所以当场回 `unsupported`。
+- `agent`、`checkpoint`、`compression`、`todoList`：接着做被打断的一轮、停止回合（含全部停止里子会话的回合）、能回滚的回合（`rewind` 条目）、回滚与撤销回滚、改动、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`（全部停止例外，照样停后台任务），功能位对应的一项为 false，快照不带能回滚的回合、计划与压缩线。
 - `persona`：开轮时按这一轮的会话与开轮那条输入的平台问回复经不经结构化输出（`getReplyReader` 给不给），经的话她流式说的话在成为回复之前带 `pending`（见下文「条目」）；缺席或没实现这个方法时都不经。
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
