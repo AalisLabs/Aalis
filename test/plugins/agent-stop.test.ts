@@ -635,3 +635,94 @@ it('模型列表只有一页时，请求超出范围的页仍显示第一页和�
   expect(reply).toContain('第 1/1 页');
   expect(reply).toContain(`\n- ${s.model.providerId}/${s.model.id}`);
 });
+
+describe('没有回复的一轮的用量', () => {
+  const usage = (promptTokens: number, completionTokens: number, cachedPromptTokens?: number) => ({
+    promptTokens,
+    completionTokens,
+    totalTokens: promptTokens + completionTokens,
+    ...(cachedPromptTokens === undefined ? {} : { cachedPromptTokens }),
+  });
+  const MODEL = { provider: '@aalis/test-fixture-step-llm', model: 'step-model' };
+  /** 前两次调用各报一次用量、都带工具调用 */
+  const working = (n: number): ChatResponse =>
+    n === 1 ? { ...callTool(PROBE), usage: usage(100, 7) } : { ...callTool(SLOW), usage: usage(160, 5, 90) };
+  /** 这一轮的回合记录所在的那一条的元数据 */
+  const recordOf = async (s: Awaited<ReturnType<typeof boot>>, where: Where) => {
+    const recorded = (await s.history(where.sessionId)).filter(m => m.metadata?.[WellKnownMetadataKeys.TurnRecord]);
+    expect(recorded).toHaveLength(1);
+    const { turnRecord, modelInfo } = recorded[0].metadata as { turnRecord: TurnRecord; modelInfo?: unknown };
+    return { outcome: turnRecord.outcome, unfinishedRequest: turnRecord.unfinishedRequest, modelInfo };
+  };
+  const spent = { ...MODEL, promptTokens: 160, cachedPromptTokens: 90, completionTokens: 12 };
+
+  it('停在工具执行当中：各次请求都做完了，记模型、最后一次的输入与缓存、各次输出的合计', async () => {
+    const s = await boot(working);
+    const t = slowTools(s);
+    const turn = s.say(DM, '<甲>');
+    await vi.waitFor(() => expect(t.slow).toHaveLength(1));
+    await s.say(DM, '/stop');
+    await turn;
+    expect(await recordOf(s, DM)).toStrictEqual({ outcome: 'aborted', unfinishedRequest: undefined, modelInfo: spent });
+  });
+
+  it('停在第三次请求上：前两次的用量照记，标明有一次请求没完成', async () => {
+    const s = await boot(n => (n === 2 ? { ...callTool(PROBE), usage: usage(160, 5, 90) } : working(n)));
+    const held = s.model.hold(3);
+    const turn = s.say(DM, '<甲>');
+    await held.entered;
+    await s.say(DM, '/stop');
+    await turn;
+    expect(await recordOf(s, DM)).toStrictEqual({ outcome: 'aborted', unfinishedRequest: true, modelInfo: spent });
+  });
+
+  it('停在第一次请求上：只有模型，标明这次请求没完成', async () => {
+    const s = await boot();
+    const held = s.model.hold(1);
+    const turn = s.say(DM, '<甲>');
+    await held.entered;
+    await s.say(DM, '/stop');
+    await turn;
+    expect(await recordOf(s, DM)).toStrictEqual({ outcome: 'aborted', unfinishedRequest: true, modelInfo: MODEL });
+  });
+
+  it('一次请求都没发就停下：没有模型与用量，也没有没完成的请求', async () => {
+    const s = await boot();
+    const [entered, release] = [deferred(), deferred()];
+    s.host.hooks.use.middleware('agent:llm:before', async (_data, next) => {
+      entered.resolve();
+      await release.promise;
+      await next();
+    });
+    const turn = s.say(DM, '<甲>');
+    await entered.promise;
+    await s.say(DM, '/stop');
+    release.resolve();
+    await turn;
+    expect(s.model.requests).toHaveLength(0);
+    expect(await recordOf(s, DM)).toStrictEqual({
+      outcome: 'aborted',
+      unfinishedRequest: undefined,
+      modelInfo: undefined,
+    });
+  });
+
+  it('第三次请求出错：前两次的用量照记，标明有一次请求没完成', async () => {
+    const s = await boot(n => {
+      if (n >= 3) throw new Error('<坏了>');
+      return n === 2 ? { ...callTool(PROBE), usage: usage(160, 5, 90) } : working(n);
+    });
+    await s.say(DM, '<甲>');
+    expect(await recordOf(s, DM)).toStrictEqual({ outcome: 'error', unfinishedRequest: true, modelInfo: spent });
+  });
+
+  it('请求做完了、因为没写出正文而出错：用量照记，没有没完成的请求', async () => {
+    const s = await boot(() => ({ content: '', finishReason: 'length', usage: usage(100, 1024) }));
+    await s.say(DM, '<甲>');
+    expect(await recordOf(s, DM)).toStrictEqual({
+      outcome: 'error',
+      unfinishedRequest: undefined,
+      modelInfo: { ...MODEL, promptTokens: 100, completionTokens: 1024 },
+    });
+  });
+});

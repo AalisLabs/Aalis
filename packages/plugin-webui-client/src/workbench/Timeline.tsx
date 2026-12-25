@@ -26,8 +26,9 @@ import { TOOL_ICONS, ToolCall } from './ToolCall';
 import './Timeline.css';
 
 // 时间线：条目按回合成段，同一回合的条目挨在一起（被别的消息隔开时一轮分成几段），回合的结局（停止、被打断、出错、没有回复）写在
-// 这一轮最后一段的末尾，最近一轮被打断、没在跑时在它下面写原因与「继续」，回滚在段的右上角（只给有检查点的回合，菜单按它能回滚
-// 什么出项）。没有输入的一轮（如空闲开话题）在第一段开头写来源。相隔超过 10 分钟的两段之间插一行时间；房间是多人对话，逐条写说话人与时间。
+// 这一轮最后一段的末尾，停止、被打断、出错的后面写模型与这一轮的 token，最近一轮被打断、没在跑时在它下面写原因与「继续」，回滚在段的
+// 右上角（只给有检查点的回合，菜单按它能回滚什么出项）。没有输入的一轮（如空闲开话题）在第一段开头写来源。相隔超过 10 分钟的两段之间
+// 插一行时间；房间是多人对话，逐条写说话人与时间。
 // 回合进行时按批次收起工具调用，末尾一批、有失败或待审批等需要直接查看的批次保持展开。查找工具的调用不占行，失败与待审批的除外。
 // 回合结束后按连续的思考与调用收起处理过程，跨批次保留查找与失败记录。正文、待审批和仍需直接展示的后台任务隔开处理过程。
 // 没有回复、最后一段只有输入（与会话里的一步）的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问与步骤的几轮合成
@@ -356,8 +357,14 @@ function TurnBlock({
       : []),
   ];
   const rewindable = features.rewind && choices.length > 0 && recorded && settled && !props.running && !block.idle;
+  const outcome = outcomeOf(block);
+  // 没有回复的几轮会合成一行，不写用量
+  const spent =
+    outcome === 'silent'
+      ? []
+      : [...modelMeta(block.turn?.model), ...(block.turn?.unfinishedRequest ? [tr('unfinishedRequest')] : [])];
   // 最近一轮被打断、没在跑：结局下面写原因与「继续」
-  const resumable = interrupted && outcomeOf(block) === 'interrupted' && block.turnId === latestTurn && features.send;
+  const resumable = interrupted && outcome === 'interrupted' && block.turnId === latestTurn && features.send;
   return (
     <div className="turn">
       {block.source !== undefined && <p className="message-meta">{tr('messageFrom', { source: block.source })}</p>}
@@ -370,8 +377,13 @@ function TurnBlock({
         taskVisible={id => tasks === undefined || ['running', 'failed'].includes(tasks.get(id)?.status ?? '')}
       />
       {outcomeText && (
-        <p className="turn-outcome" data-outcome={outcomeOf(block)}>
-          {outcomeText}
+        <p className="turn-ending">
+          <span className="turn-outcome" data-outcome={outcome}>
+            {outcomeText}
+          </span>
+          {spent.map(text => (
+            <span key={text}>{text}</span>
+          ))}
         </p>
       )}
       {resumable && (
@@ -614,14 +626,10 @@ function UserMessage({ item, room, recalled, sessionId, fold }: MessageProps & {
   );
 }
 
-interface AgentMessageProps extends MessageProps {
-  item: Item<'agent-message'>;
-  streaming: boolean;
-}
-
-function AgentMessage({ item, room, recalled, sessionId, streaming, fold }: AgentMessageProps) {
-  const { model, promptTokens, cachedPromptTokens, completionTokens } = item.model ?? {};
-  const meta = [
+/** 模型与这一轮的 token，没报的不写 */
+function modelMeta(info: Item<'turn'>['model']): string[] {
+  const { model, promptTokens, cachedPromptTokens, completionTokens } = info ?? {};
+  return [
     model,
     promptTokens === undefined
       ? undefined
@@ -629,8 +637,16 @@ function AgentMessage({ item, room, recalled, sessionId, streaming, fold }: Agen
         ? tr('tokensIn', { count: compactNumber(promptTokens) })
         : tr('tokensInCached', { count: compactNumber(promptTokens), cached: compactNumber(cachedPromptTokens) }),
     completionTokens === undefined ? undefined : tr('tokensOut', { count: compactNumber(completionTokens) }),
-    item.undelivered?.reason,
   ].filter((text): text is string => Boolean(text));
+}
+
+interface AgentMessageProps extends MessageProps {
+  item: Item<'agent-message'>;
+  streaming: boolean;
+}
+
+function AgentMessage({ item, room, recalled, sessionId, streaming, fold }: AgentMessageProps) {
+  const meta = [...modelMeta(item.model), item.undelivered?.reason].filter((text): text is string => Boolean(text));
   return (
     <div
       className="message"

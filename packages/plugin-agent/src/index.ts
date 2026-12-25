@@ -1193,10 +1193,18 @@ class DefaultAgent implements AgentService {
     }
     const cut = Math.max(previous, position);
     this.turnCuts.set(sessionId, cut);
+    /**
+     * 这一轮的模型与用量，发出第一次请求起有，没报的项没有：模型、输入与缓存命中取最近做完的那次请求交回回复的那一次尝试，输出是
+     * 各次的合计，包含工具调用、格式重试与各次尝试
+     */
+    let modelInfo: OutgoingMessage['modelInfo'];
+    /** 有一次请求发出了、还没做完，它的用量不在 modelInfo 里 */
+    let requesting = false;
     const recordOf = (outcome: TurnOutcome): TurnRecord => ({
       outcome,
       from: cut,
       ...(first.source && { source: first.source }),
+      ...(requesting && { unfinishedRequest: true }),
     });
     // 回合记录一轮只写一次：回复了的随回复落库时写下，之后外发出错不再另记一条
     let recorded = false;
@@ -1239,7 +1247,11 @@ class DefaultAgent implements AgentService {
           content: '',
           timestamp: Date.now(),
           ...(segments && { segments }),
-          metadata: { [WellKnownMetadataKeys.TurnId]: turnId, [WellKnownMetadataKeys.TurnRecord]: recordOf(outcome) },
+          metadata: {
+            [WellKnownMetadataKeys.TurnId]: turnId,
+            [WellKnownMetadataKeys.TurnRecord]: recordOf(outcome),
+            ...(modelInfo && { [WellKnownMetadataKeys.ModelInfo]: modelInfo }),
+          },
         });
       }
       // 结局到这里已定（回复已落库、已发出，或回合记录已落下）：中间件出错不改结局、不往会话补消息、不再发一次。照旧等中间件跑完
@@ -1494,10 +1506,6 @@ class DefaultAgent implements AgentService {
         return sent;
       };
 
-      // 本轮累加的用量，用于最终 assistant 消息的 modelInfo 元数据：没报的没有，与报了 0 不同
-      const turnUsageAcc: { promptTokens?: number; completionTokens?: number; cachedPromptTokens?: number } = {};
-      /** 定稿那次调用列出了各次尝试时，交回回复的那一次实际跑的模型（服务端回退时是备用模型） */
-      let attemptedModel: string | undefined;
       let remembered: LastRequest | undefined;
       /** 上一次请求发出的工具定义：格式重试带着同一份（请求开头不变），这一次不许调用 */
       let sentTools: ToolDefinition[] = [];
@@ -1544,6 +1552,8 @@ class DefaultAgent implements AgentService {
             answering = true;
           };
           this.logger.debug(`LLM 请求: ${sent.messages.length} 条消息, ${tools.length} 个工具, maxTokens=${requested}`);
+          modelInfo ??= { provider: llm.providerId, model: llm.id };
+          requesting = true;
           try {
             response = await this.consumeStream(llm, request, platform, reportOnly ? undefined : turnId, onChunk);
             break;
@@ -1628,12 +1638,17 @@ class DefaultAgent implements AgentService {
           if (first.hostNotice) remembered.notice = inputs[0].archived;
           slot.last = remembered;
         }
-        // 模型、输入与缓存命中只取定稿那次调用交回回复的那一次尝试，输出包含工具调用、格式重试与各次尝试
-        attemptedModel = u?.attempts?.at(-1)?.model;
-        turnUsageAcc.promptTokens = u?.promptTokens;
-        turnUsageAcc.cachedPromptTokens = u?.cachedPromptTokens;
+        let completionTokens = modelInfo?.completionTokens;
         for (const each of u?.attempts ?? (u ? [u] : []))
-          turnUsageAcc.completionTokens = (turnUsageAcc.completionTokens ?? 0) + each.completionTokens;
+          completionTokens = (completionTokens ?? 0) + each.completionTokens;
+        modelInfo = {
+          provider: llm.providerId,
+          model: u?.attempts?.at(-1)?.model ?? llm.id,
+          ...(u?.promptTokens !== undefined && { promptTokens: u.promptTokens }),
+          ...(u?.cachedPromptTokens !== undefined && { cachedPromptTokens: u.cachedPromptTokens }),
+          ...(completionTokens !== undefined && { completionTokens }),
+        };
+        requesting = false;
 
         // 正文写到一半就停下（停在输出上限、被内容审查截断）：末尾标明，时间线与界面上的同一份。一个字都没写的在收尾处报。带工具调用的
         // 断在参数里；写成信封的（人设的结构化输出）断了就不合格，合格的是完整的
@@ -2077,19 +2092,10 @@ class DefaultAgent implements AgentService {
 
       // 在 assistant 最终持久化时记录 modelInfo：前端从消息历史可还原 "这条回复
       // 由哪个 model 生成、用了多少 token"，方便用户验证模型切换是否生效。
-      const turnModelInfo = {
-        provider: llm.providerId,
-        model: attemptedModel ?? llm.id,
-        ...(turnUsageAcc.promptTokens === undefined ? {} : { promptTokens: turnUsageAcc.promptTokens }),
-        ...(turnUsageAcc.cachedPromptTokens === undefined
-          ? {}
-          : { cachedPromptTokens: turnUsageAcc.cachedPromptTokens }),
-        ...(turnUsageAcc.completionTokens === undefined ? {} : { completionTokens: turnUsageAcc.completionTokens }),
-      };
       const finalAssistantMetadata: Record<string, unknown> = {
         ...assistantMetadata,
         [MEASURE]: measure,
-        [WellKnownMetadataKeys.ModelInfo]: turnModelInfo,
+        [WellKnownMetadataKeys.ModelInfo]: modelInfo,
         [WellKnownMetadataKeys.TurnRecord]: recordOf('replied'),
       };
       // 落库的是信封（如 outputFormat 的整串 JSON）时，另带解码后的可见正文，供检索和摘要目录用
@@ -2121,7 +2127,7 @@ class DefaultAgent implements AgentService {
         markup: true,
         source: 'agent',
         turnId,
-        modelInfo: turnModelInfo,
+        modelInfo,
       });
       // Hook: agent:turn:after — 插件可以在完整消息周期结束后做后处理
       return await end('replied', { reply: replyContent });

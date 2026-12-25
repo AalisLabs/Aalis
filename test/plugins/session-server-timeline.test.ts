@@ -4030,6 +4030,48 @@ describe('输入与回合', () => {
     ]);
   });
 
+  it('没有回复的一轮的模型与 token 从写下的回合记录取：实时、快照与历史相同；没完成的请求一并标明，形状不对的不认；回复了的只标在回复上', async () => {
+    const { server, sm, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const model = { provider: 'p', model: 'm', promptTokens: 1200, cachedPromptTokens: 800, completionTokens: 40 };
+    const marker = (turnRecord: unknown, modelInfo?: unknown): Message => ({
+      role: 'system',
+      kind: WellKnownKinds.EventMarker,
+      content: '',
+      metadata: { turnRecord, modelInfo },
+    });
+    const stopped = openTurn(s.id);
+    await stopped.save(marker({ outcome: 'aborted', from: 0, unfinishedRequest: true }, model));
+    await stopped.finish('aborted');
+    const odd = openTurn(s.id);
+    await odd.save(marker({ outcome: 'error', from: 0, unfinishedRequest: 'zz' }, 'zz'));
+    await odd.finish('error');
+    const replied = openTurn(s.id);
+    await replied.save({
+      role: 'assistant',
+      content: '<答>',
+      metadata: { turnRecord: { outcome: 'replied', from: 0 }, modelInfo: model },
+    });
+    await replied.reply('<答>', { modelInfo: model });
+    await replied.finish('replied');
+
+    const turns = (items: readonly SessionItem[]) =>
+      items.flatMap(i => (i.kind === 'turn' ? [[i.outcome, i.model, i.unfinishedRequest]] : []));
+    const expected = [
+      ['aborted', model, true],
+      ['error', undefined, undefined],
+      ['replied', undefined, undefined],
+    ];
+    expect(turns(c.timeline(s.id, sub))).toEqual(expected);
+    const late = client(server());
+    await late.init();
+    expect(turns((await late.subscribe(s.id)).snapshot.items)).toEqual(expected);
+    expect(turns((await late.call('session/history', { sessionId: s.id })).items)).toEqual(expected);
+  });
+
   it('历史按回合记录给出回合条目（结局与来源）：记在回复上的排在回复之后；只带记录的事件标记不出别的条目，记得不对的不认', async () => {
     const { server, sm, archive } = await setup();
     const s = await sm.createSession({ name: 'S' });

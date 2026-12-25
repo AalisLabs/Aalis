@@ -961,8 +961,8 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   之后的那一份（如经转调入口执行别的工具时的真名与内层参数）。agent 写在工具结果上，只在实际执行的名字与模型调用的
  *   函数名不同时写：带调用的那条 assistant 照模型发出的原样落库，回放给模型服务时不变；会话服务回看历史时据此把工具卡的
  *   名字与参数换成实际执行的。
- * - `ModelInfo`：一轮回复的模型与这一轮的 token，与 {@link OutgoingMessage}.modelInfo 同形；agent 写在这一轮最后的回复上，
- *   会话服务标在回复条目上。
+ * - `ModelInfo`：一轮的模型与这一轮的 token，与 {@link OutgoingMessage}.modelInfo 同形；agent 写在带 `TurnRecord` 的那一条上，
+ *   没有落库回复、一次模型请求也没发出的一轮没有。会话服务标在回复条目上，没有回复的标在回合条目上。
  * - `SentRef`、`SentName`：发出的附件（`outboundMediaMessage` 记的那条）原样的地址与文件名（字符串）：占位符里的地址遇到
  *   「]」会截断、描述位的「]」「|」换成了全角。记出站的一方写（api-message-archive 的 recordOutbound），会话服务优先取它们
  *   还原附件。
@@ -1030,6 +1030,8 @@ export const WellKnownMetadataKeys = {
 export interface TurnRecord {
   outcome: 'replied' | 'silent' | 'aborted' | 'interrupted' | 'error';
   source?: string;
+  /** 收尾时最后一次模型请求发出了还没做完（被停下、出错）：它的用量没有计入同一条上的 `ModelInfo` */
+  unfinishedRequest?: true;
   /**
    * agent 定下的截断点，不早于第一条输入的位置和同一会话此前各轮的截断点（读不出此前的时只看第一条输入的位置）。早于它到的话都已
    * 交给过她或定了不交

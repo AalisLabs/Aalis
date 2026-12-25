@@ -573,6 +573,7 @@ export default defineLocale<Source>()({
   tokensIn: 'Input {count}',
   tokensInCached: 'Input {count} ({cached} cached)',
   tokensOut: 'Output {count}',
+  unfinishedRequest: 'Last request unfinished, not counted',
   processing: 'Processing',
   processingFor: 'Processing for {duration}',
   reasoningStreaming: 'Thinking for {duration}',

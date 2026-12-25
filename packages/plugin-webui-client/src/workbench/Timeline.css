@@ -128,7 +128,8 @@
 }
 
 .message-head,
-.message-meta {
+.message-meta,
+.turn-ending {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);

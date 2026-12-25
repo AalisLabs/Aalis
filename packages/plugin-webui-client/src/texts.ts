@@ -558,6 +558,7 @@ const SOURCE = {
   tokensIn: '输入 {count}',
   tokensInCached: '输入 {count}（缓存 {cached}）',
   tokensOut: '输出 {count}',
+  unfinishedRequest: '最后一次请求没完成，用量没算进来',
   processing: '正在处理',
   processingFor: '正在处理 {duration}',
   reasoningStreaming: '正在思考 {duration}',

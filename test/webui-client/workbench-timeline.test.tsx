@@ -2690,6 +2690,45 @@ describe('收起、没有回复与运行指示', () => {
     ]);
   });
 
+  it('停止、被打断、出错的一轮在结局后面写模型与这一轮的 token，写法同回复下面的；有一次请求没完成的写明没算进来；没报用量的只写结局，回复了与没有回复的不写', async () => {
+    const model = {
+      provider: 'p',
+      model: 'demo-model',
+      promptTokens: 12_345,
+      cachedPromptTokens: 8_000,
+      completionTokens: 456,
+    };
+    const tokens = ['demo-model', '输入 12.3k（缓存 8k）', '输出 456'];
+    const unfinished = '最后一次请求没完成，用量没算进来';
+    const ended = (turnId: string, fields: Parameters<typeof turn>[1]) => [
+      userMessage(`u-${turnId}`, turnId, { turnId, entry: 'opened' }),
+      turn(turnId, fields),
+    ];
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          ...ended('t1', { outcome: 'aborted', model }),
+          ...ended('t2', { outcome: 'interrupted', model, unfinishedRequest: true }),
+          ...ended('t3', { outcome: 'error', model: { model: 'demo-model' }, unfinishedRequest: true }),
+          ...ended('t4', { outcome: 'aborted' }),
+          ...ended('t5', { outcome: 'silent', model }),
+          ...ended('t6', { outcome: 'replied', model }),
+        ]),
+    });
+    const log = await timeline();
+    const lines = [...log.querySelectorAll('.turn')].map(block =>
+      [...block.querySelectorAll('.turn-ending > *')].map(node => node.textContent),
+    );
+    expect(lines).toEqual([
+      ['已停止', ...tokens],
+      ['被打断', ...tokens, unfinished],
+      ['这一轮出错了', 'demo-model', unfinished],
+      ['已停止'],
+      ['没有回复'],
+      [],
+    ]);
+  });
+
   it('写不出东西的段不画：只有回合条目、被并进「N 轮没有回复」的一轮（如被下游拦下的），与刚推出回合条目、还没有条目的一轮', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>

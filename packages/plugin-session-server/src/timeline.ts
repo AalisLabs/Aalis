@@ -143,7 +143,7 @@ interface Turn {
   receiptWait?: AbortController;
   /** 还在等的送达结果数：不为 0 时这一轮结束了也不算收尾 */
   receipts: number;
-  /** 回合条目：开始时带这一轮的来源，收尾时带结局 */
+  /** 回合条目：开始时带这一轮的来源，收尾时带结局；没有回复的一轮的模型与 token 在写下回合记录时取 */
   item: Item<'turn'>;
   /** 写下这一轮的回合记录（schema-message 的 TurnRecord）的时间戳：回合条目落定在这里；还没写下时它在这一轮的最下面（见 Place） */
   recorded?: number;
@@ -851,7 +851,11 @@ export function createTimeline(deps: TimelineDeps) {
         }
         land(turn, at);
         turn.issued = stored.role === 'assistant' && stored.toolCalls?.length ? at : undefined;
-        if (record) turn.recorded = at;
+        if (record) {
+          turn.recorded = at;
+          turn.item.model = record.model;
+          turn.item.unfinishedRequest = record.unfinishedRequest;
+        }
         return;
       }
     }

@@ -283,7 +283,7 @@ function itemIdsOf(stored: readonly Message[]): (message: Message) => string {
 type ReplyModel = NonNullable<Extract<SessionItem, { kind: 'agent-message' }>['model']>;
 
 /**
- * 回复的模型与这一轮的 token，取 agent 记的 modelInfo：实时外发的消息与存档的元数据同一形状，实时与历史一致。
+ * 一轮的模型与 token，取 agent 记的 modelInfo：实时外发的消息与存档的元数据同一形状，实时与历史一致。
  * 存档是存储读回的（没有的项可能存成了 null），各项按类型取，不合的当没有
  */
 export function replyModel(info: NonNullable<OutgoingMessage['modelInfo']>): ReplyModel {
@@ -330,6 +330,7 @@ export function recordedTurn(message: Message): Item<'turn'> | undefined {
   if (!turnId || !isRecord(record)) return undefined;
   const outcome = TurnOutcomeSchema.safeParse(record.outcome);
   if (!outcome.success) return undefined;
+  const info = message.metadata?.[WellKnownMetadataKeys.ModelInfo];
   return {
     kind: 'turn',
     itemId: turnId,
@@ -337,6 +338,9 @@ export function recordedTurn(message: Message): Item<'turn'> | undefined {
     at: message.timestamp ?? 0,
     outcome: outcome.data,
     source: text(record.source),
+    // 回复了的标在回复上
+    model: outcome.data !== 'replied' && isRecord(info) ? replyModel(info) : undefined,
+    unfinishedRequest: record.unfinishedRequest === true || undefined,
   };
 }
 

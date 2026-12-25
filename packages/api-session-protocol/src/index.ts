@@ -619,6 +619,18 @@ const itemBase = {
 };
 
 /**
+ * 一轮的模型与 token：promptTokens 是这一轮最后一次做完的调用的上下文，cachedPromptTokens 是其中命中服务商缓存的部分（同一次调用
+ * 报的，没报时没有），completionTokens 是这一轮各次调用的输出合计
+ */
+const TurnModelSchema = z.object({
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  promptTokens: z.number().optional(),
+  cachedPromptTokens: z.number().optional(),
+  completionTokens: z.number().optional(),
+});
+
+/**
  * 时间线上的一个条目。推送分 item/started、item/delta、item/completed，completed 里的全文是唯一正本；
  * 一次成形的条目不经 started 直接 completed，同一条目可以再次 completed（如送达结果晚到），按 itemId 覆盖：
  * - user-message：说话人自己写的话与附件（给模型看的发送者前缀、引用与附件描述不在文字里；存档没记发言人写的话的旧提问，文字是
@@ -674,8 +686,9 @@ const itemBase = {
  * - usage：最近一次的 token 用量与分项；每个会话一条，itemId 固定为 usage。它不是时间线上的一条，界面画在会话头部；
  *   parts 是产出方给的拆分表，显示名与次序照它，界面不认分项；compressAt 是实际压缩的使用率（会话服务由压缩服务给的
  *   自动压缩线与裁剪预算算出），没有压缩服务或不自动压缩时没有；
- * - turn：回合开始与结束（outcome）。source 是这一轮的来源（开轮那条输入的 source），真人消息开的没有；历史里由 agent 写的回合
- *   记录还原，排在记着回合记录的那一条（这一轮最后落库的那条）之后，带 outcome；没写回合记录的（旧存档、第三方 agent）历史里没有。
+ * - turn：回合开始与结束（outcome）。source 是这一轮的来源（开轮那条输入的 source），真人消息开的没有；没有回复的一轮收尾时带
+ *   模型与 token（model、unfinishedRequest，取 agent 写的回合记录那一条）。历史里由回合记录还原，排在记着它的那一条（这一轮最后
+ *   落库的那条）之后，带 outcome；没写回合记录的（旧存档、第三方 agent）历史里没有。
  *   实时与在跑时的快照里同一个位置：写下回合记录之前它在这一轮的最下面，之后推出的条目排在它之前（见条目推送的 insertBefore），写下
  *   时就落在那里；
  * - queue：这个会话排着的输入（排着与待插入、已过逐条处理的，按入队先后；进了一轮的补完或记进聊天记录才移走），整份替换；每个会话
@@ -717,19 +730,8 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     /** 经结构化输出的回复：模型交出的信封原样（text 是发往平台的正文），存档记了可见正文的才有，实时与历史是同一份 */
     raw: z.string().optional(),
     attachments: z.array(ItemAttachmentSchema),
-    /**
-     * 生成这条回复的模型与这一轮的 token：promptTokens 是这一轮最后一次调用的上下文，cachedPromptTokens 是其中命中服务商
-     * 缓存的部分（同一次调用报的，没报时没有），completionTokens 是这一轮各次调用的输出合计
-     */
-    model: z
-      .object({
-        provider: z.string().optional(),
-        model: z.string().optional(),
-        promptTokens: z.number().optional(),
-        cachedPromptTokens: z.number().optional(),
-        completionTokens: z.number().optional(),
-      })
-      .optional(),
+    /** 生成这条回复的模型与这一轮的 token */
+    model: TurnModelSchema.optional(),
     undelivered: z.object({ reason: TextSchema }).optional(),
     /**
      * 结构化输出的一轮里她说的话还没定：text 是模型交出的信封原样，不是给人看的正文。回复发出时换成正文、去掉这一项；没成为回复的
@@ -808,6 +810,10 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     turnId: z.string(),
     source: z.string().optional(),
     outcome: TurnOutcomeSchema.optional(),
+    /** 没有回复的一轮的模型与 token；回复了的标在回复上 */
+    model: TurnModelSchema.optional(),
+    /** 收尾时最后一次模型请求没做完，它的用量没有计入 model */
+    unfinishedRequest: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('queue'),
