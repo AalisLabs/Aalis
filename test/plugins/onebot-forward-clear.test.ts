@@ -191,21 +191,27 @@ describe('收到过的合并转发按会话记', () => {
     ]);
   });
 
-  it('同一会话再收到同一条：重新展开，摘要用上次的，不再叫模型；上次没写成的再写；关了摘要的不带', async () => {
+  it('同一会话再收到同一条：重新展开，摘要用上次的、标明并记一行日志，不再叫模型；上次没写成的再写；关了摘要的不带', async () => {
     const { mem } = await inMemory();
     const summarizing = { ...CFG, summarize: true };
     const chat = vi.fn(async () => ({ content: '摘要' }));
-    chat.mockRejectedValueOnce(new Error('模型超时'));
+    for (const _ of [1, 2]) chat.mockRejectedValueOnce(new Error('模型超时'));
     const fetch = vi.fn(async () => ({ messages: [node('在')] }));
     const expander = expanderOn(mem, { forwardCfg: summarizing, chat, fetch });
-    const receive = async (id: string, on = expander) =>
-      (await on.expandForwards(null, forward(id), P, noForwardMedia))[0].facts?.text;
-    expect(await receive('f')).toBe('1. 甲(账号未知): 在');
-    expect(await receive('f')).toBe('摘要');
-    expect(await receive('f', expanderOn(mem, { forwardCfg: summarizing, chat, fetch }))).toBe('摘要');
-    expect(chat).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(await receive('f', expanderOn(mem))).toBe('1. 甲(账号未知): 在');
+    const receive = async (id: string, on = expander) => {
+      const [{ facts, expansion }] = await on.expandForwards(null, forward(id), P, noForwardMedia);
+      return [facts?.text, expansion?.reused];
+    };
+    for (const _ of [1, 2]) expect(await receive('f')).toEqual(['1. 甲(账号未知): 在', undefined]);
+    expect(await receive('f')).toEqual(['摘要', undefined]);
+    const debug = vi.spyOn(logger, 'debug');
+    expect(await receive('f', expanderOn(mem, { forwardCfg: summarizing, chat, fetch }))).toEqual(['摘要', true]);
+    expect(debug.mock.calls.flat().filter(line => String(line).includes('命中'))).toEqual([
+      `转发摘要命中缓存 id=f | session=${P}`,
+    ]);
+    expect(chat).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(await receive('f', expanderOn(mem))).toEqual(['1. 甲(账号未知): 在', undefined]);
   });
 
   it('记不下时只记日志，展开照常交出', async () => {

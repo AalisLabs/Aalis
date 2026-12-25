@@ -20,7 +20,7 @@ import type { MemoryService } from '@aalis/api-memory';
 import { isStorageUri, isWebUrl, withoutLocations } from '@aalis/api-storage';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
 import { asText, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import type { IncomingMessage, MessageAttachment, SessionStepMessage } from '@aalis/schema-message';
+import type { IncomingMessage, MessageAttachment, SessionStepMessage, TimeSpan } from '@aalis/schema-message';
 import {
   ATTACHMENT_REF_KINDS,
   AttachmentRefKind,
@@ -137,11 +137,12 @@ type VisionRoute = 'images' | 'describe' | { reason: TextRef };
 
 /**
  * 一个附件写进描述位的结果：text 是写进去的话（没有的不写），description 是识别文字、reused 是它用了描述缓存里的（写回附件的
- * description 与 descriptionReused）；识图失败的记原因与引用，前台与后台写回时写法不同
+ * description 与 descriptionReused）；识图失败的记原因与引用，前台与后台写回时写法不同。交去识别过的另带识别的起止 recognition
  */
-type Outcome =
+type Outcome = (
   | { text: string | undefined; description?: string; reused?: true }
-  | { failure: string; ref: string | null };
+  | { failure: string; ref: string | null }
+) & { recognition?: TimeSpan };
 
 /** 一部分处理的结果：各附件的描述位结果与报告条目（按附件下标）。failed 是有要识别的附件没识别出来，没有人声的不算 */
 interface UnitResult {
@@ -713,6 +714,7 @@ export class MediaServiceImpl implements MediaService {
         if (!mine(att)) continue;
         const item: ReportItem = { kind: att.kind };
         result.items.set(i, item);
+        const startedAt = Date.now();
         let waited = false;
         const begin = () => {
           waited = true;
@@ -740,6 +742,8 @@ export class MediaServiceImpl implements MediaService {
             );
           }
         }
+        // 有识别方式的（item.cap）才是识别过，只写引用的不记
+        if (item.cap) result.outcomes.get(i)!.recognition = { startedAt, endedAt: Date.now() };
       }
       return result;
     };
@@ -890,9 +894,9 @@ export class MediaServiceImpl implements MediaService {
    * 处理完的结果写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件的 data 换成存成的附件
    * 地址、写好文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖
    * 会把地址改回原始数据、把文件描述冲掉。期间附件也可能换了顺序、多了、少了：按种类与 data 对上这次处理的（相同的按先后一一对
-   * 上），对不上的不写；data 是附件内容的来源，本插件只读不改。attachments 逐项只补存成的地址（ref）与识别文字（description，连同它
-   * 是不是用了存下的 descriptionReused），描述位只填本插件写了的位（文件、直通音频等保留已有值）。图有前台识图的结果时用它的，还没有
-   * 时用后台的
+   * 上），对不上的不写；data 是附件内容的来源，本插件只读不改。attachments 逐项只补存成的地址（ref）、识别的起止（recognition）与识别
+   * 文字（description，连同它是不是用了存下的 descriptionReused），描述位只填本插件写了的位（文件、直通音频等保留已有值）。图有前台
+   * 识图的结果时用它的，还没有时用后台的
    */
   private writeBack({ attachments, others, images, front }: Recognition, target: IncomingMessage): void {
     if (this.caps.lifecycle.use.signal.aborted) return;
@@ -908,6 +912,7 @@ export class MediaServiceImpl implements MediaService {
       return {
         ...att,
         ...(ref && { ref }),
+        ...(outcome?.recognition && { recognition: outcome.recognition }),
         ...(outcome &&
           'description' in outcome && { description: outcome.description, descriptionReused: outcome.reused }),
       };

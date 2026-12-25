@@ -32,6 +32,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 删掉的不写，新加的不写。
 // ════════════════════════════════════════════════════════════
 
+/** 识别过的附件上记的起止 */
+const TIMES = { startedAt: expect.any(Number), endedAt: expect.any(Number) };
 const warns: string[] = [];
 const logger = {
   info: () => {},
@@ -302,13 +304,14 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     await recognition;
 
     const [first, second, third] = msg.attachments;
-    expect(first).toEqual({ ...later, description: '图二' });
+    expect(first).toEqual({ ...later, description: '图二', recognition: TIMES });
     expect(second).toEqual({
       ...inline,
       ref: expect.stringMatching(/^attachments:\//),
       description: '图一',
+      recognition: TIMES,
     });
-    expect(third).toEqual({ ...voice, description: '你好' });
+    expect(third).toEqual({ ...voice, description: '你好', recognition: TIMES });
     expect(msg._attachmentDescriptions).toEqual([
       expect.stringContaining('图二'),
       expect.stringContaining(`图一 | ref:${second.ref}`),
@@ -328,7 +331,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     vision.resolve();
     await recognition;
 
-    expect(msg.attachments).toEqual([{ ...kept, description: '图二' }]);
+    expect(msg.attachments).toEqual([{ ...kept, description: '图二', recognition: TIMES }]);
     expect(msg._attachmentDescriptions).toEqual([expect.stringContaining('图二')]);
   });
 
@@ -344,7 +347,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     vision.resolve();
     await recognition;
 
-    expect(msg.attachments).toEqual([added, { ...own, description: '图一' }]);
+    expect(msg.attachments).toEqual([added, { ...own, description: '图一', recognition: TIMES }]);
     expect(msg._attachmentDescriptions).toEqual([undefined, expect.stringContaining('图一')]);
   });
 
@@ -372,7 +375,10 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
 
     await svc.processMessage(msg);
 
-    expect(msg.attachments).toEqual([{ ...twice }, { ...twice, description: '图二' }]);
+    expect(msg.attachments).toEqual([
+      { ...twice, recognition: TIMES },
+      { ...twice, description: '图二', recognition: TIMES },
+    ]);
     expect(msg._attachmentDescriptions).toEqual([
       expect.stringContaining('获取或识别失败'),
       expect.stringContaining('图二'),

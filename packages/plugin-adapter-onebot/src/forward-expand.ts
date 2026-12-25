@@ -261,7 +261,10 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     written: string | null | undefined,
   ): Promise<string | null> {
     if (!forwardCfg.summarize) return null;
-    if (written) return written;
+    if (written) {
+      logger.debug(`转发摘要命中缓存 id=${expanded.id} | session=${sessionId}`);
+      return written;
+    }
 
     const entry = pickChatModel();
     if (!entry) return null;
@@ -441,7 +444,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
   /**
    * 先把收到的各段与随消息带来的内层都记下（关掉展开的、没展开的各层也记）。消息段里随帧带来 inline content 的（部分 NapCat 版本会内嵌），
-   * 顶层不走网络。取不到原文的展开写明原因；关掉展开时各项的展开就是占位本身（归档正文因此带占位）
+   * 顶层不走网络。取不到原文的展开写明原因；关掉展开时各项的展开就是占位本身（归档正文因此带占位）。展开过的各记这一次的起止
    */
   async function expandForwards(
     state: TState,
@@ -478,20 +481,26 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     // 各条转发并行取源、落盘，共享识别并发上限，后面的下载不等前面的识别。
     return Promise.all(
       Array.from(inline, async ([id, nodes]): Promise<ForwardedChat> => {
+        const startedAt = Date.now();
+        const timed = (chat: ForwardedChat, reused = false): ForwardedChat => ({
+          ...chat,
+          expansion: { startedAt, endedAt: Date.now(), ...(reused && { reused }) },
+        });
         try {
           const expanded = await expand(state, id, nodes ?? null, resolveMedia, signal);
           await inner(expanded.nested);
-          if (expanded.count === 0) return { id, content: forwardedChat(expanded, null).content };
-          const summary = await summarizeForward(sessionId, expanded, known.get(id)?.expansion?.summary);
+          if (expanded.count === 0) return timed({ id, content: forwardedChat(expanded, null).content });
+          const written = known.get(id)?.expansion?.summary;
+          const summary = await summarizeForward(sessionId, expanded, written);
           signal.throwIfAborted();
           await remember({ id, sessionId, expansion: { ...expanded, summary } }, started);
-          return forwardedChat(expanded, summary);
+          return timed(forwardedChat(expanded, summary), summary !== null && summary === written);
         } catch (err) {
           // 被停用打断的这一段留占位，同一条消息里别的段照常交出
           if (signal.aborted) return pendingForward(id);
           logger.warn(`合并转发展开失败 id=${id}: ${err}`);
           const reason = escapeMarkup(err instanceof Error ? err.message : String(err));
-          return { id, content: `<forward id="${id}">[合并转发消息：拉取失败：${reason}]</forward>` };
+          return timed({ id, content: `<forward id="${id}">[合并转发消息：拉取失败：${reason}]</forward>` });
         }
       }),
     );

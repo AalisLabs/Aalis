@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import type { ChatModelRequest, ChatResponse, LLMModel } from '../../packages/api-llm/src/index.js';
 import type { MediaService } from '../../packages/api-media/src/index.js';
@@ -264,9 +264,19 @@ describe('合并转发摘要没写完就停下', () => {
 // ════════════════════════════════════════════════════════════
 
 describe('合并转发的摘要请求与什么也没展开出来的转发', () => {
-  it('摘要的请求写明会话与用途', async () => {
-    const { requests } = await expand('stop', fixedRef<I18nService>(undefined));
-    expect(requests).toEqual([expect.objectContaining({ sessionId: 's', purpose: '转发摘要' })]);
+  it('摘要的请求写明会话与用途，等它的时间算在这一次展开里', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const startedAt = Date.now();
+      const { forwards, requests } = await expand(() => {
+        vi.setSystemTime(startedAt + 48_000);
+        return { content: '甲和乙在打招呼', finishReason: 'stop' };
+      }, fixedRef<I18nService>(undefined));
+      expect(requests).toEqual([expect.objectContaining({ sessionId: 's', purpose: '转发摘要' })]);
+      expect(forwards[0].expansion).toEqual({ startedAt, endedAt: startedAt + 48_000 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('参与者多于 8 个：摘要请求照旧写前 8 个与没列出的人数', async () => {
@@ -289,6 +299,7 @@ describe('合并转发的摘要请求与什么也没展开出来的转发', () =
       {
         id: 'F-stop',
         content: `<forward id="F-stop" count=0 participants="">\n0. 系统: [嵌套合并转发 id=F-stop ${line}]\n</forward>`,
+        expansion: { startedAt: expect.any(Number), endedAt: expect.any(Number) },
       },
     ]);
     expect(record).toEqual({ id: 'F-stop', sessionId: 's' });

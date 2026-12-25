@@ -507,6 +507,72 @@ describe('用了缓存看得见', () => {
     ]);
   });
 
+  it.each(
+    KINDS,
+  )('附件上记这一次识别的起止：等模型的时间算在内，识别失败的也记，用了缓存的记的是这一次的（%s）', async kind => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const T0 = Date.now();
+      const slow = async () => {
+        vi.setSystemTime(Date.now() + 7_000);
+        return '一只猫';
+      };
+      const { svc } = service({ see: slow, hear: slow });
+      const data = inline(kind, fresh(kind));
+      const arrive = async (media: MediaServiceImpl) => {
+        const msg = message(kind, data);
+        await media.processMessage(msg);
+        return msg.attachments![0];
+      };
+      const first = await arrive(svc);
+      expect(first.recognition?.startedAt).toBe(T0);
+      // 视频的画面与音轨各等一次
+      expect([T0 + 7_000, T0 + 14_000]).toContain(first.recognition?.endedAt);
+
+      const later = T0 + 60_000;
+      vi.setSystemTime(later);
+      expect(await arrive(svc)).toMatchObject({
+        descriptionReused: true,
+        recognition: { startedAt: later, endedAt: later },
+      });
+
+      const fails = async () => {
+        vi.setSystemTime(Date.now() + 9_000);
+        throw new Error('连不上');
+      };
+      const broken = service({ see: fails, hear: fails });
+      const failed = message(kind, inline(kind, fresh(kind)));
+      await broken.svc.processMessage(failed);
+      const [{ description, recognition }] = failed.attachments!;
+      expect(description).toBeUndefined();
+      expect(recognition?.startedAt).toBe(later);
+      expect([later + 9_000, later + 18_000]).toContain(recognition?.endedAt);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('没有识别的附件不记起止：没有能用的识图模型时图只留引用（没落成盘的也是），关了语音识别的，普通文件', async () => {
+    const config: MediaConfigResolved = { ...base, audio: { mode: 'passthrough' } };
+    const { svc, caps } = service({ config, eye: null });
+    caps.attachments = fixedRef({
+      write: async () => {
+        throw new Error('ENOSPC');
+      },
+    } as never);
+    const msg: IncomingMessage = {
+      ...message('image', 'attachments:/s/a.png'),
+      attachments: [
+        { kind: 'image', data: 'attachments:/s/a.png' },
+        { kind: 'audio', data: inline('audio', fresh('audio')) },
+        { kind: 'file', data: 'attachments:/s/a.txt' },
+        { kind: 'image', data: inline('image', fresh('image')) },
+      ],
+    };
+    await svc.processMessage(msg);
+    expect(msg.attachments!.map(attachment => 'recognition' in attachment)).toEqual([false, false, false, false]);
+  });
+
   it.each(KINDS)('按需识别的同样记，没有会话的不写会话（%s）', async kind => {
     const { svc, reusedLines } = service();
     const data = inline(kind, fresh(kind));
