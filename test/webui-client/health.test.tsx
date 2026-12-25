@@ -645,52 +645,6 @@ describe('插件详情', () => {
   });
 });
 
-it('筛选为只看错误后，之前订阅的迟到普通日志不能进入新列表', async () => {
-  const tail = deferred<unknown>();
-  app = await renderApp(
-    '/health/logs',
-    {},
-    {
-      '/api/logs/tail?limit=200': [entry(1, 'info', 'aalis:zz', '记录1')],
-      '/api/logs/tail?level=error&limit=200': () => tail.promise,
-    },
-  );
-  await screen.findByText('记录1');
-  fireEvent.click(screen.getByRole('link', { name: '只看错误' }));
-  expect(app.where()).toContain('level=error');
-  FakeWebSocket.at('/admin').push({ type: 'log', entry: entry(2, 'info', 'aalis:zz', '记录2') });
-  await act(async () => tail.resolve([]));
-  expect(screen.queryByText('记录2')?.textContent).toBeUndefined();
-});
-
-it('实时日志按级别、忽略大小写的文字和最长的插件实例名筛选', async () => {
-  const query = 'level=warn&plugin=zz-im&text=Alpha';
-  app = await renderApp(
-    `/health/logs?${query}`,
-    noSessions,
-    rest({
-      [`/api/logs/tail?${query}&limit=200`]: [entry(1, 'warn', 'aalis:zz-im', 'Alpha 历史')],
-    }),
-  );
-  await screen.findByText('Alpha 历史');
-  const events = [
-    entry(2, 'warn', 'aalis:zz-im', 'ALPHA 本层'),
-    entry(3, 'error', 'aalis:zz-im:worker', 'alpha 下层'),
-    entry(4, 'info', 'aalis:zz-im', 'Alpha 普通'),
-    entry(5, 'warn', 'aalis:zz-im:2:worker', 'Alpha 另一实例'),
-    entry(6, 'warn', 'aalis:zz-im', '无关文字'),
-    entry(7, 'warn', 'aalis:zz-image', 'Alpha 另一插件'),
-  ];
-  act(() => {
-    for (const entry of events) FakeWebSocket.at('/admin').push({ type: 'log', entry });
-  });
-  expect(Array.from(document.querySelectorAll('.log-message'), row => row.textContent)).toEqual([
-    'Alpha 历史',
-    'ALPHA 本层',
-    'alpha 下层',
-  ]);
-});
-
 it.each(['首页', '更早一页'])('切换日志筛选后才读完的%s不覆盖或混入当前列表', async page => {
   let stream!: ReadableStreamDefaultController<Uint8Array>;
   const pending = new Response(

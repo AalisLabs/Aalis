@@ -1,7 +1,7 @@
 import { approvals } from '@aalis/api-approval';
-import { type LogFilter, logMatcher, type WebuiAdminEvent } from '@aalis/api-webui';
+import type { LogFilter, WebuiAdminEvent } from '@aalis/api-webui';
 import type { TextRef } from '@aalis/schema-i18n';
-import { type FormEvent, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useReducer, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
@@ -67,12 +67,8 @@ interface Loaded {
   more: boolean;
 }
 
-/** filter 是生效的筛选；instances 是此刻的插件实例，推来的一条按它们认出自哪个插件。取到之前与取数失败时没有 loaded */
-function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]) {
-  const query = logQuery(filter);
-  const match = useMemo(() => logMatcher(instances.map(plugin => plugin.instanceId)), [instances]);
-  // 退订前发出的推送也可能在切换筛选后到达，按当前筛选和实例列表判断。
-  const matches = useEffectEvent(match(filter));
+/** query 是筛选的查询串（logQuery）。取到之前与取数失败时没有 loaded */
+function useLogs(query: string) {
   const { admin } = useConnection();
   const open = useConnectionState(admin).status === 'open';
   const toast = useToast();
@@ -90,7 +86,6 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
     let early: LogEntry[] | undefined = [];
     // 推送与历史走两条连接，先后不定：比历史里最后一条旧的已经在里面了
     const off = admin.on('log', ({ entry }) => {
-      if (!matches(entry)) return;
       if (early) early = appendLog(early, entry);
       else
         setState(last => {
@@ -99,7 +94,7 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
           return entries === last.loaded.entries ? last : { ...last, loaded: { ...last.loaded, entries } };
         });
     });
-    admin.send({ type: 'log.subscribe', filter });
+    admin.send({ type: 'log.subscribe', filter: logFilterFrom(new URLSearchParams(query)) });
     getJson<'GET /api/logs/tail'>(historyPath(query), controller.signal).then(
       tail => {
         if (controller.signal.aborted) return;
@@ -150,8 +145,9 @@ export function Logs() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const filter = logFilterFrom(params);
+  const query = logQuery(filter);
   const { plugins = [] } = usePlugins();
-  const { query, loaded, error, retry, loadOlder, busy } = useLogs(filter, plugins);
+  const { loaded, error, retry, loadOlder, busy } = useLogs(query);
   /** 「审批」预设去负责审批服务的实例 */
   const approver = useProvider(approvals.name);
   const options = plugins
