@@ -413,14 +413,14 @@ export interface TokenUsageEvent {
   tokenBudget: number;
   used: number;
   usageRatio: number;
-  /** 这次调用经过了硬裁剪：组装后的整份放不进 tokenBudget（不一定真裁掉了内容），或模型没有收下、裁短了重发 */
+  /** 这次调用经过了硬裁剪：组装后的整份放不进 tokenBudget，或模型没有收下、裁短了重发 */
   trimmed: boolean;
   /**
    * 没经过硬裁剪的消息列表里，历史与工具结果占的 token，与 used 同一口径（breakdown 的 history、toolResults 两项按发出的列表算）：
    * 裁掉的部分仍在会话历史里，全量压缩能把它们一并压掉
    */
   untrimmedHistory: number;
-  /** 这次调用的回复（正文、思考与工具调用）放进之后的输入里占的 token：按 used 对估算的比例折算，每个估算的 token 至多算 1.5；快照为 0 */
+  /** 这次调用的回复（正文、思考与工具调用）放进之后的输入里占的 token：按 agent 给这个会话量的比值折算，每个估算的 token 至多算 1.5；快照为 0 */
   reply: number;
   /**
    * 会话历史的条数：这一轮开头会话的活跃历史条数（含这一轮开轮的输入，也含条数线之外、没发给模型的部分），加本回合到这次

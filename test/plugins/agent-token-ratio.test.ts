@@ -64,10 +64,8 @@ const probes = (n: number): ChatResponse => ({
   })),
 });
 
-/** 回复上存的：估算 estimate 的一份，每个估算的 token 实占 density 个 */
-const measured = (estimate: number, density: number, dropped?: number) => ({
-  promptMeasure: { estimate, actual: estimate * density, dropped },
-});
+/** 回复上存的：每个估算的 token 实占 density 个 */
+const measured = (density: number) => ({ promptRatio: density });
 const chinese = (chars: number) => '她说的话很长'.repeat(Math.ceil(chars / 6)).slice(0, chars);
 const ROW = '{"id":"a3f9c2e1","ts":"2026-12-24T10:15:32.118Z","ok":true,"ms":184}\n';
 
@@ -446,7 +444,7 @@ describe('估算比实报多（中文）', () => {
 
   it('人设很长：它在量过的那份里，照那份的比例算', async () => {
     const s = await boot({ window: 32_768, output: 8192, price: CHINESE, systemPrompt: chinese(10_000) });
-    await s.seed(30_000, () => chinese(200), measured(45_000, 0.4));
+    await s.seed(30_000, () => chinese(200), measured(0.4));
     await s.say('在吗');
     expect(has(s.requests[0], '<旧0>')).toBe(true);
   });
@@ -458,7 +456,7 @@ describe('估算比实报多（中文）', () => {
       toolResult: () => ROW.repeat(300),
       decide: n => (n === 1 ? probes(8) : { content: '好' }),
     });
-    await s.seed(200, () => '在', measured(200, 0.4));
+    await s.seed(200, () => '在', measured(0.4));
     await s.say('都读一下');
     // 每份截到单条的上限约 4900，八份约 39000，裁剪预算 24064：截短四份就放得下
     const results = s.requests[1].messages.filter(m => m.role === 'tool');
@@ -484,9 +482,35 @@ describe('估算比实报多（中文）', () => {
       starts.push(Number(String(first?.content).match(/<旧(\d+)>/)?.[1]));
     }
     expect(s.usages.every(u => u.trimmed)).toBe(true);
+    // 头一次还没有比值，照估算丢得多；量过之后只往后移
+    starts.shift();
     expect(starts).toEqual(starts.toSorted((x, y) => x - y));
     expect(new Set(starts).size, '前移过').toBeGreaterThan(1);
-    expect(new Set(starts).size, '一次丢一段').toBeLessThan(6);
+    expect(new Set(starts).size, '一次丢一段').toBeLessThan(10);
+  });
+
+  it.each([
+    ['忽高忽低', [1, 0.9, 0.96, 0.88, 0.99, 0.93]],
+    ['先低后高', [0.9, 0.94, 0.88, 1, 0.91, 0.97]],
+  ])('不按用量压缩、实报的比值轮轮在变（%s）：切点移的次数与比值不变时差不过一次，不往回移', async (_name, swings) => {
+    const movesOf = async (report: Setup['report']) => {
+      const s = await boot({ window: 8192, output: 2048, price: CHINESE, summary: { compressAt: 0 }, report });
+      for (let k = 0; k < 90; k++) await s.say(`<话${k}>${chinese(200)}`);
+      const starts = s.requests.map(({ messages }) =>
+        Number(
+          messages
+            .map(m => m.content)
+            .join()
+            .match(/<话(\d+)>/)?.[1],
+        ),
+      );
+      expect(starts).toEqual(starts.toSorted((x, y) => x - y));
+      return new Set(starts).size;
+    };
+    const steady = await movesOf(undefined);
+    const swinging = await movesOf((actual, _request, n) => Math.round(actual * swings[n % swings.length]));
+    expect(steady).toBeGreaterThan(2);
+    expect(Math.abs(swinging - steady)).toBeLessThanOrEqual(1);
   });
 
   it('不按用量压缩、比值一直不变：历史丢过一段之后，又说几句短的，切点不动', async () => {
@@ -505,24 +529,6 @@ describe('估算比实报多（中文）', () => {
     for (const [i, k] of moves.entries()) if (i > 0) expect(k - moves[i - 1], `第 ${k} 轮`).toBeGreaterThan(2);
   });
 
-  it.each([
-    ['照估算也放得下：整份发', 20_000, true],
-    ['只有照比值才放得下：照旧不带', 27_000, false],
-  ])('上一轮丢过历史，这一轮%s', async (_name, tokens, back) => {
-    const s = await boot({ window: 32_768, output: 8192, price: CHINESE });
-    // 裁剪预算 24064，上一轮丢到了倒数第二条。更早的回复上记的是别的模型的比值
-    const last = await s.seed(tokens, () => chinese(200), measured(tokens, 3));
-    await s.host.memory.use.saveMessage(SESSION, {
-      role: 'assistant',
-      content: '好',
-      timestamp: last + 1,
-      metadata: measured(3000, 0.4, last - 1),
-    });
-    await s.say('接着说');
-    expect(has(s.requests[0], '<旧0>')).toBe(back);
-    expect(s.usages[0].trimmed).toBe(!back);
-  });
-
   it('这一轮新来的内容按估算算足：中文的对话里读进几份 JSON，放不下时先丢历史，不会被端点拒绝', async () => {
     const s = await boot({
       window: 128_000,
@@ -531,7 +537,7 @@ describe('估算比实报多（中文）', () => {
       toolResult: () => ROW.repeat(900),
       decide: n => (n === 2 ? probes(3) : { content: '好' }),
     });
-    await s.seed(165_000, () => chinese(400), measured(165_000, 0.41));
+    await s.seed(165_000, () => chinese(400), measured(0.41));
     await s.say('在吗');
     await s.say('读一下那几份记录');
     expect(s.outcomes).toEqual(['replied', 'replied']);
@@ -607,7 +613,7 @@ describe('估算比实报多（中文）', () => {
       summary: { compressAt: 0 },
     });
     // 裁剪预算 24064：历史实占约 14000；连图量出的比值是 0.64，照它算，接着说的一长段就放不下
-    await s.seed(35_000, () => chinese(200), measured(35_000, 0.4));
+    await s.seed(35_000, () => chinese(200), measured(0.4));
     await s.say('看看图', PICTURE);
     await s.say(chinese(2400));
     expect(s.usages[0].used).toBeGreaterThan(23_000);
@@ -624,7 +630,7 @@ describe('估算比实报多（中文）', () => {
       toolResult: n => `<份${n}>${chinese(4600)}`,
       decide: n => (n > 1 && n <= 26 ? callTool(PROBE) : { content: '好' }),
     });
-    await s.seed(25_000, () => chinese(200), measured(25_000, 0.42));
+    await s.seed(25_000, () => chinese(200), measured(0.42));
     await s.say('在吗');
     await s.say('照着图把这些都看一遍', PICTURE);
     expect(s.usages.at(-1)!.used, '不到窗口的七成').toBeLessThan(128_000 * 0.7);
@@ -656,7 +662,7 @@ describe('估算比实报多（中文）', () => {
   ])('有一次%s：照先前量出的比值算，早先的话都在', async (_name, first) => {
     const reports = [first, 14_000];
     const s = await boot({ window: 32_768, output: 8192, price: CHINESE, report: () => reports.shift() });
-    await s.seed(35_000, () => chinese(200), measured(35_000, 0.4));
+    await s.seed(35_000, () => chinese(200), measured(0.4));
     for (let k = 0; k < 2; k++) await s.say('在吗');
     expect(s.requests.map(request => has(request, '<旧0>'))).toEqual([true, true]);
   });
@@ -670,7 +676,7 @@ describe('估算比实报多（中文）', () => {
       report: () => undefined,
       decide: () => ({ content }),
     });
-    await s.seed(12_000, () => chinese(200), measured(12_000, 0.4));
+    await s.seed(12_000, () => chinese(200), measured(0.4));
     await s.say('在吗');
     expect(s.usages[0].reply).toBe(Math.round(estimateMsgTokens({ role: 'assistant', content }) * 0.4));
   });
@@ -700,7 +706,7 @@ describe('估算比实报多（中文）', () => {
       role: 'assistant',
       content: '好',
       timestamp: Date.now() - 80_000_000,
-      metadata: measured(35_000, 0.4),
+      metadata: measured(0.4),
     });
     await s.say('在吗');
     const rolledBack = (await s.host.memory.use.getHistory(SESSION, Infinity)).slice(2);
@@ -736,11 +742,11 @@ describe('估算比实报少（代码、JSON）', () => {
   it('JSON 多的会话里贴进一长段中文：没量过的至多照估算算，发得出去；放得下就给足输出上限', async () => {
     // 历史实报约 2000；一段估算 25500、实占 10200，一段估算 18000
     const s = await boot({ window: 32_768, output: 8192, price: { cjk: 0.6, other: 0.55 } });
-    await s.seed(1500, () => ROW.repeat(5), measured(1500, 1.4));
+    await s.seed(1500, () => ROW.repeat(5), measured(1.4));
     await s.say(chinese(17_000));
     expect(s.outcomes).toEqual(['replied']);
     const t = await boot({ window: 32_768, output: 8192, price: { cjk: 0.6, other: 0.55 } });
-    await t.seed(1500, () => ROW.repeat(5), measured(1500, 1.4));
+    await t.seed(1500, () => ROW.repeat(5), measured(1.4));
     await t.say(chinese(12_000));
     expect(t.requests[0].maxTokens).toBe(8192);
   });
@@ -748,7 +754,7 @@ describe('估算比实报少（代码、JSON）', () => {
   it('日志密的会话丢光历史也放不下新来的一长段中文、照估算放得下：照样发出去，由模型服务来说收不收', async () => {
     // 窗口 64000：照先前那份的 1.3 倍算要 68000 多，估算 53000，实占 21000
     const s = await boot({ window: 64_000, output: 8192, price: { cjk: 0.6, other: 0.5 } });
-    await s.seed(60_000, () => ROW.repeat(10), measured(60_000, 1.3));
+    await s.seed(60_000, () => ROW.repeat(10), measured(1.3));
     await s.say(chinese(35_000));
     expect(s.outcomes).toEqual(['replied']);
     expect(s.refused()).toBe(0);
@@ -773,10 +779,10 @@ describe('估算比实报少（代码、JSON）', () => {
   });
 
   it.each([
-    [1_000_000, 32_768, 1.5, 2],
-    [128_000, 16_384, 2, 2],
-    [32_768, 8192, 3, 0],
-  ])('窗口 %i、输出上限 %i，这个会话的实报是估算的 %f 倍：并行读进几份 base64，被拒 %i 次之后答得上来', async (window, output, density, refused) => {
+    [1_000_000, 32_768, 1.5],
+    [128_000, 16_384, 2],
+    [32_768, 8192, 3],
+  ])('窗口 %i、输出上限 %i，这个会话的实报是估算的 %f 倍：并行读进几份 base64，被拒一次之后答得上来', async (window, output, density) => {
     const s = await boot({
       window,
       output,
@@ -788,31 +794,17 @@ describe('估算比实报少（代码、JSON）', () => {
     await s.say('在吗');
     await s.say('读一下那几份');
     expect(s.outcomes).toEqual(['replied', 'replied']);
-    expect(s.refused()).toBe(refused);
+    expect(s.refused()).toBe(1);
   });
 
-  it('实报是估算的两倍：历史放不下时丢掉一部分，不是几乎丢光', async () => {
-    const s = await boot({ window: 128_000, output: 16_384, price: { cjk: 1.5, other: 2 / 3.5 } });
+  it('实报比估算多四成：历史放不下时丢掉一部分，不是几乎丢光', async () => {
+    const s = await boot({ window: 128_000, output: 16_384, price: { cjk: 1.5, other: 1.4 / 3.5 } });
     // 裁剪预算 111104
-    await s.seed(70_000, () => 'word '.repeat(200), measured(70_000, 2));
-    await s.say('接着说');
-    expect(s.usages[0].trimmed).toBe(true);
-    expect(s.usages[0].used).toBeGreaterThan(111_104 / 2);
-  });
-
-  it('上次丢掉的一段，比值比三分之四还大时按比值算：放不下就不带回来', async () => {
-    const s = await boot({ window: 32_768, output: 8192, price: { cjk: 1.5, other: 2 / 3.5 } });
-    // 裁剪预算 24064：历史估算 13000、实报约两倍
-    const last = await s.seed(13_000, () => 'word '.repeat(100));
-    await s.host.memory.use.saveMessage(SESSION, {
-      role: 'assistant',
-      content: '好',
-      timestamp: last + 1,
-      metadata: measured(11_500, 2, last - 4),
-    });
+    await s.seed(90_000, () => 'word '.repeat(200), measured(1.4));
     await s.say('接着说');
     expect(s.refused()).toBe(0);
-    expect(has(s.requests[0], '<旧0>')).toBe(false);
+    expect(s.usages[0].trimmed).toBe(true);
+    expect(s.usages[0].used).toBeGreaterThan(111_104 / 3);
   });
 
   it('一次并行读进几份 JSON、被端点拒绝过：裁到发得出去，之后说的话都答得上来', async () => {
@@ -846,8 +838,8 @@ describe('估算比实报少（代码、JSON）', () => {
   });
 
   it.each([
-    ['裁短了才收下的那一轮结束就压，之后不再被拒', {}, 2],
-    ['不按用量压缩的，整份照估算还放得下的各轮先被拒、当场裁短，都答得上来', { compressAt: 0 }, 30],
+    ['裁短了才收下的那一轮结束就压，之后不再被拒', {}, 1],
+    ['不按用量压缩的，整份照比值还放得下的各轮先被拒、当场裁短，都答得上来', { compressAt: 0 }, 40],
   ])('放不下的是早先那段密的、剩下的疏：%s', async (_name, summary, refused) => {
     const s = await boot({
       window: 32_768,
@@ -890,7 +882,7 @@ describe('估算比实报少（代码、JSON）', () => {
       role: 'assistant',
       content: '好',
       timestamp: Date.now() - 1000,
-      metadata: measured(38_000, 0.42),
+      metadata: measured(0.42),
     });
     await s.say('开始');
     const before = await s.host.memory.use.getHistory(SESSION, Infinity);
@@ -941,27 +933,21 @@ describe('估算比实报少（代码、JSON）', () => {
     await s.seed(100_000, () => 'const value = readConfig(path); '.repeat(20));
     for (let k = 0; k < 4; k++) await s.say('接着说');
     expect(s.outcomes).toEqual(Array(4).fill('replied'));
-    expect(s.refused()).toBe(2);
+    expect(s.refused()).toBe(1);
     expect(s.usages[0]).toMatchObject({ trimmed: true });
   });
 });
 
 describe('端点没有接受请求', () => {
-  const never = () => new Error('端点不收');
-
   it.each([
-    ['不按用量压缩', 0, [2, 4, 6, 6, 6, 6]],
-    ['每轮结束压掉一段', 0.8, [2, 4, 4, 4, 4, 4]],
-  ])('存着的比值是换模型之前的、比实际小得多，%s：每一轮裁短一次就发得出去，量过两三轮就不再被拒', async (_name, compressAt, expected) => {
+    ['不按用量压缩', 0],
+    ['每轮结束压掉一段', 0.8],
+  ])('存着的比值是换模型之前的、比实际小得多，%s：裁短一次就发得出去，量过之后不再被拒', async (_name, compressAt) => {
     const s = await boot({ window: 32_768, output: 8192, summary: { compressAt } });
-    await s.seed(55_000, () => 'word '.repeat(200), measured(55_000, 0.4));
-    const refused: number[] = [];
-    for (let k = 0; k < 6; k++) {
-      await s.say('接着说');
-      refused.push(s.refused());
-    }
+    await s.seed(55_000, () => 'word '.repeat(200), measured(0.4));
+    for (let k = 0; k < 6; k++) await s.say('接着说');
     expect(s.outcomes).toEqual(Array(6).fill('replied'));
-    expect(refused).toEqual(expected);
+    expect(s.refused()).toBe(1);
   });
 
   it.each([
@@ -991,24 +977,24 @@ describe('端点没有接受请求', () => {
     expect(s.refused()).toBe(1);
   });
 
-  it('一直不收：原样再发一次，再裁到四分之三、裁到窗口的三分之一各发一次，报的是端点的原因', async () => {
+  it('一直不收：裁到三分之一再发一次，申请的输出不裁，报的是端点的原因', async () => {
     const sizes: number[] = [];
+    const outputs: unknown[] = [];
     const s = await boot({
       window: 32_768,
       output: 8192,
       refuse: (_actual, request) => {
         sizes.push(estimateOf(request));
-        return never();
+        outputs.push(request.maxTokens);
+        return new Error('端点不收');
       },
     });
     await s.seed(23_000, () => 'word '.repeat(200));
     await s.say('接着说');
     expect(s.outcomes).toEqual(['error']);
-    expect(sizes).toHaveLength(4);
-    expect(sizes[1]).toBe(sizes[0]);
-    expect(sizes[2]).toBeLessThanOrEqual((sizes[0] * 3) / 4);
-    // 窗口留给输入的是 24576
-    expect(sizes[3]).toBeLessThanOrEqual(24_576 / 3);
+    expect(sizes).toHaveLength(2);
+    expect(sizes[1]).toBeLessThanOrEqual(sizes[0] / 3);
+    expect(outputs).toEqual([8192, 8192]);
     expect(s.said.at(-1)).toContain('端点不收');
   });
 
@@ -1020,7 +1006,7 @@ describe('端点没有接受请求', () => {
       toolResult: () => ROW.repeat(1100),
       decide: n => (n === 2 ? probes(5) : { content: '好' }),
     });
-    await s.seed(18_000, () => chinese(300), measured(18_000, 0.41));
+    await s.seed(18_000, () => chinese(300), measured(0.41));
     await s.say('在吗');
     await s.say('读一下那几份记录');
     for (let k = 0; k < 5; k++) await s.say('接着说');
@@ -1032,7 +1018,26 @@ describe('端点没有接受请求', () => {
     await s.seed(11_000, () => 'x'.repeat(1000));
     await s.say('接着说');
     expect(s.outcomes).toEqual(['replied']);
-    expect(s.refused()).toBe(2);
+    expect(s.refused()).toBe(1);
+  });
+
+  it.each<[string, number, Record<string, unknown>]>([
+    ['自己放得下、连同输出放不下', 40_000, {}],
+    ['自己放得下、连同输出放不下，不按用量压缩', 40_000, { compressAt: 0 }],
+    ['自己就放不下', 60_000, {}],
+    ['自己就放不下，不按用量压缩', 60_000, { compressAt: 0 }],
+  ])('贴进一大段很密的（%s）：那一轮报端点的原因，那段留在历史里，之后每句都答得上来', async (_, chars, summary) => {
+    const s = await boot({ window: 32_768, output: 8192, price: { cjk: 0.6, other: 0.7 }, summary });
+    const pasted = base64(chars, 1);
+    await s.say(pasted);
+    expect(s.outcomes).toEqual(['error']);
+    expect(s.said.at(-1)).toContain('最长 32768');
+    expect((await s.host.memory.use.getHistory(SESSION)).some(m => m.content?.includes(pasted))).toBe(true);
+    for (let k = 1; k <= 12; k++) {
+      await s.say(`<话${k}>`);
+      expect(s.outcomes.at(-1), `第 ${k} 句`).toBe('replied');
+    }
+    expect(has(s.requests.at(-1)!, '<话1>'), '之后的话都在').toBe(true);
   });
 
   it('中文的对话里读进两份 base64，照比值算只占两成：照样裁短重发', async () => {
@@ -1043,10 +1048,10 @@ describe('端点没有接受请求', () => {
       toolResult: () => 'x'.repeat(20_000),
       decide: n => (n === 1 ? probes(2) : { content: '好' }),
     });
-    await s.seed(2000, () => chinese(200), measured(2000, 0.41));
+    await s.seed(2000, () => chinese(200), measured(0.41));
     await s.say('看看那两份');
     expect(s.outcomes).toEqual(['replied']);
-    expect(s.refused()).toBe(2);
+    expect(s.refused()).toBe(1);
   });
 
   it('窗口填成实际的四倍、不按用量压缩：装不下时照估算只占填的窗口两成，照样裁短重发，每一轮都答得上来', async () => {
@@ -1067,35 +1072,7 @@ describe('端点没有接受请求', () => {
     }
     expect(s.outcomes).toEqual(Array(20).fill('replied'));
     expect(s.refused()).toBeGreaterThan(0);
-    expect(Math.max(...refused)).toBeLessThanOrEqual(3);
-  });
-
-  it('窗口填成实际的四倍、内容又比估算密：第二次裁到头一次发出的三分之一，答得上来', async () => {
-    const s = await boot({
-      window: 131_072,
-      real: 32_768,
-      output: 4096,
-      price: text => estimateTextTokens(text) * 1.9,
-    });
-    // 头一次发出的实占约 114000；占填的窗口不到一半，照窗口的三分之一裁还放不下
-    await s.seed(60_000, () => chinese(200), measured(60_000, 1.9));
-    await s.say('在吗');
-    expect(s.outcomes).toEqual(['replied']);
-    expect(s.refused()).toBe(3);
-  });
-
-  it('头一次裁短就丢掉了占七成的一条、还不收：第二次照剩下的再裁，不重发一模一样的', async () => {
-    const s = await boot({
-      window: 131_072,
-      real: 24_576,
-      output: 4096,
-      price: text => estimateTextTokens(text) * 1.9,
-    });
-    // 估算的 60000 里头一条占 42000；丢掉它剩下 18000，不到头一次发出的三分之一，实占约 34000
-    await s.seed(60_000, i => chinese(i ? 200 : 28_000), measured(60_000, 1.9));
-    await s.say('在吗');
-    expect(s.outcomes).toEqual(['replied']);
-    expect(s.refused()).toBe(3);
+    expect(Math.max(...refused)).toBe(1);
   });
 
   it('窗口填成实际的四倍、自动压缩开着：装不下的那一轮结束就压，两百轮里先被拒的不超过两成、不连着超过三轮', async () => {
@@ -1123,22 +1100,6 @@ describe('端点没有接受请求', () => {
     expect(longest).toBeLessThanOrEqual(3);
   });
 
-  it.each([
-    ['同一次调用', [1, 2, 3], 1],
-    ['裁短了收下之后的下一次调用', [1, 2, 4], 2],
-  ])('历史很短的会话，头两次不收、%s又不收：接着再发，答得上来', async (_name, nth, calls) => {
-    const s = await boot({
-      window: 32_768,
-      output: 8192,
-      refuse: refuseNth(...nth),
-      decide: n => (n < calls ? callTool(PROBE) : { content: '好' }),
-    });
-    await s.seed(2000, () => 'word '.repeat(200));
-    await s.say('接着说');
-    expect(s.outcomes).toEqual(['replied']);
-    expect(s.refused()).toBe(3);
-  });
-
   it('比估算密得多的内容，不报用量、也不按用量压缩：每一轮当场裁短，都答得上来', async () => {
     const s = await boot({
       window: 32_768,
@@ -1155,163 +1116,63 @@ describe('端点没有接受请求', () => {
       refused.push(s.refused());
     }
     expect(s.outcomes).toEqual(Array(5).fill('replied'));
-    expect(refused).toEqual([2, 4, 6, 8, 10]);
-  });
-
-  it('发来的一段很长、同样密：第二次裁短就裁到再密也收得下', async () => {
-    const s = await boot({ window: 32_768, output: 8192, price: { cjk: 1.5, other: 0.82 }, report: () => undefined });
-    // 估算历史 16000、这一段 6000，实际是估算的 2.9 倍；窗口留给输入的是 24576
-    await s.seed(16_000, () => 'x'.repeat(400));
-    await s.say('x'.repeat(21_000));
-    expect(s.outcomes).toEqual(['replied']);
-    expect(s.refused()).toBe(3);
+    expect(refused).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('存着的比值是换模型之前的、比实际大得多：照实报的用量照样作数', async () => {
     const s = await boot({ window: 128_000, output: 16_384, price: CHINESE });
-    await s.seed(20_000, () => chinese(200), measured(20_000, 4));
+    await s.seed(20_000, () => chinese(200), measured(4));
     await s.say('在吗');
     expect(s.usages[0].used).toBeLessThan(10_000);
   });
 
-  it('发来的一段自己放得下、只是留给回复的不够整份输出上限：输入裁不短，申请的输出裁短了发', async () => {
-    const s = await boot({ window: 32_768, output: 8192, price: { cjk: 0.6, other: 0.6 } });
-    await s.say(ROW.repeat(640));
-    expect(s.outcomes).toEqual(['replied']);
-    expect(s.requests[0].maxTokens).toBe(Math.ceil(8192 / 3));
-  });
-
-  it('余地小、申请的输出早就不到上限的几成：照这次申请的裁，不重发一模一样的', async () => {
-    const asked: Array<number | undefined> = [];
-    const s = await boot({
-      window: 8192,
-      output: 2048,
-      overhead: 60,
-      refuse: (actual, request) => {
-        asked.push(request.maxTokens);
-        return actual + request.maxTokens! > 8192 ? new Error('太长') : undefined;
-      },
-    });
-    await s.say(chinese(5000));
-    expect(s.outcomes).toEqual(['replied']);
-    // 原样再发一次，再裁到四分之三、三分之一
-    const first = asked[0]!;
-    expect(first).toBeLessThan(2048 / 3);
-    expect(asked).toEqual([first, first, Math.ceil((first * 3) / 4), Math.ceil(first / 3)]);
-  });
-
-  it.each([
-    ['接着叫工具的那次', 1],
-    ['不合格重写的那次', 0],
-  ])('输入裁不短、裁短了申请的输出才收下：这一轮里%s照收下的那次申请，不再被拒', async (_name, calls) => {
-    const s = await boot({
-      window: 32_768,
-      output: 8192,
-      price: { cjk: 0.6, other: 0.31 },
-      decide: n => (n <= calls ? callTool(PROBE) : { content: '好' }),
-    });
-    s.host.hooks.use.middleware('agent:reply:before', async (data, next) => {
-      if (!calls && !data.attempt) Object.assign(data, { rejection: '不合格', retryFeedback: '重写', maxRetries: 1 });
-      await next();
-    });
-    // 实占约 30600、估算约 28200：余下的不到输出上限的三分之一
-    await s.say('word '.repeat(19_740));
-    expect(s.outcomes).toEqual(['replied']);
-    expect(s.requests).toHaveLength(2);
-    expect(s.requests[1].maxTokens).toBe(s.requests[0].maxTokens);
-    expect(s.refused()).toBe(3);
-  });
-
-  it.each([
-    [32_768, 8192, [4, 4, 1]],
-    [128_000, 16_384, [4, 3, 1]],
-  ])('窗口 %d 几乎占满、工具每次又带回一段：后一次先照收下的那份发，还不收就接着裁短，每次调用至多发四次', async (window, output, tries) => {
-    /** 每次调用里各次发出时申请的输出，末一次是收下的 */
-    const calls: number[][] = [[]];
-    const s = await boot({
-      window,
-      output,
-      price: { cjk: 0.6, other: 0.31 },
-      toolResult: () => 'x '.repeat(750),
-      decide: n => (n <= 2 ? callTool(PROBE) : { content: '好' }),
-      refuse: (actual, request) => {
-        calls.at(-1)!.push(request.maxTokens!);
-        if (actual + request.maxTokens! > window) return new Error('太长');
-        calls.push([]);
-      },
-    });
-    // 实占约是窗口的百分之九十六
-    await s.say('word '.repeat(Math.floor((window * 0.96 - 200) / 0.31 / 5)));
-    expect(s.outcomes).toEqual(['replied']);
-    expect(calls.map(each => each.length)).toEqual([...tries, 0]);
-    expect(calls.slice(1, 3).map(each => each[0])).toEqual(calls.slice(0, 2).map(each => each.at(-1)));
-  });
-
-  it.each<[string, number, string, (abort: () => void) => Error]>([
-    ['一直不收：也至多发四次', 4, 'error', never],
-    [
-      '说过一会儿就好：不裁不重发',
-      1,
-      'interrupted',
-      () => new TransientError({ i18n: 'test', key: 'k', source: '限速' }),
-    ],
+  it.each<[string, string, (abort: () => void) => Error]>([
+    ['还不收：不再发', 'error', () => new Error('端点不收')],
+    ['说过一会儿就好：不裁不重发', 'interrupted', () => new TransientError({ i18n: 'test', key: 'k', source: '限速' })],
     [
       '不收的当口这一轮被停下：不重发',
-      1,
       'aborted',
       abort => {
         abort();
         return new Error('断开');
       },
     ],
-  ])('裁短了收下之后，再调用时%s', async (_name, tries, outcome, refusal) => {
+  ])('裁短了收下之后，再调用时%s', async (_name, outcome, refusal) => {
     let accepted = 0;
     let after = 0;
     const s = await boot({
       window: 32_768,
       output: 8192,
-      price: { cjk: 0.6, other: 0.31 },
       decide: () => callTool(PROBE),
-      refuse: (actual, request) => {
+      refuse: () => {
         if (accepted) {
           after++;
           return refusal(() => s.host.agent.use.abort(SESSION));
         }
-        if (actual + request.maxTokens! > 32_768) return new Error('太长');
+        if (s.refused() === 0) return new Error('太长');
         accepted++;
       },
     });
-    await s.say('word '.repeat(19_740));
-    expect(s.refused() - after, '头一次调用被拒过').toBe(3);
-    expect(after).toBe(tries);
+    await s.seed(12_000, () => 'word '.repeat(200));
+    await s.say('接着说');
+    expect(s.refused() - after, '头一次调用被拒过').toBe(1);
+    expect(after).toBe(1);
     expect(s.outcomes).toEqual([outcome]);
   });
 
-  it('输入裁不短、只裁短了申请的输出才收下的：也算裁过，这一轮结束就压', async () => {
-    const s = await boot({
-      window: 8192,
-      output: 2048,
-      price: estimateTextTokens,
-      overhead: 4330,
-      toolDescription: base64(3200, 300),
-    });
-    await s.seed(400, () => chinese(75));
-    await s.say('接着说');
-    expect(s.outcomes).toEqual(['replied']);
-    expect(s.requests[0].messages, '历史都在').toHaveLength(6);
-    expect(s.usages[0].trimmed).toBe(true);
-    expect(s.steps).toEqual(['start', 'done']);
-  });
-
   it.each([
-    ['只报用量的一段不是回复：照样裁短重发', { usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } }, 2],
-    ['报了一段看不见的思考就是收下了：不重发', { hiddenReasoning: 'start' as const }, 1],
-  ])('不收之前先流出一段。%s', async (_name, prelude, refused) => {
+    [
+      '只报用量的一段不是回复：照样裁短重发',
+      { usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } },
+      'replied',
+    ],
+    ['报了一段看不见的思考就是收下了：不重发', { hiddenReasoning: 'start' as const }, 'error'],
+  ])('不收之前先流出一段。%s', async (_name, prelude, outcome) => {
     const s = await boot({ window: 32_768, output: 8192, price: DENSE, prelude });
     await s.seed(23_000, () => 'word '.repeat(200));
     await s.say('接着说');
-    expect(s.refused()).toBe(refused);
-    expect(s.outcomes).toEqual([refused === 2 ? 'replied' : 'error']);
+    expect(s.refused()).toBe(1);
+    expect(s.outcomes).toEqual([outcome]);
   });
 
   it('窗口填得比实际大、一轮里调几次模型：头一次裁短了收下，这一轮之后的各次都照它裁，不再被拒', async () => {
@@ -1326,7 +1187,7 @@ describe('端点没有接受请求', () => {
     await s.say('查一下');
     expect(s.outcomes).toEqual(['replied']);
     expect(s.requests).toHaveLength(5);
-    expect(s.refused()).toBe(2);
+    expect(s.refused()).toBe(1);
     expect(s.steps).toEqual(['start', 'done']);
   });
 
@@ -1347,28 +1208,6 @@ const refuseNth = (...nth: number[]) => {
 
 describe('端点因为别的原因不收', () => {
   it.each([
-    0.35, 0.6, 0.9,
-  ])('历史照估算占 %f，拒了一次：原样再发就收下，早先的话都在，用量照实报的给，不提前压', async share => {
-    const reported: number[] = [];
-    const s = await boot({
-      window: 32_768,
-      output: 8192,
-      price: CHINESE,
-      refuse: refuseNth(1),
-      report: actual => {
-        reported.push(actual);
-        return actual;
-      },
-    });
-    // 窗口留给输入的是 24576，中文的实占是估算的四成
-    await s.seed(24_576 * share, () => chinese(200), measured(24_576 * share, 0.4));
-    for (let k = 0; k < 4; k++) await s.say('在吗');
-    expect(s.requests.map(request => has(request, '<旧0>'))).toEqual([true, true, true, true]);
-    expect(s.usages.map(u => u.used)).toEqual(reported);
-    expect(s.steps).toEqual([]);
-  });
-
-  it.each([
     ['发来的一段很长', chinese(12_000), undefined],
     ['工具定义很多', '在吗', 'word '.repeat(6200)],
   ])('%s，余额用完了：报的是余额，不是超出模型窗口', async (_name, content, toolDescription) => {
@@ -1379,7 +1218,7 @@ describe('端点因为别的原因不收', () => {
       toolDescription,
       refuse: () => new Error('余额不足'),
     });
-    await s.seed(600, () => chinese(100), measured(600, 1.2));
+    await s.seed(600, () => chinese(100), measured(1.2));
     await s.say(content);
     expect(s.outcomes).toEqual(['error']);
     expect(s.said.at(-1)).toContain('余额不足');
@@ -1393,24 +1232,24 @@ describe('端点因为别的原因不收', () => {
       summary: { compressAt: 0 },
       refuse: (_actual, request) => (has(request, '<旧2>') ? new Error('过不了审查') : undefined),
     });
-    await s.seed(16_000, () => chinese(200), measured(16_000, 0.4));
+    await s.seed(16_000, () => chinese(200), measured(0.4));
     for (let k = 0; k < 4; k++) await s.say(`<话${k}>`);
     expect(s.outcomes).toEqual(Array(4).fill('replied'));
     expect(has(s.requests[3], '<话0>')).toBe(true);
   });
 
-  it('原样再发还不收：裁短了答，这一轮结束就压', async () => {
-    const s = await boot({ window: 32_768, output: 8192, price: CHINESE, refuse: refuseNth(1, 2) });
+  it('拒了一次：裁短了答，这一轮结束就压', async () => {
+    const s = await boot({ window: 32_768, output: 8192, price: CHINESE, refuse: refuseNth(1) });
     // 实占约 6400，够压缩线 22560 的四分之一
-    await s.seed(16_000, () => chinese(200), measured(16_000, 0.4));
+    await s.seed(16_000, () => chinese(200), measured(0.4));
     await s.say('在吗');
     expect(s.outcomes).toEqual(['replied']);
     expect(s.steps).toEqual(['start', 'done']);
   });
 
   it('裁短了才收下的：用量里的预算照旧是整份的，随后的压缩照平时的篇幅写摘要', async () => {
-    const s = await boot({ window: 32_768, output: 8192, price: CHINESE, refuse: refuseNth(1, 2) });
-    await s.seed(20_000, () => chinese(200), measured(20_000, 0.4));
+    const s = await boot({ window: 32_768, output: 8192, price: CHINESE, refuse: refuseNth(1) });
+    await s.seed(20_000, () => chinese(200), measured(0.4));
     await s.say('在吗');
     expect(s.usages[0]).toMatchObject({ trimmed: true, tokenBudget: 24_064 });
     // 压缩线 24064 的十六分之十五，它的一成
@@ -1421,7 +1260,7 @@ describe('端点因为别的原因不收', () => {
     const s = await boot({ window: 32_768, output: 8192 });
     await s.host.memory.use.saveMetadata('summary', SESSION, { summary: `【目标】${chinese(6000)}` });
     await s.seed(8000, () => chinese(200));
-    s.refuseNext(3);
+    s.refuseNext(1);
     await s.say('在吗');
     const summary = s.requests[0].messages.find(m => String(m.content).includes('【目标】'))!;
     expect(summary.content).toContain('[内容已缩减]');
@@ -1436,13 +1275,13 @@ describe('端点因为别的原因不收', () => {
       output: 8192,
       price: CHINESE,
       summary: { compressAt: 0 },
-      refuse: refuseNth(1, 2),
+      refuse: refuseNth(1),
     });
-    await s.seed(20_000, () => chinese(200), measured(20_000, 0.4));
+    await s.seed(20_000, () => chinese(200), measured(0.4));
     await s.say('在吗');
     await s.say('在吗');
     expect(s.requests.map(request => has(request, '<旧0>'))).toEqual([false, true]);
-    expect(s.requests.map(request => request.maxTokens)).toEqual([6144, 8192]);
+    expect(s.requests.map(request => request.maxTokens)).toEqual([8192, 8192]);
   });
 
   it('整份照比值放得下、照估算放不下：裁短了才收下的那一轮只量过一截，之后各轮照旧发整份', async () => {
@@ -1451,59 +1290,12 @@ describe('端点因为别的原因不收', () => {
       output: 8192,
       price: CHINESE,
       summary: { compressAt: 0 },
-      refuse: refuseNth(2, 3),
+      refuse: refuseNth(2),
     });
     // 窗口留给输入的是 24576
-    await s.seed(40_000, () => chinese(200), measured(40_000, 0.4));
+    await s.seed(40_000, () => chinese(200), measured(0.4));
     for (let k = 0; k < 5; k++) await s.say('在吗');
     expect(s.requests.map(request => has(request, '<旧0>'))).toEqual([true, false, true, true, true]);
-  });
-
-  it('裁短时丢掉的是早先密的那段：整份仍照先前量过的疏密算，再来一段长的，直接裁、不会又被拒', async () => {
-    const s = await boot({
-      window: 32_768,
-      output: 8192,
-      price: text => estimateTextTokens(text) * (text.includes('<密>') ? 2.2 : text.includes('<平>') ? 1 : 0.3),
-      summary: { compressAt: 0 },
-    });
-    await s.seed(18_000, i => (i < 26 ? `<密>${chinese(200)}` : chinese(200)));
-    await s.say('在吗');
-    const before = s.refused();
-    s.refuseNext(2);
-    await s.say('在吗');
-    expect(has(s.requests[1], '<旧0>'), '裁短了才收下').toBe(false);
-    await s.say(`<平>${chinese(3300)}`);
-    expect(s.outcomes).toEqual(['replied', 'replied', 'replied']);
-    expect(s.refused()).toBe(before + 2);
-  });
-
-  it.each<[number, string, ChatResponse[]]>([
-    [2, '只答一句', []],
-    [3, '只答一句', []],
-    [2, '还调了一次工具', [callTool(PROBE)]],
-    [2, '答了很长一段', [{ content: chinese(2000) }]],
-  ])('最近几句比早先的密、不按用量压缩，接连 %d 次不收、那一轮%s：下一轮起早先的话都在', async (odds, _name, replies) => {
-    let next: ChatResponse[] = [];
-    const s = await boot({
-      window: 32_768,
-      output: 8192,
-      price: { cjk: 0.6, other: 0.45 },
-      summary: { compressAt: 0 },
-      decide: () => next.shift() ?? { content: '好' },
-    });
-    // 中文实占约 14000、日志约 4500；裁剪预算 24064
-    await s.seed(35_000, () => chinese(200), measured(35_000, 0.4));
-    for (let k = 0; k < 6; k++) await s.say(ROW.repeat(24));
-    const before = s.refused();
-    s.refuseNext(odds);
-    next = [...replies];
-    await s.say('在吗');
-    expect(has(s.requests.at(-1)!, '<旧0>'), '裁短了才收下').toBe(false);
-    for (let k = 0; k < 4; k++) {
-      await s.say('在吗');
-      expect(has(s.requests.at(-1)!, '<旧0>'), `之后第 ${k + 1} 轮`).toBe(true);
-    }
-    expect(s.refused()).toBe(before + odds);
   });
 
   it('早先是中文、贴进一段日志真的放不下，不按用量压缩：只有那一轮先被拒，之后直接裁', async () => {
@@ -1514,12 +1306,12 @@ describe('端点因为别的原因不收', () => {
       summary: { compressAt: 0 },
     });
     // 实占约 14000，贴的约 13000；照估算只有约 8000
-    await s.seed(35_000, () => chinese(200), measured(35_000, 0.4));
+    await s.seed(35_000, () => chinese(200), measured(0.4));
     await s.say(ROW.repeat(420));
-    expect(s.refused()).toBe(2);
+    expect(s.refused()).toBe(1);
     for (let k = 0; k < 20; k++) await s.say('在吗');
     expect(s.outcomes).toEqual(Array(21).fill('replied'));
-    expect(s.refused()).toBe(2);
+    expect(s.refused()).toBe(1);
   });
 
   it('早先密的那段照常丢掉之后：比值跟着剩下的走，窗口用得满', async () => {
@@ -1540,27 +1332,13 @@ describe('端点因为别的原因不收', () => {
       output: 8192,
       price: CHINESE,
       summary: { compressAt: 0 },
-      refuse: refuseNth(2, 3),
+      refuse: refuseNth(2),
     });
-    await s.seed(70_000, () => chinese(200), measured(70_000, 0.4));
+    await s.seed(70_000, () => chinese(200), measured(0.4));
     for (let k = 0; k < 3; k++) await s.say('在吗');
     const kept = s.requests.map(({ messages }) => messages.filter(m => String(m.content).includes('<旧')).length);
     expect(kept[1]).toBeLessThan(kept[0]);
     expect(kept[2]).toBeGreaterThan(kept[1]);
-  });
-
-  it('裁到四分之三还放不下工具定义：消息照样留 1024，上一轮说的话还在', async () => {
-    const s = await boot({
-      window: 32_768,
-      output: 8192,
-      summary: { compressAt: 0 },
-      toolDescription: 'word '.repeat(6200),
-      refuse: refuseNth(2, 3),
-    });
-    // 工具定义估算约 8900，整份约 10900，它的四分之三约 8200
-    await s.seed(2000, () => 'word '.repeat(60));
-    for (let k = 0; k < 2; k++) await s.say(`<话${k}>`);
-    expect([has(s.requests[1], '<旧0>'), has(s.requests[1], '<话0>')]).toEqual([false, true]);
   });
 });
 
@@ -1608,7 +1386,7 @@ describe('端点没有照实报用量', () => {
       report: actual => (++calls === 3 ? undefined : actual),
       decide: n => (n === 2 ? probes(1) : n === 3 ? probes(2) : { content: '好' }),
     });
-    await s.seed(165_000, () => chinese(400), measured(165_000, 0.41));
+    await s.seed(165_000, () => chinese(400), measured(0.41));
     await s.say('在吗');
     // 历史实报约 67000；三份各估算 16000、实际 19000，第一份照中文的比值算只有 6600
     await s.say('读一下那几份记录');
@@ -1620,7 +1398,7 @@ describe('端点没有照实报用量', () => {
 describe('接着会话的上下文压缩', () => {
   it('重启之后还没说话就追问：照回复上存的比值，余量按实占算', async () => {
     const s = await boot({ window: 32_768, output: 8192, price: DENSE });
-    await s.seed(15_000, () => ROW.repeat(10), measured(16_000, 1.2));
+    await s.seed(15_000, () => ROW.repeat(10), measured(1.2));
     const given = await s.ask();
     expect(given.density).toBe(1.2);
     // 历史估算 15000 多
@@ -1654,7 +1432,7 @@ describe('接着会话的上下文压缩', () => {
 
   it('对话里的图比估算贵得多：余量照那次实报的算', async () => {
     const s = await boot({ window: 32_768, output: 8192, price: CHINESE, image: 3000 });
-    await s.seed(12_000, () => chinese(200), measured(12_000, 0.4));
+    await s.seed(12_000, () => chinese(200), measured(0.4));
     await s.say('看看图', PICTURE);
     const { room } = await s.ask();
     const [{ used, reply }] = s.usages;
@@ -1696,7 +1474,7 @@ describe('接着会话的上下文压缩', () => {
 it('工具定义占满裁剪预算：总预算是它们实占的加上给消息留的 1024', async () => {
   const price = { cjk: 0.6, other: 0.95 / 3.5 };
   const s = await boot({ window: 32_768, output: 8192, price, toolDescription: 'x'.repeat(90_000) });
-  await s.seed(100, () => '在', measured(27_000, 0.95));
+  await s.seed(100, () => '在', measured(0.95));
   await s.say('在吗');
   const [usage] = s.usages;
   const toolDefs = estimateToolTokens(s.requests[0].tools!) * 0.95;

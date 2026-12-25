@@ -269,35 +269,6 @@ describe('先丢历史，头部的注入块不缩；头部大到剩下的不到�
     expect(s.usages[1].breakdown.history).toBe(0);
   });
 
-  it('丢掉六条历史后，延续提示和工具定义能给输出留一个 token 才加提示，否则照常回答', async () => {
-    const s = await boot();
-    s.tool(async () => '结果');
-    await s.seed(TEN.slice(0, 6));
-    const sent: string[] = [];
-    s.host.events.use.on('outbound:message', m => void sent.push(m.content));
-    let size = 3000;
-    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
-      data.messages.at(-1)!.content = asciiBody(size);
-      await next();
-    });
-
-    await s.say('测量余量');
-    const [first] = s.model.requests;
-    const hint = first.messages.at(-1)!;
-    expect(hint.content).toMatch(/^\[系统提示\] 由于上下文长度限制/);
-    size += first.maxTokens! - 1;
-    await s.say('恰好放下提示');
-    size++;
-    await s.say('放不下提示');
-
-    expect(sent).toEqual(['<答1>', '<答2>', '<答3>']);
-    const [, fits, tight] = s.model.requests;
-    expect(fits.messages.at(-1)).toEqual(hint);
-    expect(fits.maxTokens).toBe(1);
-    expect(tight.messages.at(-1)?.content).toBe(asciiBody(size));
-    expect(tight.maxTokens).toBe(estimateMsgTokens(hint));
-  });
-
   it('用户引用延续提示时，大幅裁剪后仍要加一份系统提示', async () => {
     const s = await boot();
     await s.seed(TEN);
@@ -394,9 +365,7 @@ describe('先丢历史，头部的注入块不缩；头部大到剩下的不到�
   ])('头部大到剩下的不到一个单位：先按额度缩注入块再丢历史，上一句还在。%s', async (_name, ratio, size, pad, kept) => {
     const s = await boot();
     s.headBlock('摘'.repeat(size));
-    await s.seed(
-      TEN.with(-1, { ...TEN.at(-1)!, metadata: { promptMeasure: { estimate: 1_000_000, actual: 1_000_000 * ratio } } }),
-    );
+    await s.seed(TEN.with(-1, { ...TEN.at(-1)!, metadata: { promptRatio: ratio } }));
     await s.say(body('<问末>', pad));
 
     // 注入块按额度 1024 缩：头部块缩到一半左右，不是每条最少的 200 字；空出来的地方留给历史

@@ -609,8 +609,8 @@ describe('agent 错误路径：回合结束带出错原因', () => {
 
   it('模型调用抛错：结局 error，外发时给原因加 [错误] 前缀并带这一轮的 turnId；正常回复的一轮不带原因', async () => {
     const app = new App({ logger: silentLogger() });
-    // 说不清原因的至多发四次
-    let left = 4;
+    // 说不清原因的再发一次
+    let left = 2;
     const responses = () => {
       if (left-- > 0) throw new Error('<模型炸了>');
       return { content: '好了' };

@@ -579,8 +579,8 @@ describe('停下的一轮给下一轮的模型留一句', () => {
 
   it('静默收尾与出错收尾的一轮不写停下标记：输入都归了档，只有被停下的一轮才写', async () => {
     const s = await boot(n => {
-      // 说不清原因的至多发四次
-      if (n >= 2 && n <= 5) throw new Error('<模型坏了>');
+      // 说不清原因的再发一次
+      if (n === 2 || n === 3) throw new Error('<模型坏了>');
       return { content: n === 1 ? '' : `回${n}` };
     });
     await s.say(DM, '<甲>');

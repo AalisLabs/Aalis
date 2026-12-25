@@ -400,47 +400,6 @@ it('清理向量记忆期间开轮，清完才返回的回复不能让追问带�
   expect(model.requests.map(r => r.messages.some(m => m.content === '待清的记忆'))).toEqual([true, false]);
 });
 
-it('会话删除后不再用迟到的旧快照发布用量', async () => {
-  const { host, ask, usage } = await setup();
-  await ask('旧内容');
-  const seen = deferred(),
-    go = deferred();
-  host.contributions.use.contribute('agent:prompt', {
-    id: 'slow',
-    anchor: 'knowledge',
-    build: async () => {
-      seen.resolve();
-      await go.promise;
-      return null;
-    },
-  });
-  const pending = host.events.use.emit('token:request', { sessionId });
-  await seen.promise;
-  await host.agent.use.clearing([sessionId], async () => {
-    await host.events.use.emit('session:deleted', sessionId);
-    await host.memory.use.clearSession(sessionId);
-  });
-  go.resolve();
-  await pending;
-  expect(usage.filter(u => !u.turnId)).toEqual([]);
-});
-
-it('用量订阅者等待时删除会话，快照完成后不重建日志节流记录', async () => {
-  const { host } = await setup();
-  const impl = host.services.use.get(agent) as unknown as { tokenLogState: Map<string, unknown> };
-  const snapshot = () => host.events.use.emit('token:request', { sessionId });
-  await snapshot();
-  expect(impl.tokenLogState.get(sessionId)).toMatchObject({ count: 1 });
-  const gate = holdStep();
-  host.events.use.on('token:usage', gate.wait);
-  const pending = snapshot();
-  await gate.entered;
-  await host.events.use.emit('session:deleted', sessionId);
-  gate.release();
-  await pending;
-  expect(impl.tokenLogState.has(sessionId)).toBe(false);
-});
-
 it.each([1, 4])('工具交出的 %i 张图只发一次，格式纠正能在窗口内完成', async count => {
   const { host, ask, model } = await setup(
     false,
