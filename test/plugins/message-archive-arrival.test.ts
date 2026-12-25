@@ -877,6 +877,79 @@ describe('一到就记的边角', () => {
     expect(message.recordedAt).toBeUndefined();
   });
 
+  describe('一到就记时没写成的，之后再记', () => {
+    /** 甲到时没写成，之后到的乙记下了 */
+    async function missed(failing: 'saveMessage' | 'getFullHistory' = 'saveMessage') {
+      const s = await setup();
+      const backend = s.backend();
+      const storage = { down: true };
+      const flaky = async (...args: unknown[]) => {
+        if (storage.down) throw new Error('连不上');
+        return (backend[failing] as (...args: unknown[]) => Promise<unknown>).apply(backend, args);
+      };
+      s.host.provide.use(memory, wrapMemory(backend, { [failing]: flaky }), { priority: 1000 });
+      const first = { ...say('<甲>'), receivedAt: 1000 };
+      const second = { ...say('<乙>'), receivedAt: 1001 };
+      await expect(s.archive.recordArrival(first)).rejects.toThrow('连不上');
+      storage.down = false;
+      await s.archive.recordArrival(second);
+      const contents = async () => (await s.history()).map(({ content }) => content);
+      return { ...s, storage, first, second, contents };
+    }
+
+    it.each([
+      ['写的时候出错', 'saveMessage'],
+      ['写之前读这个会话存着的最后一条出错', 'getFullHistory'],
+    ] as const)('%s：开轮时记的照样排在后到的前面', async (_, failing) => {
+      const { archive, first, second, contents } = await missed(failing);
+      await archive.archiveIncoming({ ...first }, { turnId: 't1', entry: 'opened' });
+      await archive.archiveIncoming(second);
+      expect(await contents()).toEqual(['[1]: <甲>', '[1]: <乙>']);
+    });
+
+    it('没进哪一轮的、重新一到就记的同样排在后到的前面', async () => {
+      const kept = await missed();
+      await kept.archive.archiveIncoming(kept.first);
+      expect(await kept.contents()).toEqual(['[1]: <甲>', '[1]: <乙>']);
+
+      const again = await missed();
+      again.storage.down = true;
+      await expect(again.archive.recordArrival(again.first), '再记又没写成').rejects.toThrow('连不上');
+      again.storage.down = false;
+      await again.archive.recordArrival(again.first);
+      await again.archive.archiveIncoming(again.first);
+      expect(await again.contents()).toEqual(['[1]: <甲>', '[1]: <乙>']);
+    });
+
+    it('那之后会话清空过历史的，两条都进了一轮：没写成的与清掉之后另记的照样是到的先后', async () => {
+      const { archive, host, first, second, contents, clearHistory } = await missed();
+      await clearHistory();
+      host.provide.use(sessionManager, sessionTableManager([{ id: ROOM, children: [], historyClearedAt: 5000 }]));
+      await archive.archiveIncoming(first, { turnId: 't1', entry: 'opened' });
+      await archive.archiveIncoming(second, { turnId: 't2', entry: 'opened' });
+      expect(await contents()).toEqual(['[1]: <甲>', '[1]: <乙>']);
+    });
+
+    it('存储报了错、其实写进去了的：再记的一条不与它同一个时间戳，之后清掉、进了一轮的在再记的那个位置另记', async () => {
+      const s = await setup();
+      const backend = s.backend();
+      let lost = true;
+      const saveMessage = async (sessionId: string, message: Message) => {
+        await backend.saveMessage(sessionId, message);
+        if (lost) throw new Error('等回执超时');
+      };
+      s.host.provide.use(memory, wrapMemory(backend, { saveMessage }), { priority: 1000 });
+      const message = { ...say('<甲>'), receivedAt: 1000 };
+      await expect(s.archive.recordArrival(message)).rejects.toThrow('等回执超时');
+      lost = false;
+      await s.archive.recordArrival(message);
+      expect((await s.history()).map(({ timestamp }) => timestamp)).toEqual([1000, 1001]);
+      await s.clearHistory();
+      await s.archive.archiveIncoming(message, { turnId: 't1', entry: 'opened' });
+      expect((await s.history()).map(({ timestamp }) => timestamp)).toEqual([1001]);
+    });
+  });
+
   it('记过的再交来：那一条还在就不另记；清掉了的重新记，之后补的是重新记的那一条', async () => {
     const { archive, history, clearHistory } = await setup();
     const reminder: IncomingMessage = { content: '<提醒>', sessionId: ROOM, platform: 'onebot', source: 'scheduler' };

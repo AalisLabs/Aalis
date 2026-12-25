@@ -235,6 +235,8 @@ const kept = globalThis as Record<symbol, ReturnType<typeof makeStore> | undefin
 kept[STORE] ??= makeStore();
 const { hosts, abandoned } = kept[STORE];
 const arrival = Symbol.for('@aalis/plugin-message-archive.arrival');
+/** 没写成的入站取过的时间戳，记在消息上（展开拷贝也带着）：再记它时照用（见 write） */
+const missed = Symbol.for('@aalis/plugin-message-archive.missed');
 
 function createArchiveService(
   { memory, media, sessionManager, authority, events, logger, lifecycle, services }: Caps,
@@ -316,8 +318,9 @@ function createArchiveService(
   /**
    * 写一条进会话历史、发 message-archive:written，交回记下的那一条（写失败时以原因拒绝）。同一会话里按调用的先后一条接一条写，
    * 前一条写失败不拦后一条。要写的内容在调用时取走，轮到这一条时才取时间戳（wanted 是想要的，见 stamp），时间戳的先后就是调用的
-   * 先后；at 给了时照用它、不取时间戳（补记在一到就记下的那一条的位置，见 record）。定下限与写入固定当时选中的同一家记忆（一次
-   * 激活内胜者也可能换人：偏好变更、更高优先级的提供者登场），选不到时经业务句柄照常抛错。
+   * 先后；at 给了时照用它、不取时间戳（补记在一到就记下的那一条的位置，见 record）。入站的一条没写成的，位置留给它（missed）：再记时
+   * 照用，排在之后到、先写成的前面；那个时间戳上已有一条（存储报了错、其实写进去了）时另取。
+   * 定下限与写入固定当时选中的同一家记忆（一次激活内胜者也可能换人：偏好变更、更高优先级的提供者登场），选不到时经业务句柄照常抛错。
    * 删过、不会再回来的会话（会话管理的 isRetired）不写，交回 undefined：删除的清理已经跑过或正在等着跑，写进去的之后没有谁再清。
    * 入站的一条（incoming）到了之后清掉过消息历史的（它的 cleared）同样不写：清掉的不写回来。
    * 经存档往会话历史里添一条的都经这里（一到就记、补成最终样子时改不到另记的、影子归档、她的输出、出站与平台通知），一条规则；
@@ -337,13 +340,27 @@ function createArchiveService(
     return queued(sessionId, async () => {
       if (retired(sessionId) || incoming?.cleared) return undefined;
       const fixed = at === undefined ? memory.list()[0]?.use : pendingRecord(sessionId, at).store;
-      if (at === undefined && fixed) {
-        await floorIn(fixed, sessionId);
-        if (retired(sessionId) || incoming?.cleared) return undefined;
-      }
       const store = fixed ?? memory.use;
-      const stored = { ...entry, timestamp: at ?? stamp(sessionId, wanted) };
-      await store.saveMessage(sessionId, stored);
+      const marked = incoming as { [missed]?: number } | undefined;
+      let timestamp = at ?? marked?.[missed];
+      let stored: Stamped;
+      try {
+        if (at === undefined && fixed) {
+          await floorIn(fixed, sessionId);
+          if (
+            timestamp !== undefined &&
+            (await fixed.getMessagesBySessionRange(sessionId, timestamp, timestamp)).length
+          )
+            timestamp = undefined;
+          if (retired(sessionId) || incoming?.cleared) return undefined;
+        }
+        timestamp ??= stamp(sessionId, wanted);
+        stored = { ...entry, timestamp };
+        await store.saveMessage(sessionId, stored);
+      } catch (err) {
+        if (marked) marked[missed] = timestamp ?? stamp(sessionId, wanted);
+        throw err;
+      }
       if (reserve) pending.set(slot(sessionId, stored.timestamp), { store });
       await events.use.emit('message-archive:written', { sessionId, message: stored });
       return stored;

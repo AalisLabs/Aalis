@@ -39,7 +39,7 @@ export interface MessageArchiveService {
 
 方法语义：
 
-- **时间戳与写入的先后**：同一会话里经存档写进会话历史的各条时间戳各不相同，连对话回滚按时间戳删、补一条按时间戳认都靠这一点。每个会话一个时钟，四个写入口（`saveMessage`、`recordArrival` 与 `archiveIncoming` 记的新一条、`recordOutbound`、`archiveNotice`）共用（`archiveIncoming` 在一到就记下的那一条的位置另记的一条除外，见下）：想要的时间戳（`saveMessage` 是消息带的，`archiveNotice` 是 `options.timestamp`，`recordArrival` 与 `archiveIncoming` 是这条收到的时刻（schema-message 的 `receivedAt`，网关写）、不早于这个会话上次清空历史的时刻，`recordOutbound` 与没有的取此刻）晚于这个会话上一条、也晚于这个会话在记忆里存着的最后一条就照用，否则记成两者中较晚的加 1 毫秒：时间戳与记忆里已存着的也不同，宿主重启之前墙钟偏快、重启之后被校回时照样成立（参考实现每个会话在这次激活里头一次写进某一家记忆之前读一次它存着的最后一条）。别的会话的时间戳不影响这个会话：一个会话存着的最后一条晚于此刻时，只有这个会话之后各条排在它后面。同一会话的各条按调用的先后写进记忆：先调用的都写完、通知完才取时间戳写这一条，时间戳的先后就是调用的先后，存档重载之后写的也排在重载之前还没写完的后面；每写完一条发 `message-archive:written`（`{ sessionId, message }`，`message` 是写下的那一条），下一条等这次派发完才写，前一条写失败不拦后一条。旁观会话历史的一方（会话服务的时间线）按收到的先后就排出与历史相同的次序；只有在一到就记下的那一条的位置另记的一条时间戳早于已写下的，旁观的一方收到早于已收到的时间戳时按历史重排。监听方当场处理完，不要等同一会话的存档写入（会互相等住）。
+- **时间戳与写入的先后**：同一会话里经存档写进会话历史的各条时间戳各不相同，连对话回滚按时间戳删、补一条按时间戳认都靠这一点。每个会话一个时钟，四个写入口（`saveMessage`、`recordArrival` 与 `archiveIncoming` 记的新一条、`recordOutbound`、`archiveNotice`）共用（`archiveIncoming` 在一到就记下的那一条的位置另记的一条、没写成的入站再记的一条除外，见下）：想要的时间戳（`saveMessage` 是消息带的，`archiveNotice` 是 `options.timestamp`，`recordArrival` 与 `archiveIncoming` 是这条收到的时刻（schema-message 的 `receivedAt`，网关写）、不早于这个会话上次清空历史的时刻，`recordOutbound` 与没有的取此刻）晚于这个会话上一条、也晚于这个会话在记忆里存着的最后一条就照用，否则记成两者中较晚的加 1 毫秒：时间戳与记忆里已存着的也不同，宿主重启之前墙钟偏快、重启之后被校回时照样成立（参考实现每个会话在这次激活里头一次写进某一家记忆之前读一次它存着的最后一条）。别的会话的时间戳不影响这个会话：一个会话存着的最后一条晚于此刻时，只有这个会话之后各条排在它后面。同一会话的各条按调用的先后写进记忆：先调用的都写完、通知完才取时间戳写这一条，时间戳的先后就是调用的先后，存档重载之后写的也排在重载之前还没写完的后面；每写完一条发 `message-archive:written`（`{ sessionId, message }`，`message` 是写下的那一条），下一条等这次派发完才写，前一条写失败不拦后一条。入站的一条没写成的（如一到就记时存储出错），位置留给它：再记时（开轮时的 `archiveIncoming`，或又一次 `recordArrival`）用没写成时取的时间戳，之后到的话已经记下了也排在它后面；那个时间戳上已有一条（存储报了错、其实写进去了）时另取。旁观会话历史的一方（会话服务的时间线）按收到的先后就排出与历史相同的次序；只有另记的与再记的这两种时间戳可能早于已写下的，旁观的一方收到早于已收到的时间戳时按历史重排。监听方当场处理完，不要等同一会话的存档写入（会互相等住）。
 - **删过的会话不写**：往删过、不会再回来的会话（[api-session-manager](../api/api-session-manager.md) 的 `isRetired`）里添的一条不写，不发 `message-archive:written`、`inbound:message:archived` 与 `assistant:message:archived`：删除的清理已经跑过或正在等着跑，写进去的之后没有谁再清。往会话历史里添一条的入口都按这一条（一到就记、补成最终样子时改不到另记的、被触发判定或流控吞掉时的影子归档、`saveMessage`、`recordOutbound`、`archiveNotice`）；轮到写时才问，排在同一会话前一条写入后面期间开始的删除也算。这时 `recordArrival` 不写 `recordedAt`，也不启动附件识别，`archiveIncoming` 回 `undefined`，`archiveNotice` 回 `null`。按时间戳改写已有的一条（补成最终样子、补描述）不添，照常改：改到的那一条随删除清掉。会话管理不在时没有删除，照常写。
 - **随清空放掉的不写**：入站的一条到了之后，它所在的会话清掉过消息历史的（schema-message 的 `cleared`，网关写），`recordArrival` 与 `archiveIncoming` 往会话历史里添它时同样不写，交回的与上一条相同，也是轮到写时才看：清掉的不写回来。
 - **`saveMessage`**（必需）：直写一条已成形的 `Message` 到指定会话。最薄的一层——时间戳按上一条的规则取，再转发给 `memory.saveMessage`。role 为 `assistant`、有正文且不带工具调用的落库后发 `assistant:message:archived`。用于写已成形的条目（如 agent 的回复、投递失败提示）。
@@ -291,7 +291,7 @@ await messageArchive.use.archiveIncoming(message);
 
 ## 6. 归档的次序（重点）
 
-聊天记录按时间戳排。经存档写下的各条时间戳各不相同（§2），同一会话里按调用的先后递增：`saveMessage`、`recordArrival`、`recordOutbound` 与 `archiveNotice` 按调用的先后排，`archiveIncoming` 记新的一条时按调用的那一刻排（不等附件识别），补一到就记过的那一条时不改时间戳，那一条已被删掉、在它到的位置另记时用它的时间戳。几个调用方并发写同一会话时，次序就是各自调用的先后；同一会话的写入与 `message-archive:written` 也按这个先后（§2），存储写得慢的一条不会被后调用的赶到前面。
+聊天记录按时间戳排。经存档写下的各条时间戳各不相同（§2），同一会话里按调用的先后递增：`saveMessage`、`recordArrival`、`recordOutbound` 与 `archiveNotice` 按调用的先后排，`archiveIncoming` 记新的一条时按调用的那一刻排（不等附件识别），补一到就记过的那一条时不改时间戳，那一条已被删掉、在它到的位置另记时用它的时间戳；一到就记时没写成的，再记时用没写成时取的时间戳。几个调用方并发写同一会话时，次序就是各自调用的先后；同一会话的写入与 `message-archive:written` 也按这个先后（§2），存储写得慢的一条不会被后调用的赶到前面。
 
 主链路分两种：
 
