@@ -528,7 +528,6 @@ const uses = {
   provide,
   network,
   paths: optional(hostPaths),
-  /** 写了 live 的配置（改了当场生效）从这里现读：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
 };
 type Caps = BoundOf<typeof uses>;

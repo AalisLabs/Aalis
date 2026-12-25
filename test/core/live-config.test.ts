@@ -155,7 +155,7 @@ describe('只改 live 条目', () => {
       const definition = definePlugin({
         name: 'p',
         configSchema: schema,
-        uses: { ...uses, lifecycle },
+        uses,
         async apply(caps) {
           starts++;
           const { model } = liveConfig(schema, caps)();
@@ -233,7 +233,7 @@ describe('只改 live 条目', () => {
     const definition = definePlugin({
       name: 'p',
       configSchema: SCHEMA,
-      uses: { ...uses, lifecycle },
+      uses,
       async apply(caps) {
         starts.push({ ...parseConfig(SCHEMA, caps.config.use), ...liveConfig(SCHEMA, caps)() });
         if (starts.length === 1) {

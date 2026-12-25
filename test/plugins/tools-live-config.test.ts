@@ -1,13 +1,13 @@
 import { afterEach, expect, it } from 'vitest';
 import { backgroundTasks, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, hostConfig } from '../../packages/core/src/index.js';
+import { type App, definePlugin } from '../../packages/core/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { defaultsFrom } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { editConfig } from '../helpers/edit-config.js';
 
 // ════════════════════════════════════════════════════════════
 // 后台任务的两项上限改了当场生效：工具注册表不重载，在跑的工具不中止，必需工具服务的插件不跟着重启；已经在等的照开始时的上限，
@@ -22,18 +22,13 @@ afterEach(async () => {
 });
 
 it('改两项上限：在跑的照旧跑完，必需工具服务的插件不重启，下一次调用按新的名额与等待上限', async () => {
-  const section = (background: { maxWaitSeconds: number; maxPerSession: number }) => ({
-    ...defaultsFrom(toolsPlugin.configSchema),
-    background,
-  });
-  const { app, store } = hostedApp({
-    plugins: { [toolsPlugin.name]: section({ maxWaitSeconds: 600, maxPerSession: 2 }) },
-  });
+  const { app, store } = hostedApp();
   apps.push(app);
   await registerHubs(app);
   provideGateway(app);
   await app.plugins.register(sessionValuesPlugin({}), {});
   await registerFromDoc(app, store, toolsPlugin);
+  await editConfig(app, toolsPlugin.name, { background: { maxWaitSeconds: 600, maxPerSession: 2 } });
   let starts = 0;
   const runs: { ctx: ToolCallContext; finish(): void }[] = [];
   // 声明可转后台的工具由一个必需工具服务的插件登记
@@ -60,7 +55,7 @@ it('改两项上限：在跑的照旧跑完，必需工具服务的插件不重�
     }),
     {},
   );
-  const host = app.bind({ backgroundTasks, hostConfig, tools });
+  const host = app.bind({ backgroundTasks, tools });
   let seq = 0;
   const call = async (name: string, args: Record<string, unknown>) => {
     seq++;
@@ -84,11 +79,8 @@ it('改两项上限：在跑的照旧跑完，必需工具服务的插件不重�
   const waiting = call('zz_slow', { waitSeconds: 100 });
   expect(String((await call('zz_slow', { runInBackground: true })).error)).toContain('上限 2');
 
-  const applied = await host.hostConfig.use.applyPluginConfig(
-    toolsPlugin.name,
-    section({ maxWaitSeconds: 1, maxPerSession: 3 }),
-  );
-  expect(applied).toMatchObject({ status: 'applied', changed: true, reloaded: false });
+  const background = { maxWaitSeconds: 1, maxPerSession: 3 };
+  expect(await editConfig(app, toolsPlugin.name, { background }), '重载了').toBe(false);
   expect(starts, '必需工具服务的插件没有重启').toBe(1);
   expect(
     runs.map(run => run.ctx.signal?.aborted),

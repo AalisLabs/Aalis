@@ -4,18 +4,18 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { type App, hostConfig } from '../../packages/core/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { defaultsFrom } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs, use } from '../fixtures/hubs.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
+import { editConfig } from '../helpers/edit-config.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 的行为准则、注入内容的额度、提示词构建超时、工具结果比例与裁剪比例改了当场生效：agent 不重载，在跑的一轮不停、从头到尾
@@ -40,8 +40,7 @@ afterEach(async () => {
 
 /** 每一轮先调一次探针、拿到结果就收尾的 agent；探针第一次执行时停住，直到 release */
 async function boot() {
-  const section = (given: Partial<typeof OLD>) => ({ ...defaultsFrom(agentPlugin.configSchema), ...OLD, ...given });
-  const { app, store } = hostedApp({ plugins: { [agentPlugin.name]: section({}) } });
+  const { app, store } = hostedApp({ plugins: { [agentPlugin.name]: OLD } });
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel((_request, n) => (n % 2 === 1 ? callTool(PROBE) : { content: '好' }), 8192);
@@ -55,7 +54,8 @@ async function boot() {
   ])
     await use(app, plugin);
   await registerFromDoc(app, store, agentPlugin);
-  const host = app.bind({ agent: agentService, contributions, events, hostConfig, tools });
+  await editConfig(app, agentPlugin.name, {});
+  const host = app.bind({ agent: agentService, contributions, events, tools });
   const usages: TokenUsageEvent[] = [];
   host.events.use.on('token:usage', usage => void usages.push(usage));
   const entered = deferred();
@@ -85,10 +85,10 @@ async function boot() {
     changeDuringTurn: async (next: Partial<typeof OLD>) => {
       const turn = say();
       await entered.promise;
-      const applied = await host.hostConfig.use.applyPluginConfig(agentPlugin.name, section(next));
+      const reloaded = await editConfig(app, agentPlugin.name, next);
       release.resolve();
       await turn;
-      expect(applied).toMatchObject({ status: 'applied', changed: true, reloaded: false });
+      expect(reloaded).toBe(false);
       expect(model.requests, '在跑的一轮没有停下').toHaveLength(2);
     },
   };
