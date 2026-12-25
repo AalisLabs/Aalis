@@ -9,7 +9,8 @@ import { type BoundStorage, storage } from '../../packages/api-storage/src/index
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
-import { materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
+import { materializeAttachment } from '../../packages/plugin-adapter-onebot/src/attachments.js';
+import type { ParsedSegment } from '../../packages/plugin-adapter-onebot/src/types.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import imageSender from '../../packages/plugin-image-sender/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -126,16 +127,16 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       () => {},
     );
     expect(local, '发出的附件带着原文件名，落盘落成的就是画出来的那一份').toBe(drawn.ref);
-    const { segments } = await materializeAttachments(
-      [{ kind: 'image', data: local ?? '' }],
+    const segment = (await materializeAttachment(
+      { kind: 'image', data: local ?? '' },
       files,
       // 动图不超过内联上限，用不到分块上传
       { unsupported: () => true, send: async () => undefined },
       new AbortController().signal,
       logger,
-    );
-    expect(segments.map(s => s.type)).toEqual(['image']);
-    const file = String(segments[0]?.data.url);
+    )) as ParsedSegment;
+    expect(segment.type).toBe('image');
+    const file = String(segment.data.url);
     expect(file.startsWith('base64://'), `出站消息段形态不符: ${file.slice(0, 120)}`).toBe(true);
 
     // 4. 内联字节 = 合法 GIF

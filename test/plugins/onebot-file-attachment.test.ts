@@ -864,6 +864,9 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
       expect(history).toEqual([live]);
       expect(textSends(t), '第二条不再发').toHaveLength(1);
       expect(await msg.delivery).toMatchObject({ ok: false, unconfirmed: true });
+      expect(t.failureNotes()[0].message.content).toContain(
+        '从第 2 条起没有送达；要补就只补没发出的部分，不要整条重发',
+      );
     } finally {
       vi.useRealTimers();
     }

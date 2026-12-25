@@ -5,6 +5,7 @@ import {
   forwardPlaceholder,
   joinRendered,
   labelName,
+  type MessageAttachment,
   REPLY_MARKUP,
   type RenderedPart,
 } from '@aalis/schema-message';
@@ -474,14 +475,11 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
   return segments;
 }
 
-/** 出站正文切出的一条：原文（算分条延迟用）与解析出的消息段 */
+/** 要发的一条：正文切出的带原文（算分条延迟用）与解析出的消息段，附件物化出的另带那个附件 */
 export interface OutgoingPiece {
   text: string;
   segments: ParsedSegment[];
-}
-
-export function hasContent(piece: OutgoingPiece): boolean {
-  return piece.segments.some(seg => seg.type !== 'reply');
+  attachment?: MessageAttachment;
 }
 
 /** 将抽象消息段转为 OneBot v11 格式 */

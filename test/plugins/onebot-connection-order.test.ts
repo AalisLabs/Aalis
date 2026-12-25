@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { media, sessionAttachments } from '../../packages/api-media/src/index.js';
@@ -160,7 +160,7 @@ async function boot(
     await host.events.use.emit('outbound:message', out);
     return out.delivery;
   };
-  return { app, host, manager, inbound, history, ids, login, send, net, files, attachments };
+  return { app, host, manager, inbound, history, ids, login, send, net, files, attachments, store };
 }
 
 it('取完历史没有遇到停止点时，第一条补记用发送时间', async () => {
@@ -1128,15 +1128,77 @@ it('网址附件超过缓存上限但可以内联，只下载一次，按网址�
   expect(JSON.stringify((await s.history()).at(-1)?.metadata)).toContain(url);
 });
 
-it('准备出站附件期间账号换走又换回，原发送不经这条连接发出', async () => {
+it('存储里的附件读不出：投递结果写原因，不写在本机哪个目录', async () => {
   const s = await boot();
+  await s.login([]);
+  s.store.stat = async () => {
+    throw new Error("EACCES: permission denied, stat '/zz-host/data/a.png'");
+  };
+  const delivery = await s.send('', { attachments: [{ kind: 'image', data: 'data:/a.png' }] });
+  const reason = delivery?.ok === false ? toSource(delivery.error) : '';
+  expect(reason).toContain('permission denied');
+  expect(reason).not.toContain('/zz-host');
+});
+
+it('单文件上限调到 10 MiB 以上时，超过内联上限的存储文件只按区间读，不为存一份整个读进内存', async () => {
+  const s = await boot('v11', [room], '10000', 20 * 1024 * 1024);
+  await s.login([]);
+  replies.set('upload_file_stream', { file_path: '/virtual/file' });
+  s.files.set('data:/big.bin', Buffer.alloc(10 * 1024 * 1024 + 1));
+  const whole = vi.spyOn(s.store, 'readFile');
+  const delivery = await s.send('', { attachments: [{ kind: 'file', data: 'data:/big.bin' }] });
+  expect(delivery?.ok).toBe(true);
+  expect(whole).not.toHaveBeenCalled();
+});
+
+it('排在后面的附件先取不到：轮到它时报出，中间不留没人接的异常', async () => {
+  const s = await boot();
+  await s.login([]);
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  onTestFinished(() => void process.off('unhandledRejection', unhandled));
+  const gate = deferred<Response>();
+  s.net.fetchUntrusted = (...args: unknown[]) =>
+    String(args[1]).endsWith('slow.png') ? gate.promise : Promise.reject(new Error('取不到'));
+  const result = s.send('', {
+    attachments: ['slow', 'bad'].map(name => ({ kind: 'image', data: `https://example.invalid/${name}.png` })),
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  gate.resolve(new Response(PNG_BYTES));
+  expect(await result).toMatchObject({ ok: false, sentPieces: 1 });
+  expect(unhandled).not.toHaveBeenCalled();
+});
+
+it.each(['image', 'file'] as const)('正文不等附件下载，下载好了再发附件（%s）', async kind => {
+  const s = await boot();
+  await s.login([]);
   const gate = deferred<Response>();
   s.net.fetchUntrusted = () => gate.promise;
-  const result = s.send('正文', { attachments: [{ kind: 'file', data: 'https://example.invalid/a.txt' }] });
+  const sentActions = () => actions.map(a => a.action).filter(a => a.startsWith('send_') || a.startsWith('upload_'));
+  const result = s.send('正文', { attachments: [{ kind, data: 'https://example.invalid/a.png' }] });
+  await tick();
+  expect(sentActions()).toEqual(['send_private_msg']);
+  gate.resolve(new Response(PNG_BYTES));
+  expect((await result)?.ok).toBe(true);
+  expect(sentActions()).toEqual(['send_private_msg', kind === 'image' ? 'send_private_msg' : 'upload_private_file']);
+});
+
+it('准备出站附件期间账号换走又换回，附件不经这条连接发出', async () => {
+  const s = await boot();
+  await s.login([]);
+  const gate = deferred<void>();
+  s.net.fetchUntrusted = () => gate.promise.then(() => new Response(PNG_BYTES));
+  const data = 'https://example.invalid/a.png';
+  const result = s.send('', {
+    attachments: [
+      { kind: 'image', data },
+      { kind: 'file', data },
+    ],
+  });
   await tick();
   push({ ...raw(2), self_id: 30000 });
   push(raw(3));
-  gate.resolve(new Response('abc'));
+  gate.resolve();
   expect((await result)?.ok).toBe(false);
   expect(actions.filter(a => ['send_private_msg', 'upload_private_file'].includes(a.action))).toEqual([]);
 });

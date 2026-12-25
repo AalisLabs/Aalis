@@ -12,7 +12,7 @@
 // storage 文件分块交给实现端、退回 file://<宿主路径> 之前同样核对（daemon 与 Aalis 共享文件系统时它读得到）。原样透传的
 // file:// 与裸路径不经 storage、也不核对。
 // file 附件与改走上传的媒体不走消息段，经群文件、私聊文件上传，收 base64:// 与分块上传交回的路径，不收透传的宿主路径
-// （见 materializeAttachments）。
+// （见 materializeAttachment）。
 //
 // 她回复正文里的媒体标记只发网址的，同样经网络服务下载后内联（inlineMarkupMedia），不交给 daemon 去下载；其余地址的去掉。
 // 一条回复里的媒体（正文的媒体段与 plugin-image-sender 把存储地址的标记转成的附件）合计有上限（capReplyMedia）。
@@ -34,15 +34,15 @@ import { detectMediaFormat, FILE_HEAD_BYTES, type MediaKind } from '@aalis/util-
 import { readBodyCapped } from './attachment-cache.js';
 import { createConcurrencyLimited } from './forward-expand.js';
 import { t } from './texts.js';
-import { ATTACHMENT_LABELS, hasContent, type OutgoingPiece, type ParsedSegment } from './types.js';
+import { ATTACHMENT_LABELS, type OutgoingPiece, type ParsedSegment } from './types.js';
 
-/** base64 内联上限（10 MiB），超限处理见 materializeAttachments。 */
+/** base64 内联上限（10 MiB），超限处理见 materializeAttachment。 */
 export const MAX_INLINE_BYTES = 10 * 1024 * 1024;
 /** 分块上传每块的原始字节数：base64 之后约 5.3 MiB，在实现端的单帧上限之内 */
 const STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 /** 她一条回复里最多发几个媒体（正文的媒体段与附件合计）：多出的不读、不下载，去掉 */
 const MAX_MARKUP_MEDIA = 10;
-/** 一条出站消息里的媒体同时最多读或下载几个：附件落盘前的读取与她回复里媒体段的下载各用一个，两段先后进行、不重叠 */
+/** 一条出站消息里的媒体同时最多读或下载几个：附件落盘前的读取与她回复里媒体段的下载各算各的 */
 export const MEDIA_FETCH_CONCURRENCY = 4;
 
 /**
@@ -137,7 +137,7 @@ interface OneBotFile {
 }
 
 /** 附件 data 没发出的原因：进告警、投递结果与存档，不写签名与本机的目录 */
-function notSent(err: unknown, data: string): Error {
+export function notSent(err: unknown, data: string): Error {
   const reason = withoutLocations(describeError(err), data);
   return typeof reason === 'string' ? new Error(reason) : new TextError(reason);
 }
@@ -234,59 +234,31 @@ export interface AttachmentFailure extends Pick<MessageAttachment, 'kind' | 'nam
   error: unknown;
 }
 
-/** 出站附件的物化结果 */
-interface OneBotOutgoingAttachments {
-  /**
-   * 能走消息段的媒介附件物化出的段（地址是 `base64://…`，超过内联上限的 storage 文件是分块上传交回的路径，实现端不认分块上传
-   * 时是宿主路径），不拼成标记再解析：附件自带的地址原样留在一个段里，拆不出别的段
-   */
-  segments: ParsedSegment[];
-  /** segments 对应的成功物化附件；只有平台发送成功后才可归档。 */
-  inlineAttachments: MessageAttachment[];
-  /** 文字与消息段发出之后逐个上传的文件：file 附件与改走上传的媒体 */
-  uploads: Array<{ file: string; name: string; attachment: MessageAttachment }>;
-  /** 没发出去的附件各自的原因（已记 warn），调用方据此留投递失败记录 */
-  errors: AttachmentFailure[];
+/** 要上传的文件：内容（`base64://` 或分块上传交回的路径）与群文件里显示的文件名 */
+export interface UploadFile {
+  file: string;
+  name: string;
 }
 
 /**
- * 把出站附件分成消息段与上传文件。调用方先下载网址附件，超过内联上限的网址在下载时拒发。
+ * 把一个出站附件换成一条消息段或一个要上传的文件，发不得的抛错。网址附件由调用方先下载。
  * - image / audio / video：按文件头分流。能内联的物化为 base64://（走 WS 隧道，Docker 部署最稳）的消息段，超过内联
  *   上限的 storage 文件经 upload 分块交给实现端、段用它交回的路径（实现端不认时退回 file:// 宿主路径，daemon 读不到时发不出），
- *   认得出但不能内联的改经文件上传；不是媒体的拒发
- * - file 与改走上传的媒体经群文件、私聊文件上传，内容是 `base64://` 或分块上传交回的路径：实现端不认分块上传时超过内联上限
- *   的拒发，透传的 `file://` 路径容器里的实现端读不到，一律拒发。`name` 是群文件里显示的文件名，
- *   去掉路径分隔符；缺省时 file 附件叫 `file`，改走上传的媒体按类型与格式命名（如 `image.bmp`）
- * - 没发出去的附件 warn 后跳过，原因收进 `errors`
+ *   认得出但不能内联的改经文件上传；不是媒体的拒发。段不拼成标记再解析：附件自带的地址原样留在一个段里，拆不出别的段
+ * - file 与改走上传的媒体经群文件、私聊文件上传：实现端不认分块上传时超过内联上限的拒发，透传的 `file://` 路径容器里的实现端
+ *   读不到，一律拒发。`name` 去掉路径分隔符；缺省时 file 附件叫 `file`，改走上传的媒体按类型与格式命名（如 `image.bmp`）
  */
-export async function materializeAttachments(
-  attachments: MessageAttachment[],
+export async function materializeAttachment(
+  att: MessageAttachment,
   storage: AttachmentStorage,
   upload: StreamUpload,
   signal: AbortSignal,
   logger: Logger,
-): Promise<OneBotOutgoingAttachments> {
-  const segments: ParsedSegment[] = [];
-  const inlineAttachments: MessageAttachment[] = [];
-  const uploads: OneBotOutgoingAttachments['uploads'] = [];
-  const errors: AttachmentFailure[] = [];
-  for (const att of attachments) {
-    try {
-      const { file, uploadExt } = await attachmentToOneBotFile(att, storage, signal, logger, upload);
-      if (att.kind !== 'file' && uploadExt === undefined) {
-        segments.push({ type: att.kind, data: { url: file } });
-        inlineAttachments.push(att);
-        continue;
-      }
-      const name = (att.name ?? '').replace(/[/\\]/g, '');
-      uploads.push({ file, name: name || (uploadExt ? `${att.kind}.${uploadExt}` : 'file'), attachment: att });
-    } catch (err) {
-      const error = notSent(err, att.data);
-      logger.warn(`OneBot ${ATTACHMENT_LABELS[att.kind]}附件未发出: ${error.message}`);
-      errors.push({ kind: att.kind, name: att.name, error });
-    }
-  }
-  return { segments, inlineAttachments, uploads, errors };
+): Promise<ParsedSegment | UploadFile> {
+  const { file, uploadExt } = await attachmentToOneBotFile(att, storage, signal, logger, upload);
+  if (att.kind !== 'file' && uploadExt === undefined) return { type: att.kind, data: { url: file } };
+  const name = (att.name ?? '').replace(/[/\\]/g, '');
+  return { file, name: name || (uploadExt ? `${att.kind}.${uploadExt}` : 'file') };
 }
 
 /**
@@ -316,19 +288,19 @@ export function capReplyMedia(
  * 她回复正文（OutgoingMessage.markup）里的媒体段只发网址的：实现端自己去下载不经 SSRF 判定，这里与附件同一条路，经网络服务
  * 下载、按文件头核对后改成 base64:// 内联。条数的上限在这之前由 capReplyMedia 去掉；下载同时最多 MEDIA_FETCH_CONCURRENCY
  * 个，按段的先后排队。地址不是网址的（file://、本机路径、存储地址、data URI、正文里写的 base64:// 等）不交给实现端，与解析
- * 不了、下载不了、超过内联上限、不是能内联的媒体的段一样去掉，原因收进 errors（已记 warn）；存储里的媒体由 plugin-image-sender
+ * 不了、下载不了、超过内联上限、不是能内联的媒体的段一样去掉，原因交给 dropped（已记 warn）；存储里的媒体由 plugin-image-sender
  * 在派发前转成附件。在解析出的段上改、不回头改正文：从正文里删掉标记再解析，两边的文字会拼出
  * 新的标记。
  *
- * 各条按原顺序交出 Promise，前面的文字不等后面的下载。只剩引用或没有段的条不发，全部落定后一起统计条数和错误。
+ * 各条按原顺序交出 Promise，前面的文字不等后面的下载。
  */
 export function inlineMarkupMedia(
   pieces: OutgoingPiece[],
   network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
   logger: Logger,
-) {
-  const errors: AttachmentFailure[] = [];
+  dropped: (failure: AttachmentFailure) => void,
+): Promise<OutgoingPiece>[] {
   const download = createConcurrencyLimited(
     (url: string) => downloadForInline(url, network, signal, logger),
     MEDIA_FETCH_CONCURRENCY,
@@ -345,11 +317,11 @@ export function inlineMarkupMedia(
       return { ...segment, data: { url: file } };
     } catch (err) {
       logger.warn(`OneBot 正文里的${ATTACHMENT_LABELS[type]}标记未发出: ${err instanceof Error ? err.message : err}`);
-      errors.push({ kind: type, error: err });
+      dropped({ kind: type, error: err });
       return undefined;
     }
   };
-  const inlined = pieces.map(({ text, segments }) =>
+  return pieces.map(({ text, segments }) =>
     Promise.all(
       segments.map(segment => {
         const { type } = segment;
@@ -358,6 +330,4 @@ export function inlineMarkupMedia(
       }),
     ).then(done => ({ text, segments: done.filter(segment => segment !== undefined) })),
   );
-  const result = Promise.all(inlined).then(done => ({ count: done.filter(hasContent).length, errors }));
-  return { pieces: inlined, result };
 }

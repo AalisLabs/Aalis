@@ -501,6 +501,7 @@
 - @aalis/util-content-dirs、@aalis/plugin-reach、@aalis/api-sandbox、@aalis/api-reach、@aalis/plugin-storage-local、@aalis/plugin-sandbox-os：一块断开的网络盘不再让整个进程停住。碰项目、附加目录、当前目录之前先看它在的盘回不回话：头一次等 5 秒，之后随即报错、写明是哪一处没有回话，一块盘只占一个读写线程，接回来就恢复。她读写那里的文件、在那里起命令时得到这个原因；附加目录在那里的会话照样调得了工具，受保护的路径写着那里的照样启动，项目里的技能、用户工具保留上一版。原先每次工具调用、每一轮各占住一个线程，几次之后整个进程的文件读写都停住；在那里起命令、比对那里的技能与用户工具时，整个进程当场停住。`ReachCredential.permitted` 与 `require` 碰到没回话的盘抛错。
 - @aalis/plugin-webui-client：插件详情写明改配置会不会重载。改了、保存会让插件重载的项，控件下面写「保存后会重载插件」；底部写「3 项未保存，保存会重载插件，连带重启 28 个」；头部一行写「重载它会连带重启 28 个插件」，点开看是哪些。可按会话设置的项只标「可按会话设置」。启动失败或还在启动的插件，只改了可按会话设置的项时按钮也写「保存并重载」：原先写「保存」，实际会重载。
 - @aalis/plugin-sandbox-os：隔离档里，登录环境的 `PATH` 有一项在会话的目录里时，命令把它换成指到别处的链接，下一条命令不再读得到那里；`PATH` 里有 `~/.local/share/bin`、`~/.config/bin` 这类时只放这一项本身，原先连上一级整个目录（各应用的数据）都读得到。
+- @aalis/plugin-adapter-onebot：回复带附件时文字先发，不再等附件都下载完；几个附件一件一件发，后面的慢不耽误前面的。
 - @aalis/plugin-agent、@aalis/plugin-session-server：清空聊天记录、只清摘要或召回的记忆之后，网页与终端上的上下文用量跟着变。原先停在清之前的数，要等下一次模型调用。
 - @aalis/plugin-adapter-onebot：合并转发的摘要请求带会话 id 与用途「转发摘要」：用量账本里分得出是哪个会话的，会话的 token 数算上它。原先账本里只有模型与 token。
 - @aalis/api-llm、@aalis/plugin-usage-stats、@aalis/plugin-image-generation（破坏性）：用量账本每行多 `startedAt`，记这次模型调用发出的时刻，与原有的 `at`（结束的时刻）相减就是用时；失败重发的每次各记自己的，重发前的等待不算。以前记的行没有，照样读得出、照样计入统计。`llm:usage` 事件多同名的必填字段：自己发这条事件的插件要带上，登记模型时套 `metered` 的不用改。

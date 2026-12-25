@@ -243,7 +243,7 @@ describe('中途断线与换号分开说', () => {
     report(10000);
     const delivery = await send('这是第一句，长一些。这是第二句，长一些。', true);
     expect(sentAs()).toHaveLength(1);
-    expect(JSON.stringify(delivery)).toContain(`OneBot 连接不可用：selfId=10000 (${why})`);
+    expect(JSON.stringify(delivery)).toContain(why);
   });
 
   it.each([

@@ -66,8 +66,10 @@ import {
   inlineMarkupMedia,
   MAX_INLINE_BYTES,
   MEDIA_FETCH_CONCURRENCY,
-  materializeAttachments,
+  materializeAttachment,
+  notSent,
   type StreamUpload,
+  type UploadFile,
 } from './attachments.js';
 import { type Backfill, createBackfills } from './backfill.js';
 import { FLASH_ACTIONS, type FlashCall, flashIn, flashUrl, listFlash } from './flash.js';
@@ -89,10 +91,10 @@ import type {
   OneBotProtocol,
   OneBotRawEvent,
   OutgoingPiece,
+  ParsedSegment,
 } from './types.js';
 import {
   ATTACHMENT_LABELS,
-  hasContent,
   idOf,
   isGroupInviteCard,
   MARKER_URL,
@@ -1469,70 +1471,19 @@ function runAdapter(caps: Caps): void {
     }
   }
 
-  /**
-   * 逐条发出，一条没发成就停，后面的不发：交回实现端给出的各条消息 id（按发送顺序，没给的不算）、已发出的各条发出的正文（见
-   * sentText，按发送顺序，条数即已发出的条数）与停下那一条的错误。不重试：没等到回执的那条实现端可能已经发出，重发会在群里出现两遍。连接不可用时在发第一条之前抛错；之后这条连接断开过
-   * 或换了号的，停在没发的那一条。replyTo 是被引用的平台消息 id，只加在第一条前。还在下载的媒体逐条等，空分条和只有引用的分条不计条数。
-   */
-  async function sendPieces(
-    sessionId: string,
-    pieces: (OutgoingPiece | Promise<OutgoingPiece>)[],
-    replyTo?: string,
-    connection?: ReadyConnection,
-    replies: OutgoingPiece['segments'] = [],
-  ): Promise<{ messageIds: string[]; texts: string[]; failure?: unknown }> {
-    const address = addressOf(sessionId);
-    if (!address) throw new TextError(t('notRoom', { sessionId }));
-
-    const state = connection ?? startSending(address);
-    const epoch = state.accountEpoch;
-    const messageIds: string[] = [];
-    const texts: string[] = [];
-    for (const pending of pieces) {
-      const piece = await pending;
-      const { text, segments } = piece;
-      // 只有引用的分条留给下一条能发出的文字或媒体，正文末尾的也能跟随后面的附件；下一条自己带着引用时不要它。
-      if (!hasContent(piece)) {
-        replies.splice(0, replies.length, ...segments);
-        continue;
-      }
-      const carried = replies.splice(0);
-      if (!segments.some(seg => seg.type === 'reply')) segments.unshift(...carried);
-      // 与上一条之间按这一条的字数延迟
-      if (texts.length > 0) {
-        const delay = Math.min(text.replace(/<[^>]+>/g, '').length * splitDelayPerChar, splitMaxDelay);
-        if (delay > 0) {
-          await new Promise(r => setTimeout(r, delay));
-        }
-      }
-      // 等这一条（下载、分条延迟）期间这条连接断开过或换了号的，剩下的不经它发：实现端登录的可能已是别的账号
-      if (state.accountEpoch !== epoch) {
-        const failure = new TextError(
-          t('connectionDownBecause', { selfId: address.selfId ?? '?', reason: t('connectionReplaced') }),
-        );
-        return { messageIds, texts, failure };
-      }
-      const { action, params, sent } = state.protocol.buildSendMessage({
-        detailType: address.type,
-        targetId: address.targetId,
-        segments:
-          texts.length === 0 && replyTo !== undefined
-            ? [{ type: 'reply', data: { id: replyTo } }, ...segments]
-            : segments,
-      });
-
-      const said = sentText(sent ?? segments);
-      let sendResult: unknown;
-      try {
-        sendResult = await sendInto(state, address, said, action, params);
-      } catch (failure) {
-        return { messageIds, texts, failure };
-      }
-      const sentId = extractSentMessageId(sendResult);
-      if (sentId) messageIds.push(sentId);
-      texts.push(said);
-    }
-    return { messageIds, texts };
+  /** 经这条连接往聊天窗口 room 里发一条，交回平台消息 id（没给的是空串）与发出的正文（见 sentText）；没发成抛错 */
+  async function sendPiece(
+    state: ReadyConnection,
+    room: RoomAddress,
+    segments: ParsedSegment[],
+  ): Promise<{ id: string; said: string }> {
+    const { action, params, sent } = state.protocol.buildSendMessage({
+      detailType: room.type,
+      targetId: room.targetId,
+      segments,
+    });
+    const said = sentText(sent ?? segments);
+    return { id: extractSentMessageId(await sendInto(state, room, said, action, params)), said };
   }
 
   // ----- 版本检测 -----
@@ -1721,8 +1672,10 @@ function runAdapter(caps: Caps): void {
 
     /** 契约的直发：纯文字，不解析标记、不分条。她的回复经 outbound:message 带 markup 发出 */
     async sendMessage(sessionId: string, content: string): Promise<void> {
-      const { failure } = await sendPieces(sessionId, toPieces(content));
-      if (failure !== undefined) throw failure;
+      const address = addressOf(sessionId);
+      if (!address) throw new TextError(t('notRoom', { sessionId }));
+      const state = startSending(address);
+      for (const { segments } of toPieces(content)) await sendPiece(state, address, segments);
     },
 
     /** 按会话记下的账号调平台原生 API（见 {@link accountAction}） */
@@ -3207,26 +3160,28 @@ function runAdapter(caps: Caps): void {
   // ----- 监听消息回复事件 -----
 
   /**
-   * 每条出站至多记一份回报。按失败的正文条号、附件种类与上传文件名区分，没等到回执的单列，避免重复发送。写进存档才返回：送达结果
-   * 在它之后交回（schema-message 的 OutboundDeliveryFailed）；存档不在时不记，写不进时记一条 debug
+   * 每条出站至多记一份回报。按失败的正文条号、附件种类与上传文件名区分，没等到回执的单列，避免重复发送；unsentFrom 是停下之后没
+   * 发出的第一条。写进存档才返回：送达结果在它之后交回（schema-message 的 OutboundDeliveryFailed）；存档不在时不记，写不进时记
+   * 一条 debug
    */
   async function reportUndelivered(
     msg: OutgoingMessage,
     result: { error: TextRef; sentPieces?: number },
     failed: Set<string>,
     files: { sent: string[]; failed: string[] },
-    resendFrom: number | undefined,
+    unsentFrom: number | undefined,
     unconfirmed: readonly TextRef[],
   ): Promise<void> {
     if (msg.source !== 'agent') return;
     let content = '[投递回报] ';
     if (files.sent.length) content += `已送达的文件：${files.sent.join('、')}。`;
     if (files.failed.length) content += `未送达的文件：${files.failed.join('、')}。`;
-    const partial = files.sent.length > 0 || result.sentPieces !== undefined || resendFrom !== undefined;
+    // 有一部分已经发出，或发出了、没等到确认（排在没发出的前面）
+    const partial = files.sent.length > 0 || result.sentPieces !== undefined || (unsentFrom ?? 1) > 1;
     if (partial) {
       content +=
         `${result.sentPieces ? `前 ${result.sentPieces} 条已经发出，` : ''}` +
-        `${resendFrom === undefined ? '' : `从第 ${resendFrom} 条起没有送达；要补就只补没发出的部分，`}不要整条重发。`;
+        `${unsentFrom === undefined ? '' : `从第 ${unsentFrom} 条起没有送达；要补就只补没发出的部分，`}不要整条重发。`;
     }
     if (failed.size) content += `未送达的${[...failed].join('、')}。如确有必要可补发或改用文字说明。`;
     const pending = unconfirmed.map(toSource);
@@ -3261,146 +3216,177 @@ function runAdapter(caps: Caps): void {
     if (address && findStateBySelfId(address.selfId)) msg.delivery = deliverOutbound(msg, address);
   });
 
-  /** 分块与使用实现端本地路径的消息段、文件上传都经认领时选定的连接发。 */
+  /**
+   * 出站附件先存成会话附件，用来发、也供送达之后补描述；原来的地址留在 ref 上，送达之后记进历史的是它。已是本会话的会话附件
+   * （这个会话的附件目录里、附件的写法）直接用它的地址，元信息不动；语音要转码，只有元信息里按内容判出的格式是 WAV 的直接用。
+   * 网址在这里下载，取不到就抛错；存不下的照样发：网址的用下载到的字节，别的按原来的地址
+   */
+  async function landOutbound(sessionId: string, att: MessageAttachment): Promise<MessageAttachment> {
+    const { signal } = lifecycle.use;
+    const source = isWebUrl(att.data) ? await downloadForInline(att.data, net, signal, logger.use) : att.data;
+    const ref = outboundAddress(att);
+    try {
+      const cut = att.data.lastIndexOf('/');
+      const own =
+        att.data.slice(0, cut) === sessionAttachmentsUri(sessionId) && isAttachmentName(att.data.slice(cut + 1));
+      if (own && (att.kind !== 'audio' || (await sessionFiles.get(att.data))?.format === 'WAV')) return att;
+      const local = await cacheOneAttachment(
+        storage,
+        proc,
+        net,
+        att.kind,
+        source,
+        att.name,
+        file => sessionFiles.write(sessionId, file, { from: PLATFORM }),
+        // 不超过内联上限：更大的存储文件经分块上传按字节区间读，不为了存一份整个读进内存
+        Math.min(attachmentMaxBytes, MAX_INLINE_BYTES),
+        signal,
+        reason => logger.use.debug(`OneBot 出站附件没有缓存 [${att.kind}]: ${toSource(reason)}`),
+      );
+      if (local) {
+        rememberLandedAlias(media.present ? media.use : undefined, att.data, local);
+        return Object.assign(att, { ref, data: local });
+      }
+    } catch (err) {
+      logger.use.debug(`OneBot 出站附件缓存异常 [${att.kind}]: ${err}`);
+    }
+    if (typeof source === 'string') return att;
+    return { ...att, ref, data: `data:application/octet-stream;base64,${source.toString('base64')}` };
+  }
+
+  /**
+   * 发一条出站消息：正文各条在前，附件一件一条接在后面，文件最后传，都经认领时选定的连接。排成一张清单逐项发，媒体在后台按先后
+   * 下载，轮到了才等它、才读出来，前面的文字不等后面的。取不到、发不得的媒体跳过，别的照发。一条没发成就停，后面的各条不发，
+   * 文件照传。不重试：没等到回执的实现端可能已经发出，重发会在群里出现两遍
+   */
   async function deliverOutbound(msg: OutgoingMessage, address: RoomAddress): Promise<OutboundDeliveryResult> {
+    /** 确定没发出的各处原因 */
     const errors: unknown[] = [];
+    /** 没发出的是什么，写进回报 */
     const failed = new Set<string>();
-    function attachmentFailed({ kind, name, error }: AttachmentFailure) {
+    const files = { sent: [] as string[], failed: [] as string[] };
+    const dropped = ({ kind, name, error }: AttachmentFailure) => {
       if (name) files.failed.push(name);
       if (!name || kind !== 'file') failed.add(ATTACHMENT_LABELS[kind]);
       errors.push(error);
-    }
+    };
     /** 已经发出、没等到确认的各项（消息按条、文件按名）：实现端可能已经收下，只能报「结果未知」，不能劝重发 */
     const unconfirmed: TextRef[] = [];
     const delivered: MessageAttachment[] = [];
-    const files = { sent: [] as string[], failed: [] as string[] };
-    /** 正文发出了的各条的原文，按先后换行连起来（见 sendPieces） */
-    let said = '';
-    /** 正文各条的平台消息 id */
-    let messageIds: string[] = [];
-    /** 正文与附件的消息段逐条发，条号按过滤后实际可发的各条算 */
+    /** 正文发出了的各条的原文与平台消息 id */
+    const texts: string[] = [];
+    const messageIds: string[] = [];
+    /** 实际可发的共几条、其中正文几条、已发出几条，条号从 1 数 */
+    let total = 0;
     let bodyCount = 0;
-    let inlineAttachments: MessageAttachment[] = [];
     let sentPieces = 0;
-    let stopped: unknown;
+    let stopped = false;
+    /** 停下之后没发出的第一条 */
+    let unsentFrom: number | undefined;
     try {
-      // 认领的连接此刻要能以会话的账号发消息（见 connectionAs），不能的不读附件、不分块上传；之后换号与断开由 check 拦下
+      // 认领的连接此刻要能以会话的账号发消息（见 connectionAs），不能的不读附件、不分块上传；之后换号与断开由 check 拦下：实现端
+      // 登录的可能已是别的账号
       const state = startSending(address);
       const check = accountGuard(state);
-      // 她的回复：正文里的媒体段与附件里的媒体（image-sender 把存储地址的标记转成的）合计有上限，多出的不读、不下载
       const plain = toPieces(msg.content, msg.markup);
-      const replyTo = plain.some(p => p.segments.some(seg => seg.type === 'reply')) ? undefined : msg.replyTo;
-      const reply = msg.markup ? capReplyMedia(plain, msg.attachments ?? [], logger.use) : undefined;
-      const attachments = reply?.attachments ?? msg.attachments ?? [];
-      let attachmentPieces: OutgoingPiece[] = [];
-      let uploads: Awaited<ReturnType<typeof materializeAttachments>>['uploads'] = [];
-      if (attachments.length) {
-        // 缓存与发送仍经 storage 和受保护下载；落盘的副本只用来发，原来的地址留在 ref 上，送达之后记进历史的是它。已是本会话的
-        // 会话附件（这个会话的附件目录里、附件的写法）不读出来重存，直接用它的地址，元信息不动；语音要转码，只有元信息里按内容
-        // 判出的格式是 WAV 的直接用，别的格式与没有元信息的照样转码。读取与下载同时最多 MEDIA_FETCH_CONCURRENCY 个，按附件的
-        // 先后排队。缓存的上限不超过内联上限：超过的存储文件经分块上传按字节区间读，缓存时不整份读进内存
-        const own = sessionAttachmentsUri(msg.sessionId);
-        const cacheMaxBytes = Math.min(attachmentMaxBytes, MAX_INLINE_BYTES);
-        const reusable = async ({ kind, data }: MessageAttachment) => {
-          const cut = data.lastIndexOf('/');
-          if (data.slice(0, cut) !== own || !isAttachmentName(data.slice(cut + 1))) return false;
-          return kind !== 'audio' || (await sessionFiles.get(data))?.format === 'WAV';
-        };
-        const prepare = createConcurrencyLimited(async (att: MessageAttachment) => {
-          const source = isWebUrl(att.data)
-            ? await downloadForInline(att.data, net, lifecycle.use.signal, logger.use)
-            : att.data;
-          try {
-            if (await reusable(att)) return att;
-            const local = await cacheOneAttachment(
-              storage,
-              proc,
-              net,
-              att.kind,
-              source,
-              att.name,
-              file => sessionFiles.write(msg.sessionId, file, { from: PLATFORM }),
-              cacheMaxBytes,
-              lifecycle.use.signal,
-              reason => logger.use.debug(`OneBot 出站附件没有缓存 [${att.kind}]: ${toSource(reason)}`),
-            );
-            if (local) {
-              rememberLandedAlias(media.present ? media.use : undefined, att.data, local);
-              const address = outboundAddress(att);
-              if (address) att.ref = address;
-              att.data = local;
-              return att;
-            }
-          } catch (err) {
-            logger.use.debug(`OneBot 出站附件缓存异常 [${att.kind}]: ${err}`);
-          }
-          // 下载成功但不能落盘时，仍可内联这份字节。送达记录保留网址。
-          return typeof source === 'string'
-            ? att
-            : {
-                ...att,
-                ref: outboundAddress(att),
-                data: `data:application/octet-stream;base64,${source.toString('base64')}`,
-              };
-        }, MEDIA_FETCH_CONCURRENCY);
-        const prepared = await Promise.allSettled(attachments.map(prepare));
-        const ready: MessageAttachment[] = [];
-        for (const [index, item] of prepared.entries()) {
-          if (item.status === 'fulfilled') ready.push(item.value);
-          else {
-            logger.use.warn(`OneBot 网址附件未发出: ${item.reason}`);
-            attachmentFailed({ ...attachments[index], error: item.reason });
-          }
-        }
-        const upload: StreamUpload = {
-          unsupported: () => state.unsupported.has('upload_file_stream'),
-          send: async params => {
-            check();
-            return sendOptional(state, 'upload_file_stream', params);
-          },
-        };
-        const materialized = await materializeAttachments(ready, storage, upload, lifecycle.use.signal, logger.use);
-        attachmentPieces = materialized.segments.map(segment => ({ text: '', segments: [segment] }));
-        inlineAttachments = materialized.inlineAttachments;
-        uploads = materialized.uploads;
-        for (const failure of materialized.errors) attachmentFailed(failure);
-      }
-      // 她回复里的媒体段在后台按先后下载，正文逐条等、等到一条发一条：前面的文字不等后面的下载
-      const inlined = reply ? inlineMarkupMedia(reply.pieces, net, lifecycle.use.signal, logger.use) : undefined;
-      const pieces = inlined?.pieces ?? plain;
-
-      // 正文按 markup 发；附件物化出的消息段接在后面各自单独成一条，不拼成标记、不经正文媒体段的那道过滤。逐条发，一条没发成
-      // 就停，后面的（含附件的消息段）不再发
-      const replies: OutgoingPiece['segments'] = [];
-      const attempt = async (list: (OutgoingPiece | Promise<OutgoingPiece>)[], replyTo?: string) => {
-        try {
-          check();
-          return await sendPieces(msg.sessionId, list, replyTo, state, replies);
-        } catch (failure) {
-          return { messageIds: [], texts: [], failure };
-        }
-      };
-      if (pieces.length) {
-        logger.use.debug(`OneBot 发送消息 [${msg.sessionId}]: ${msg.content}`);
-        const body = await attempt(pieces, replyTo);
-        messageIds = body.messageIds;
-        sentPieces = body.texts.length;
-        stopped = body.failure;
-        said = body.texts.join('\n');
-      }
-      if (reply?.error) {
+      // 她的回复：正文里的媒体段与附件里的媒体（image-sender 把存储地址的标记转成的）合计有上限，多出的不读、不下载
+      const { pieces, attachments, error } = msg.markup
+        ? capReplyMedia(plain, msg.attachments ?? [], logger.use)
+        : { pieces: plain, attachments: msg.attachments ?? [], error: undefined };
+      if (error) {
         failed.add('超限媒体');
-        errors.push(reply.error);
+        errors.push(error);
       }
-      const result = inlined ? await inlined.result : undefined;
-      bodyCount = result?.count ?? plain.length;
-      result?.errors.forEach(attachmentFailed);
-      if (attachmentPieces.length && stopped === undefined) {
-        const media = await attempt(attachmentPieces, sentPieces ? undefined : replyTo);
-        delivered.push(...inlineAttachments.slice(0, media.texts.length));
-        sentPieces += media.texts.length;
-        stopped = media.failure;
+      const { signal } = lifecycle.use;
+      const upload: StreamUpload = {
+        unsupported: () => state.unsupported.has('upload_file_stream'),
+        send: async params => {
+          check();
+          return sendOptional(state, 'upload_file_stream', params);
+        },
+      };
+      const uploads: Array<UploadFile & { attachment: MessageAttachment }> = [];
+      // 轮到的那一个发之前还要读一遍，留一个名额给它
+      const land = createConcurrencyLimited(
+        (att: MessageAttachment) => landOutbound(msg.sessionId, att),
+        MEDIA_FETCH_CONCURRENCY - 1,
+      );
+      const landed = attachments.map(att => {
+        const pending = land(att);
+        // 轮到它之前就失败的由轮到时接
+        pending.catch(() => {});
+        return pending;
+      });
+      const attachmentPiece = async (index: number): Promise<OutgoingPiece> => {
+        const { kind, name, data } = attachments[index];
+        try {
+          const attachment = await landed[index];
+          const made = await materializeAttachment(attachment, storage, upload, signal, logger.use);
+          if ('data' in made) return { text: '', segments: [made], attachment };
+          uploads.push({ ...made, attachment });
+        } catch (err) {
+          const error = notSent(err, data);
+          logger.use.warn(`OneBot ${ATTACHMENT_LABELS[kind]}附件未发出: ${error.message}`);
+          dropped({ kind, name, error });
+        }
+        return { text: '', segments: [] };
+      };
+      const items: Array<() => OutgoingPiece | Promise<OutgoingPiece>> = [
+        ...(msg.markup ? inlineMarkupMedia(pieces, net, signal, logger.use, dropped) : pieces).map(
+          piece => () => piece,
+        ),
+        ...attachments.map((_, index) => () => attachmentPiece(index)),
+      ];
+
+      // 引用加在第一条前，正文自己写了引用的不加。只有引用的一条不单独发，留给下一条能发出的，那一条自己带着引用时不要它
+      const quoted = plain.some(piece => piece.segments.some(seg => seg.type === 'reply'));
+      let quote: ParsedSegment[] =
+        quoted || msg.replyTo === undefined ? [] : [{ type: 'reply', data: { id: msg.replyTo } }];
+      if (plain.length) logger.use.debug(`OneBot 发送消息 [${msg.sessionId}]: ${msg.content}`);
+      for (const item of items) {
+        const { text, segments, attachment } = await item();
+        if (!segments.some(seg => seg.type !== 'reply')) {
+          if (segments.length) quote = segments;
+          continue;
+        }
+        const n = ++total;
+        if (!attachment) bodyCount = n;
+        if (!stopped) {
+          if (!segments.some(seg => seg.type === 'reply')) segments.unshift(...quote);
+          quote = [];
+          // 与上一条之间按这一条的字数延迟
+          const delay = Math.min(text.replace(/<[^>]+>/g, '').length * splitDelayPerChar, splitMaxDelay);
+          if (sentPieces > 0 && delay > 0) await new Promise(r => setTimeout(r, delay));
+          try {
+            check();
+            const { id, said } = await sendPiece(state, address, segments);
+            sentPieces++;
+            if (attachment) delivered.push(attachment);
+            else {
+              texts.push(said);
+              if (id) messageIds.push(id);
+            }
+            continue;
+          } catch (err) {
+            stopped = true;
+            logger.use.warn(`OneBot 第 ${n} 条消息没发成，后面的各条不再发: ${err}`);
+            if (err instanceof ActionUnconfirmedError) {
+              unconfirmed.push(t('unconfirmedMessage', { n }));
+              continue;
+            }
+            errors.push(err);
+          }
+        }
+        unsentFrom ??= n;
+        if (attachment) failed.add(ATTACHMENT_LABELS[attachment.kind]);
       }
+      if (unsentFrom !== undefined) {
+        if (unsentFrom <= bodyCount)
+          failed.add(`正文第 ${unsentFrom}${unsentFrom === bodyCount ? ' 条' : ' 条起的各条'}`);
+        // 停下的那一条结果未知的写从第几条起没发出
+        if (unconfirmed.length) errors.push(new TextError(t('notSentFrom', { from: unsentFrom })));
+      }
+
       for (const { file, name, attachment } of uploads) {
         try {
           check();
@@ -3418,7 +3404,7 @@ function runAdapter(caps: Caps): void {
         } catch (err) {
           logger.use.warn(`OneBot 上传文件失败 [${name}]: ${err}`);
           if (err instanceof ActionUnconfirmedError) unconfirmed.push(t('unconfirmedFile', { name }));
-          else attachmentFailed({ kind: 'file', name, error: err });
+          else dropped({ kind: 'file', name, error: err });
         }
       }
     } catch (err) {
@@ -3427,26 +3413,7 @@ function runAdapter(caps: Caps): void {
       errors.push(err);
     }
 
-    // 停在中途：停下那一条没等到回执的记结果未知。一条都没发出的照原因报；前面有发出或结果未知、后面还有没发的，写明从第几条起
-    // 没发出，她补发时只补后面的
-    const unknown = stopped instanceof ActionUnconfirmedError;
-    let resendFrom: number | undefined;
-    if (stopped !== undefined) {
-      const from = sentPieces + (unknown ? 2 : 1);
-      const total = bodyCount + inlineAttachments.length;
-      if (from <= bodyCount) failed.add(`正文第 ${from}${from === bodyCount ? ' 条' : ' 条起的各条'}`);
-      for (const att of inlineAttachments.slice(Math.max(0, from - bodyCount - 1)))
-        failed.add(ATTACHMENT_LABELS[att.kind]);
-      logger.use.warn(`OneBot 发送消息失败（共 ${total} 条，已发出 ${sentPieces} 条）: ${stopped}`);
-      if (unknown) unconfirmed.unshift(t('unconfirmedMessage', { n: sentPieces + 1 }));
-      if (!sentPieces && !unknown) errors.push(stopped);
-      else if (from <= total) resendFrom = from;
-    }
-    // 确定没发出的各条原因：接住的报错逐条取文字对象或原话。停下那一条之后的没发出：已发出的条数随 sentPieces 交出，原因只写
-    // 停下那一条的原话；那一条结果未知时它在名单里，这里写从第几条起没发出
-    const reasons = errors.map(textOf);
-    if (resendFrom !== undefined) reasons.push(unknown ? t('notSentFrom', { from: resendFrom }) : textOf(stopped));
-
+    const said = texts.join('\n');
     if (said || delivered.length) {
       // 存档据此把送达的部分记进会话历史：正文只记发出了的各条（去掉的媒体标记、停下之后没发的不记），附件只交成功的快照，
       // 失败的图片不能写成「已发送」历史。
@@ -3457,10 +3424,11 @@ function runAdapter(caps: Caps): void {
         attachments: delivered.map(att => ({ ...att })),
       });
     }
-    if (reasons.length || unconfirmed.length) {
-      // 投递结果的原因：确定没发出的各条连成一句，与结果未知的一句并列相连（textClauses：原文以「；」，英文以「; 」）
+    if (errors.length || unconfirmed.length) {
+      // 投递结果的原因：确定没发出的各处连成一句，与结果未知的一句并列相连（textClauses：原文以「；」，英文以「; 」）。已发出的
+      // 条数随 sentPieces 交出，原因里不写
       const problems: (string | TextRef)[] = [];
-      if (reasons.length) problems.push(textClauses(reasons));
+      if (errors.length) problems.push(textClauses(errors.map(textOf)));
       if (unconfirmed.length) problems.push(t('unconfirmed', { items: unconfirmed }));
       const result = {
         ok: false as const,
@@ -3469,7 +3437,7 @@ function runAdapter(caps: Caps): void {
         // 有结果未知的部分就带，不论另有没有确定没发出的：那几项可能已经送达，发起方不得整条重发
         ...(unconfirmed.length ? { unconfirmed: true as const } : {}),
       };
-      await reportUndelivered(msg, result, failed, files, resendFrom, unconfirmed);
+      await reportUndelivered(msg, result, failed, files, unsentFrom, unconfirmed);
       return result;
     }
     if (!said && !delivered.length) return { ok: false, error: t('nothingToSend') };

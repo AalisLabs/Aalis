@@ -1198,6 +1198,17 @@ it('停用时不等禁言回查超时，已收到的消息照常交出', async (
   expect(inbox.map(m => m.messageId)).toEqual(['1']);
 });
 
+it('单独写的引用后面的图取不到时，引用跟着后面的文字发出', async () => {
+  const { send } = await start();
+  await send('<reply id="123"/><image url="https://example.invalid/missing.png"/>文字', { markup: true });
+  expect(sent('send_group_msg').map(r => r.params.message)).toEqual([
+    [
+      { type: 'reply', data: { id: 123 } },
+      { type: 'text', data: { text: '文字' } },
+    ],
+  ]);
+});
+
 it('不手写引用时只给第一条自动引用，纯文字里的引用字样原样保留', async () => {
   const { send } = await start();
   await send('第一段文字。第二段文字', {
@@ -1226,6 +1237,17 @@ it('网址文件下载失败和超限媒体单列，不把正文记为失败', a
   expect(report.content).toContain('超限媒体');
   expect(report.content).toContain('文件');
   expect(report.content).not.toContain('正文第');
+});
+
+it('超过内联上限的 data URL 附件不发出：回报未送达的图片，只记一条告警', async () => {
+  const { send, rows, warn } = await start();
+  const big = Buffer.concat([PNG_BYTES], 10 * 1024 * 1024 + 1).toString('base64');
+  await send('', { source: 'agent', attachments: [{ kind: 'image', data: `data:image/png;base64,${big}` }] });
+  await drain();
+  expect((await rows())[0].content).toContain('未送达的图片');
+  expect(warn.mock.calls.map(args => args.join(' '))).toEqual([
+    'OneBot 图片附件未发出: attachment too large for base64 inline',
+  ]);
 });
 
 it('第一条正文被拒后，回报标明剩下的正文和附件', async () => {

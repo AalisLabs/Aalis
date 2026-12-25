@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Network } from '../../packages/api-network/src/index.js';
 import { readBodyCapped } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
-import { MAX_INLINE_BYTES, materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
+import { materializeAttachment } from '../../packages/plugin-adapter-onebot/src/attachments.js';
 import { t as networkText } from '../../packages/plugin-network/src/texts.js';
 import { TextError, toSource } from '../../packages/schema-i18n/src/index.js';
 import { noNetwork } from '../fixtures/no-network.js';
@@ -493,25 +493,30 @@ it('内联音频原件超限时不进转码，正好达到上限可以存', asyn
 it('大图退回宿主文件地址与本机绝对路径都能还原文件名，带参数的图片按字节内联', async () => {
   const path = '/shared/图#2%20.png';
   const inline = PNG_DATA_URL.replace(';base64', ';charset=utf-8;name=a.png;BASE64');
-  const result = await materializeAttachments(
-    ['data:/pic/large.png', path, inline].map(data => ({ kind: 'image', data })),
-    {
-      stat: async () => ({ size: 11 * 1024 * 1024 }),
-      readFileRange: async (_: string, start: number, end: number) => Buffer.concat([PNG_BYTES], end - start),
-      resolveLocalPath: async () => path,
-    } as never,
-    { unsupported: () => true, send: async () => ({}) },
-    new AbortController().signal,
-    silentLogger(),
+  const [large, bare, bytes] = await Promise.all(
+    ['data:/pic/large.png', path, inline].map(async data => {
+      const made = await materializeAttachment(
+        { kind: 'image', data },
+        {
+          stat: async () => ({ size: 11 * 1024 * 1024 }),
+          readFileRange: async (_: string, start: number, end: number) => Buffer.concat([PNG_BYTES], end - start),
+          resolveLocalPath: async () => path,
+        } as never,
+        { unsupported: () => true, send: async () => ({}) },
+        new AbortController().signal,
+        silentLogger(),
+      );
+      return 'data' in made ? String(made.data.url) : '';
+    }),
   );
-  expect(result.segments.slice(0, 2).map(seg => fileURLToPath(String(seg.data.url)))).toEqual([path, path]);
-  expect(result.segments[2].data.url).toBe(`base64://${PNG_BYTES.toString('base64')}`);
+  expect([large, bare].map(url => fileURLToPath(url))).toEqual([path, path]);
+  expect(bytes).toBe(`base64://${PNG_BYTES.toString('base64')}`);
 });
 
 it('大图退回宿主文件地址时取不到路径：拒发原因写明取路径的报错', async () => {
   const size = 11 * 1024 * 1024;
-  const result = await materializeAttachments(
-    [{ kind: 'image', data: 'data:/pic/large.png' }],
+  const made = materializeAttachment(
+    { kind: 'image', data: 'data:/pic/large.png' },
     {
       stat: async () => ({ size }),
       readFileRange: async (_: string, start: number, end: number) => Buffer.concat([PNG_BYTES], end - start),
@@ -523,23 +528,7 @@ it('大图退回宿主文件地址时取不到路径：拒发原因写明取路�
     new AbortController().signal,
     silentLogger(),
   );
-  expect(result.segments).toEqual([]);
-  expect(result.errors.map(e => (e.error as Error).message)).toEqual([
+  await expect(made).rejects.toThrow(
     `${size}B 超过内联上限，实现端不支持分块上传，取不到宿主路径：存储提供者不支持 resolveLocalPath`,
-  ]);
-});
-
-it('超过内联上限的 data URL 附件不发出：回报未发出，只记一条告警', async () => {
-  const warns: string[] = [];
-  const big = `data:image/png;base64,${Buffer.concat([PNG_BYTES], MAX_INLINE_BYTES + 1).toString('base64')}`;
-  const result = await materializeAttachments(
-    [{ kind: 'image', data: big }],
-    {} as never,
-    { unsupported: () => true, send: async () => ({}) },
-    new AbortController().signal,
-    { ...silentLogger(), warn: (...args: unknown[]) => void warns.push(args.join(' ')) },
   );
-  expect(result.segments).toEqual([]);
-  expect(result.errors.map(e => e.kind)).toEqual(['image']);
-  expect(warns).toEqual(['OneBot 图片附件未发出: attachment too large for base64 inline']);
 });
