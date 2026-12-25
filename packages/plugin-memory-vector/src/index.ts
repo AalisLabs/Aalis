@@ -347,8 +347,8 @@ async function run(caps: Caps): Promise<void> {
 
   /** 没收成的：又有收得成的时各再试一次。一个会话的往后收只占一项，服务停再久也不越攒越多 */
   const later = new Map<string, () => void>();
-  /** 最近一批收成的各条（`<会话>|<时间戳>`）与收的正文：几句连着来时，后几句常在定稿的通知之前就收了 */
-  const fresh = new Map<string, string>();
+  /** 各会话最近一批收成的各条（按时间戳）与收的正文：几句连着来时，后几句常在定稿的通知之前就收了 */
+  const fresh = new Map<string, Map<number, string>>();
 
   /**
    * 把一条消息现在的样子放进库里，交回成没成。先算成了再动旧的。add 是库里还没有的，set 先去掉这一处原有的，settled 同 set、刚收过
@@ -357,8 +357,7 @@ async function run(caps: Caps): Promise<void> {
   async function put(mem: MemoryService, sessionId: string, message: Message, mode: 'add' | Change) {
     const timestamp = message.timestamp!;
     const content = indexedText(message);
-    const key = `${sessionId}|${timestamp}`;
-    if (mode === 'settled' && fresh.get(key) === content) return true;
+    if (mode === 'settled' && fresh.get(sessionId)?.get(timestamp) === content) return true;
     const metadata = metadataOf(sessionId, message, content);
     try {
       const provider = pinned(embedding);
@@ -376,7 +375,7 @@ async function run(caps: Caps): Promise<void> {
         if (vector && still && (had || mode !== 'replace'))
           await store.add(vector, modelId ? { ...metadata, modelId } : metadata);
       });
-      fresh.set(key, content);
+      fresh.set(sessionId, (fresh.get(sessionId) ?? new Map()).set(timestamp, content));
       if (vector && later.size) {
         const retries = [...later.values()];
         later.clear();
@@ -407,7 +406,7 @@ async function run(caps: Caps): Promise<void> {
   async function catchUp(sessionId: string, again: boolean) {
     const mem = pinned(memory);
     const from = await progressOf(mem, sessionId);
-    fresh.clear();
+    fresh.delete(sessionId);
     let upTo = from;
     const mode = caughtUp.has(sessionId) ? 'add' : 'set';
     const take = (m: Message) => put(mem, sessionId, m, mode);

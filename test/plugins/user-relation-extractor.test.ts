@@ -1385,12 +1385,13 @@ describe('plugin-user-relation: 提取之后的整图维护不随提取会话的
     );
     extractor.start();
     await say({ host, mem }, 'sess-gone', { ...mkUserMsg('m1', 'u1', '今晚打三角洲行动', '甲'), timestamp: 10 });
-    await extracted(extractor);
+    // 整理与接着的淘汰都做完了：并成的实体与提取建的人物都没有边，按孤儿删掉
+    await vi.waitFor(async () =>
+      expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] }),
+    );
     expect(asked).toBe(1);
     expect(warns).toEqual([]);
     expect(service.getLastConsolidateInfo()?.counts).toMatchObject({ entitiesMerged: 1, llm: { verified: 1 } });
-    // 接着的淘汰也做完了：并成的实体与提取建的人物都没有边，按孤儿删掉
-    expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
     await app.stop();
   });
 });

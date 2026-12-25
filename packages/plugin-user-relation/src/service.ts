@@ -1436,8 +1436,8 @@ export class RelationService {
       const collect = async (list: readonly EntityNode[], crossKind: boolean) => {
         const threshold = crossKind ? 0.9 : 0.86;
         for (let i = 0; i + 1 < list.length; i++) {
-          // 向量两两比一口气要几秒，每行让一次
-          if (embedding) await nextTurn(undefined, { signal: this.signal });
+          // 两两比一口气要零点几秒到几秒，每行让一次
+          await nextTurn(undefined, { signal: this.signal });
           const a = list[i];
           const an = names.get(a);
           if (!an) continue;

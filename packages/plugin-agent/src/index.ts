@@ -2595,6 +2595,9 @@ class DefaultAgent implements AgentService {
           '[系统提示] 由于上下文长度限制，部分历史消息已被压缩或移除。请基于当前可见的上下文和最新用户请求继续完成任务，不要因为看不到之前的细节而停止工作。如果你之前有正在执行的多步骤任务或计划，请查看对话摘要和 todo-list 工具确认当前进度，然后继续未完成的步骤。',
         metadata: { injector: 'system-other' },
       };
+      // 加上它就给输出一个 token 也留不下的，不加
+      if ((estimated + estimateMsgTokens(hint) + toolDefsTokens) * Math.min(ratio, 1) > contextWindow - 1)
+        return finish();
       let insertIdx = result.length;
       for (let j = result.length - 1; j >= 0; j--) {
         if (!history.has(result[j]) && (result[j].role === 'user' || isDirectiveBlock(result[j]))) {

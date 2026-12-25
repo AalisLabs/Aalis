@@ -246,6 +246,25 @@ describe('改写、撤销回滚与晚到的定稿', () => {
     expect(w.embedder.asked).toEqual(['前一句', '别处的', '[图片] 一只橘猫']);
   });
 
+  it('两个群交替说话、向量服务算得慢：每句只算一次', async () => {
+    const w = await world();
+    await w.start();
+    const gate = deferred();
+    w.embedder.held = gate.promise;
+    await w.say(A, '正在算的');
+    await vi.waitFor(() => expect(w.embedder.asked).toHaveLength(1));
+    const said = [
+      [A, '甲一'],
+      [B, '乙一'],
+      [A, '甲二'],
+      [B, '乙二'],
+    ];
+    for (const [session, text] of said) await w.say(session, text);
+    gate.resolve();
+    await w.caughtUp();
+    expect(w.embedder.asked.sort()).toEqual(['正在算的', ...said.map(([, text]) => text)].sort());
+  });
+
   it('后面有话、先按占位收了，紧接着定稿：换成最终的样子', async () => {
     const w = await world();
     await w.start();

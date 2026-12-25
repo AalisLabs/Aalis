@@ -123,11 +123,13 @@ describe.each(['event', 'entity'] as const)('向量两两比（%s）', kind => {
   const at = { firstSeenAt: 1, lastReinforcedAt: 1, lastMentionedAt: 1, mentionCount: 1, weight: 0.5, evidence: [] };
 
   /** 六个名字各不相干、向量都相同的节点；跑一遍查重（实体是整理），交回跑的结果与模型替身 */
-  async function compare(signal?: AbortSignal, onTurn?: (turn: number) => unknown) {
+  async function compare(
+    signal?: AbortSignal,
+    onTurn?: (turn: number) => unknown,
+    embedders = [{ contextId: 'v', instance: { modelId: 'm', embed: async () => [1, 0] } }],
+  ) {
     const { store } = await makeStore();
-    const embedding = ref<EmbeddingService>([
-      { contextId: 'v', instance: { modelId: 'm', embed: async () => [1, 0] } },
-    ]);
+    const embedding = ref<EmbeddingService>(embedders);
     const service = new RelationService(store, silentLogger(), embedding, signal);
     for (const [i, name] of [...'甲乙丙丁戊己'].entries())
       if (kind === 'event') await putEvent(store, { ...at, id: `n${i}`, title: name, sessionScope: 's' });
@@ -144,6 +146,11 @@ describe.each(['event', 'entity'] as const)('向量两两比（%s）', kind => {
 
   it('每比一行让出一次事件循环', async () => {
     const { work } = await compare();
+    expect((await work).turns).toBeGreaterThanOrEqual(5);
+  });
+
+  it.runIf(kind === 'entity')('没有向量服务、只比名称时同样每行让出一次', async () => {
+    const { work } = await compare(undefined, undefined, []);
     expect((await work).turns).toBeGreaterThanOrEqual(5);
   });
 
