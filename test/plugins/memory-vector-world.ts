@@ -95,12 +95,13 @@ export async function createWorld({
     host.provide.use(sessionManager, sessionTableManager([{ id: A }, { id: B }]));
     await app.plugins.register(kind === 'flat' ? flat : lancedb);
     await app.plugins.register(sessionValuesPlugin({}));
-    clock = Math.max(clock, Date.now());
     await app.plugins.register(vector, {
       search: { topK: 5, timeWeight: 0, minScore: 0, perItemMaxChars: 0 },
       contextExpand: { window },
     });
     if (app.plugins.getPlugin(vector.name)?.state !== 'active') throw new Error('向量记忆没有激活');
+    // 之后写的都排在向量记忆首次启用的那一刻后面：早于它的是旧历史，不收
+    clock = Math.max(clock, Date.now());
     return { app, host, handlers, store: host.services.use.get(vectorstore)! };
   }
 
