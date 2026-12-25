@@ -20,8 +20,6 @@ const STAGING_PREFIX = '.aalis-chrome-install-';
 const STAGING_NAME = /^\.aalis-chrome-install-(\d+)-/;
 /** 命令行结束到改名或删掉临时目录之间的余量 */
 const STALE_MARGIN_MS = 60_000;
-/** 余量中留出 45 秒给 Windows 上版本目录改名、别名表改名和临时目录清理。 */
-const LOCK_WAIT_MS = STALE_MARGIN_MS - 45_000;
 /** Windows 上改名、删除遇占用时的尝试次数上限，间隔逐次加 100 毫秒、至多 1 秒（合计约 15 秒） */
 const LOCKED_ATTEMPTS = 20;
 
@@ -60,22 +58,6 @@ export async function installBundledChrome(run: (request: ChromeInstallRun) => P
     }
     const root = join(cacheDir, browser);
     await mkdir(root, { recursive: true });
-    // 同一缓存可能由多个进程共用。用文件上的写事务互斥，连接关闭或进程退出时自动释放。
-    // 下载在锁外进行，锁内同时保护版本目录和所有版本共用的别名表。锁文件放在缓存根下，不放进浏览器目录：puppeteer 列已装的
-    // 浏览器时把浏览器目录里的每个名字按「平台-版本」解析，缓存根下只认浏览器的名字。
-    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-    using lock = new DatabaseSync(join(cacheDir, '.aalis-install.lock'));
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    for (;;) {
-      try {
-        lock.exec('BEGIN IMMEDIATE');
-        break;
-      } catch (err) {
-        // SQLITE_BUSY：异步等待，持锁者也可能在本进程。
-        if ((err as { errcode?: number }).errcode !== 5 || Date.now() >= deadline) throw err;
-        await new Promise(resolve => setTimeout(resolve, 25));
-      }
-    }
     const target = join(root, version);
     // 可执行文件已在：别的进程在这期间装好了，或版本是别名、别名先前没记进来，留着它，这次装的随临时目录删掉
     if (!(await exists(join(target, ...exe)))) {
