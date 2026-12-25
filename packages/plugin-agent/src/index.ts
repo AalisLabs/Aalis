@@ -89,6 +89,7 @@ import {
   getMessageName,
   getSenderLabel,
   groupToolCalls,
+  isDirectiveBlock,
   modelContent,
   onePerson,
   placeOf,
@@ -118,7 +119,7 @@ import {
   stoppedNote,
   tokenPrefixLength,
 } from './helpers.js';
-import { AIM_INJECTOR, assemblePromptContributions, isDirective, VOLATILE_INJECTOR } from './prompt-assembly.js';
+import { AIM_INJECTOR, assemblePromptContributions, VOLATILE_INJECTOR } from './prompt-assembly.js';
 import { SessionQueues, type StopOptions, type Turn } from './session-queue.js';
 import { t } from './texts.js';
 
@@ -2676,7 +2677,7 @@ class DefaultAgent implements AgentService {
     const injectedAt = () =>
       result.flatMap((m, i) => {
         const isFeedback = i === result.length - 1 && m.metadata?.injector === 'system-other';
-        return i > 0 && m.role === 'system' && !isDirective(m) && !isFeedback ? [i] : [];
+        return i > 0 && m.role === 'system' && !isDirectiveBlock(m) && !isFeedback ? [i] : [];
       });
     /** 注入的 system 块合计超过额度时按比例缩 */
     const shrinkInjected = () => {
@@ -2809,7 +2810,7 @@ class DefaultAgent implements AgentService {
       if (tokensOf(measure, estimated + hintTokens + toolDefsTokens) >= contextWindow) return finish();
       let insertIdx = result.length;
       for (let j = result.length - 1; j >= 0; j--) {
-        if (!history.has(result[j]) && (result[j].role === 'user' || isDirective(result[j]))) {
+        if (!history.has(result[j]) && (result[j].role === 'user' || isDirectiveBlock(result[j]))) {
           insertIdx = j + 1;
           break;
         }

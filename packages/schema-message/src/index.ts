@@ -1066,6 +1066,14 @@ export const DIRECTIVE_KINDS: ReadonlyArray<string> = [
 ];
 
 /**
+ * 请求里的一条是不是本轮的指令块：metadata.injector 属于 {@link DIRECTIVE_KINDS}。这类回合没有人的输入，历史里却有旧的 user，
+ * 它就是这一轮的输入
+ */
+export function isDirectiveBlock({ metadata }: Pick<Message, 'metadata'>): boolean {
+  return DIRECTIVE_KINDS.includes(metadata?.injector as string);
+}
+
+/**
  * 会话历史里的一条是不是真人的发言：入站记成的 user（平台事件合成的入站也是），且不带来源（元数据的 Source）。带来源的是
  * 子代理、工作流、定时任务、好友与入群申请这类内部注入，注入方不是谁在会话里说话。存档按入站的 `source` 记 Source，
  * 与按入站判的一方（`!incoming.source`）是同一个判据
@@ -1177,6 +1185,23 @@ function normalizeForLLM<T extends Pick<Message, 'role' | 'content' | 'kind'>>(m
   if (!needsRoleRewrite && !needsPrefix && !contentChanged) return m;
   const newContent = needsPrefix ? `${prefix} ${content}` : content;
   return { ...m, role: llmRole, content: newContent } as T;
+}
+
+/**
+ * 服务商的接口或模型的模板只在开头收 system 时，在 {@link prepareLLMMessages} 之后调：开头连续的 system（到本轮的指令块为止）留着，
+ * 之后的各写成 user 的一段，首尾各一行标签，看得出从哪里到哪里不是人说的；没有字的不写。这两行标签在别人写的正文里由
+ * escapeMarkup 换掉。不修改原对象
+ */
+export function laterSystemAsUser(messages: readonly Message[]): Message[] {
+  const start = messages.findIndex(m => m.role !== 'system' || isDirectiveBlock(m));
+  if (start < 0) return [...messages];
+  return messages.flatMap((m, i) => {
+    if (i < start || m.role !== 'system') return m;
+    if (!m.content?.trim()) return [];
+    // 材料里有别处抄来的字（子代理转述的网页等）：里面的结束标签换掉，后面的半截就不会被当成人说的
+    const body = m.content.replaceAll('[系统提示结束]', '［系统提示结束]');
+    return { ...m, role: 'user', content: `[系统提示]\n${body}\n[系统提示结束]` };
+  });
 }
 
 /**

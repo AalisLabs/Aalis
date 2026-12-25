@@ -207,7 +207,7 @@ case 'at': {
 | --- | --- |
 | `<at`、`<forward`、`</at>`、`</forward>` | `<` 换成 `＜` |
 | `\| ref:` | `\|` 换成 `丨` |
-| `[引用 …`、`[该引用消息又引用 …`、`[系统通知]`、`[宿主通知]`、`[跨会话委派…`、`[系统提示]`、`[已停下]`、`[被打断]`、`[投递回报]`、`[notice/…` | `[` 换成 `［` |
+| `[引用 …`、`[该引用消息又引用 …`、`[系统通知]`、`[宿主通知]`、`[跨会话委派…`、`[系统提示]`、`[系统提示结束]`、`[已停下]`、`[被打断]`、`[投递回报]`、`[notice/…` | `[` 换成 `［` |
 | `[…(…)]:`：方括号里以圆括号结尾、后面是半角或全角冒号，在正文哪里都算（说话人标签的样子）；没有昵称的人的标签只有账号，方括号里只有五位以上数字的同样 | `[` 换成 `［` |
 | 行首的 `2. …(…):`（合并转发里一条的样子），与只有五位以上数字的 `2. 30001:` | `.` 换成 `．` |
 
@@ -345,7 +345,7 @@ await handle?.chat({ messages });   // 条目已固定是哪个 model
 
 有的 API 不自动复用相同的开头，要请求自己标出缓存写到哪里。agent 拼进请求的 system 块都带 `metadata.injector`，会话历史里的各条不带，provider 插件按它认出历史到哪里为止、不看次序（`@aalis/plugin-llm-anthropic` 的[提示缓存](../plugins/plugin-llm-anthropic.md#特性)）。
 
-注意布局图描述的是**数组位置**，不保证等于 provider 的渲染位置。`@aalis/plugin-llm-anthropic` 面对的 Messages API 对话中间的 system 只有一部分模型收：开头连续的 system 进顶层，之后的 system 一律写成 user 消息里的一段 `[系统提示]`（本轮指令块也是）。DeepSeek 按数组位置渲染历史之后的 system 消息，原样发送。编写新的 provider 插件时，需按目标 API 的渲染语义自行判断是否需要同类归一化：服务端若把后面的 system 挪到历史之前，锚位布局的缓存收益就落不了地。
+注意布局图描述的是**数组位置**，不保证等于 provider 的渲染位置。`@aalis/plugin-llm-anthropic` 面对的 Messages API 对话中间的 system 只有一部分模型收：开头连续的 system 进顶层，之后的 system 一律写成 user 消息里的一段，首尾各一行标签 `[系统提示]`、`[系统提示结束]`（本轮指令块也是）。`@aalis/plugin-llm-ollama` 同样这样写：本地模型的模板多半把各处的 system 合成一段写在最前面，llama3.1、mistral 等还只在最后一条是 user 或工具结果时才写出「轮到助手」。两家都用 `@aalis/schema-message` 的 `laterSystemAsUser`，在 `prepareLLMMessages` 之后调。DeepSeek 按数组位置渲染历史之后的 system 消息，原样发送。编写新的 provider 插件时，需按目标 API 的渲染语义自行判断是否需要同样改写：服务端若把后面的 system 挪到历史之前，锚位布局的缓存收益就落不了地。
 
 ## 10. 边界与注意事项
 

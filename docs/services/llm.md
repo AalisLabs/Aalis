@@ -210,7 +210,7 @@ agent 按 `resolveLLMModel(this.caps.llm, ref, ['chat'])` 只要求 `chat` 能�
 
 ### 出口必须调 `prepareLLMMessages`（强约束）
 
-provider 在**序列化前**（流式与非流式两条路径都要）必须先调 `prepareLLMMessages(request.messages)`（`@aalis/schema-message`，`packages/schema-message/src/index.ts`）。它把自定义 role 转成 `WellKnownRole`（`system/user/assistant/tool`）并给 content 加前缀（如 `notice`→system 加 `[系统通知]`、kind `cross-session-delegation` 加 `[跨会话委派]`）。之后的 role 只有这四种，provider 原样写进请求体。**跳过它会导致**：① provider 收到非法 role 报错；② `[系统通知]`/`[跨会话委派]` 等语义前缀丢失。详见 [消息→LLM 管线](../concepts/message-llm-pipeline.md)。
+provider 在**序列化前**（流式与非流式两条路径都要）必须先调 `prepareLLMMessages(request.messages)`（`@aalis/schema-message`，`packages/schema-message/src/index.ts`）。它把自定义 role 转成 `WellKnownRole`（`system/user/assistant/tool`）并给 content 加前缀（如 `notice`→system 加 `[系统通知]`、kind `cross-session-delegation` 加 `[跨会话委派]`）。之后的 role 只有这四种，provider 原样写进请求体。**跳过它会导致**：① provider 收到非法 role 报错；② `[系统通知]`/`[跨会话委派]` 等语义前缀丢失。请求常以 system 结尾（这一轮的材料）：目标 API 或模型的模板只在开头收 system 的，接着调 `laterSystemAsUser`，把开头之外的写成带标签的 user。详见 [消息→LLM 管线](../concepts/message-llm-pipeline.md)。
 
 ### 出站经网络服务，消息里的网址用 `fetchUntrusted`
 

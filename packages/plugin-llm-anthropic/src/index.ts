@@ -42,6 +42,7 @@ import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, pro
 import { type ConfigOf, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
 import { TextError, textClauses } from '@aalis/schema-i18n';
 import {
+  laterSystemAsUser,
   type Message,
   originalFunctionNames,
   prepareLLMMessages,
@@ -116,7 +117,7 @@ const THINKING_BETA = 'thinking-binding-controls-2026-08-01';
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 /** 第一条不是 user 时补在最前面的一条：Messages API 要求第一条是 user，历史按条数截断时可能从 assistant 开始 */
-const EARLIER_CONTEXT = '[系统提示]\n更早的对话不在上下文里';
+const EARLIER_CONTEXT = '[系统提示]\n更早的对话不在上下文里\n[系统提示结束]';
 
 /** 流里报这几种错误时可以原样重发：过载、服务端内部错误、处理超时、限速 */
 const TRANSIENT_STREAM_ERRORS = new Set(['overloaded_error', 'api_error', 'timeout_error', 'rate_limit_error']);
@@ -229,8 +230,8 @@ type AnthropicConfig = ConfigOf<typeof configSchema>;
 // ===== 消息 =====
 
 /** 一段文字写成的文本块；空白的不写（请求里空白的文本块会被拒） */
-const textBlocks = (text: string | null | undefined, prefix = ''): BetaTextBlockParam[] =>
-  text?.trim() ? [{ type: 'text', text: prefix + text }] : [];
+const textBlocks = (text: string | null | undefined): BetaTextBlockParam[] =>
+  text?.trim() ? [{ type: 'text', text }] : [];
 
 const toolUseOf = (call: ToolCall): BetaToolUseBlockParam => ({
   type: 'tool_use',
@@ -742,7 +743,7 @@ class AnthropicClient {
     request: ChatModelRequest,
   ): Promise<{ system: BetaTextBlockParam[]; messages: BetaMessageParam[] }> {
     // 先换 id 再拼：工具结果的图挪到 user 消息时，说明里写的是换过的 id
-    const prepared = prepareLLMMessages(renameToolIds(request.messages));
+    const prepared = laterSystemAsUser(prepareLLMMessages(renameToolIds(request.messages)));
     let head = 0;
     while (head < prepared.length && prepared[head].role === 'system') head++;
     const system = prepared.slice(0, head).map(m => textBlocks(m.content));
@@ -769,9 +770,9 @@ class AnthropicClient {
   }
 
   /**
-   * 一条消息（prepareLLMMessages 之后只有四种角色）写成的角色与内容块，每次给新的数组：assistant 带本插件的 replay 时原样发它的块，否则
-   * 写正文与工具调用（不带思考）；tool 写成 tool_result；user 写正文与图；system（历史之后的易变块、本轮材料、指令块）写成 user 的
-   * 系统提示：Messages API 对话中间的 system 只有一部分模型收，还只能紧跟在 user 之后、assistant 之前
+   * 开头的 system 之后的一条写成的角色与内容块，每次给新的数组：assistant 带本插件的 replay 时原样发它的块，否则写正文与工具调用（不带
+   * 思考）；tool 写成 tool_result；user 写正文与图。别处的 system 已由 laterSystemAsUser 写成 user：Messages API 对话中间的 system 只有
+   * 一部分模型收，还只能紧跟在 user 之后、assistant 之前
    */
   private async turnOf(
     m: Message,
@@ -790,13 +791,11 @@ class AnthropicClient {
           'user',
           [{ type: 'tool_result', tool_use_id: m.toolCallId ?? '', ...(m.content ? { content: m.content } : {}) }],
         ];
-      case 'user':
+      default:
         return [
           'user',
           [...textBlocks(m.content), ...(m.images?.length ? await this.imageBlocks(m.images, request) : [])],
         ];
-      default:
-        return ['user', textBlocks(m.content, '[系统提示]\n')];
     }
   }
 

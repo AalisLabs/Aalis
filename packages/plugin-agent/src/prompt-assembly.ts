@@ -15,7 +15,7 @@ import type { PromptAnchor, PromptContribution, PromptContributionView } from '@
 import type { Contributions } from '@aalis/api-contributions';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { DIRECTIVE_KINDS, type Message } from '@aalis/schema-message';
+import { isDirectiveBlock, type Message } from '@aalis/schema-message';
 
 /** 锚位排布次序（同一轮组装内生效；语义见 api-agent 的 PromptAnchor 文档） */
 const ANCHOR_ORDER: readonly PromptAnchor[] = ['identity', 'knowledge', 'context', 'turn-context', 'turn-hint'];
@@ -33,7 +33,7 @@ export interface PromptAssemblyCaps {
 export const VOLATILE_INJECTOR = 'persona-volatile';
 /** 「对谁说的」那一块的 injector 标识 */
 export const AIM_INJECTOR = 'aim-guidance';
-/** agent 自己写在这一轮输入之前的各块（指令块另按 isDirective 认） */
+/** agent 自己写在这一轮输入之前的各块（指令块另按 isDirectiveBlock 认） */
 const TURN_INJECTORS: readonly unknown[] = [VOLATILE_INJECTOR, 'system-other', AIM_INJECTOR];
 
 interface BuildOptions {
@@ -87,20 +87,11 @@ async function buildWithTimeout(
   }
 }
 
-/**
- * 是不是本轮指令块（proactive 任务块、宿主通知块、空闲开话题的提示）。
- * 这类回合没有当前 user 消息，历史里却有旧 user 消息。组装器定落点与硬裁剪共用
- */
-export function isDirective(m: Message): boolean {
-  const injector = m.metadata?.injector;
-  return typeof injector === 'string' && DIRECTIVE_KINDS.includes(injector);
-}
-
 /** 各锚位在 messages 中的插入位置；返回 -1 = 本轮弃置该槽 */
 function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], history: ReadonlySet<Message>): number {
   /** 这一轮自己的：输入、指令块与 agent 写在它们之前的各块。历史里的 user 不是这一轮的输入，块不插进历史 */
   const ofTurn = (m: Message) =>
-    !history.has(m) && (m.role !== 'system' || isDirective(m) || TURN_INJECTORS.includes(m.metadata?.injector));
+    !history.has(m) && (m.role !== 'system' || isDirectiveBlock(m) || TURN_INJECTORS.includes(m.metadata?.injector));
   switch (anchor) {
     case 'identity':
       return messages.findIndex(m => m.role === 'system') + 1;
@@ -118,7 +109,7 @@ function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], hist
     }
     case 'turn-hint': {
       // 紧贴输入：没有当前 user 的指令轮贴指令
-      const directive = messages.findIndex(isDirective);
+      const directive = messages.findIndex(isDirectiveBlock);
       if (directive >= 0) return directive;
       return messages.findLastIndex(m => m.role === 'user' && !history.has(m));
     }

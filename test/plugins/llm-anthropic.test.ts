@@ -237,7 +237,7 @@ describe('请求体', () => {
     expect(after.headers.get('anthropic-beta')).toContain('server-side-fallback-2026-07-01');
   });
 
-  it('开头的 system 进顶层 system、最后一块带缓存断点；之后的 system 写成 user 的系统提示；相邻同角色并成一条', async () => {
+  it('开头的 system 进顶层 system、最后一块带缓存断点；之后的 system 写成 user 的系统提示，首尾各一行标签；相邻同角色并成一条', async () => {
     const { sent } = stubFetch();
     const { handle } = await start();
 
@@ -247,9 +247,9 @@ describe('请求体', () => {
         { role: 'system', content: '知识' },
         { role: 'user', content: '早' },
         { role: 'assistant', content: '早上好' },
+        { role: 'user', content: '晚上呢' },
         { role: 'system', content: '现在是晚上' },
         { role: 'system', content: '   ' },
-        { role: 'user', content: '晚上呢' },
       ],
     });
 
@@ -263,8 +263,32 @@ describe('请求体', () => {
       {
         role: 'user',
         content: [
-          { type: 'text', text: '[系统提示]\n现在是晚上' },
-          { type: 'text', text: '晚上呢', ...CACHED },
+          { type: 'text', text: '晚上呢' },
+          { type: 'text', text: '[系统提示]\n现在是晚上\n[系统提示结束]', ...CACHED },
+        ],
+      },
+    ]);
+  });
+
+  it('没有历史的指令轮（子代理的第一轮）：指令块与它之后的材料写成 user，不进顶层 system，也不补「更早的对话」', async () => {
+    const { sent } = stubFetch();
+    const { handle } = await start();
+
+    await collect(handle, {
+      messages: [
+        { role: 'system', content: '人设', metadata: { injector: 'persona' } },
+        { role: 'system', content: '任务：查一下', metadata: { injector: 'cross-session-delegation' } },
+        { role: 'system', content: '现在是晚上', metadata: { injector: 'zz/time' } },
+      ],
+    });
+
+    expect(sent[0].body?.system).toEqual([{ type: 'text', text: '人设', ...CACHED }]);
+    expect(sent[0].body?.messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '[系统提示]\n任务：查一下\n[系统提示结束]' },
+          { type: 'text', text: '[系统提示]\n现在是晚上\n[系统提示结束]', ...CACHED },
         ],
       },
     ]);
@@ -368,7 +392,7 @@ describe('请求体', () => {
     });
 
     expect(sent[0].body?.messages).toEqual([
-      { role: 'user', content: [{ type: 'text', text: '[系统提示]\n更早的对话不在上下文里' }] },
+      { role: 'user', content: [{ type: 'text', text: '[系统提示]\n更早的对话不在上下文里\n[系统提示结束]' }] },
       { role: 'assistant', content: [{ type: 'text', text: '上回说到' }] },
       { role: 'user', content: [{ type: 'text', text: '接着说', ...CACHED }] },
     ]);

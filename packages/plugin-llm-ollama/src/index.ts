@@ -50,7 +50,7 @@ import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, opt
 import { type ConfigOf, configError, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
-import { prepareLLMMessages } from '@aalis/schema-message';
+import { laterSystemAsUser, prepareLLMMessages } from '@aalis/schema-message';
 import { modelListKeeper, withCustomModels } from '@aalis/util-openai-compat';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
@@ -180,6 +180,12 @@ interface OllamaChatResponse {
   prompt_eval_count?: number;
   eval_count?: number;
 }
+
+/**
+ * 两个接口共用的消息归一：role 归一、按种类加前缀，开头之外的 system 写成 user 的一段。Ollama 自己的模板多半把各处的 system 合成
+ * 一段写在最前面，llama3.1、mistral 等还只在最后一条是 user 或工具结果时才写出「轮到助手」
+ */
+const toWire = (messages: Message[]) => laterSystemAsUser(prepareLLMMessages(messages));
 
 const nativeCall = (tc: OllamaToolCall) => ({
   id: tc.id,
@@ -376,8 +382,7 @@ class OllamaClient {
 
   /**
    * chat / chatStream 共用的 /api/chat 请求体（两侧只差 stream 标志，共用一份才不会两侧各写各的）。
-   * 先走 prepareLLMMessages（归一 role + 拼 kind/自定义 role 内容前缀），否则丢
-   * [系统通知]/[跨会话委派] 等前缀。level 是这次的思考档位，不能调的模型没有
+   * 消息见 toWire。level 是这次的思考档位，不能调的模型没有
    */
   private async buildRequestBody(
     model: string,
@@ -385,7 +390,7 @@ class OllamaClient {
     level: string | undefined,
     stream: boolean,
   ): Promise<{ body: Record<string, unknown>; messages: OllamaMessage[]; tools?: ToolDefinition[] }> {
-    const messages = await Promise.all(prepareLLMMessages(request.messages).map(m => this.toOllamaMessage(m, request)));
+    const messages = await Promise.all(toWire(request.messages).map(m => this.toOllamaMessage(m, request)));
     if (request.requireImages && !messages.some(m => m.images?.length))
       throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
     const tools = request.tools?.map(t => this.toOllamaTool(t));
@@ -613,13 +618,11 @@ class OllamaClient {
   }
 
   /**
-   * 转换为 Ollama API 消息格式
+   * 转换为 Ollama API 消息格式（msg 已经过 toWire）
    * 原生请求的 images 字段只传裸 base64
    * 工具调用结果通过 role: tool 传递
    */
   private async toOllamaMessage(msg: Message, request: ChatModelRequest): Promise<OllamaMessage> {
-    // 调用方已经 prepareLLMMessages 处理过：role 已是 WellKnownRole，自定义 role / kind
-    // 对应的前缀已拼接进 content。这里只需透传。
     const ollamaMsg: OllamaMessage = {
       role: msg.role,
       content: msg.content ?? '',
@@ -679,7 +682,7 @@ class OllamaClient {
       totalAudioBytes = 0;
     let hasImage = false;
     const oaiMessages = await Promise.all(
-      prepareLLMMessages(request.messages).map(async m => {
+      toWire(request.messages).map(async m => {
         const { role } = m;
         const blocks: Array<Record<string, unknown>> = [];
         // Modality order：Ollama 官方 best practice 要求 image/audio content
