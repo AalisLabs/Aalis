@@ -21,7 +21,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 继续上报一个已不属于当前存储根的旧路径。现登记为提供者这次激活的清理项，随提供者一并关闭。
 //
 // 被换掉（删了再放、改名换上）时报一次、之后照样有事件：监听着的、它上面各级、它里面的一项。Linux 上系统的监听认的是挂上那一刻的那个
-// 目录；macOS 上的认路径，但上一级被改名换上时，挂在里面的收不到。这一组跑在哪个系统上就守哪个；Linux 的另有照它的样子做的替身上的
+// 目录；macOS 上的认路径，上一级被改名换上的那一下不报，之后的照样报。这一组跑在哪个系统上就守哪个；Linux 的另有照它的样子做的替身上的
 // 一组，见 storage-local-watch-linux.test.ts。
 // ════════════════════════════════════════════════════════════
 
@@ -69,8 +69,7 @@ describe('storage-local watch', () => {
       events.push(e);
     });
     try {
-      await sleep(1500); // 等 watcher 就绪；挂上之后补报的不算
-      events.length = 0;
+      await sleep(100); // 等 watcher 就绪
 
       await storage.writeFile('data:/notes/a.txt', 'v1');
       expect(await waitUntil(() => events.length >= 1), '第一次覆盖写应有事件').toBe(true);
@@ -95,7 +94,7 @@ describe('storage-local watch', () => {
     const events: StorageWatchEvent[] = [];
     const unwatch = storage.watch!(uri, e => void events.push(e));
     try {
-      await sleep(1500); // 等 watcher 就绪；建的时候的事件与挂上之后补报的不算
+      await sleep(500); // 等 watcher 就绪；建的时候的事件不算
       events.length = 0;
       writeFileSync(join(root, 'notes', 'other.txt'), 'x');
       writeFileSync(join(root, 'other.txt'), 'x');
@@ -131,38 +130,16 @@ describe('storage-local watch', () => {
     expect(() => unwatch()).not.toThrow();
   });
 
-  // macOS 上本进程的监听共用系统的一条事件流，挂上、撤掉哪一处它都重建，还没送到的变化随之丢掉
-  it.each(['挂上', '撤掉'])('改完马上%s别处的监听：这些改动照样都报得出', async how => {
-    const dirs = Array.from({ length: 20 }, (_, i) => `d${i}`);
-    for (const dir of dirs) mkdirSync(join(base, 'state', 'notes', dir));
-    await sleep(500); // 建的时候的事件不算
-    const heard = new Set<string>();
-    const watch = (dir: string) => storage.watch!(`data:/notes/${dir}`, () => void heard.add(dir));
-    const others = how === '撤掉' ? dirs.map(() => storage.watch!('data:/notes/a.txt', () => {})) : [];
-    if (how === '撤掉') {
-      for (const dir of dirs) watch(dir);
-      await sleep(1500); // 等 watcher 就绪；挂上之后补报的不算
-      heard.clear();
-    }
-    for (const [i, dir] of dirs.entries()) {
-      if (how === '挂上') watch(dir);
-      writeFileSync(join(base, 'state', 'notes', dir, 'new.txt'), 'x');
-      others[i]?.();
-    }
-    await waitUntil(() => heard.size === dirs.length);
-    expect(dirs.filter(dir => !heard.has(dir))).toEqual([]);
-  });
-
-  // 监听的地址、被换掉的那一处与之后原地改的文件（相对存储根）
+  // 监听的地址、被换掉的那一处与之后原地改的文件（相对存储根），最后一项：换掉的是不是监听的那一处的上级
   it.each([
-    ['目录自己', 'data:/notes', 'notes', 'notes/a.txt'],
-    ['目录的上一级', 'data:/notes/sub', 'notes', 'notes/sub/b.txt'],
-    ['存储根', 'data:/notes', '', 'notes/a.txt'],
-    ['目录里面的目录', 'data:/notes', 'notes/sub', 'notes/sub/b.txt'],
-    ['目录里面的文件', 'data:/notes', 'notes/a.txt', 'notes/a.txt'],
-    ['文件自己', 'data:/notes/a.txt', 'notes/a.txt', 'notes/a.txt'],
-    ['文件所在的目录', 'data:/notes/a.txt', 'notes', 'notes/a.txt'],
-  ])('%s（%s）被换掉：报一次，之后原地再改照样有事件', async (_what, uri, swapped, edited) => {
+    ['目录自己', 'data:/notes', 'notes', 'notes/a.txt', false],
+    ['目录的上一级', 'data:/notes/sub', 'notes', 'notes/sub/b.txt', true],
+    ['存储根', 'data:/notes', '', 'notes/a.txt', true],
+    ['目录里面的目录', 'data:/notes', 'notes/sub', 'notes/sub/b.txt', false],
+    ['目录里面的文件', 'data:/notes', 'notes/a.txt', 'notes/a.txt', false],
+    ['文件自己', 'data:/notes/a.txt', 'notes/a.txt', 'notes/a.txt', false],
+    ['文件所在的目录', 'data:/notes/a.txt', 'notes', 'notes/a.txt', true],
+  ])('%s（%s）被换掉：报一次，之后原地再改照样有事件', async (_what, uri, swapped, edited, above) => {
     const root = join(base, 'state');
     const build = (dir: string) => {
       mkdirSync(join(dir, 'notes', 'sub'), { recursive: true });
@@ -172,7 +149,6 @@ describe('storage-local watch', () => {
     build(root);
     const events: StorageWatchEvent[] = [];
     const unwatch = storage.watch!(uri, e => void events.push(e));
-    await sleep(1500); // 挂上之后补报的不算
     try {
       for (const way of ['删了再放', '改名换上']) {
         const spare = join(base, `spare-${way}`);
@@ -183,7 +159,8 @@ describe('storage-local watch', () => {
         if (way === '删了再放') rmSync(target, { recursive: true });
         else renameSync(target, join(base, 'old'));
         renameSync(join(spare, swapped), target);
-        expect(await waitUntil(() => events.length > 0), `${way}：换掉没有报`).toBe(true);
+        if (!above || way === '删了再放' || process.platform === 'linux')
+          expect(await waitUntil(() => events.length > 0), `${way}：换掉没有报`).toBe(true);
         await sleep(300); // 换掉这一下的事件都送完
         events.length = 0;
         writeFileSync(join(root, edited), way);
@@ -194,8 +171,8 @@ describe('storage-local watch', () => {
     }
   });
 
-  // 系统管理员不受权限位约束；Windows 没有这样的权限位
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  // 只有 Linux 上在那里挂了监听；系统管理员不受权限位约束
+  it.skipIf(process.platform !== 'linux' || process.getuid?.() === 0)(
     '存储根的上一级没有读权限：记一次告警，监听的照样有事件',
     async () => {
       chmodSync(base, 0o300);

@@ -4,56 +4,21 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 type Changed = (path: string) => void;
 type Failed = (error: unknown) => void;
 
-/** 挂上、撤掉监听之后多久补报：重建好系统的事件流要几毫秒到几十毫秒 */
-const REPORT_AGAIN_MS = 1000;
-
-/** macOS 上正挂着的各处，各是把自己报一次的函数 */
-const watched = new Set<() => void>();
-let reportAgain: NodeJS.Timeout | undefined;
-
-/**
- * macOS 上本进程监听的目录共用系统的一条事件流，挂上、撤掉哪一个它都重建，重建好之前的变化与还没送到的变化都丢掉，别处的也一样。
- * 重建好了没有通知，所以过一会儿给此刻挂着的每一处各补报一次
- */
-function streamRebuilt(): void {
-  clearTimeout(reportAgain);
-  reportAgain = setTimeout(() => {
-    for (const report of watched) report();
-  }, REPORT_AGAIN_MS).unref();
-}
-
 /**
  * 监听存储根 root 里的 path：是目录就看整棵树，是文件就看它自己。变了的那一处（绝对路径）交给 changed；有监听不了的，原因交给
  * failed，别处照常监听。path 此刻不存在时抛 ENOENT。返回的函数把监听关掉。
  */
 export function watchPath(root: string, path: string, changed: Changed, failed: Failed): () => void {
   const isFile = statSync(path).isFile();
-  // 从存储根的上一级看起：存储根自己换掉也报得出
-  const from = dirname(root);
-  if (process.platform === 'linux') return watchEachDirectory(from, path, changed, failed);
-
-  const watchers: FSWatcher[] = [];
-  const hang = (dir: string, recursive: boolean, heard: (name: string | null) => void) =>
-    watchers.push(fsWatch(dir, { recursive }, (_event, name) => heard(name)).on('error', failed));
-  if (!isFile) hang(path, true, name => changed(join(path, name ?? '')));
-  // 它自己与路上各级换了，由所在的那一级报来：macOS 按路径报，上一级被改名换上时挂在里面的收不到。文件只由所在的目录报：挂在文件上的
-  // 认的是当时那一个，被改名换上的盖掉之后再无事件
-  const attempt = attempting(failed);
-  for (let at = path; at !== from; at = dirname(at))
-    attempt(() => {
-      hang(dirname(at), false, name => {
-        if (name === null || name === basename(at)) changed(path);
-      });
-    });
-  const report = () => changed(path);
-  if (process.platform === 'darwin') {
-    watched.add(report);
-    streamRebuilt();
-  }
-  return () => {
-    for (const watcher of watchers) watcher.close();
-    if (watched.delete(report)) streamRebuilt();
-  };
+  // Linux 上 recursive 给每个文件、目录各挂一个，认的是当时那一个：里面的文件被改名换上过一次，之后就再也收不到。从存储根的上一级
+  // 看起：存储根自己换掉也报得出
+  if (process.platform === 'linux') return watchEachDirectory(dirname(root), path, changed, failed);
+  // 文件由它所在的目录报，挂在文件上的同样认当时那一个
+  const watcher = fsWatch(isFile ? dirname(path) : path, { recursive: !isFile }, (_event, name) => {
+    if (!isFile) changed(join(path, name ?? ''));
+    else if (name === null || name === basename(path)) changed(path);
+  }).on('error', failed);
+  return () => watcher.close();
 }
 
 /**

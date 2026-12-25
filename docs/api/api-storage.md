@@ -59,7 +59,7 @@ interface StorageService {
 }
 ```
 
-目标不存在时，`readFile` 等按路径定位的方法抛出带 `code: 'ENOENT'` 的错误，其它失败不用这个 code；消费方用 `isStorageNotFound(err)` 区分「不存在」与「读不出」。`writeFile` 的 `options.secret` 表示内容是凭据（登录口令一类），只给运行 Aalis 的系统用户读写：参考实现以 0600 建文件，覆写已有文件时一并收紧，内容从不以更宽的权限落盘；做不到的提供者应拒写，不得照常写成别人读得到的文件。`readFileRange` 按字节区间 `[start, end)` 读取，供大文件窗口化访问；提供者未实现时业务层的 `readFileRange` 抛错，调用方回退 `readFile`。`watch` 监听文件或目录（目录递归）的变化，返回取消函数；事件可能经过去抖，没有变化时也可能报，收到就照现状重读；远程或虚拟根可能不支持。它认的是地址，不是当时在那里的那一个：监听的目录、文件或它的上级被换掉（删了再放、改名换上）时报一次变化，之后照样报换上来的那一个的变化；参考实现做到哪几级见 [plugin-storage-local 的「监听」](../plugins/plugin-storage-local.md#监听)。参考实现的监听器随提供者关闭而结束，需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
+目标不存在时，`readFile` 等按路径定位的方法抛出带 `code: 'ENOENT'` 的错误，其它失败不用这个 code；消费方用 `isStorageNotFound(err)` 区分「不存在」与「读不出」。`writeFile` 的 `options.secret` 表示内容是凭据（登录口令一类），只给运行 Aalis 的系统用户读写：参考实现以 0600 建文件，覆写已有文件时一并收紧，内容从不以更宽的权限落盘；做不到的提供者应拒写，不得照常写成别人读得到的文件。`readFileRange` 按字节区间 `[start, end)` 读取，供大文件窗口化访问；提供者未实现时业务层的 `readFileRange` 抛错，调用方回退 `readFile`。`watch` 监听文件或目录（目录递归）的变化，返回取消函数；事件可能经过去抖，远程或虚拟根可能不支持。它认的是地址，不是当时在那里的那一个：监听的目录、文件被换掉（删了再放、改名换上）时报一次变化，之后照样报换上来的那一个的变化；参考实现在各系统上的做法与例外见 [plugin-storage-local 的「监听」](../plugins/plugin-storage-local.md#监听)。参考实现的监听器随提供者关闭而结束，需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
 
 ## 本机文件视图
 

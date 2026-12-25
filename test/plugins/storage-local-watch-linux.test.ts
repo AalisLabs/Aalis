@@ -151,13 +151,23 @@ describe('监听目录', () => {
     expect(await reported()).toEqual([]);
   });
 
-  it('里面的文件被改名换上过之后，原地再改照样有事件', async () => {
+  // 文件工具与不少编辑器这样存
+  it.each([
+    'persona/a.yaml',
+    'persona/sub/b.yaml',
+    'persona/later/c.yaml',
+  ])('里面的文件（%s）连着几次先写临时名再改名换上：每次都报，之后原地再改也报', async file => {
     listen('self:/persona');
-    disk.write(at('persona/tmp'), '1');
-    disk.move(at('persona/tmp'), at('persona/a.yaml'));
-    expect(await reported()).toContain('persona/a.yaml');
-    disk.write(at('persona/a.yaml'), '2');
-    expect(await reported()).toEqual(['persona/a.yaml']);
+    disk.mkdir(at('persona/later'));
+    disk.write(at('persona/later/c.yaml'), '0');
+    await reported();
+    for (const round of ['第一次', '第二次', '第三次']) {
+      disk.write(at(`${file}.tmp`), round);
+      disk.move(at(`${file}.tmp`), at(file));
+      expect(await reported(), round).toContain(file);
+    }
+    disk.write(at(file), '再改');
+    expect(await reported()).toEqual([file]);
   });
 
   it('目录可以是链接；里面的链接指到的文件改了报这个链接，指到目录的不往下走', async () => {
@@ -294,13 +304,15 @@ describe('挂与关', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('挂着的监听自己出错：记告警，不抛出', () => {
+  it.each(['linux', 'darwin'])('挂着的监听自己出错（%s）：记告警，不抛出', system => {
+    Object.defineProperty(process, 'platform', { ...platform, value: system });
     const watchers: FSWatcher[] = [];
-    fake.watch = ((path, listener) => {
-      watchers.push(disk.watch(path, listener));
+    fake.watch = (path: string) => {
+      watchers.push(disk.watch(path, () => {}));
       return watchers[watchers.length - 1];
-    }) satisfies Watch;
+    };
     listen('self:/persona');
+    expect(watchers).not.toEqual([]);
     for (const watcher of watchers) watcher.emit('error', new Error('坏了'));
     expect(warnings).toHaveLength(watchers.length);
   });

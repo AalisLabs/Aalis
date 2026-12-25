@@ -604,7 +604,6 @@
 - @aalis/plugin-agent、@aalis/api-agent：`/clear` 没清成时（如记忆后端连不上），已经排在她那里的提醒与通知照常交给她，你排着的话留在历史里、她不回。原先都没了，历史里也没有。清消息历史时还没进一轮的注入，`AgentService.handleMessage` 交回 `'returned'`，自己实现 agent 服务的照做。
 - @aalis/plugin-message-archive、@aalis/api-message-archive：群里的话还在判要不要回，这时别处敲了 `/clear all`，判下来不回的不再写回刚清空的历史。`archiveIncoming` 收到一到就记过、那一条已被删掉、又没给回合的，交回 `undefined`、不另记，自己实现这个服务的照做。
 - @aalis/plugin-gateway：群里一句到的时候 agent 停着或在重载，要交给它时它刚回来，历史里照说的先后排。原先排到后一句的后面。
-- @aalis/plugin-storage-local、@aalis/api-storage：macOS 上，启动或重载插件的那一两秒里改的人设、子代理类型、用户插件不再漏掉。系统在挂上、撤掉任何一处文件监听时会丢掉那一刻前后几十毫秒里的变化，原先这期间改的要等到再改一次或重启才生效；现在过一秒给每一处监听各补报一次。存储契约写明没有变化时 `watch` 也可能报，收到就照现状重读。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/util-content-dirs：删工具、技能的附属文件，那里是符号链接的，批了就删掉链接本身。原先看的是它指到的地方：指到不在了的，`custom_tool_update` 说已更新、`skill_remove_file` 说文件不存在，链接都还在；指到她读不得的，批了删不掉，回的话里写着它指到哪；指到目录的当成目录拒绝。util-content-dirs 加 `itemAt`。
 - @aalis/plugin-adapter-onebot：消息存档重载或停用着的那一刻（如存了一次它的配置），QQ 群里与私聊里说的话在它回来之后补进历史，排在之后说的前面。原先没有谁记下，历史里一直少这几句，要到宿主重启才可能补上。
 - @aalis/plugin-adapter-onebot：补漏收的消息时，取好了、正等着清空做完才写，这时又收到了其中一条、随后没清成的，历史里只有一份，原先两份。
@@ -760,7 +759,7 @@
 - @aalis/util-cron：cron 表达式一栏里有一项写错或超出范围（如 `1,FRI` 里的 `FRI`、小时里的 `24`、`9am`）就整条不收，原因写明是第几栏的哪一项，多打了逗号的（如 `9,18,`）写明多了逗号；全角逗号也当逗号认。原先认不出的那一项悄悄丢掉、照样收下，任务少触发，没有任何提示。已存的定时任务与工作流里有这样写的，载入时不再排上，按写错的提示，改对之后照常。
 - @aalis/plugin-okx-trading：`okx_get_max_size` 与 `okx_get_max_avail_size` 加 `ccy`（保证金币种），查逐仓杠杆、合约模式下查全仓杠杆时要给。原先参数表里没有，要给也给不了。
 - @aalis/plugin-okx-trading：有条件必填的参数缺了就不发请求，回缺哪个：查期权的产品列表与持仓总量要 `instFamily`；查订单、撤单、改单与批量撤单的每一笔，`ordId` 与 `clOrdId` 要给一个，改单的 `newSz` 与 `newPx` 至少给一个；`limit`、`post_only`、`fok`、`ioc` 单要 `px`；计划委托要 `triggerPx` 与 `orderPx`；止盈、止损的触发价与委托价一起给、至少给一边，`conditional` 只能给一边（两边都给时 OKX 只执行止损、忽略止盈，两边都要用 `oco`），`cxlOnClosePos` 为 true 的要同时是只减仓。批量的有一笔缺，整批都不发，写明是第几笔。原先照样发出一次注定失败的请求，回的是交易所的报错。
-- @aalis/plugin-storage-local、@aalis/api-storage：Linux 上，监听的目录、它的上级或里面的目录与文件被换掉（删了再放、改名换上）之后，照样报之后的变化，换掉时也报一次：拿备份整个换掉人设、子代理类型、用户插件的目录，换上来的当即生效，之后再改也生效。原先换掉之后再改不生效，也不报错，到重启前都是旧的；里面的一个文件被改名换上过一次（文件工具与不少编辑器这样存）之后，再原地改它也是。macOS 上，监听的目录的上级被改名换上时当即报，原先要等到之后再有改动才报。监听不了的目录（如监听的个数到了系统上限）记一条告警，原先不说。存储契约写明 `watch` 认的是地址，不是当时在那里的那一个。
+- @aalis/plugin-storage-local、@aalis/api-storage：Linux 上，监听的目录、它的上级或里面的目录与文件被换掉（删了再放、改名换上）之后，照样报之后的变化，换掉时也报一次：拿备份整个换掉人设、子代理类型、用户插件的目录，换上来的当即生效，之后再改也生效。原先换掉之后再改不生效，也不报错，到重启前都是旧的；里面的一个文件被改名换上过一次（文件工具与不少编辑器这样存）之后，再原地改它也是。监听不了的目录（如监听的个数到了系统上限）记一条告警，原先不说。存储契约写明 `watch` 认的是地址，不是当时在那里的那一个。
 - @aalis/plugin-llm-ollama、@aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai-account：启动时临时取不到模型列表（连不上、超时、应答读到一半断开、429、5xx）时，插件照常运行，在后台隔 2、4、8 秒这样翻倍、至多 60 秒再取，取到就登记，对话代理随之起来。原先断网或 Ollama 比 Aalis 晚启动时，前三个的实例转为出错，账号插件一个模型都没有，都要人重载。没取到期间「需要处理」与 `/doctor` 里各有一项「还没取到模型列表」，写明原因；密钥写错（回 401、403）、路径写错（回 404）这类别的失败照旧当场报错；主机名、端口写错的也是连不上，一直在后台再取，按那一项写的原因去改。Ollama 连不上时按默认能力登记的 `customModels`，连上之后按探测到的能力改正。@aalis/util-openai-compat 的 `provideModels` 另要 `caps` 里有声明成可选的 `doctor` 与 `webui`，导出 `modelListKeeper`；@aalis/api-llm 导出 `backOff` 与 `describeError`，后者不再由 `providerHttp` 交回。
 - @aalis/plugin-llm-openai-account：取模型列表回 401 时，与对话请求一样换一枚令牌再取一次。原先当场失败，要人重载插件或重新登录。
 - @aalis/plugin-llm-openai-account：限速报在回复的流里（`rate_limit_exceeded`，应答是 200）时，与应答是 429 的一样等 2、4、8 秒各重发一次。原先当场失败，跑到一半的一轮就此中断。
