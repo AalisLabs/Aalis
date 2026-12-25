@@ -1,6 +1,7 @@
 import { sanitizeForCard } from '@aalis/api-approval';
+import type { SessionMethodResult } from '@aalis/api-session-protocol';
 import { ArrowLeft, CircleStop, ScrollText } from 'lucide-react';
-import { type ReactNode, useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 import { Block } from '../components/Block';
 import { Button } from '../components/Button';
 import { CopyButton } from '../components/CopyButton';
@@ -30,8 +31,6 @@ import './Background.css';
 
 /** 命令放不下时中间省略，末尾留这么多个字 */
 const COMMAND_TAIL = 16;
-/** 日志只留末尾这么多字，同登记表里输出缓冲的大小 */
-const LOG_KEEP = 64 * 1024;
 /** 走着的耗时每 0.1 秒更新：不到一分钟的写到十分之一秒 */
 const TICK_MS = 100;
 
@@ -426,59 +425,23 @@ export function BackgroundTab({ session, tasks, log, onLog }: BackgroundTabProps
   );
 }
 
-interface LogState {
-  text: string;
-  /** 至今的输出总字数，下次取新增的从它开始；还没取到时没有 */
-  end?: number;
-  /** 前面有输出已不在缓冲里 */
-  truncated: boolean;
-  error?: Error;
-}
-
 /**
- * 一个任务的输出：先取缓冲里的全部，之后最后输出时间或状态变了就取新增的接在后面，只留末尾 LOG_KEEP 个 UTF-16 代码单元，略过开头落单的低代理项。
- * 最新的在底部：停在底部时跟着走，往上翻看时不被拽走。lead 放在顶上一行的最前面
+ * 一个任务的输出：缓冲里的全部，最后输出时间或状态变了就重取。最新的在底部：停在底部时跟着走，往上翻看时不被拽走。
+ * lead 放在顶上一行的最前面
  */
 export function TaskLog({ task, lead }: { task: BackgroundTask; lead?: ReactNode }) {
   const client = useSessionClient();
-  const [log, setLog] = useState<LogState>({ text: '', truncated: false });
+  const [{ output, error }, setLog] = useState<{ output?: SessionMethodResult<'background/output'>; error?: Error }>(
+    {},
+  );
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
-  // 在途时来的变化合成一次增量读取。卸下时撤销还未开始的读取。
-  const reading = useRef(false);
-  const queued = useRef(false);
-  const end = useRef<number>(undefined);
 
+  // 同一条连接上先问的先回，后到的就是新的
   useEffect(() => {
-    queued.current = true;
-    const drain = async () => {
-      reading.current = true;
-      while (queued.current) {
-        queued.current = false;
-        try {
-          const after = end.current;
-          const output = await client.request('background/output', {
-            taskId: task.id,
-            ...(after === undefined ? {} : { after }),
-          });
-          end.current = output.end;
-          setLog(current => {
-            const text = output.truncated ? output.text : current.text + output.text;
-            return {
-              text: text.slice(-LOG_KEEP).replace(/^[\uDC00-\uDFFF]/, ''),
-              end: output.end,
-              truncated: current.truncated || output.truncated || text.length > LOG_KEEP,
-            };
-          });
-        } catch (err) {
-          setLog(current => ({ ...current, error: err as Error }));
-        }
-      }
-      reading.current = false;
-    };
-    if (!reading.current) void drain();
-    return () => {
-      queued.current = false;
-    };
+    client.request('background/output', { taskId: task.id }).then(
+      output => setLog({ output }),
+      (error: Error) => setLog(last => ({ ...last, error })),
+    );
   }, [client, task.id, task.lastOutputAt, task.status, attempt]);
 
   return (
@@ -487,15 +450,13 @@ export function TaskLog({ task, lead }: { task: BackgroundTask; lead?: ReactNode
         {lead}
         <TaskStatus task={task} />
         <TaskActions task={task} />
-        <CopyButton text={log.text} label={tr('copyOutput')} />
+        <CopyButton text={output?.text ?? ''} label={tr('copyOutput')} />
       </div>
-      {log.truncated && <p className="task-log-note">{tr('outputTruncated')}</p>}
-      {log.error && (
-        <SessionsFetchError what={tr('output')} error={log.error} retry={retry} stale={log.end !== undefined} />
-      )}
-      {log.end !== undefined && log.text === '' && <p className="task-log-note">{tr('noOutput')}</p>}
+      {output?.truncated && <p className="task-log-note">{tr('outputTruncated')}</p>}
+      {error && <SessionsFetchError what={tr('output')} error={error} retry={retry} stale={output !== undefined} />}
+      {output?.text === '' && <p className="task-log-note">{tr('noOutput')}</p>}
       <div className="task-log-scroll">
-        <pre className="task-log-text">{log.text}</pre>
+        <pre className="task-log-text">{output?.text}</pre>
       </div>
     </div>
   );

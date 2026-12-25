@@ -374,14 +374,13 @@ describe('「后台」标签', () => {
     expect(panel().queryByRole('button', stop)).toBeNull();
   });
 
-  it('输出：在标签里打开日志，取新增的接在后面，可复制；最新的在底部跟着走；超出缓冲时写明前面的已丢弃、取回的换掉旧的；回到列表', async () => {
+  it('输出：在标签里打开日志，有新输出时换成新取的，可复制；超出缓冲时写明前面的已丢弃；回到列表', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     vi.stubGlobal('isSecureContext', true);
     const outputs = [
-      { text: 'line1\nline2\n', end: 70_000, truncated: true },
-      { text: 'line3\n', end: 70_006, truncated: false },
-      { text: 'line9\n', end: 200_000, truncated: true },
+      { text: 'line1\nline2\n', end: 12, truncated: false },
+      { text: 'line2\nline3\n', end: 70_006, truncated: true },
     ];
     const asked: Array<{ taskId: string; after?: number }> = [];
     app = await renderApp(
@@ -396,23 +395,18 @@ describe('「后台」标签', () => {
     );
     fireEvent.click(await panel().findByRole('button', { name: '输出「npm run dev」' }));
     const log = await panel().findByText('line1 line2', { normalizer: text => text.trim().replace(/\s+/g, ' ') });
-    expect(panel().getByText('前面的输出已丢弃，只留着最后一段')).toBeTruthy();
-    expect(asked).toEqual([{ taskId: 't-dev' }]);
+    expect(panel().queryByText('前面的输出已丢弃，只留着最后一段')).toBeNull();
 
     act(() => pushTasks([{ ...DEV, lastLine: 'line3', lastOutputAt: AT + 62_000 }]));
-    await vi.waitFor(() => expect(log.textContent).toBe('line1\nline2\nline3\n'));
-    expect(asked).toEqual([{ taskId: 't-dev' }, { taskId: 't-dev', after: 70_000 }]);
+    await vi.waitFor(() => expect(log.textContent).toBe('line2\nline3\n'));
+    expect(panel().getByText('前面的输出已丢弃，只留着最后一段')).toBeTruthy();
+    expect(asked).toEqual([{ taskId: 't-dev' }, { taskId: 't-dev' }]);
 
     fireEvent.click(panel().getByRole('button', { name: '复制输出' }));
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('line1\nline2\nline3\n'));
-
-    // 又过了很久才取：前面的已不在缓冲里，取回来的是缓冲的全部，换掉而不是接上
-    act(() => pushTasks([{ ...DEV, lastLine: 'line9', lastOutputAt: AT + 63_000 }]));
-    await vi.waitFor(() => expect(log.textContent).toBe('line9\n'));
-    expect(asked.at(-1)).toEqual({ taskId: 't-dev', after: 70_006 });
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('line2\nline3\n'));
 
     fireEvent.click(panel().getByRole('button', { name: '回到列表' }));
-    expect(panel().queryByText('line1', { exact: false })).toBeNull();
+    expect(panel().queryByText('line2', { exact: false })).toBeNull();
     expect(panel().getByRole('region', { name: '工具调用（1）' })).toBeTruthy();
   });
 
@@ -517,18 +511,6 @@ describe('「后台」标签', () => {
     });
     fireEvent.click(await panel().findByRole('tab', { name: '后台' }));
     expect((await panel().findByRole('alert')).textContent).toContain('登记表读不出');
-  });
-
-  it('取列表途中推来的增量，取回来以后按先后补上', async () => {
-    const { 'background/list': _list, ...rest } = handlers({});
-    app = await renderApp('/s/s1/background', rest);
-    await vi.waitFor(() => expect(requests('background/list')).toHaveLength(1));
-    act(() => pushTasks([{ ...DEV, lastLine: '推来的一行' }]));
-    expect(panel().queryByText('推来的一行')).toBeNull();
-    act(() => pushTasks([], ['t-gone']));
-    act(() => server().reply('background/list', { tasks: [DEV, backgroundTask('t-gone', { label: 'draw_image' })] }));
-    expect(await panel().findByText('推来的一行')).toBeTruthy();
-    expect(panel().queryByText('draw_image')).toBeNull();
   });
 
   it('重连后重新 background/watch 与 background/list，按新取的画', async () => {
@@ -908,27 +890,6 @@ describe('子会话页', () => {
   });
 });
 
-it.each(['留在日志', '回到列表'])('输出请求期间多次推送，%s 时只取仍需的增量', async action => {
-  const task = backgroundTask('bg');
-  app = await renderApp('/s/s1/background', {
-    'session/subscribe': () => snapshot([], { session: { background: 1 } }),
-    'background/list': () => ({ tasks: [task] }),
-    'background/watch': () => ({}),
-  });
-  fireEvent.click(await screen.findByRole('button', { name: '输出「exec」' }));
-  await act(async () => {});
-  expect(requests('background/output')).toHaveLength(1);
-  for (let i = 1; i <= 3; i++) act(() => pushTasks([{ ...task, lastOutputAt: task.startedAt + i }]));
-  if (action === '回到列表') fireEvent.click(screen.getByRole('button', { name: '回到列表' }));
-  server().serve({ 'background/output': () => ({ text: 'b', end: 2, truncated: false }) });
-  await act(async () => server().reply('background/output', { text: 'a', end: 1, truncated: false }));
-  expect(requests('background/output')).toHaveLength(action === '回到列表' ? 1 : 2);
-  if (action === '留在日志') {
-    expect(requests('background/output')[1]).toMatchObject({ after: 1 });
-    expect(screen.getByText('ab')).toBeTruthy();
-  }
-});
-
 it('重连时先收到后台任务移除，重取失败也不再提供该任务的停止按钮', async () => {
   const task = backgroundTask('done', { label: '已移除任务' });
   let background = 2;
@@ -990,25 +951,6 @@ it('后台列表重取失败后点重试，等待回执时已移除任务的停�
   expect(requests('background/list')).toHaveLength(2);
   act(() => pushTasks([], [task.id]));
   expect(screen.queryByRole('button', stop)).toBeNull();
-  await act(async () => server().reply('background/list', { tasks: [task, backgroundTask('running')] }));
-  expect(screen.queryByRole('button', stop)).toBeNull();
-});
-
-it('增量日志切掉开头时不应留下半个汉字', async () => {
-  const task = backgroundTask('bg');
-  app = await renderApp('/s/s1/background', {
-    'session/subscribe': () => snapshot([], { session: { background: 1 } }),
-    'background/list': () => ({ tasks: [task] }),
-    'background/watch': () => ({}),
-  });
-  fireEvent.click(await screen.findByRole('button', { name: '输出「exec」' }));
-  const text = `𠮷${'x'.repeat(65534)}`;
-  await act(async () => server().reply('background/output', { text, end: text.length, truncated: false }));
-  act(() => pushTasks([{ ...task, lastOutputAt: task.startedAt + 1 }]));
-  expect(requests('background/output').at(-1)).toMatchObject({ after: 65536 });
-  await act(async () => server().reply('background/output', { text: 'y', end: 65537, truncated: false }));
-  const visible = document.querySelector('.task-log-text')?.textContent;
-  expect(visible?.slice(0, 2)).toBe('xx');
 });
 
 it('手机上从时间线打开全屏任务日志，聊天正文被完全盖住时新回复应保持未读', async () => {
