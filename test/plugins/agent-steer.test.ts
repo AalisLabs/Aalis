@@ -57,7 +57,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 是这几个人的名单。逐条处理是一轮的第一步（见「逐条处理是这一轮的第一步」那一组）。
 // 输入在进入一轮时归档。能停下一轮的只有停止与设成打断时新来的话（都只停在跑的一轮）、
 // 连同排队项的停止（禁言、停机、会话删除、清消息历史），放掉的输入在那一轮收尾时归档（会话删除与清消息历史不归档，也不等
-// 还在逐条处理的；停机时照到的样子记下、交回给网关）；/clear
+// 还在逐条处理的；停机时同样归档）；/clear
 // 经 agent 先停下并按住会话再跑整条清理，清的期间到的输入清完再处理，不看各家清理中间件在链上排在 agent 之前还是之后；停在等着
 // 别处的工具（subagent_wait、workflow_run）里的一轮随中止不再等。读历史时夹进工具调用组的别的消息挪到组后，结果没找齐的组与
 // 不在任何组里的结果不发给模型。
@@ -1591,6 +1591,35 @@ describe('能停下一轮的', () => {
     expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(['<甲>', '停下标记', '结局 aborted']);
   });
 
+  it.each(
+    discards,
+  )('连同排队项停下时放掉了几条，头一条正写进历史，这时%s：它写完，后面的不归档，各条都落定，之后说的照常答', async (_name, stop) => {
+    const s = await boot();
+    const [writing, written] = [deferred(), deferred()];
+    tapMemory(s, async message => {
+      if (!text(message).includes('<乙>')) return;
+      writing.resolve();
+      await written.promise;
+    });
+    const held = s.model.hold(1);
+    const said = [s.say(WEBUI, '<甲>')];
+    await held.entered;
+    said.push(s.say(WEBUI, '<乙>'), s.say(WEBUI, '<丙>'), s.notice(WEBUI.sessionId, '<通知>'));
+    await settle();
+    s.agent.abort(WEBUI.sessionId, { queued: true });
+    await writing.promise;
+    const stopping = stop(s);
+    await settle();
+    written.resolve();
+    await Promise.all([stopping, ...said]);
+    expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(['<甲>', '停下标记', '结局 aborted', '<乙>']);
+    await s.say(WEBUI, '<丁>');
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<丁>', 'replied'],
+    ]);
+  });
+
   it('清消息历史时开轮的那一条还没开始逐条处理（这一轮的中间件还没放行）：之后也不处理它', async () => {
     const s = await boot();
     const entered = deferred();
@@ -1610,13 +1639,12 @@ describe('能停下一轮的', () => {
     const clearing = s.agent.clearing([WEBUI.sessionId], async () => {});
     await settle();
     gate.resolve();
-    // 人说的不交回给网关：交回的只有注入
-    expect((await Promise.all([a, clearing]))[0]).toBeUndefined();
+    await Promise.all([a, clearing]);
     expect(processed).toEqual([]);
     expect(s.model.requests).toEqual([]);
   });
 
-  it('停机：app.stop 时在跑的一轮以 interrupted 收尾，排着的 handleMessage 都交回、不开轮、已照到的样子记下；停机之后才交来的那条（调用方之前取到了 agent 的实例）在这一轮落定之后同样记下、交回', async () => {
+  it('停机：app.stop 时在跑的一轮以 interrupted 收尾，排着的放掉、归档，不开轮；停机之后才交来的那条（调用方之前取到了 agent 的实例）在这一轮落定之后照到的样子记下', async () => {
     const s = await boot();
     const inner = s.host.services.use.get(memory) as MemoryService;
     let late: Promise<unknown> | undefined;
@@ -1635,7 +1663,7 @@ describe('能停下一轮的', () => {
     await settle();
     apps.splice(apps.indexOf(s.app), 1);
     await s.app.stop();
-    expect(await Promise.all([a, b, x, late])).toEqual([undefined, 'returned', 'returned', 'returned']);
+    await Promise.all([a, b, x, late]);
 
     expect(s.outcomes()).toEqual([['<甲>', 'interrupted']]);
     const archived = await inner.getHistory(WEBUI.sessionId, 100);
@@ -2392,6 +2420,22 @@ describe('等会话空闲（idle）', () => {
     gate.resolve();
     await Promise.all([clearing, a, idle]);
     expect(s.order).toEqual(['开 <甲>', '结 <甲>', '空闲']);
+  });
+
+  it.each<[string, (s: Booted) => unknown, string[]]>([
+    ['连排着的一起停：照到的样子记下', s => s.agent.abort(WEBUI.sessionId, { queued: true }), ['<甲>']],
+    ['会话删了：不记', s => s.deleteSession(WEBUI.sessionId), []],
+  ])('清消息历史期间交来、还没交进通道的输入不开轮。%s', async (_name, stop, kept) => {
+    const s = await boot({ sessions: true });
+    const gate = deferred();
+    const clearing = s.agent.clearing([WEBUI.sessionId], () => gate.promise);
+    const a = s.say(WEBUI, '<甲>');
+    await settle();
+    const stopped = stop(s);
+    gate.resolve();
+    await Promise.all([clearing, a, stopped]);
+    expect(s.turns).toEqual([]);
+    expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(kept);
   });
 });
 

@@ -44,14 +44,10 @@ export interface AgentService {
    * 被按住（清消息历史、删会话）时让出，按住期间到的放开之后按调用的先后交进。网关据此调了就让同一会话后到的往下交。进了自己的通道
    * 时在消息上标交接完的时刻（schema-message 的 handedOver）。入口记下这个会话的代号
    * （api-session-manager 的 generationOf），交给自己的通道之前（按住期间等着的放开之后）判删没删过（deletedSince），删过的是会话
-   * 删除之前的一代：放掉、不归档。等着的时候又清了一次消息历史、清成了的（会话记录上的 historyClearedAt 变了）同样放掉、不归档；来时正在
-   * 清的是清空期间到的，照常处理。
+   * 删除之前的一代：放掉、不归档。
    *
-   * 自己停下（停机、重载、停用）时还没进一轮的交回 'returned'，人说的话与宿主注入（带 source）都是，由网关等 agent 回来再交同一条。
-   * 交回之前照到的样子记进聊天记录（消息存档的 recordArrival，同一到就记的话；记过、还在的不另记），记失败的照样交回，再交时补那一条；
-   * 没有再交的（停机）留在历史里。清消息历史（{@link clearing}）时已在通道里、还没进一轮的宿主注入也交回 'returned'、不记：清成了没有由网关判，
-   * 清成了的放掉，没清成的再交；人说的话这时不交回。等按住的放开时连排着的一起叫停了（{@link abort} 的 queued）的，放开之后都交回
-   * 'returned'、不记：由网关放掉、记进历史，网关那里没叫停的再交
+   * 自己停下（停机、重载、停用）时还没进一轮的、等按住的放开时连排着的一起叫停了（{@link abort} 的 queued）的都放掉，记进聊天记录、不开轮。
+   * 交回 'returned' 是请网关等 agent 回来再交同一条，参考实现不交回
    */
   handleMessage(message: IncomingMessage): Promise<'returned' | undefined>;
   /**
@@ -66,8 +62,8 @@ export interface AgentService {
   arrive(message: IncomingMessage): Promise<void>;
   /**
    * 停下这个会话在跑的一轮。turnId 给了而对不上（那一轮已经结束或换成了新一轮）时什么也不停；queued 为真时连同排队与待插入、
-   * 还没进一轮的输入一起放掉（不开轮，在这个会话在跑的一轮收尾时归档，不带回合 id，归档完这一轮才落定），否则它们照常开下一轮；还没交给它的
-   * 由网关的 abort（api-gateway）放掉，等按住的放开、还没进自己通道的交回给网关，连排着的一起叫停的一方两样都调；reason 只写进回合结束
+   * 还没进一轮的输入一起放掉（不开轮，在这个会话在跑的一轮收尾时归档，不带回合 id，归档完这一轮才落定；等按住的放开的，放开之后记进
+   * 聊天记录），否则它们照常开下一轮；还没交给它的由网关的 abort（api-gateway）放掉，连排着的一起叫停的一方两样都调；reason 只写进回合结束
    * 那一行日志，不进界面与回合结局。by 是停下这一轮的那一个人（平台与账号）；不给即没有具体的人（停机、清历史、删会话、禁言，或发出的
    * 不是恰好一个人等）。返回是否停下了在跑的一轮，调用方据此分辨「turnId 对不上」
    */
@@ -79,9 +75,8 @@ export interface AgentService {
    * 清这些会话（不给即全部会话）的消息历史时由发起清理的一方调，clear 是整条清理（memory:clear 链连同默认动作；会话管理删会话时
    * 交来的先删各级子会话、叫停会话名下的事（api-session-manager 的 session:holdings）、发 session:deleted，再跑这条链）：先停下在跑的
    * 一轮、放掉排着与待插入的输入，等在跑的一轮落定再跑 clear；从停下到 clear 结束按住这些会话，这期间到的输入等它结束再处理（不
-   * 开轮，不会回了话又被清掉）。放掉的宿主注入交回给网关（见 handleMessage）；人说的话清成了不归档，没清成的（会话记录上清空的时刻
-   * historyClearedAt 没变）照 abort 放掉的归档、不开轮，归档完才放开那个会话。停下与按住都在各家清理之外，不看它们在清理链上的位置。实现者自己登记的 session:holdings 的 stop 与
-   * session:deleted 监听在这次按住之内被调用，不能等按住放开。实现者自己停下途中调不到它：各会话还要写进历史的收尾经会话管理的
+   * 开轮，不会回了话又被清掉）。放掉的不归档，没清成也一样。停下与按住都在各家清理之外，不看它们在清理链上的位置。实现者自己登记的
+   * session:holdings 的 stop 与 session:deleted 监听在这次按住之内被调用，不能等按住放开。实现者自己停下途中调不到它：各会话还要写进历史的收尾经会话管理的
    * betweenClears，之后的清空等它写完再清。reason 同 abort 的，只写进回合结束那一行日志
    */
   clearing(sessionIds: readonly string[] | undefined, clear: () => Promise<unknown>, reason?: string): Promise<void>;
