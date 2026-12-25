@@ -852,11 +852,6 @@ function runBrowserTools(caps: Caps): void {
         );
         return { x: 0, y: 0, width, height };
       };
-      // 子会话共享根会话的页面，截图却写进调用所在会话。任一方删除都不再写入。
-      let deleted = false;
-      const unsubscribe = caps.events.use.on('session:deleted', id => {
-        if (id === callCtx.sessionId || id === slot.owner) deleted = true;
-      });
       try {
         // 停下时截图卡住的，照旧由截图时限关掉这一代浏览器：不再等的只是这次调用
         return await usePage(pageId, slot, callCtx.signal, async send => {
@@ -882,7 +877,6 @@ function runBrowserTools(caps: Caps): void {
             })(),
           );
           callCtx.signal?.throwIfAborted();
-          if (deleted) throw new Error('会话已删除');
           if (!buffer) return JSON.stringify({ error: `未找到元素：${selector}` });
           slot.lastAccess = Date.now();
           const png = Buffer.from(buffer);
@@ -928,8 +922,6 @@ function runBrowserTools(caps: Caps): void {
         });
       } catch (err) {
         return failed(err);
-      } finally {
-        unsubscribe();
       }
     },
   });

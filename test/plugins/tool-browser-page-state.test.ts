@@ -268,19 +268,6 @@ it('页面含 SVG 链接仍可读出普通链接', async () => {
   expect(result.links).toContain('"href":"https://link.invalid/"');
   expect(result.links).toContain('"text":"矢量"');
 });
-it.each([
-  ['s', 's'],
-  ['child', 's'],
-  ['child', 'child'],
-])('会话 %s 截图期间删除 %s，迟到的截图不写附件', async (caller, deleted) => {
-  const { host, call, attachments, pageId, capture, resume } = await setup();
-  const shot = call('screenshot', { pageId }, caller);
-  await capture.promise;
-  await host.events.use.emit('session:deleted', deleted);
-  resume.resolve();
-  expect(await shot).toEqual({ error: '会话已删除' });
-  expect(await attachments.list(caller)).toEqual([]);
-});
 it('窗口自行关闭后释放名额，不再接受原页面的操作', async () => {
   const { closeWindow, call, pageId } = await setup();
   closeWindow();
