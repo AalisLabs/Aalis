@@ -1252,18 +1252,6 @@ describe('外观', () => {
     );
   });
 
-  it('两个同名同类主题后选的先读完，保留后选的颜色', async () => {
-    app = await renderApp('/settings/appearance', {});
-    const first = deferred<string>();
-    const last = deferred<string>();
-    for (const data of [first, last]) await importFile(Object.assign(fileOf(''), { text: () => data.promise }));
-    const content = (bg: string) => JSON.stringify(theme('同名', 'dark', { '--color-bg': bg }));
-    await act(async () => last.resolve(content('#202020')));
-    expect(stored('themes')[0].colors['--color-bg']).toBe('#202020');
-    await act(async () => first.resolve(content('#101010')));
-    expect(stored('themes')[0].colors['--color-bg']).toBe('#202020');
-  });
-
   it('两份主题文件先后导入，后选的先读完，最终两份都应保留', async () => {
     app = await renderApp('/settings/appearance', {}, settingsRest());
     await section().findByLabelText('导入主题文件');
@@ -2196,18 +2184,6 @@ it('管理连接重建后，系统配置应与当前服务端一致', async () =
   await reconnectAdmin();
   expect(section().getByText('名称乙')).toBeTruthy();
   expect(calls('/api/config')).toHaveLength(2);
-});
-
-it('导入的主题文件还在读时移除了同名主题，读完不再加回来', async () => {
-  const theme = { format: THEME_FILE_FORMAT, version: THEME_FILE_VERSION, kind: 'dark', name: '夜读', colors: {} };
-  localStorage.setItem('aalis.themes', JSON.stringify([theme]));
-  app = await renderApp('/settings/appearance', {});
-  const pending = deferred<string>();
-  const file = Object.assign(new File(['{}'], 'theme.json'), { text: () => pending.promise });
-  fireEvent.change(await screen.findByLabelText('导入主题文件'), { target: { files: [file] } });
-  fireEvent.click(screen.getByRole('button', { name: '移除' }));
-  await act(async () => pending.resolve(JSON.stringify({ ...theme, colors: { '--color-bg': '#101012' } })));
-  expect(JSON.parse(localStorage.getItem('aalis.themes')!)).toEqual([]);
 });
 
 it('改了要重启才生效的一项就离开，回来后仍有「重启」', async () => {
