@@ -1,17 +1,7 @@
 import type { SessionMethodParams } from '@aalis/api-session-protocol';
 import { ArrowUp, CircleStop, FileText, LoaderCircle, Paperclip, X } from 'lucide-react';
-import {
-  type ClipboardEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
-import { Link, Outlet, useOutletContext } from 'react-router';
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { Button } from '../components/Button';
 import { firstClick, isPlainClick } from '../components/gesture';
 import { IconButton } from '../components/IconButton';
@@ -39,7 +29,7 @@ import { contextOf, sourceTitle, useLayers } from '../settings/layers';
 import { useFieldOptions } from '../settings/options';
 import { editKey } from '../settings/setting-rows';
 import { useCommandMenu } from './CommandMenu';
-import { NEW_SESSION, useDraft } from './drafts';
+import { forwardDraft, NEW_SESSION, useDraft } from './drafts';
 import type { QueueItem } from './live-session';
 import './Composer.css';
 
@@ -78,22 +68,10 @@ function read(file: File): Promise<OutgoingAttachment> {
   });
 }
 
-// 首发成功时，下一条消息的附件随新会话页交给刚创建的会话。读取中的文件仍写入同一份列表。
-interface FileDraft {
-  files: PendingFile[];
-  show?(files: PendingFile[]): void;
-  fail?(error: string): void;
-}
-
-type Forwarded = { sessionId: string; draft: FileDraft; text: string };
-export function ComposerOutlet() {
-  return <Outlet context={useRef<Forwarded>(undefined)} />;
-}
-
 interface ComposerProps {
   /** 草稿按它存，首页的新会话是 NEW_SESSION */
   sessionId: string;
-  /** 发出一条消息；成功后清空输入，失败时原因写在输入框下面 */
+  /** 发出一条消息；成功后清空输入，失败时原因写在输入框下面。首发成了、要打开建好的会话之前调 forward */
   send?(content: string, attachments: OutgoingAttachment[], forward: (id: string) => void): Promise<void>;
   /** 回合在跑：停止这一轮 */
   onStop?: () => void;
@@ -104,29 +82,10 @@ interface ComposerProps {
 let nextFileId = 0;
 
 export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
-  const forwarded = useOutletContext<RefObject<Forwarded | undefined>>();
-  const handoff = forwarded.current?.sessionId === sessionId ? forwarded.current : undefined;
-  const { text, setText, busy, error, setError, sendDraft, takeRemainder } = useDraft(
-    sessionId,
-    handoff?.text || undefined,
-  );
+  const { text, setText, busy, error, setError, sendDraft } = useDraft(sessionId);
   const { session, features } = useConnection();
   const open = useConnectionState(session).status === 'open';
-  const [draft] = useState<FileDraft>(() => handoff?.draft ?? { files: [] });
-  const [files, show] = useState(draft.files);
-  useLayoutEffect(() => {
-    forwarded.current = undefined;
-    draft.show = show;
-    draft.fail = setError;
-    return () => {
-      draft.show = undefined;
-      draft.fail = undefined;
-    };
-  }, [draft, forwarded, setError]);
-  const setFiles = (update: (files: PendingFile[]) => PendingFile[]) => {
-    draft.files = update(draft.files);
-    draft.show?.(draft.files);
-  };
+  const [files, setFiles] = useState<PendingFile[]>([]);
   const [dropping, setDropping] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -153,7 +112,7 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
         attachment => setFiles(current => current.map(item => (item.id === id ? { ...item, attachment } : item))),
         (err: Error) => {
           setFiles(current => current.filter(item => item.id !== id));
-          draft.fail?.(err.message);
+          setError(err.message);
         },
       );
     }
@@ -166,9 +125,7 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
       await submitMessage(
         content,
         files.map(file => file.attachment as OutgoingAttachment),
-        id => {
-          forwarded.current = { sessionId: id, draft, text: takeRemainder() };
-        },
+        forwardDraft,
       );
       // 只清掉发出去的：在途时接着打的字、新加的附件留着
       setFiles(current => current.filter(file => !sentIds.has(file.id)));

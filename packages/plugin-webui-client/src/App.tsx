@@ -27,7 +27,6 @@ import { SessionList } from './sessions/SessionList';
 import { WorkspaceActionsProvider } from './sessions/workspaces';
 import { SettingsDirectory, SettingsHome, SettingsSection } from './settings/SettingsArea';
 import { Shell, usePhone } from './shell/Shell';
-import { ComposerOutlet } from './workbench/Composer';
 import { NewSession, SessionRoute } from './workbench/Workbench';
 
 export function App({ session, admin }: { session: SessionClient; admin: AdminClient }) {
@@ -52,7 +51,7 @@ export function App({ session, admin }: { session: SessionClient; admin: AdminCl
                                   element={
                                     <>
                                       <SessionList />
-                                      <ComposerOutlet />
+                                      <Outlet />
                                     </>
                                   }
                                 >

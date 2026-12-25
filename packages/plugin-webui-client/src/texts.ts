@@ -623,7 +623,6 @@ const SOURCE = {
   composerNow: '此刻 {now}，没设，{unset}',
   composerUnset: '没设，{unset}',
   settingNotChanged: '{label}没改成：{error}',
-  newSettingsUnavailable: '当前工作区的设置没取到，消息没发出',
   settingNotApplied: '{label}没写进新会话，消息没发出：{error}',
   fileStatus: '取不到（{status}）',
   reading: '正在读取…',

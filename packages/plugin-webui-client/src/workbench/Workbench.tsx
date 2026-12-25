@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { useBack, useStillHere } from '../back';
+import { useBack } from '../back';
 import { TaskLog, taskName } from '../background/Background';
 import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
@@ -26,13 +26,8 @@ import { GetStarted } from '../health/GetStarted';
 import { isPageEscape, shortcutLabel } from '../keys';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
-import {
-  ConnectionLostError,
-  isNotFound,
-  RequestError,
-  type SessionClient,
-  type SessionSummary,
-} from '../protocol/session-client';
+import { ConnectionLostError, isNotFound, RequestError, type SessionSummary } from '../protocol/session-client';
+import { useLatestRequest } from '../requests';
 import { paths, type SessionAddress, useSessionAddress } from '../routes';
 import { useSessionActions } from '../sessions/actions';
 import { useMine } from '../sessions/mine';
@@ -114,46 +109,53 @@ const NewSessionPage = memo(function NewSessionPage({
   const { session: client, features } = useConnection();
   const navigate = useNavigate();
   const phone = usePhone();
-  // 建好了、消息没发出去时，再发用同一个会话，不另建；换了工作区的另建，各记各的（同一页里换着查询串来回，回到先前
-  // 那个工作区再发，用的是那时在它里面建好的）。是不是同一处：这一次要的与建它时要的一样（都不带，或带同一个键），或
-  // 这一次要建在的工作区（不带即默认工作区的键）就是服务端回的、它实际落在的那个。后一半认的是「不带」与「带着默认
-  // 工作区的键」同一处：先在不带工作区的页面建、再到带着默认工作区的键的页面发，列表还没到时也认得出；反过来
-  // 要等列表到了、知道默认工作区的键才认得出
-  const created = useRef<Array<{ asked?: string; place?: string; id: string; written: Map<string, SettingEdit> }>>([]);
+  /**
+   * 建好了、消息没发出去的会话：在那个工作区里再发时用它，不另建。asked 是建它时给的工作区（不给即默认的），at 是它实际落在的
+   * 那个；edits 是往里写过的那份改动，换过工作区再回来时页面上的改动已经清掉、对不上，不用它
+   */
+  const made = useRef<Array<{ asked?: string; at?: string; id: string; edits?: typeof settings.edits }>>([]);
   const shell = useShell();
   const place = target ?? home;
   const settings = useNewSessionSettings(place, target);
-  const stillHere = useStillHere();
-  useEffect(
-    () =>
-      client.on('sessions/changed', ({ removes }) => {
-        created.current = created.current.filter(each => !removes.includes(each.id));
-      }),
-    [client],
-  );
+  const begin = useLatestRequest(target);
   const [dialog, setDialog] = useState(false);
   const send = async (content: string, attachments: OutgoingAttachment[], forward: (id: string) => void) => {
-    let made = created.current.find(each => each.asked === target || each.place === place);
-    if (!made) {
-      const { session } = await client.request('session/create', target === undefined ? {} : { workspace: target });
-      made = { asked: target, place: session.place?.key, id: session.id, written: new Map() };
-      created.current.push(made);
+    const current = begin();
+    const { edits } = settings;
+    let session = made.current.find(
+      each => (each.asked === target || each.at === place) && (!each.edits || each.edits === edits),
+    );
+    if (!session) {
+      const created = await client.request('session/create', target === undefined ? {} : { workspace: target });
+      session = { asked: target, at: created.session.place?.key, id: created.session.id };
+      made.current.push(session);
     }
-    if (made.written.size && (!settings.rows || settings.error)) await settings.waitForRows();
+    const { id } = session;
+    const forget = () => {
+      made.current = made.current.filter(each => each.id !== id);
+    };
     try {
-      await writeEdits(client, made.id, settings.draft, made.written);
-      await client.request('turn/send', { sessionId: made.id, content, attachments });
+      // 改过的整份写，再发时也是：同一个值写两遍不碍事。写的途中又改了的接着写
+      const written = new Set<SettingEdit>();
+      const unwritten = () => [...edits.values()].find(edit => !written.has(edit));
+      for (let edit = unwritten(); edit; edit = unwritten()) {
+        written.add(edit);
+        session.edits = edits;
+        const { plugin, key, label, value } = edit;
+        await client.request('session/config/update', { sessionId: id, plugin, key, value }).catch((err: Error) => {
+          throw isNotFound(err) ? err : new Error(tr('settingNotApplied', { label, error: err.message }));
+        });
+      }
+      await client.request('turn/send', { sessionId: id, content, attachments });
     } catch (error) {
-      if (isNotFound(error)) created.current = created.current.filter(each => each !== made);
+      if (isNotFound(error)) forget();
       throw error;
     }
-    const index = created.current.indexOf(made);
-    if (index === -1) return;
-    created.current.splice(index, 1);
-    if (!stillHere()) return;
-    forward(made.id);
+    forget();
+    if (!current()) return;
+    forward(id);
     // 新会话页换成这个会话，不另加一层：后退回到进新会话页之前的那一层，不再先退到空的新会话页
-    navigate(paths.session(made.id), { replace: true });
+    navigate(paths.session(id), { replace: true });
   };
   const openSettings = () => (phone ? setDialog(true) : shell.reveal('right'));
   const tab = place === undefined ? <WorkspaceError /> : <SessionSettings settings={settings} newIn={place} />;
@@ -218,41 +220,6 @@ const NewSessionPage = memo(function NewSessionPage({
     </>
   );
 });
-
-/**
- * 首发前写入新会话的设置，失败时不发消息。written 记下已写入的值和断线时结果未定的键。
- * 再发时只补写变动或未定的项，恢复继承的写 null。
- */
-async function writeEdits(
-  client: SessionClient,
-  sessionId: string,
-  { edits, keys }: ReturnType<typeof useNewSessionSettings>['draft'],
-  written: Map<string, SettingEdit>,
-): Promise<void> {
-  // 每次回执后重新核对整份草稿，包括等待期间改过的前几项。
-  const next = () => {
-    for (const id of keys) {
-      const old = written.get(id);
-      const edit = edits.get(id);
-      if (edit && edit.value !== old?.value) return { id, change: edit };
-      if (!edit && old) return { id, change: { ...old, value: null } };
-    }
-  };
-  for (let item = next(); item; item = next()) {
-    const { id, change } = item;
-    const { plugin, key, value, label } = change;
-    try {
-      await client.request('session/config/update', { sessionId, plugin, key, value });
-    } catch (err) {
-      if (isNotFound(err)) throw err;
-      // 断线时写入可能已经生效。保留键，下一次无论继续覆盖还是恢复继承都要明确写入。
-      if (err instanceof ConnectionLostError) written.set(id, { ...change, value: null });
-      throw new Error(tr('settingNotApplied', { label, error: (err as Error).message }));
-    }
-    if (value === null) written.delete(id);
-    else written.set(id, change);
-  }
-}
 
 export function SessionRoute() {
   const { sessionId, tab, panel } = useSessionAddress();

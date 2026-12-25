@@ -1,7 +1,6 @@
 import type { SettingLayer } from '@aalis/api-session-protocol';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { useConnectionState, useFeatures, useSessionClient } from '../connection';
-import { tr } from '../language';
+import { useFeatures, useSessionClient } from '../connection';
 import { ConnectionLostError, type SessionClient } from '../protocol/session-client';
 import { useLatestRequest } from '../requests';
 import type { Row } from './field';
@@ -106,7 +105,7 @@ export function useSettingRows(target: SettingsTarget | undefined) {
   return { rows: result?.items, platform: result?.platform, error, update, retry };
 }
 
-/** 新会话页上改过的一项：label 是它的名字，写不进新会话时写出来 */
+/** 新会话页上改过的一项：label 是它的名字，写不进新会话时写出来；value 为 null 是恢复继承 */
 export interface SettingEdit {
   plugin: string;
   key: string;
@@ -118,8 +117,8 @@ export interface SettingEdit {
 export const editKey = (item: Pick<Row, 'plugin' | 'key'>) => `${item.plugin}/${item.key}`;
 
 /**
- * 新会话页按工作区取会话将继承的设置（layer/get 带 newSession）。每次打开工作区都有一份独立草稿，改动只在页面上
- * 标为出自本会话，恢复继承即去掉。创建会话的回执到达后，调用方把发起请求时的那份草稿写进新会话。
+ * 新会话页按工作区取会话将继承的设置（layer/get 带 newSession）。改动只在页面上，换了工作区就清掉，标为出自本会话；
+ * 发第一条消息时由调用方把 edits 逐项写进新会话。撤下了的设置项随之去掉
  */
 export function useNewSessionSettings(place: string | undefined, target: string | undefined) {
   const { settings } = useFeatures();
@@ -132,44 +131,25 @@ export function useNewSessionSettings(place: string | undefined, target: string 
     [settings, place],
   );
   const { value: result, error, retry } = useSessionQuery(request);
-  // 默认工作区的键可能晚于创建请求到达，同一目标始终编辑这份草稿。
-  const draft = useMemo(() => ({ edits: new Map<string, SettingEdit>(), keys: new Set<string>() }), [target]);
-  // 重发复用已写过设置的会话时，必须等本工作区的行到达，才能区分恢复继承与字段已撤下。
-  const waiting = useRef<(error?: Error) => void>(undefined);
-  const { status } = useConnectionState(useSessionClient());
-  useLayoutEffect(() => () => waiting.current?.(new Error(tr('newSettingsUnavailable'))), [request]);
-  const waitForRows = async () => {
-    if (!request) throw new Error(tr('newSettingsUnavailable'));
-    if (error) throw error;
-    await new Promise<void>((resolve, reject) => {
-      waiting.current = problem => {
-        waiting.current = undefined;
-        if (problem) reject(problem);
-        else resolve();
-      };
-    });
-  };
+  const edits = useMemo(() => new Map<string, SettingEdit>(), [target]);
   const [, redraw] = useReducer(n => n + 1, 0);
   useLayoutEffect(() => {
-    draft.keys.clear();
-    for (const row of result?.items ?? []) draft.keys.add(editKey(row));
-  }, [draft, result]);
-  useLayoutEffect(() => {
-    for (const key of draft.edits.keys()) if (!draft.keys.has(key)) draft.edits.delete(key);
-    if (status !== 'open') waiting.current?.(new ConnectionLostError());
-    else if (result || error) waiting.current?.(error);
-  }, [draft, result, error, status]);
+    if (!result) return;
+    const keys = new Set(result.items.map(editKey));
+    for (const key of edits.keys()) if (!keys.has(key)) edits.delete(key);
+  }, [edits, result]);
 
   const update = async (row: Row, value: unknown) => {
-    if (value === null) draft.edits.delete(editKey(row));
-    else draft.edits.set(editKey(row), { plugin: row.plugin, key: row.key, label: row.field.label, value });
+    edits.set(editKey(row), { plugin: row.plugin, key: row.key, label: row.field.label, value });
     redraw();
     return undefined;
   };
 
   const rows = result?.items.map(row => {
-    const edit = draft.edits.get(editKey(row));
-    return edit ? { ...row, value: edit.value, effective: edit.value, source: 'session' as const } : row;
+    const edit = edits.get(editKey(row));
+    return edit && edit.value !== null
+      ? { ...row, value: edit.value, effective: edit.value, source: 'session' as const }
+      : row;
   });
-  return { rows, platform: result?.platform, error, update, retry, draft, waitForRows };
+  return { rows, platform: result?.platform, error, update, retry, edits };
 }

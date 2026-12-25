@@ -979,46 +979,6 @@ describe('连接与会话切换期间的输入', () => {
     expect(document.querySelector('.composer')?.textContent).not.toContain(error);
   });
 
-  it('新会话首条发送期间新加的附件在打开建好的会话后仍能发送', async () => {
-    app = await renderApp('/', { ...existing, 'session/create': () => ({ session: summary('s3') }) });
-    type('开场');
-    enter();
-    await act(async () => {});
-    expect(requests('turn/send')).toEqual([{ sessionId: 's3', content: '开场', attachments: [] }]);
-    type('下一条');
-    const picker = document.querySelector('.composer input[type=file]') as HTMLInputElement;
-    fireEvent.change(picker, { target: { files: [new File(['new'], 'next.txt')] } });
-    await screen.findByText('next.txt');
-    await vi.waitFor(() => expect(document.querySelector('.composer-files .spin')).toBeNull());
-    await act(async () => server().reply('turn/send', {}));
-    expect(app.where()).toBe('/s/s3');
-    expect(input().value).toBe('下一条');
-    expect(document.querySelector('.composer')?.textContent).toContain('next.txt');
-    enter();
-    expect(requests('turn/send').at(-1)).toMatchObject({
-      sessionId: 's3',
-      attachments: [{ name: 'next.txt', data: 'data:application/octet-stream;base64,bmV3' }],
-    });
-    await act(async () => server().reply('turn/send', {}));
-  });
-
-  it('首发失败后收到会话删除事件，重发时重新创建会话', async () => {
-    let count = 0;
-    app = await renderApp('/', { ...existing, 'session/create': () => ({ session: summary(`made${++count}`) }) });
-    type('开场');
-    enter();
-    await act(async () => {});
-    const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
-    act(() => server().notify('sessions/changed', { ...meta, upserts: [summary('made1')], removes: [] }));
-    await act(async () => server().fail('turn/send', '无法发送', 'unsupported'));
-    await screen.findByText('无法发送');
-    act(() => server().notify('sessions/changed', { ...meta, upserts: [], removes: ['made1'] }));
-    enter();
-    await act(async () => {});
-    expect(requests('turn/send')).toHaveLength(2);
-    expect(requests('turn/send').at(-1)).toMatchObject({ sessionId: 'made2' });
-  });
-
   it('首发在途时切到同一工作区的新会话页，上一条成功后新消息要另建会话', async () => {
     let count = 0;
     app = await renderApp(['/?workspace=workspace%3Adefault', '/'], {
@@ -1250,18 +1210,6 @@ describe('连接与会话切换期间的输入', () => {
     expect(requests('session/config/get')).toHaveLength(2);
   });
 
-  it('首发成功前会话已删除，回执不打开已删除的会话', async () => {
-    app = await renderApp('/', { ...existing, 'session/create': () => ({ session: summary('made') }) });
-    type('开场');
-    enter();
-    await act(async () => {});
-    act(() =>
-      server().notify('sessions/changed', { groups: [], workspaces: [HOME_WORKSPACE], upserts: [], removes: ['made'] }),
-    );
-    await act(async () => server().reply('turn/send', {}));
-    expect(app.where()).toBe('/');
-  });
-
   it('首发失败后断线期间会话被删除，重试得到不存在后下一次应重建', async () => {
     let made = 0;
     app = await renderApp('/', {
@@ -1347,7 +1295,8 @@ it('输入框已卸载，回滚的提问并入原会话草稿只需读取一次'
 });
 
 function sendAndLeave(text: string, append?: string) {
-  const editor = renderHook(() => useDraft('s1', text));
+  const editor = renderHook(() => useDraft('s1'));
+  act(() => editor.result.current.setText(text));
   const sent = deferred();
   let request!: Promise<void>;
   act(() => {
@@ -1367,14 +1316,6 @@ it('发送后切走，收到成功回执只需读一次草稿就能保留新写�
   const calls = read.mock.calls.filter(([name]) => name === key);
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ s1: { text: '新输入' } });
   expect(calls).toHaveLength(1);
-});
-
-it('发送期间切走，回滚补回的提问与发出内容相同也完整保留', async () => {
-  const { sent, request } = sendAndLeave('提问');
-  restoreDraft('s1', '提问');
-  sent.resolve();
-  await request;
-  expect(JSON.parse(localStorage.getItem('aalis.drafts')!).s1.text).toBe('提问\n\n提问');
 });
 
 it('切回会话时回滚补回的提问恰好与发出内容相同，成功回执也保留输入框里的提问', async () => {
@@ -1425,16 +1366,6 @@ it.each(['', 's1'])('发送成功保留其他标签页另写的同前缀草稿�
   await act(async () => server().reply('turn/send', {}));
   expect(app.where()).toBe(id ? '/s/s1' : '/s/new');
   expect(drafts()[id]?.text).toBe('第一条独立笔记');
-});
-
-it('发送回执保留另一标签页重新保存的同文草稿', async () => {
-  const { sent, request } = sendAndLeave('开场');
-  const key = 'aalis.drafts';
-  const draft = { text: '开场', at: Date.now() + 1 };
-  localStorage.setItem(key, JSON.stringify({ s1: draft }));
-  sent.resolve();
-  await request;
-  expect(JSON.parse(localStorage.getItem(key)!).s1).toEqual(draft);
 });
 
 it('重新进入会话后接着编辑另一个标签页的草稿，同样的开头也保留', async () => {

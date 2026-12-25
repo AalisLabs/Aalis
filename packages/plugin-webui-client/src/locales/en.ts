@@ -639,7 +639,6 @@ export default defineLocale<Source>()({
   composerNow: 'Now {now}, not set, {unset}',
   composerUnset: 'Not set, {unset}',
   settingNotChanged: '{label} wasn’t changed: {error}',
-  newSettingsUnavailable: 'Couldn’t get settings for this workspace. The message wasn’t sent.',
   settingNotApplied: '{label} wasn’t applied to the new session, so the message wasn’t sent: {error}',
   fileStatus: 'Unavailable ({status})',
   reading: 'Reading…',

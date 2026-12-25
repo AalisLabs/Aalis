@@ -231,14 +231,15 @@ describe('新会话页的设置', () => {
     expect(input().value).toBe('开始吧');
   });
 
-  it('消息没发出去时再发：用同一个会话，只补写与上次写进去的不同的，恢复了继承的写 null，写过的不再写', async () => {
-    let refusals = 2;
+  it('消息没发出去时再发：用同一个会话，改过的整份再写一遍，恢复了继承的写 null', async () => {
+    let refused = false;
     app = await renderApp(
       '/',
       handlers({
         'turn/send': () => {
-          if (refusals-- > 0) throw new Error('网关没收下');
-          return {};
+          if (refused) return {};
+          refused = true;
+          throw new Error('网关没收下');
         },
       }),
       { '/api/models/llm': MODELS },
@@ -250,19 +251,19 @@ describe('新会话页的设置', () => {
     fireEvent.click(await plain.findByRole('button', { name: '恢复继承' }));
     await vi.waitFor(() => expect(plain.queryByRole('button', { name: '恢复继承' })).toBeNull());
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
-    await vi.waitFor(() => expect(requests('turn/send')).toHaveLength(2));
-    const button = main().getByRole('button', { name: '发送' });
-    await vi.waitFor(() => expect(button.getAttribute('aria-busy')).toBeNull());
-    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     await vi.waitFor(() => expect(app?.where()).toBe('/s/fresh'));
     const send = ['turn/send', { sessionId: 'fresh', content: '开始吧', attachments: [] }];
+    const set = (key: string, value: unknown) => [
+      'session/config/update',
+      { sessionId: 'fresh', plugin: '@aalis/demo', key, value },
+    ];
     expect(writes()).toEqual([
       ['session/create', {}],
-      ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'llm', value: BETA }],
-      ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'plain', value: true }],
+      set('llm', BETA),
+      set('plain', true),
       send,
-      ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'plain', value: null }],
-      send,
+      set('llm', BETA),
+      set('plain', null),
       send,
     ]);
   });
@@ -444,7 +445,7 @@ const booleanItems = () =>
     row(key, { field: { type: 'boolean', label: key, default: false }, effective: false, source: 'default' }),
   );
 
-it.each(['恢复继承', '新增覆盖'])('首发逐项写入期间第二项%s，写入前按当前草稿决定', async change => {
+it.each(['恢复继承', '新增覆盖'])('首发逐项写入期间第二项%s：照改过之后的写进去', async change => {
   const items = booleanItems();
   app = await renderApp('/', {
     'sessions/list': lists(() => []),
@@ -470,7 +471,7 @@ it.each(['恢复继承', '新增覆盖'])('首发逐项写入期间第二项%s�
   expect(requests('turn/send')).toHaveLength(1);
   expect(requests('session/config/update')).toMatchObject([
     { key: '甲', value: true },
-    ...(reset ? [] : [{ key: '乙', value: true }]),
+    { key: '乙', value: reset ? null : true },
   ]);
 });
 
@@ -489,29 +490,6 @@ it('手机新会话缺少默认工作区时设置对话框显示列表读取失�
   expect(await dialog.findByText('新工作区人设')).toBeTruthy();
 });
 
-it('首发失败后重发，上一项写入期间撤下已覆盖的下一项，不再为它写入恢复继承', async () => {
-  let items = booleanItems();
-  app = await renderApp('/', {
-    'sessions/list': lists(() => []),
-    'session/config/layer/get': () => ({ items }),
-    'session/create': () => ({ session: summary('fresh') }),
-  });
-  fireEvent.click(screen.getByRole('switch', { name: '乙' }));
-  sendText('开场');
-  await act(async () => {});
-  await act(async () => server().reply('session/config/update', { items }));
-  await act(async () => server().fail('turn/send', '暂时不能发送'));
-  fireEvent.click(screen.getByRole('switch', { name: '甲' }));
-  fireEvent.keyDown(input(), { key: 'Enter' });
-  await act(async () => {});
-  expect(requests('session/config/update')).toMatchObject([{ key: '乙' }, { key: '甲' }]);
-  items = items.slice(0, 1);
-  await act(async () => server().notify('session/config/changed', {}));
-  await act(async () => server().reply('session/config/update', { items }));
-  expect(requests('session/config/update')).toHaveLength(2);
-  expect(requests('turn/send')).toHaveLength(2);
-});
-
 it.each(['恢复继承', '关闭开关'])('首发时正在写的设置又被改动，先落实%s再发消息', async action => {
   await sendWithOverride();
   const reset = action === '恢复继承';
@@ -526,65 +504,6 @@ it.each(['恢复继承', '关闭开关'])('首发时正在写的设置又被改�
   expect(requests('session/config/update').at(-1)).toMatchObject({ key: 'plain', value: reset ? null : false });
   await act(async () => server().reply('session/config/update', { items: [] }));
   expect(requests('turn/send')).toMatchObject([{ content: '开场' }]);
-});
-
-it.each([
-  '成功',
-  '失败',
-  '切换工作区',
-  '断线',
-  '已失败',
-  '服务退出',
-])('首发失败后换工作区再回来，重发等待设置时遇到%s', async result => {
-  const item = plainRow();
-  app = await renderApp([at(PROJECT.key), '/'], {
-    'sessions/list': lists(() => [], [], [HOME_WORKSPACE, PROJECT]),
-    'session/create': () => ({ session: summary('fresh', { place: placeIn(HOME_WORKSPACE) }) }),
-    'session/config/update': () => ({ items: [{ ...item, value: true, effective: true, source: 'session' }] }),
-  });
-  const load = () => act(async () => server().reply('session/config/layer/get', { items: [item] }));
-  await load();
-  fireEvent.click(screen.getByRole('switch', { name: '纯文字' }));
-  await act(async () => {});
-  sendText('开场');
-  await act(async () => {});
-  expect(requests('session/config/update')).toMatchObject([{ key: 'plain', value: true }]);
-  await act(async () => server().fail('turn/send', '没收下', 'unsupported'));
-  app.back();
-  await load();
-  app.forward();
-  expect(requests('session/config/layer/get')).toHaveLength(3);
-  expect(screen.queryByRole('switch', { name: '纯文字' })).toBeNull();
-  if (result === '已失败') await act(async () => server().fail('session/config/layer/get', '读取失败'));
-  if (result === '服务退出')
-    act(() => server().notify('features/changed', { features: { ...INIT.features, settings: false } }));
-  sendText('再发');
-  await act(async () => {});
-  expect(requests('turn/send')).toHaveLength(1);
-  expect(requests('session/create')).toHaveLength(1);
-  if (result === '已失败' || result === '服务退出') {
-    expect(main().getByRole('alert').textContent).toContain(result === '已失败' ? '读取失败' : '设置没取到');
-  } else if (result === '断线') {
-    await act(async () => server().drop());
-    expect(main().getByRole('alert').textContent).toContain('连接断开');
-  } else if (result === '切换工作区') {
-    app.back();
-    await act(async () => {});
-    expect(requests('turn/send')).toHaveLength(1);
-    expect(main().getByRole('alert').textContent).toContain('设置没取到');
-  } else if (result === '失败') {
-    await act(async () => server().fail('session/config/layer/get', '工作区设置不可用'));
-    expect(requests('turn/send')).toHaveLength(1);
-    expect(main().getByRole('alert').textContent).toContain('工作区设置不可用');
-    expect(input().value).toBe('再发');
-  } else {
-    await load();
-    expect(writes().slice(-2)).toMatchObject([
-      ['session/config/update', { key: 'plain', value: null }],
-      ['turn/send', { content: '再发' }],
-    ]);
-    await act(async () => server().reply('turn/send', {}));
-  }
 });
 
 const groups = row('groups', {
@@ -654,26 +573,4 @@ it('默认工作区列表晚到时，创建期间选中的设置在首发前写�
     ['session/config/update', { sessionId: 'fresh', key: 'plain', value: true }],
     ['turn/send', { content: '第一封信' }],
   ]);
-});
-
-it('重发已写过设置的会话时，工作区重取失败即保留原文，重取成功才可发送', async () => {
-  await sendWithOverride();
-  await act(async () => server().reply('session/config/update', { items: [] }));
-  await act(async () => server().fail('turn/send', '没发出'));
-  server().serve({ 'session/config/layer/get': undefined });
-  const reload = () => act(async () => server().notify('session/config/changed', {}));
-  await reload();
-  await act(async () => server().fail('session/config/layer/get', '工作区查询失败'));
-  const retry = () =>
-    act(async () => {
-      fireEvent.keyDown(input(), { key: 'Enter' });
-    });
-  await retry();
-  expect(requests('turn/send')).toHaveLength(1);
-  expect(input().value).toBe('开场');
-  expect(main().getByRole('alert').textContent).toContain('工作区查询失败');
-  await reload();
-  await act(async () => server().reply('session/config/layer/get', { items: [plainRow()] }));
-  await retry();
-  expect(requests('turn/send')).toHaveLength(2);
 });
