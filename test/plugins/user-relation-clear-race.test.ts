@@ -315,30 +315,6 @@ describe('user-relation: 清空着时来的删除照做，回报删掉的确实�
   });
 });
 
-it('user-relation: 清空着时再记一遍已有的关系，没有新东西要写：照旧交回原来那条，不报错', async () => {
-  const { app, service } = await makeService();
-  const mem = app.bind({ services }).services.use.get(memory)!;
-  const { id: fromPersonId } = await service.observePerson('onebot', 'u1');
-  const { id: toPersonId } = await service.observePerson('onebot', 'u2');
-  const event = await service.createEvent({ title: '事件一', evidence: [], sessionScope: 's1' });
-  const evidence = [{ sessionId: 's1', messageIds: ['m1'], extractedAt: 1 }];
-  const relate = () => [
-    service.addPersonPersonEdge({ fromPersonId, toPersonId, relationType: 'friend', evidence }),
-    service.addPersonEventEdge({ fromPersonId, toEventId: event.id, role: 'participant', evidence }),
-  ];
-  const known = await Promise.all(relate());
-  const [reached, release] = [deferred(), deferred()];
-  vi.spyOn(mem, 'commitMetadata').mockImplementationOnce(async () => {
-    reached.resolve();
-    await release.promise;
-  });
-  const clearing = service.clearAll({ info() {} });
-  await reached.promise;
-  expect(await Promise.all(relate())).toEqual(known);
-  release.resolve();
-  await clearing;
-});
-
 it('user-relation: 取消了的操作（如会话删掉之后还在跑的提取）里的删除不再做', async () => {
   const { service, store } = await makeService();
   await service.observePerson('onebot', 'u1');

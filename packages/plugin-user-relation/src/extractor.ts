@@ -937,8 +937,6 @@ export class RelationExtractor {
       if (written.relationType === 'is-alias-of') redirect(refToEntityId, fromId, toId);
     }
 
-    await this.service.countMentions(observed.values());
-
     const persons = observed.size;
     const edges =
       personEventEdges.length +

@@ -31,10 +31,8 @@ import {
   cosineSimilarity,
   edgeEndpoints,
   eventJaccard,
-  foldRoleEdges,
   indexNodes,
   isEvidenceFullyCovered,
-  mergeTwoEdges,
   normalizeName,
   normalizeRelationType,
   pickCanonicalByMergeScore,
@@ -92,22 +90,18 @@ describe('关系方向和层级', () => {
     return { a, b, x, y };
   }
 
-  it('同句仍是一组时节点与边也保存消息并集和提取时间，重见其中一条不加权', async () => {
+  it('同句仍是一组时也保存消息并集和提取时间，重见其中一条不加权', async () => {
     const { service, store } = await makeService();
     const person = await service.observePerson('p', 'a');
     const entity = await service.createEntity({ name: '春游', entityKind: 'topic', evidence: [] });
-    const record = async (messageIds: string[], extractedAt: number) => {
-      const evidence = [ev({ messageIds, extractedAt })];
-      await service.reinforceEntity(entity.id, { evidence });
-      return service.addPersonEntityEdge({
+    const record = (messageIds: string[], extractedAt: number) =>
+      service.addPersonEntityEdge({
         fromPersonId: person.id,
         toEntityId: entity.id,
         role: 'mentioned',
-        evidence,
+        evidence: [ev({ messageIds, extractedAt })],
       });
-    };
     const first = await record(['m1'], 1);
-    const seen = await store.getEntity(entity.id);
     await record(['m1', 'm2'], 2);
     expect((await store.getEdge(first.id))?.evidence).toEqual([ev({ messageIds: ['m1', 'm2'], extractedAt: 2 })]);
     await record(['m2'], 3);
@@ -116,8 +110,6 @@ describe('关系方向和层级', () => {
       weight: first.weight,
       lastReinforcedAt: first.lastReinforcedAt,
     });
-    const evidence = [ev({ messageIds: ['m1', 'm2'], extractedAt: 3 })];
-    expect(await store.getEntity(entity.id)).toEqual({ ...seen, evidence });
     const write = vi.spyOn(store, 'upsertEdge');
     await record(['m2'], 3);
     expect(write).not.toHaveBeenCalled();
@@ -173,52 +165,6 @@ describe('关系方向和层级', () => {
     await observe('target', { evidence: seen });
     const again = await observe('initiator', { evidence: seen });
     expect([again.id, again.evidence.length, again.weight > first.weight]).toEqual([first.id, 2, true]);
-  });
-
-  it('收录过的证据又来一遍：事件、实体与边都不加权、不计提及、不重新计时，说明与态度照新的换；没有证据的照常算又提到一次', async () => {
-    const { service, base } = await people();
-    const evidence = [ev()];
-    const event = { title: '开黑', sessionScope: 's', evidence };
-    const entity = { name: '三角洲', entityKind: 'work', evidence } as const;
-    const [a, x] = [await service.createEvent(event), await service.createEntity(entity)];
-    const link = { fromPersonId: base.fromPersonId, evidence };
-    const toEvent = { ...link, toEventId: a.id, role: 'initiator' } as const;
-    const toEntity = { fromEventId: a.id, toEntityId: x.id, relationType: 'about', evidence };
-    await service.addPersonEventEdge({ ...toEvent, description: '旧说明', sentiment: 'negative' });
-    await service.addEventEntityEdge({ ...toEntity, description: '旧说明' });
-    const before = await service.loadAll();
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 });
-    onTestFinished(() => void vi.useRealTimers());
-
-    await service.createEvent({ ...event, summary: '新说明' });
-    await service.reinforceEvent(a.id, { category: 'discussion', evidence });
-    await service.createEntity({ ...entity, summary: '新说明' });
-    await service.reinforceEntity(x.id, { aliases: ['新别名'], evidence });
-    await service.addPersonEventEdge({ ...toEvent, description: '新说明', sentiment: 'positive' });
-    // 并入发起人的参与者：发起人自己的说明与态度不换
-    await service.addPersonEventEdge({ ...toEvent, role: 'participant', description: '参与', sentiment: 'neutral' });
-    await service.addEventEntityEdge({ ...toEntity, description: '新说明' });
-    const told = { summary: '新说明' };
-    const patched = {
-      events: [{ ...before.events[0], ...told, category: 'discussion' }],
-      entities: [{ ...before.entities[0], ...told, aliases: ['新别名'] }],
-      edges: before.edges.map(e => ({
-        ...e,
-        description: '新说明',
-        ...(e.kind === 'person-event' ? { sentiment: 'positive' } : {}),
-      })),
-    };
-    expect(await service.loadAll()).toEqual({ ...before, ...patched });
-
-    await service.createEvent({ ...event, evidence: [] });
-    await service.reinforceEntity(x.id, {});
-    await service.addEventEntityEdge({ ...toEntity, evidence: [] });
-    const after = await service.loadAll();
-    const now = Date.now();
-    expect(after.events).toMatchObject([{ weight: 0.8, mentionCount: 2, lastMentionedAt: now, lastReinforcedAt: now }]);
-    expect(after.entities).toMatchObject([{ weight: 0.8, mentionCount: 2, lastMentionedAt: now }]);
-    const [strong, was] = [after, before].map(g => g.edges.find(e => e.kind === 'event-entity')!.weight);
-    expect(strong).toBeGreaterThan(was);
   });
 
   it('未填过层级时记录显式的 unknown，未填也不会抹掉已有层级', async () => {
@@ -375,7 +321,7 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
   it('昵称变了改名，记下这句的归档时间，刷新 lastSeenAt，不动提及计数；归档时间相同的照常改名', async () => {
     const { service, store } = await makeService();
     const a = await service.observePerson('onebot', 'u1', 'Alice');
-    expect(a.mentionCount).toBe(0);
+    expect(a.mentionCount).toBe(1);
 
     await new Promise(r => setTimeout(r, 2));
     await service.syncDisplayName('onebot', 'u1', 'Alicia', 5);
@@ -383,7 +329,7 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
     const after = await store.getPerson('onebot', 'u1');
     expect(after?.displayName).toBe('Alicia');
     expect(after?.nicknameSeenAt).toBe(5);
-    expect(after?.mentionCount).toBe(0); // 未递增
+    expect(after?.mentionCount).toBe(1); // 未递增
     expect(after?.firstSeenAt).toBe(a.firstSeenAt); // 保留
     expect(after?.lastSeenAt).toBeGreaterThanOrEqual(a.lastSeenAt);
     await service.syncDisplayName('onebot', 'u1', 'Alicia2', 5);
@@ -887,32 +833,6 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     ]);
   });
 
-  it('折叠时只写变了的：没并进新东西的那条原样留着，不重新起算衰减', async () => {
-    const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    const entity = await service.createEntity({ name: '莫干山', entityKind: 'place', evidence: [ev()] });
-    const folds = vi.spyOn(store, 'foldEdges');
-    const written = () => folds.mock.calls.flatMap(([kept]) => kept);
-    const seen = { fromPersonId: P, toEventId: event.id, role: 'participant' as const, evidence: evs('m1') };
-    const first = await service.addPersonEventEdge(seen);
-    await service.addPersonEventEdge(seen);
-    expect(written()).toEqual([first]);
-
-    folds.mockClear();
-    const target = legacyEventEdge(Q, event.id, 'target', 'm2');
-    await store.upsertEdge(target);
-    for (const role of ['initiator', 'participant'] as const)
-      await store.upsertEdge(legacyEventEdge(Q, event.id, role, 'm3'));
-    const at = { firstSeenAt: 1, lastReinforcedAt: 1, decayBase: 0.9, evidence: evs('m4') };
-    const ends = { kind: 'event-entity', fromEventId: event.id, toEntityId: entity.id, directed: true } as const;
-    const strong: EventEntityEdge = { ...at, ...ends, id: 'strong', relationType: 'part-of', weight: 0.8 };
-    await store.upsertEdge(strong);
-    await store.upsertEdge({ ...strong, id: 'weak', relationType: 'about', weight: 0.3 });
-    expect(await service.consolidate()).toMatchObject({ eventEdgesNormalized: 2 });
-    expect(written()).toMatchObject([{ role: 'initiator' }]);
-    expect((await store.loadAll()).edges).toEqual(expect.arrayContaining([target, strong]));
-  });
-
   it('整理：合并重复事件之后，同一事件对同一实体只留一条关系，不用等下一次整理', async () => {
     const { service, store } = await makeService();
     const entity = await service.createEntity({ name: '莫干山', entityKind: 'place', evidence: [ev()] });
@@ -1329,90 +1249,6 @@ describe('plugin-user-relation: helpers', () => {
       const cut = int(list.length);
       expect(trimEvidence([...list.slice(cut), ...trimEvidence(list.slice(0, cut))])).toEqual(kept);
     }
-  });
-
-  it('同一时刻的几条证据照给的先后留，有没有引文、引文是不是出现过都一样；裁掉的再并进来，留下的还是那几条', () => {
-    const at = (messageId: string, extractedAt: number, quote?: string) =>
-      ev({ messageIds: [messageId], extractedAt, quote });
-    const kept = [...Array.from({ length: 9 }, (_, i) => at(`m${i}`, 20 - i, `第${i}句`)), at('m9', 1, '别的')];
-    for (const cut of [at('m10', 1), at('m10', 1, '第0句')]) {
-      expect(trimEvidence([...kept, cut])).toEqual(kept);
-    }
-  });
-
-  const roleEdge = (id: string, weight: number, evidence: EvidenceRef[]): PersonEntityEdge => ({
-    id,
-    kind: 'person-entity',
-    fromPersonId: 'onebot:10000',
-    toEntityId: 'en1',
-    role: 'owner',
-    weight,
-    firstSeenAt: 1,
-    lastReinforcedAt: 1,
-    evidence,
-  });
-
-  it('两条边并成一条：证据多出新的，权重按强化累加；没有多出的，取大的', () => {
-    const [first, second] = [ev({ messageIds: ['m1'] }), ev({ messageIds: ['m2'] })];
-    const weight = (kept: EvidenceRef[], incoming: EvidenceRef[]) =>
-      mergeTwoEdges(roleEdge('e1', 0.4, kept), roleEdge('e2', 0.5, incoming)).weight;
-    expect(weight([first], [second])).toBeCloseTo(0.7);
-    expect(weight([], [second])).toBeCloseTo(0.7);
-    expect(weight([first, second], [second])).toBe(0.5);
-    expect(weight([first], [])).toBe(0.5);
-    expect(weight([], [])).toBe(0.5);
-  });
-
-  it('两条边并成一条：消息都已在留下的某一条里的不算多出新的、也不另存；只有一部分在的、留下的还没满十条的，都算', () => {
-    const at = (extractedAt: number, ...messageIds: string[]) =>
-      ev({ messageIds, extractedAt, quote: `<${messageIds.join('、')}>` });
-    const merge = (kept: EvidenceRef[], incoming: EvidenceRef[]) => {
-      const { weight, evidence } = mergeTwoEdges(roleEdge('e1', 0.4, kept), roleEdge('e2', 0.5, incoming));
-      return { weight: Number(weight.toFixed(9)), evidence };
-    };
-    const whole = at(3, 'm1', 'm2');
-    expect(merge([whole], [at(3, 'm2')])).toEqual({ weight: 0.5, evidence: [whole] });
-    expect(merge([whole], [at(1, 'm2', 'm3')])).toEqual({ weight: 0.7, evidence: [whole, at(1, 'm2', 'm3')] });
-    const ten = Array.from({ length: 10 }, (_, i) => at(20 - i, `n${i}`));
-    expect(merge(ten.slice(0, 9), [at(1, 'm2')])).toEqual({ weight: 0.7, evidence: [...ten.slice(0, 9), at(1, 'm2')] });
-    expect(merge(ten, [at(1, 'm2')])).toEqual({ weight: 0.5, evidence: ten });
-  });
-
-  it('两条边并成一条：时间取较新的，基准照各自首次衰减之前的权重算，此刻的权重照较新那条衰减到的比例算', () => {
-    const [first, second] = [ev({ messageIds: ['m1'] }), ev({ messageIds: ['m2'] })];
-    const decayed = (edge: PersonEntityEdge) => ({ ...edge, weight: edge.weight / 4, decayBase: edge.weight });
-    for (const [evidence, base] of [
-      [[first], 0.8],
-      [[second], 0.88],
-    ] as const) {
-      const [kept, gone] = [
-        roleEdge('e1', 0.4, [first]),
-        { ...roleEdge('e2', 0.8, [...evidence]), lastReinforcedAt: 5 },
-      ];
-      for (const older of [kept, decayed(kept)]) {
-        const fresh = mergeTwoEdges(older, gone);
-        expect(fresh).toMatchObject({ weight: base, lastReinforcedAt: 5 });
-        expect(fresh.decayBase).toBeUndefined();
-        expect(mergeTwoEdges(older, decayed(gone))).toEqual({
-          ...fresh,
-          weight: expect.closeTo(base / 4, 9),
-          decayBase: base,
-        });
-      }
-    }
-  });
-
-  it('同一角色的三条边并成一条，写下它之后没删成那两条的，再并一遍还是它', () => {
-    const at = (messageIds: string[], extractedAt: number, quote = '同一句') => ev({ messageIds, extractedAt, quote });
-    const newer = Array.from({ length: 9 }, (_, i) => at([`n${i}`], 20 - i, `第${i}句`));
-    const stored = [
-      roleEdge('e1', 0.5, [...newer, at(['m3'], 11)]),
-      roleEdge('e2', 0.5, [at(['m0', 'm1'], 1)]),
-      roleEdge('e3', 0.5, [at(['m1', 'm3'], 2)]),
-    ];
-    const { kept, absorbed } = foldRoleEdges(stored);
-    expect(absorbed.map(e => e.id)).toEqual(['e2', 'e3']);
-    for (const left of [absorbed, absorbed.slice(1)]) expect(foldRoleEdges([...kept, ...left]).kept).toEqual(kept);
   });
 
   it('normalizeRelationType 只做大小写与空白规整，不改词义', () => {

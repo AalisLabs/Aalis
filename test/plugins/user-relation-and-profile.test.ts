@@ -112,8 +112,7 @@ it('同一实体在两个会话同时首次出现只能建一个节点', async (
 });
 it('并发记录同一个人的两次提及不能互相覆盖', async () => {
   const { service } = await setup();
-  const u = await service.observePerson('p', 'u');
-  await Promise.all([service.countMentions([u]), service.countMentions([u])]);
+  await Promise.all([service.observePerson('p', 'u'), service.observePerson('p', 'u')]);
   expect((await service.loadAll()).persons[0].mentionCount).toBe(2);
 });
 it('衰减与单节点删除并发不能复活节点', async () => {
@@ -166,7 +165,7 @@ it('提取期间同一账号重新建档，迟到的人际边不能写入新档'
   const target = await service.observePerson('p', 'v');
   await store.upsertPerson({ ...target, firstSeenAt: 1 });
   await extract();
-  expect(await service.loadAll()).toMatchObject({ persons: [{ displayName: '新档', mentionCount: 0 }], edges: [] });
+  expect(await service.loadAll()).toMatchObject({ persons: [{ displayName: '新档', mentionCount: 1 }], edges: [] });
 });
 
 it('别处的事件编号只在本会话另建，仍可强化全局事件与跨会话实体', async () => {
@@ -537,13 +536,13 @@ it('扩大提取窗口时切换记忆库，补读与事件写入都留在原库'
 it('关系图读改写中途换记忆提供者不能把原库的名字写入新库', async () => {
   const a = await setup(),
     b = await setup();
-  const u = await a.service.observePerson('p', 'u', '原库称呼');
+  await a.service.observePerson('p', 'u', '原库称呼');
   await b.service.observePerson('p', 'u', '新库称呼');
   const original = new RelationStore(fixedRef(a.host.memory.list()[0].use), silentLogger());
-  const updating = a.service.countMentions([u]);
+  const updating = a.service.observePerson('p', 'u');
   a.host.provide.use(memory, b.host.memory.list()[0].use, { priority: 100 });
   await updating;
-  expect((await original.loadAll()).persons[0]).toMatchObject({ displayName: '原库称呼', mentionCount: 1 });
+  expect((await original.loadAll()).persons[0]).toMatchObject({ displayName: '原库称呼', mentionCount: 2 });
   expect((await b.service.loadAll()).persons[0].displayName).toBe('新库称呼');
 });
 it('达到证据条数上限后新证据仍应触发重新核验', async () => {

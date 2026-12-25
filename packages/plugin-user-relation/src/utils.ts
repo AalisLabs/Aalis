@@ -126,11 +126,6 @@ export function foldRoleEdges<E extends RoleEdge>(
     const others = group.filter(e => e !== keeper);
     let merged = keeper.role === role ? keeper : ({ ...keeper, role } as E);
     for (const e of others) merged = { ...mergeTwoEdges(merged, e), sentiment: merged.sentiment ?? e.sentiment };
-    // 几条的证据放在一起裁：并好的那条与其中几条再并一遍时，留下的还是这几条证据
-    if (others.length > 1) {
-      const incoming = others.flatMap(e => e.evidence);
-      merged = { ...merged, evidence: mergeEvidence(keeper.evidence, incoming) };
-    }
     kept.push(merged);
     absorbed.push(...others);
   }
@@ -324,125 +319,61 @@ export function effectiveWeight(
 /** 证据条数：最多按 EVIDENCE_SLOTS 算，来源会话多、留下的超过它时，算分与显示不随会话数上涨 */
 export const countEvidence = (list: readonly unknown[]) => Math.min(list.length, EVIDENCE_SLOTS);
 
-/** 每条记录保留的 evidence：同 key 去重，按 extractedAt 从新到旧留最新的 EVIDENCE_SLOTS 条，另留每个来源会话最新的一条（按来源
- *  会话取图时，别处再提多少次，本会话提过的也不会一条不剩）。按 extractedAt 从新到旧排。
- *  去重双键：
- *    1) `sessionId|sorted(messageIds).join(',')` — 精确判同：同会话同批 messageIds 视为重复。
- *    2) 内容合并：同 sessionId + 同 quote 且 messageIds **存在交集** → 合并为一条
- *       （messageIds 取并集，extractedAt 取较新者）。这覆盖「滑动窗口对同句重复抽取」场景，
- *       但不会把完全不相交的同句条目（可能是不同时段不同人重复说）错误合并。
+/**
+ * 每条记录保留的证据：同一会话同一句引文、消息有交叠的并成一条（消息编号取并集，时间取较新），同一批消息的算一条；从新到旧留最新的
+ * EVIDENCE_SLOTS 条，另留每个来源会话最新的一条（按来源会话取图时，别处再提多少次，本会话提过的也不会一条不剩）
  */
 export function trimEvidence(list: readonly EvidenceRef[]): EvidenceRef[] {
-  // 1) 按 sessionId|quote 分桶，桶内按 messageIds 是否相交进行合并。桶里的是拷贝，合并时改它们
-  type Merging = { -readonly [K in keyof EvidenceRef]: EvidenceRef[K] };
-  const buckets = new Map<string, Merging[]>(); // key = sessionId|q:quote
-  // 合并后的各条，按在 list 里头一次出现的先后：同一时刻的先留在前的，留下的与裁掉的再裁一遍还是这几条
-  const merges = new Set<EvidenceRef>();
+  const merged: EvidenceRef[] = [];
   for (const e of list) {
-    const qk = quoteKey(e);
-    if (!qk) {
-      merges.add(e); // 无 quote → 不参与内容合并，仅走 evidenceKey 兜底
+    const same = merged.filter(m => sameQuote(m, e));
+    if (!same.length) {
+      merged.push(e);
       continue;
     }
-    const arr = buckets.get(qk) ?? [];
-    if (!arr.length) buckets.set(qk, arr);
-    // 桶内各组已经两两不交。新证据可能同时连通多组，保留最先命中的位置。
-    const ids = new Set(e.messageIds);
-    let merged: Merging | undefined;
-    for (let i = 0; i < arr.length; i++) {
-      const cur = arr[i];
-      if (!cur.messageIds.some(id => ids.has(id))) continue;
-      if (!merged) merged = cur;
-      else {
-        arr.splice(i--, 1);
-        merges.delete(cur);
-      }
-      for (const id of cur.messageIds) ids.add(id);
-      merged.extractedAt = Math.max(merged.extractedAt, cur.extractedAt, e.extractedAt);
-    }
-    if (merged) merged.messageIds = [...ids];
-    else {
-      const copy = { ...e, messageIds: [...ids] };
-      arr.push(copy);
-      merges.add(copy);
-    }
+    const group = [...same, e];
+    merged[merged.indexOf(same[0])] = {
+      ...same[0],
+      messageIds: [...new Set(group.flatMap(m => m.messageIds))],
+      extractedAt: Math.max(...group.map(m => m.extractedAt)),
+    };
+    for (const m of same.slice(1)) merged.splice(merged.indexOf(m), 1);
   }
-  // 2) 合并后做 messageIds-key 兜底去重并截断
-  const sorted = [...merges].sort((a, b) => b.extractedAt - a.extractedAt);
-  const seen = new Set<string>();
+  const kept = new Map<string, EvidenceRef>();
   const sessions = new Set<string>();
-  const kept: EvidenceRef[] = [];
-  for (const e of sorted) {
-    const k = evidenceKey(e);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    if (kept.length < EVIDENCE_SLOTS || !sessions.has(e.sessionId)) kept.push(e);
+  for (const e of merged.sort((a, b) => b.extractedAt - a.extractedAt)) {
+    const key = evidenceKey(e);
+    if (kept.has(key) || (kept.size >= EVIDENCE_SLOTS && sessions.has(e.sessionId))) continue;
+    kept.set(key, e);
     sessions.add(e.sessionId);
   }
-  return kept;
+  return [...kept.values()];
 }
 
-/**
- * 把被并的证据并进留下的一方，一起裁；两边都是裁过的。被并的每一条，引的消息都已在留下的同一会话某一条里、又不比它新，或加进来也会被
- * 裁掉的，留下的原样不动。
- *
- * 并好的再并一遍因此什么都不变：当初一起裁时，被并的每一条都归到了某一条（合进引文相同的，或按消息去重；它的消息都在那一条里，也不比
- * 那一条新）。那一条留下了，是前一种；那一条被裁掉了，留下的里就有 EVIDENCE_SLOTS 条不比它旧、同一会话也有一条不比它旧，引文相同的又都
- * 与它没有共同的消息（有的话当初就并在一起了），是后一种
- */
-export function mergeEvidence(kept: readonly EvidenceRef[], incoming: readonly EvidenceRef[]): readonly EvidenceRef[] {
-  const oldest = kept[EVIDENCE_SLOTS - 1]?.extractedAt ?? Number.NEGATIVE_INFINITY;
-  const present = (e: EvidenceRef) => {
-    const quote = quoteKey(e);
-    const newer = kept.filter(k => k.sessionId === e.sessionId && k.extractedAt >= e.extractedAt);
-    const joins = (k: EvidenceRef) => quoteKey(k) === quote && k.messageIds.some(id => e.messageIds.includes(id));
-    return (
-      newer.some(k => e.messageIds.every(id => k.messageIds.includes(id))) ||
-      (oldest >= e.extractedAt && newer.length > 0 && !(quote && kept.some(joins)))
-    );
-  };
-  return incoming.every(present) ? kept : trimEvidence([...kept, ...incoming]);
-}
-
-/** 两条 evidence 是否识别为「同一条」（来自同会话 + 同批 messageIds）。 */
+/** 认同一条证据的键：来源会话与那批消息 */
 export function evidenceKey(e: EvidenceRef): string {
   return `${e.sessionId}|${[...e.messageIds].sort().join(',')}`;
 }
 
-/** quote 归一化去重键：仅当 quote 存在且非空时返回 `${sessionId}|q:${stripped}`；否则返回 undefined。 */
-function quoteKey(e: EvidenceRef): string | undefined {
-  const normalized = e.quote?.replace(/\s+/g, '').toLowerCase();
-  if (!normalized) return undefined;
-  return `${e.sessionId}|q:${normalized}`;
+/** 同一会话里的同一句引文，引的消息有交叠：窗口不同时，模型给同一句话写的消息编号不一定相同 */
+function sameQuote(a: EvidenceRef, b: EvidenceRef): boolean {
+  const quote = normalizedQuote(a);
+  return (
+    quote !== '' &&
+    quote === normalizedQuote(b) &&
+    a.sessionId === b.sessionId &&
+    a.messageIds.some(id => b.messageIds.includes(id))
+  );
 }
 
-/** incoming 是否被 existing 完全覆盖（同一批消息已记过）。
- *  成立时调用方可跳过 reinforce，避免同事实被重复计权。
- *  双键判定：
- *   - 精确：incoming.evidenceKey ∈ existing.evidenceKey
- *   - 内容：存在同 sessionId+quote 的 existing 条目，且 messageIds 有交集
- *  incoming 为空时返回 false（保留原有「无 evidence 仍允许动作」语义）。
- */
+const normalizedQuote = ({ quote = '' }: EvidenceRef) => quote.replace(/\s+/g, '').toLowerCase();
+
+/** 给的证据是不是都已记过：都记过的不再强化，同一条消息由提取与工具各写一次时只算一次。没给证据的不算记过 */
 export function isEvidenceFullyCovered(incoming: readonly EvidenceRef[], existing: readonly EvidenceRef[]): boolean {
-  if (incoming.length === 0) return false;
-  const evKeys = new Set(existing.map(evidenceKey));
-  const byQuote = new Map<string, EvidenceRef[]>();
-  for (const e of existing) {
-    const qk = quoteKey(e);
-    if (!qk) continue;
-    const arr = byQuote.get(qk);
-    if (arr) arr.push(e);
-    else byQuote.set(qk, [e]);
-  }
-  return incoming.every(e => {
-    if (evKeys.has(evidenceKey(e))) return true;
-    const qk = quoteKey(e);
-    if (!qk) return false;
-    const peers = byQuote.get(qk);
-    if (!peers) return false;
-    const ids = new Set(e.messageIds);
-    return peers.some(p => p.messageIds.some(id => ids.has(id)));
-  });
+  const known = new Set(existing.map(evidenceKey));
+  return (
+    incoming.length > 0 && incoming.every(e => known.has(evidenceKey(e)) || existing.some(other => sameQuote(other, e)))
+  );
 }
 
 /** 关系类型只做格式规整（去首尾空白、小写、空白转指定分隔符），不改词义：模型写的自创词原样保存 */
@@ -705,30 +636,16 @@ export function findEdge<T extends RelationIdentity>(snap: RelationGraphSnapshot
   );
 }
 
-/**
- * 合并两条边（同 dedupKey 的，或并到同一角色的角色边）：保留 keeper.id，合并 evidence、时间取较新。weight 在证据多出新的时按强化累加，
- * 没有多出时取大的：已经并过、还没删掉的那条再并一遍不再累加。时间不重新起算，累加的是两条衰减之前的权重；较新的那条写回过衰减的，
- * 并好的照它衰减到的比例算出此刻的权重，累加出的那个留作基准，与并好之后再写回一遍得到的相同
- */
+/** 合并两条边（同 dedupKey 的，或并到同一角色的角色边）：保留 keeper 的 id 与说明，证据并在一起，权重按强化累加，时间取较新 */
 export function mergeTwoEdges<T extends RelationEdge>(keeper: T, incoming: T): T {
-  const evidence = mergeEvidence(keeper.evidence, incoming.evidence);
-  const known = new Set(keeper.evidence.map(evidenceKey));
-  const [kept, added] = [keeper, incoming].map(e => e.decayBase ?? e.weight);
-  const base = evidence.every(e => known.has(evidenceKey(e)))
-    ? Math.max(kept, added)
-    : clamp01(reinforceWeight(kept, added));
-  const newer = incoming.lastReinforcedAt > keeper.lastReinforcedAt ? incoming : keeper;
-  const faded = newer.decayBase && newer.weight * (base / newer.decayBase);
-  const firstSeenAt = Math.min(keeper.firstSeenAt, incoming.firstSeenAt);
-  const description = keeper.description ?? incoming.description;
   return {
     ...keeper,
-    weight: faded ?? base,
-    decayBase: newer.decayBase && base,
-    lastReinforcedAt: newer.lastReinforcedAt,
-    firstSeenAt,
-    description,
-    evidence,
+    weight: clamp01(reinforceWeight(keeper.weight, incoming.weight)),
+    decayBase: undefined,
+    lastReinforcedAt: Math.max(keeper.lastReinforcedAt, incoming.lastReinforcedAt),
+    firstSeenAt: Math.min(keeper.firstSeenAt, incoming.firstSeenAt),
+    description: keeper.description ?? incoming.description,
+    evidence: trimEvidence([...keeper.evidence, ...incoming.evidence]),
   } as T;
 }
 

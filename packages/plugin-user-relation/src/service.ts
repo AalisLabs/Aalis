@@ -89,7 +89,6 @@ import {
   isEvidenceFullyCovered,
   isTwoWay,
   mergeAliases,
-  mergeEvidence,
   mergeTwoEdges,
   type NodeKind,
   nearestFirst,
@@ -224,34 +223,28 @@ function restartDecay(lastReinforcedAt = Date.now()) {
   return { lastReinforcedAt, decayBase: undefined };
 }
 
+/** 又提到一条已有的关系：给的证据都已记过时不再强化 */
 function reinforcedFields(edge: RelationEdge, input: EdgeObservation) {
   const incoming = input.evidence ?? [];
-  const evidence = trimEvidence([...incoming, ...edge.evidence]);
-  const description = trimDescription(input.description) ?? edge.description;
-  if (isEvidenceFullyCovered(incoming, edge.evidence)) {
-    // 收录过的证据又来一遍（同一批话再提取一次），不重复强化。说明照新的换，同句证据也可能补充消息编号或提取时间，有变化才写。
-    const changed = description !== edge.description || !isDeepStrictEqual(evidence, edge.evidence);
-    return changed ? { description, evidence } : undefined;
-  }
   return {
-    weight: clamp01(reinforceWeight(edge.weight, input.weight ?? 0.1)),
-    ...restartDecay(),
-    description,
-    evidence,
+    ...(!isEvidenceFullyCovered(incoming, edge.evidence) && {
+      weight: clamp01(reinforceWeight(edge.weight, input.weight ?? 0.1)),
+      ...restartDecay(),
+    }),
+    description: trimDescription(input.description) ?? edge.description,
+    evidence: trimEvidence([...incoming, ...edge.evidence]),
   };
 }
 
-// 又提到一次。收录过的证据又来一遍（同一批话再提取一次）不算，与边同一规矩。
+/** 又提到一个已有的事件或实体 */
 function reinforceNode(node: EventNode | EntityNode, incoming: readonly EvidenceRef[]) {
-  const evidence = trimEvidence([...incoming, ...node.evidence]);
-  if (isEvidenceFullyCovered(incoming, node.evidence)) return { evidence };
   const now = Date.now();
   return {
     weight: clamp01(node.weight + 0.3),
     ...restartDecay(now),
     lastMentionedAt: now,
     mentionCount: node.mentionCount + 1,
-    evidence,
+    evidence: trimEvidence([...incoming, ...node.evidence]),
   };
 }
 
@@ -619,9 +612,8 @@ export class RelationService {
   // ----- Person -----
 
   /**
-   * 提取写这个人的边之前先有他的节点：图里没有的新建，提及先不计（见 countMentions）。还没有名字的人写上 displayName，连同它取自的
-   * 那一句的时间戳 nicknameSeenAt（名字取自他自己说的一句时才给，见 PersonNode.nicknameSeenAt）；已有名字的不改名字，也不动
-   * nicknameSeenAt
+   * 提到一个人：图里没有的新建，有的计一次提及。还没有名字的人写上 displayName，连同它取自的那一句的时间戳 nicknameSeenAt（名字取自
+   * 他自己说的一句时才给，见 PersonNode.nicknameSeenAt）；已有名字的不改名字，也不动 nicknameSeenAt
    */
   @graphWrite
   async observePerson(
@@ -632,36 +624,15 @@ export class RelationService {
   ): Promise<PersonNode> {
     const now = Date.now();
     const existing = await this.store.getPerson(platform, userId);
-    const named = !existing?.displayName && displayName ? { displayName, nicknameSeenAt } : undefined;
-    if (existing && !named) return existing;
     const node: PersonNode = {
-      ...(existing ?? {
-        id: identityKey(platform, userId),
-        platform,
-        userId,
-        firstSeenAt: now,
-        lastSeenAt: now,
-        lastMentionedAt: now,
-        mentionCount: 0,
-      }),
-      ...named,
+      ...(existing ?? { id: identityKey(platform, userId), platform, userId, firstSeenAt: now }),
+      ...(!existing?.displayName && displayName ? { displayName, nicknameSeenAt } : undefined),
+      lastSeenAt: now,
+      lastMentionedAt: now,
+      mentionCount: (existing?.mentionCount ?? 0) + 1,
     };
     await this.store.upsertPerson(node);
     return node;
-  }
-
-  /**
-   * 一批提取写完了，给这批提到的人各计一次提及。提及没有证据可认，所以放在一批的最后、一次提交：前面断了的，下一批重来时还没计过
-   */
-  @graphWrite
-  async countMentions(people: Iterable<Pick<PersonNode, 'platform' | 'userId'>>): Promise<void> {
-    const now = Date.now();
-    const persons: PersonNode[] = [];
-    for (const { platform, userId } of people) {
-      const node = await this.store.getPerson(platform, userId);
-      if (node) persons.push({ ...node, lastSeenAt: now, lastMentionedAt: now, mentionCount: node.mentionCount + 1 });
-    }
-    await this.store.upsertBatch({ persons });
   }
 
   /**
@@ -944,8 +915,6 @@ export class RelationService {
     const role = roleOwner(kind, input.role, roles);
     const own = input.role === role;
     const target = kept.find(e => e.role === role);
-    // 并进哪个角色看当时有哪些角色，并过之后可能又有了更强的：证据已收在别的角色那条上的是又来一遍，什么都不变，不另记进更强的那条
-    const repeated = !own && kept.some(e => e !== target && isEvidenceFullyCovered(input.evidence ?? [], e.evidence));
     let written: E;
     if (!target) {
       const now = Date.now();
@@ -958,22 +927,13 @@ export class RelationService {
         lastReinforcedAt: now,
         evidence: trimEvidence(input.evidence ?? []),
       });
-    } else if (repeated) written = target;
-    else {
+    } else {
       // 并入更强的角色时，那条自己的说明与态度不换，缺的才补上
       const description = own || !target.description ? input.description : undefined;
-      const fields = reinforcedFields(target, { ...input, description });
       const sentiment = own ? (input.sentiment ?? target.sentiment) : (target.sentiment ?? input.sentiment);
-      written = fields || sentiment !== target.sentiment ? { ...target, sentiment, ...fields } : target;
+      written = { ...target, sentiment, ...reinforcedFields(target, { ...input, description }) };
     }
-    // 折好的先落库，再写这一次的：一起写又停在删并掉的之前，新证据可能把留下的两条连成一条、空出位置，再折时当初裁掉的又算新的
-    if (absorbed.length)
-      await this.store.foldEdges(
-        kept.filter(e => !sameLink.includes(e)),
-        absorbed,
-      );
-    const stored = absorbed.length ? kept : sameLink;
-    if (!stored.includes(written)) await this.store.foldEdges([written], []);
+    await this.store.foldEdges([...kept.filter(e => e !== target && !sameLink.includes(e)), written], absorbed);
     return written;
   }
 
@@ -997,10 +957,7 @@ export class RelationService {
       const [keep, ...absorbed] = link.sort(
         (a, b) => strength(b) - strength(a) || b.weight - a.weight || (a.id < b.id ? -1 : 1),
       );
-      const evidence = mergeEvidence(
-        keep.evidence,
-        absorbed.flatMap(e => e.evidence),
-      );
+      const evidence = trimEvidence(link.flatMap(e => e.evidence));
       const weight = Math.max(...link.map(e => e.weight));
       const changed = !isDeepStrictEqual(evidence, keep.evidence) || weight !== keep.weight;
       await this.store.foldEdges(changed ? [{ ...keep, evidence, weight, ...restartDecay() }] : [], absorbed);
@@ -1023,9 +980,8 @@ export class RelationService {
     layer?: Pick<PersonPersonEdge, 'hierarchy'>,
     superseded: readonly RelationEdge[] = [],
   ): Promise<E> {
-    const fields = reinforcedFields(existing, input);
-    const updated = fields || layer ? { ...existing, ...fields, ...layer } : existing;
-    await this.store.foldEdges(updated === existing ? [] : [updated], superseded);
+    const updated = { ...existing, ...reinforcedFields(existing, input), ...layer };
+    await this.store.foldEdges([updated], superseded);
     return updated;
   }
 
@@ -3512,7 +3468,7 @@ export class RelationService {
     }
 
     // 节点名称与证据都迁入主节点，按来源会话读图仍能找到迁移后的边。
-    const evidence = mergeEvidence(pair.canonical.evidence, pair.alias.evidence);
+    const evidence = trimEvidence([...pair.canonical.evidence, ...pair.alias.evidence]);
     if (pair.kind === 'entity') {
       const { alias, canonical } = pair;
       const aliases = mergeAliases(canonical.aliases, alias.aliases, canonical.name, alias.name);
