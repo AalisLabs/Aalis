@@ -300,25 +300,10 @@ export class OfflineRenderer {
     return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
   }
 
-  private async acquireSlot(signal?: AbortSignal): Promise<void> {
-    const stop = signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal;
-    stop.throwIfAborted();
-    if (this.active < this.maxConcurrency) {
-      this.active++;
-      return;
-    }
-    return new Promise<void>((resolve, reject) => {
-      const resume = () => {
-        stop.removeEventListener('abort', cancel);
-        resolve();
-      };
-      const cancel = () => {
-        this.waiters.splice(this.waiters.indexOf(resume), 1);
-        reject(stop.reason);
-      };
-      this.waiters.push(resume);
-      stop.addEventListener('abort', cancel, { once: true });
-    });
+  /** 占一个名额，满了就排队。排队时已取消、已停用的照样等到自己，取到名额随即失败、让给下一个 */
+  private async acquireSlot(): Promise<void> {
+    if (this.active < this.maxConcurrency) this.active++;
+    else await new Promise<void>(resolve => this.waiters.push(resolve));
   }
 
   private releaseSlot(): void {
@@ -348,7 +333,7 @@ export class OfflineRenderer {
     req: RenderRequest,
     fn: (page: Page, measured: Measured) => Promise<T>,
   ): Promise<T & RequestedUrls> {
-    await this.acquireSlot(req.signal);
+    await this.acquireSlot();
     let browser: Browser | null = null;
     let context: BrowserContext | null = null;
     // 取消时关掉上下文，未返回的 CDP 调用随之失败

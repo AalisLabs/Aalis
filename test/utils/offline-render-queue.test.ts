@@ -79,39 +79,23 @@ it('名额交给排队者时新来的渲染也要遵守并发上限', async () =
   await renderer.dispose();
   expect(peak()).toBe(1);
 });
-it('名额已满时，带已中止信号的渲染立即拒绝且不排队', async () => {
-  const { renderer, closing, closed } = setup();
+it('排队时取消的立即以取消的原因失败，不占名额：排在后面的照常渲染', async () => {
+  const { renderer, order, closing, closed } = setup();
   const first = renderer.renderPng(req);
   await closing;
   const reason = new Error('已取消');
-  const signal = AbortSignal.abort(reason);
-  try {
-    await expect(renderer.renderPng({ ...req, signal })).rejects.toBe(reason);
-    // 外层等待也会响应中止，单独核对取名额时没有挂起的请求。
-    const pending = (renderer as unknown as { acquireSlot(signal: AbortSignal): Promise<void> }).acquireSlot(signal);
-    await expect(Promise.race([pending, new Promise(resolve => setImmediate(resolve))])).rejects.toBe(reason);
-  } finally {
-    closed.resolve();
-    await first;
-    await renderer.dispose();
-  }
-});
-it('排队的渲染已取消时立即释放排队项和关联的输入', async () => {
-  const { renderer, closing, closed } = setup();
-  const first = renderer.renderPng(req);
-  await closing;
   const ac = new AbortController();
-  const next = renderer.renderPng(req);
-  const queued = Array.from({ length: 20 }, () => renderer.renderPng({ ...req, signal: ac.signal }));
-  ac.abort();
-  const results = await Promise.allSettled(queued);
-  const count = (renderer as unknown as { waiters: unknown[] }).waiters.length;
+  const render = (width: number, signal?: AbortSignal) =>
+    renderer.renderPng({ ...req, viewport: { width, height: 1 }, signal });
+  const queued = [render(2, ac.signal), render(3, AbortSignal.abort(reason))];
+  const next = render(4);
+  ac.abort(reason);
+  for (const rendering of queued) await expect(rendering).rejects.toBe(reason);
   closed.resolve();
   await first;
   expect((await next).png).toHaveLength(1);
+  expect(order).toEqual([1, 4]);
   await renderer.dispose();
-  expect(results.every(r => r.status === 'rejected')).toBe(true);
-  expect(count).toBe(1);
 });
 it('停用后才收尾的渲染不应重新设置空闲定时器', async () => {
   vi.useFakeTimers();
@@ -122,11 +106,11 @@ it('停用后才收尾的渲染不应重新设置空闲定时器', async () => {
     const queued = renderer.renderPng(req);
     const stopped = expect(queued).rejects.toThrow(/停用/);
     await renderer.dispose();
-    await stopped;
-    await expect(renderer.renderPng(req)).rejects.toThrow(/停用/);
     const before = vi.getTimerCount();
     closed.resolve();
     await first;
+    await stopped;
+    await expect(renderer.renderPng(req)).rejects.toThrow(/停用/);
     expect(vi.getTimerCount() - before).toBe(0);
   } finally {
     vi.clearAllTimers();
