@@ -31,13 +31,12 @@ import {
   itemAt,
   listFiles,
   listFolders,
-  MAX_YAML_CHARS,
   moveWithin,
-  parseYaml,
   projectDirs,
   readWithin,
   removeWithin,
 } from '@aalis/util-content-dirs';
+import { MAX_YAML_CHARS, parseYaml } from '@aalis/util-yaml';
 import { stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';
 

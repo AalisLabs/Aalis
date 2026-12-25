@@ -69,10 +69,10 @@ const WEB_GLOBALS = [
   'structuredClone',
 ];
 
-/** 内核、core 与同样只用标准 JS 的包之外的依赖。仓外的加一个之前，确认它自己也不用 Node；仓内的是欠账，只减不增 */
+/** 内核、core 与同样只用标准 JS 的包之外的依赖。加一个之前，确认它自己也不用 Node */
 const OTHER_DEPENDENCIES: Record<string, string[]> = {
   'api-session-protocol': ['zod'],
-  'api-skills': ['@aalis/util-content-dirs'],
+  'util-yaml': ['yaml'],
 };
 
 const OPTIONS = { ...compilerOptions(), noEmit: false, emitDeclarationOnly: true, declarationMap: false };

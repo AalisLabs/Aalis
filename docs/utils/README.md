@@ -16,5 +16,6 @@
 | `util-cron`（无单独页面） | Cron 表达式解析与匹配（POSIX 5 字段 + `@` 别名 + `@every` 间隔）：`validateCronExpr`/`matchesCron`/`parseEverySeconds` 等。消费者：cron-engine、scheduler、工作流；`api-cron-engine` 只转发其类型。 |
 | `util-dep-spec`（无单独页面） | npm 依赖声明的来源分档、semver 版本序比较与版本号的成熟度：`classifyDepSpec`/`isRegistryDep`/`compareVersions`/`isUpgrade`/`versionMaturity`。消费者：package-manager、webui-server 的市场路由、create-aalis。 |
 | [util-write-chain](util-write-chain.md) | 整份写盘的写链：`createWriteChain({ write, onError })` 交回 `request`（一次一个，写着时再要的并成一次，快照在开始写时取）/`refuse`（读不懂原文件时拒写）/`refused`/`flushed`（拆卸时等写完，不抛）；写失败交给 `onError`，之后照常写。消费者：scheduler、subagent 的工作流、authority、flow-control、tools、media 的描述缓存、vectorstore-flat。 |
+| [util-yaml](util-yaml.md) | 解析可能是别人写的 YAML：`parseYaml`（只收普通的键值，会把进程占住的写法先拦下，写坏的写明第几行第几列）/`MAX_YAML_CHARS`（解析之前按它拦长短）/`splitFrontmatter`（拆开带文件头的文本）。消费者：api-skills、custom-skills、custom-tools、subagent。 |
 
 > 其它入口：[概念层](../concepts/README.md)、[服务契约层](../services/README.md)、[脚手架上手](../guide/scaffolding.md)、[插件作者隐式契约指南](../plugin-author-guide.md)

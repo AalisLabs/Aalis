@@ -30,13 +30,12 @@ import {
   isNotFound,
   itemAt,
   listFolders,
-  MAX_YAML_CHARS,
   moveWithin,
   projectDirs,
   readWithin,
   removeWithin,
-  splitFrontmatter,
 } from '@aalis/util-content-dirs';
+import { MAX_YAML_CHARS, splitFrontmatter } from '@aalis/util-yaml';
 import { stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';
 

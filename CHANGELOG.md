@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- 新包 @aalis/util-yaml：解析可能是别人写的 YAML（`parseYaml`、`MAX_YAML_CHARS`）与拆 Markdown 的文件头（`splitFrontmatter`），只处理文字，不碰文件。
 - @aalis/plugin-tools、@aalis/plugin-agent：工具的结果太长、只给了她一部分的，全文留在记忆里，结果开头写明怎么取：她用 `background_output` 取任意一段（`after` 填负数从末尾往回数），或用 `find` 按字找。后台任务的输出与结果同样留着，重启之后照样取得到，进程被强制结束的至多少最后一秒的输出。一次调用留最近约 800 万字。重启时还在跑的算最近结束的；原先按最后一次输出的时刻算，起得早、很久没有输出的当成最旧的从列表里挤掉。清空消息历史与删会话时一并清掉。原先前台调用截掉的部分取不回来；后台任务的输出只留末尾 64 KiB，重启就没了。记忆服务在时，会话里有别的工具就给她 `background_output`，不要的在会话的工具页单独关掉。同一轮里较早的工具结果压成一行摘要时，写着怎么取的那一句整段留着，后面照旧留 100 字。
 - @aalis/plugin-tool-system、@aalis/plugin-custom-tools、@aalis/api-sandbox：命令的输出太长时给开头与末尾，中间写明略去多少字。原先只给开头，写在末尾的报错与汇总她看不到。`maxOutputSize` 改为按字数算，原先按字节算。
 - @aalis/api-tools（破坏性）：`BackgroundTaskService.output` 改为返回 Promise；`ToolService` 加 `keepResult`，自己实现工具注册表的要补上；调用上下文加 `keep`，结果只给得出一部分的工具用它留下写进 `output` 的全文。
@@ -64,7 +65,7 @@
 - @aalis/plugin-draw：Chromium 沙箱起不来的几种情形补上 Ubuntu 23.10 起的缺省设置，设置里的说明与报错都写明。
 - @aalis/plugin-user-relation：整张关系图留在内存里，第一次用到时从记忆后端读一次，之后不再整张读库；注入只看发言者周围的边，注入的文字不变。原先每次注入、每写一条边都整张重读：图有三千多条、用「文件记忆」时，她回话前先等四百多毫秒，现在 1 毫秒上下（写过边之后头一次要把边表过一遍，算在内）；写一条边从四百多毫秒降到几毫秒至十几毫秒，剩下的是写盘。不经本插件改了库里的图（直接改数据库、手改「文件记忆」的 JSON 文件、`/memory copy` 往读过图的那一家里拷），要重载本插件才保证看得到；图还空着时拷进去的随即看得到。边到 10,000 条的图占二三十 MB 内存。插件关闭时，已经提交的改图与清空等落库，之后再来的被拒绝。
 - @aalis/plugin-user-relation（破坏性）：包根导出的 `RelationService` 不再有逐条写图与查节点、查边的方法（`observePerson`、`createEvent`、`createEntity`、`reinforceEvent`、`reinforceEntity`、六种 `add…Edge`、`mergeAlias`、`getEvent`、`getEntity`、`findEventByTitle`、`findEntityByKindAndName` 与各种 `find…Edge`、`clearAll`）；`RelationStore` 只留 `graph`、`loadAll`、`update`、`clear`、`getVector`，改图都经 `update`：给它一个同步函数，改完一次提交。
-- @aalis/util-content-dirs、@aalis/api-skills、@aalis/plugin-skills、@aalis/plugin-custom-skills、@aalis/plugin-custom-tools、@aalis/plugin-subagent：`SKILL.md` 与子代理类型的文件头、`tool.yaml` 超过 8192 个字符的，写了锚点、引用、标签或 `%` 指令的，嵌套超过 32 层的，不登记，「需要处理」里写明原因；写技能、写工具时也先拒。原先项目里一份 200 KB 的文件头，或几百个字符、引用叠着引用的，几千个字符、一行里许多处写错又带着一长串单独回车的，能把整个进程卡住几十秒到几分钟，重启之后还会再卡一次。
+- @aalis/util-yaml、@aalis/api-skills、@aalis/plugin-skills、@aalis/plugin-custom-skills、@aalis/plugin-custom-tools、@aalis/plugin-subagent：`SKILL.md` 与子代理类型的文件头、`tool.yaml` 超过 8192 个字符的，写了锚点、引用、标签或 `%` 指令的，嵌套超过 32 层的，不登记，「需要处理」里写明原因；写技能、写工具时也先拒。原先项目里一份 200 KB 的文件头，或几百个字符、引用叠着引用的，几千个字符、一行里许多处写错又带着一长串单独回车的，能把整个进程卡住几十秒到几分钟，重启之后还会再卡一次。
 - @aalis/plugin-memory-summary：压缩写出来的摘要超过预算一倍半时，另请模型缩短一次再存；存着的那份太长时，下一次压缩先缩短它再合并。原先写多长存多长，热闹的群里摘要会涨到预算的几倍，每一轮都带着它，再合并时又常写到输出上限而作废。缩短多花一次请求，只带那份摘要、不带对话；没缩成的用原来那份，压缩照样算成。存着的那份占去换上的模型大半个窗口时，只留开头一截再缩短、合并，日志写明留下多少个字；原先这样的会话换到小窗口的模型之后一次都压不成。
 - @aalis/plugin-memory-summary：「摘要预算」（`summaryBudgetRatio`）可以按会话设，在会话设置的「高级」里，只有 owner 能改：热闹的群填小一点，每轮带着的摘要就短；没设的会话照插件设置。
 - @aalis/plugin-custom-skills：建技能、提升到全局时，撞名按盘上此刻的技能判：刚登记的项目里已有的算，刚用 `skill_delete` 删掉的、改了名的、写坏了或换成链接的、取消登记的项目里的不再占着名字。原先刚登记的项目里的漏掉，取消登记的、写坏的要等到重启才放开名字。同一个项目里另有写着同名的文件夹时不提升，原先提升之后那一份会冒出来。附属文件写不成时，报错写明是哪一个没写成、`SKILL.md` 这次写了没有、怎么补；原先只有系统的报错，读着像什么都没写。

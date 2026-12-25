@@ -798,9 +798,9 @@ importers:
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.1 <1.0.0
         version: link:../api-contributions
-      '@aalis/util-content-dirs':
+      '@aalis/util-yaml':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-content-dirs
+        version: link:../util-yaml
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -1593,6 +1593,9 @@ importers:
       '@aalis/util-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-content-dirs
+      '@aalis/util-yaml':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-yaml
       yaml:
         specifier: ^2.7.0
         version: 2.8.3
@@ -1648,6 +1651,9 @@ importers:
       '@aalis/util-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-content-dirs
+      '@aalis/util-yaml':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-yaml
       yaml:
         specifier: ^2.7.0
         version: 2.8.3
@@ -3849,9 +3855,6 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.12.2 <1.0.0
         version: link:../schema-message
-      '@aalis/util-content-dirs':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-content-dirs
       '@aalis/util-cron':
         specifier: workspace:>=0.2.1 <1.0.0
         version: link:../util-cron
@@ -3861,6 +3864,9 @@ importers:
       '@aalis/util-write-chain':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-write-chain
+      '@aalis/util-yaml':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-yaml
       yaml:
         specifier: ^2.7.0
         version: 2.8.3
@@ -4935,10 +4941,6 @@ importers:
         version: 5.9.3
 
   packages/util-content-dirs:
-    dependencies:
-      yaml:
-        specifier: ^2.7.0
-        version: 2.8.3
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -5034,6 +5036,16 @@ importers:
         version: 5.9.3
 
   packages/util-write-chain:
+    devDependencies:
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/util-yaml:
+    dependencies:
+      yaml:
+        specifier: ^2.7.0
+        version: 2.8.3
     devDependencies:
       typescript:
         specifier: ^5.7.0

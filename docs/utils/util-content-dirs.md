@@ -8,7 +8,7 @@
 
 它不经[触及](../plugins/plugin-reach.md)判定：调用方只拿它读自己交出或收到的目录，删与挪只给 owner 在管理页上亲手点的那一下（点下去本身就是批准）；模型写本机文件经存储的本机文件视图（api-storage 的 `localCall`）交判定。用 `node:fs` 的理由见 [node 用法政策](../architecture/node-usage-policy.md)。
 
-源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录，`disk.ts` 看盘回不回话）。消费者：技能的契约（api-skills）与注册表（plugin-skills）、用户技能（plugin-custom-skills）、用户工具（plugin-custom-tools）、子代理的类型（plugin-subagent）；只用看盘的：触及（plugin-reach）、存储（plugin-storage-local）、系统沙箱（plugin-sandbox-os）。
+源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录，`disk.ts` 看盘回不回话）。消费者：技能的注册表（plugin-skills）、用户技能（plugin-custom-skills）、用户工具（plugin-custom-tools）；只用看盘的：触及（plugin-reach）、存储（plugin-storage-local）、系统沙箱（plugin-sandbox-os）。
 
 ## 导出 API
 
@@ -22,9 +22,6 @@
 | `checkRelPath(rel)` | 校验相对路径，交回 `/` 分段的写法：不能为空、不能是绝对路径（含盘符），不能有空段、`.` 与 `..` 段；不合格时抛错 |
 | `checkExactRelPath(rel)` | 校验同 `checkRelPath`，但原样使用：不去首尾空白，不把反斜杠换成 `/`，含反斜杠或空字符时抛错；合格时原样交回 |
 | `readWithin(root, rel, maxBytes?)` | 读根下一个文件的文本（UTF-8）：相对路径先校验，取真实路径，落在根的真实路径之外的（经符号链接指出去的）抛错；按判过的真实路径不跟随链接（macOS 上路径的每一级，别的系统与内核不认 `/.nofollow` 前缀的 macOS（15.1 及以前）上最后一段）、以不阻塞的方式打开，按打开的句柄核是普通文件、核大小，再从这个句柄读：判过之后换成链接的报错、不读链接指到的，不是普通文件的（含判过之后换进来的命名管道、设备）报不是普通文件，打开不挂住；给了 `maxBytes` 的超过时抛错；不存在时抛带 `ENOENT` 的错误 |
-| `splitFrontmatter(text)` | 拆开带 frontmatter 的文本：第一行是 `---`、往下另有一行 `---` 时，交回 `{ head, header, body }`。`head` 保留分隔线之间的原文和末尾换行。`header` 包含两行分隔线，不含最后的 `\n`。`body` 去掉开头的空行；没有文件头、文件头超过 `MAX_YAML_CHARS` 时为 `undefined` |
-| `MAX_YAML_CHARS` | 8192：文件里交给 YAML 解析的一段至多多少个字符。解析的耗时随键数平方涨、又占着整个进程，解析别人写的文件之前先按它拦 |
-| `parseYaml(text)` | 解析别人写的 YAML，写坏的抛错，写明第一处错误在这一段的第几行第几列与那一行出错处附近的原文。只收映射、列表与单个值，嵌套至多 32 层（同一行里连写的 `-`、`?`、`:` 也数在内）；写了锚点（`&`）、引用（`*`）、标签（`!`）或 `%` 指令的抛错：引用叠着引用的，几百个字符就能把进程占住几分钟。引号里、块文字里的不算 |
 | `removeWithin(root, dir)` | 删掉根下的一个文件夹连同其下：它要是真实目录（不是符号链接）、真实路径在根的真实路径之下且不是根本身，否则抛错 |
 | `moveWithin(root, dir, toRoot)` | 把根下的一个文件夹连同其下挪到另一个根下、文件夹名不变：对 `dir` 的要求同 `removeWithin`，`toRoot` 下已经有这个名字的抛错、不挪；两处不在同一个卷上时 `rename` 的 `EXDEV` 原样抛出 |
 | `followDir(dir, { file, includeFiles, read, apply, onError })` | 跟着目录 `dir`：先挂监听再读，变动静下 300 毫秒读一遍，`read` 读成的交给 `apply`，`read` 抛错时保留上一版、交给 `onError('read', err)`；读串行，读着时再来只排一次尾随。监听只让变动早一点读到，不一定靠得住（目录还不存在、监听出错时交给 `onError('watch', err)`、Linux 上监听数用完、目录删掉或挪走之后又建的没有事件），由调用方在合适的时机调 `settle`。交回 `DirFollower`：`ready`（第一遍读完）、`reread()`（读一遍）、`settle()`（比对一次各真实子目录名与其下 `file` 的修改时间与大小，`includeFiles` 为真时连带 `file` 的子目录里全部文件的名字；变了就读，没变的等读着与排着的读完。没挂着监听的再试一次）、`close()`（关掉监听，之后读完的不再交出） |

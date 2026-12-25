@@ -14,12 +14,9 @@ export {
   itemAt,
   listFiles,
   listFolders,
-  MAX_YAML_CHARS,
   moveWithin,
-  parseYaml,
   projectDirs,
   readWithin,
   removeWithin,
-  splitFrontmatter,
 } from './files.js';
 export * from './follow.js';
