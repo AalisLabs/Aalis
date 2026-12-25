@@ -104,17 +104,19 @@ it('SKILL.md 的大小上限：改了当场重读各目录，文件没变也按�
   const names = () => service.list().map(info => info.name);
   expect(names()).toEqual(['big', 'small']);
   await load('big');
+  const initial = service.maxSkillBytes;
 
   await edit({ maxSkillBytes: 500 });
   expect(service.maxSkillBytes).toBe(500);
   await vi.waitFor(() => expect(names()).toEqual(['small']));
   expect((await prompt()).activated).toEqual([]);
 
-  await edit({ maxSkillBytes: 2000 });
-  await vi.waitFor(() => expect(names()).toEqual(['big', 'small']));
+  await edit({ maxSkillBytes: initial });
+  await vi.waitFor(() => expect(names(), '改回原来的数也重读').toEqual(['big', 'small']));
   expect((await prompt()).activated, '加载过的照常回来').toEqual(['big']);
 
   // 之后照旧跟着文件变动读，按现在的上限
+  await edit({ maxSkillBytes: 2000 });
   writeFileSync(join(dir, 'small', 'SKILL.md'), `---\nname: small\ndescription: d\n---\n\n${'x'.repeat(3000)}\n`);
   await vi.waitFor(async () => {
     await service.listFresh();

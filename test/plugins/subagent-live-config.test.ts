@@ -66,9 +66,13 @@ it('等待的上限：等着的接着等，之后的调用按新的；工具说�
   expect(await within(call('session_send', { to: id, message: '<话>', wait: true }), 2000)).toMatchObject({
     timedOut: true,
   });
+  // 0 取默认的五分钟
+  await edit({ maxWaitMs: 0 });
+  const longest = wait();
   await hub.deliveryTurn('replied', { reply: '<一>' });
   await hub.deliveryTurn('replied', { reply: '<二>' });
   expect(await waiting).toMatchObject({ timedOut: false, subagents: [{ id, status: 'completed' }] });
+  expect(await longest).toMatchObject({ timedOut: false });
 
   const { properties } = hub.registered.get('subagent_wait')?.definition.function.parameters as {
     properties: Record<string, { description: string }>;
