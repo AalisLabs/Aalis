@@ -696,11 +696,7 @@ class AnthropicClient {
     const { maxOutputTokens, fallbacks } = model;
     const thinking = model.capabilities.includes(Thinking);
     const { system, messages } = await this.conversation(request);
-    // 历史里有回退块的请求都要带回退的 beta，不带会被拒：这一轮先回退过，插件重载之后不再带 fallbacks 的也要
-    const hasFallback = messages.some(
-      ({ content }) => Array.isArray(content) && content.some(({ type }) => type === 'fallback'),
-    );
-    const betas = [...(thinking ? [THINKING_BETA] : []), ...(fallbacks || hasFallback ? [FALLBACK_BETA] : [])];
+    const betas = [...(thinking ? [THINKING_BETA] : []), ...(fallbacks ? [FALLBACK_BETA] : [])];
     return {
       model: model.id,
       max_tokens: request.maxTokens ?? maxOutputTokens,

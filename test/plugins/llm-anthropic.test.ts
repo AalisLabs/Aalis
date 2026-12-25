@@ -1,18 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
 import { isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import { fingerprint, isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
-import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { type Block, frame, replyEvents, sseResponse } from '../fixtures/anthropic-stream.js';
-import { provideEvents, registerHubs } from '../fixtures/hubs.js';
-import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
@@ -174,67 +170,6 @@ describe('请求体', () => {
     expect(asked.map(headers => headers.get('anthropic-beta'))).toEqual(['server-side-fallback-2026-07-01']);
     expect(sent[0].body).not.toHaveProperty('fallbacks');
     expect(sent[0].headers.get('anthropic-beta')).toBe('thinking-binding-controls-2026-08-01');
-  });
-
-  /** 先回退过的一次回复，带着工具调用 */
-  const FELL_BACK = replyEvents(
-    [
-      { type: 'fallback', from: 'm', to: 'm2' },
-      { type: 'tool_use', id: 't1', name: 'a', json: ['{}'] },
-    ],
-    { stop_reason: 'tool_use' },
-  );
-
-  it.each([
-    ['关了回退', { fallbacks: false }, FULL_MODEL],
-    ['没报备用模型', {}, { ...FULL_MODEL, allowed_fallback_models: undefined }],
-  ])('历史里有回退块、%s：照带回退的 beta，不带 fallbacks；历史里没有的不带', async (_what, config, info) => {
-    const { sent, state } = stubFetch({ m: info });
-    state.reply = () => sseResponse(FELL_BACK);
-    const { handle } = await start(config);
-    const { replay } = doneOf(await collect(handle, ASK))!;
-
-    await collect(handle, {
-      messages: [
-        ...ASK.messages,
-        { role: 'assistant', content: '', replay },
-        { role: 'tool', content: '好了', toolCallId: 't1' },
-      ],
-    });
-
-    const [before, after] = sent.map(({ headers }) => headers.get('anthropic-beta')?.split(','));
-    expect(before).toEqual(['thinking-binding-controls-2026-08-01']);
-    expect(after).toEqual(['thinking-binding-controls-2026-08-01', 'server-side-fallback-2026-07-01']);
-    expect(sent[1].body).not.toHaveProperty('fallbacks');
-  });
-
-  it('一轮里先回退过，跑工具时插件重载、关了回退：接着的那次请求照带回退的 beta', async () => {
-    const { sent, state } = stubFetch();
-    state.reply = () => sseResponse(sent.length === 1 ? FELL_BACK : replyEvents([{ type: 'text', text: ['查好了'] }]));
-    const app = new App({ logger: silentLogger() });
-    apps.push(app);
-    await registerHubs(app);
-    await registerNetwork(app);
-    await app.plugins.register(createMockLLMPlugin());
-    await app.plugins.register(anthropic, { apiKey: 'k', models: 'm' });
-    await registerAgentStack(app);
-    const host = app.bind({ agent, events, sessionManager });
-    await host.sessionManager.use.ensureSession('s');
-    await host.agent.use.assignModel('s', { provider: anthropic.name, model: 'm' });
-    const replies: string[] = [];
-    host.events.use.on('outbound:message', ({ content }) => void replies.push(content));
-    host.events.use.on('tool:execute', async ({ phase }) => {
-      if (phase === 'end')
-        await app.plugins.reload(anthropic.name, { config: { apiKey: 'k', models: 'm', fallbacks: false } });
-    });
-
-    await host.agent.use.handleMessage({ content: '查一下', sessionId: 's', platform: 'webui', userId: 'console' });
-
-    expect(replies).toEqual(['查好了']);
-    const [before, after] = sent;
-    expect([before.body, after.body].map(body => 'fallbacks' in body!)).toEqual([true, false]);
-    expect(JSON.stringify(after.body)).toContain('"type":"fallback"');
-    expect(after.headers.get('anthropic-beta')).toContain('server-side-fallback-2026-07-01');
   });
 
   it('开头的 system 进顶层 system、最后一块带缓存断点；之后的 system 写成 user 的系统提示，首尾各一行标签；相邻同角色并成一条', async () => {
