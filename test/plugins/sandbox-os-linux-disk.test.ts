@@ -1703,10 +1703,14 @@ describe.skipIf(process.platform === 'win32')('命令结束后', () => {
   describe('装着受保护的链接的目录删掉、又在原处重建了', () => {
     const link = () => join(W, 'pkg', 'AGENTS.md');
     const rebuild = (fill: () => unknown) => () => {
+      const was = lstatSync(join(W, 'pkg')).ino;
       rmSync(join(W, 'pkg'), { recursive: true });
-      // 新建的目录别用上旧的编号
-      mkdirSync(join(W, 'other'));
       mkdirSync(join(W, 'pkg'));
+      // 有的文件系统把刚空出来的编号给新建的目录：用上旧编号的挪开，再建一个
+      if (lstatSync(join(W, 'pkg')).ino === was) {
+        renameSync(join(W, 'pkg'), join(W, 'other'));
+        mkdirSync(join(W, 'pkg'));
+      }
       fill();
     };
     beforeEach(() => {
@@ -3638,8 +3642,8 @@ describe.skipIf(process.platform === 'win32')('命令结束后', () => {
         const wrote = start.box.expectWrite(pkg);
         renameSync(from, pkg);
         wrote(from);
-        // 移进来的看完了再建：另一条从头到尾跑完，比那一遍看得多
-        await start(policy());
+        // 移进来的看完了再建：还没看完时建的，算作移进来时就有的
+        await new Promise(resolve => setTimeout(resolve, 500));
         symlinkSync('/etc/hosts', link);
         const second = await background(start, policy(), () => unlinkSync(link));
         const ended = first.stop();
