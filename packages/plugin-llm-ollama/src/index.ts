@@ -43,7 +43,6 @@ import {
   toolArgumentsObject,
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
-import { type ProcessService, processService } from '@aalis/api-process';
 import type { ToolDefinition } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
@@ -255,7 +254,6 @@ class OllamaClient {
   readonly contextLength: number;
   readonly keepAlive: string;
   private logger: Logger;
-  private proc: ProcessService | null;
 
   /**
    * network 按本插件实例的出口连：连 baseUrl 的请求用 fetchFixed（连接器不设等响应头与读响应体的时限，timeout 是唯一的
@@ -264,7 +262,6 @@ class OllamaClient {
   constructor(
     config: OllamaConfig,
     logger: Logger,
-    proc: ProcessService | null,
     private readonly network: Network,
     private readonly activation: AbortSignal,
   ) {
@@ -276,7 +273,6 @@ class OllamaClient {
     this.contextLength = config.contextLength;
     this.keepAlive = config.keepAlive;
     this.logger = logger;
-    this.proc = proc;
   }
 
   /**
@@ -567,45 +563,22 @@ class OllamaClient {
   }
 
   /**
-   * 图片统一为 data URL，原生接口只取逗号后的数据。
-   * 支持 data URI、HTTP(S) URL、纯 base64、文件路径。返回 null 表示图片无法获取。
-   * 仅去除 base64 数据中的空白，保留 data URL 头部。
-   * 网址经网络服务取回（见 fetchImageAsDataUrl），随这次请求的中止信号（见 requestSignal）停下，中止时按 throwIfAborted 抛出。
+   * 图片统一为 data URL（原生接口只取逗号后的数据），去掉 base64 里的空白。网址经网络服务取回（见 fetchImageAsDataUrl），随这次
+   * 请求的中止信号（见 requestSignal）停下，中止时按 throwIfAborted 抛出。取不到的、别的写法（如本机路径）交回 null。
    */
   private async resolveImage(img: string, request: ChatModelRequest): Promise<string | null> {
     const trimmed = img.trim();
-    const clean = (s: string) => s.replace(/\s+/g, '');
     const head = /^data:[^,]*;base64,/i.exec(trimmed)?.[0];
-    if (head) return head + clean(trimmed.slice(head.length));
-
-    // HTTP(S) URL → 取回并转 base64
-    if (/^https?:\/\//i.test(trimmed)) {
-      try {
-        return await fetchImageAsDataUrl(this.network.fetchUntrusted, trimmed, requestSignal(request, this.activation));
-      } catch (err) {
-        // 中止不是图片取不到：这次调用随之停下
-        this.throwIfAborted(request);
-        this.logger.warn(`取不到图片，这张不交给模型: ${URL.parse(trimmed)?.hostname ?? ''}`, err);
-        return null;
-      }
+    if (head) return head + trimmed.slice(head.length).replace(/\s+/g, '');
+    if (!/^https?:\/\//i.test(trimmed)) return null;
+    try {
+      return await fetchImageAsDataUrl(this.network.fetchUntrusted, trimmed, requestSignal(request, this.activation));
+    } catch (err) {
+      // 中止不是图片取不到：这次调用随之停下
+      this.throwIfAborted(request);
+      this.logger.warn(`取不到图片，这张不交给模型: ${URL.parse(trimmed)?.hostname ?? ''}`, err);
+      return null;
     }
-
-    // 裸 base64 也可能以斜杠开头，绝对路径和 file:// 地址先按文件读取。
-    let data: string | undefined;
-    if (this.proc && (trimmed.startsWith('file://') || trimmed.startsWith('/'))) {
-      try {
-        const bytes = await this.proc.readExternalFile(trimmed);
-        data = Buffer.from(bytes).toString('base64');
-      } catch {
-        // 读取失败时按裸 base64 处理。
-      }
-    }
-    if (data === undefined) {
-      data = clean(trimmed);
-      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
-      if (data.endsWith('=') ? data.length % 4 !== 0 : data.length % 4 === 1) return null;
-    }
-    return `data:image/png;base64,${data}`;
   }
 
   /** 解析一条消息里的全部图片，返回成功的那些。 */
@@ -860,7 +833,6 @@ const uses = {
   provide,
   events,
   network,
-  proc: optional(processService),
   doctor: optional(doctor),
   webui: optional(webuiServer),
 };
@@ -876,17 +848,7 @@ export default definePlugin({
   apply: start,
 });
 
-async function start({
-  config,
-  logger,
-  lifecycle,
-  provide,
-  events,
-  network,
-  proc,
-  doctor,
-  webui,
-}: Caps): Promise<void> {
+async function start({ config, logger, lifecycle, provide, events, network, doctor, webui }: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const customModels = parseModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
@@ -901,7 +863,7 @@ async function start({
     throw missingConfigError('customModels', t('customModelsRequired'));
   }
 
-  const client = new OllamaClient(cfg, logger.use, proc.use, network.use, lifecycle.use.signal);
+  const client = new OllamaClient(cfg, logger.use, network.use, lifecycle.use.signal);
   const baseLabel = `Ollama (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
 
   /** 登记着的条目；probed 是 /api/show 报过它的能力，没报过的重新发现时再探测（能力手写的除外） */

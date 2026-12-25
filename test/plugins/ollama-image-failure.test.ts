@@ -84,7 +84,8 @@ describe('Ollama 图片获取失败的两种语义', () => {
   it.each([
     'file:///example/photo.png',
     '/example/photo.png',
-  ])('没有进程服务时，%s 不能满足必需图片要求', async path => {
+    'iVBORw0KGgo=',
+  ])('不是 data URL 也不是网址的（%s）不交给模型，不能满足必需图片要求', async path => {
     const model = await makeModel();
     const cap = captureBody();
     await expect(

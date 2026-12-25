@@ -854,29 +854,16 @@ it('Ollama 带音频又带 JPEG 不能把 JPEG 改标成 PNG', async () => {
   await model.chat({ messages: [{ ...withAudio.messages[0], images: [image] }] });
   expect(JSON.stringify(sent[0])).toContain(image);
 });
-it('Ollama 发送文件内容、跳过空文件，读不到的斜杠开头图片按裸 base64 发送', async () => {
+it('Ollama 不读本机文件：图片写成本机路径的丢掉、告警，别的照发', async () => {
   const { model, sent, readExternalFile, warn } = await setup(ollama, () =>
     Response.json({ message: { content: '答' }, done: true }),
   );
-  readExternalFile
-    .mockResolvedValueOnce(Uint8Array.of(1))
-    .mockResolvedValueOnce(new Uint8Array())
-    .mockRejectedValueOnce(new Error('无此文件'));
   await model.chat({
-    messages: [{ role: 'user', content: '图', images: ['file:///a.png', '/empty.png', '/9j/\nAA=='] }],
+    messages: [{ role: 'user', content: '图', images: ['file:///a.png', '/a.png', 'data:image/png;base64,AQ=='] }],
   });
-  expect(sent[0].messages).toMatchObject([{ images: ['AQ==', '/9j/AA=='] }]);
-  expect(warn).toHaveBeenCalledWith(expect.stringContaining('图片获取失败 1/3'));
-});
-it('Ollama 读取文件失败时丢弃路径，保留仍可能是裸 base64 的图片', async () => {
-  const { model, sent, readExternalFile } = await setup(ollama, () =>
-    Response.json({ message: { content: '答' }, done: true }),
-  );
-  readExternalFile.mockRejectedValue(new Error('无此文件'));
-  await model.chat({
-    messages: [{ role: 'user', content: '图', images: ['/example/photo.png', 'file:///img', '/abcd', '/abc=', '/9j'] }],
-  });
-  expect(sent[0].messages).toMatchObject([{ images: ['/9j'] }]);
+  expect(readExternalFile).not.toHaveBeenCalled();
+  expect(sent[0].messages).toMatchObject([{ images: ['AQ=='] }]);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('图片获取失败 2/3'));
 });
 it('Ollama 内联图片换行时只发送去掉空白的 base64', async () => {
   const { model, sent } = await setup(ollama, () => Response.json({ message: { content: '答' }, done: true }));

@@ -1299,7 +1299,7 @@
 - @aalis/plugin-webui-server 在 `/` 和 `/index.html` 都写入页面语言、界面语言块与应用显示名。服务停用时等待已排队的布局写入结束，重载后保留已保存的布局操作。
 
 - @aalis/plugin-memory-summary 在清理会话时中止压缩请求，包括正在等候重发的请求。续问上文带有切分点之后的消息时，插件用会话模型普通压缩切分点之前的对话。@aalis/plugin-agent 的 `followUp` 收到工具调用或结束原因 `tool_calls` 时以错误拒绝。
-- @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek 和 @aalis/plugin-llm-anthropic 忽略配置中的 `audio` 能力，告警写明模型名和原因。@aalis/plugin-llm-ollama 丢弃无法读取且不可能是裸 base64 的图片路径。要求必须带图时，插件在所有图片都取不到的情况下拒绝请求。
+- @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek 和 @aalis/plugin-llm-anthropic 忽略配置中的 `audio` 能力，告警写明模型名和原因。@aalis/plugin-llm-ollama（破坏性）：消息里的图片只收 data URL 与网址，本机路径、`file://` 与不带前缀的 base64 丢掉、记一条 warn，不再经进程服务读本机文件。要求必须带图时，插件在所有图片都取不到的情况下拒绝请求。
 
 - @aalis/plugin-webui-client 连点审批应答、删除配置条目、移除附件或操作通知时，第二下不会作用于顶上来的另一项。关闭标签、移除主题、取消固定、移出标签、停止后台工作和表格行内操作也只响应第一下。
 - @aalis/plugin-webui-client 从运行状况或插件配置直达会话标签时展开右栏或打开抽屉，连续点击时只前往最后选中的会话。右栏消失时抽屉与遮罩一起关闭。日志预设和清除筛选都替换当前历史。

@@ -2260,9 +2260,6 @@ importers:
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
-      '@aalis/api-process':
-        specifier: workspace:>=0.10.0 <1.0.0
-        version: link:../api-process
       '@aalis/api-webui':
         specifier: workspace:>=0.15.1 <1.0.0
         version: link:../api-webui
