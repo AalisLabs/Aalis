@@ -21,7 +21,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 动图与视频经真的 ffmpeg 与 ffprobe 抽帧：真插件、真盘，识图模型是替身。不逐帧补齐时刻的参数随版本换过名字：`-vsync` 在 FFmpeg 9.0
-// 里删掉了，`-fps_mode` 到 5.1 才有，遇到不认识的参数整条命令退出。本机只有一个版本，所以这里两个都拒绝。
+// 里删掉了，`-fps_mode` 到 5.1 才有，遇到不认识的参数整条命令退出。本机只有一个版本，所以这里两个都拒绝。帧停留的时长在
+// 重排时刻之后留不留着也随版本不同（4.4、6.1、8.0、9.1 留着，5.1、7.1 不留），留着时短的格子里会写出重复的帧。
 // ════════════════════════════════════════════════════════════
 
 let base: string;
@@ -102,6 +103,17 @@ it('动图：均匀取的 5 帧按先后交给识图模型，每帧只有一张'
   const every = source('moving.gif');
 
   await app.bind({ media }).media.use.describeImage(dataUri('image/gif', 'moving.gif'));
+
+  expect(shown).toEqual([0, 2, 5, 7, 9].map(i => every[i]));
+});
+
+it('一帧停 5 秒的动图：同样每帧只有一张', async () => {
+  const every = source('moving.gif');
+  execFileSync('ffmpeg', ['-v', 'error', '-i', 'moving.gif', '-vf', 'setpts=5*N/TB', '-r', '1/5', 'slow.gif'], {
+    cwd: base,
+  });
+
+  await app.bind({ media }).media.use.describeImage(dataUri('image/gif', 'slow.gif'));
 
   expect(shown).toEqual([0, 2, 5, 7, 9].map(i => every[i]));
 });

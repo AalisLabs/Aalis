@@ -127,12 +127,13 @@ export async function extractFrames(filePath: string, frameIndices: number[], si
   const { proc, storage } = getMediaRuntime();
   const tmp = await proc.makeTempDir('media-frames');
   try {
-    // 选出的帧重新按每秒 25 帧排时刻，写出时一帧正好一张：按原来的时刻写，隔开的地方会补上重复的帧。不用叫它别补的参数：`-vsync`
-    // 在 FFmpeg 9.0 里删掉了，`-fps_mode` 到 5.1 才有
-    const picked = `select='${frameIndices.map(i => `eq(n\\,${i})`).join('+')}',settb=1/25,setpts=N`;
+    // 选出的帧重新排时刻，隔 1000 秒一张，写出时一帧正好一张：按原来的时刻写，隔开的地方会补上重复的帧。隔得要比一帧停留的时长
+    // 久：多数版本把帧原来的时长留着，长过一格的重复写（GIF 一帧最长 655 秒）。不用叫它别补的参数：`-vsync` 在 FFmpeg 9.0 里
+    // 删掉了，`-fps_mode` 到 5.1 才有
+    const picked = `select='${frameIndices.map(i => `eq(n\\,${i})`).join('+')}',settb=1,setpts=N*1000`;
     await proc.execFile(
       'ffmpeg',
-      ['-i', filePath, '-vf', picked, '-r', '25', '-f', 'image2', '-y', `${tmp.path}/frame_%04d.png`],
+      ['-i', filePath, '-vf', picked, '-r', '1/1000', '-f', 'image2', '-y', `${tmp.path}/frame_%04d.png`],
       { timeout: 60000, signal },
     );
     const results: string[] = [];
