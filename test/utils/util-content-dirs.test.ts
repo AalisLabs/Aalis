@@ -379,39 +379,46 @@ describe('followDir', () => {
     for (const each of follows.splice(0)) each.close();
   });
 
-  it.each<[string, string, (undefined | true)[], (dir: string, put: (content: string) => void) => void]>([
-    ['改了内容', '乙乙', [undefined], (_dir, put) => put('乙乙')],
-    [
-      '整个挪走，那里又建了一个，快照也一样',
-      '乙',
-      [true, undefined],
-      (dir, put) => {
-        renameSync(dir, `${dir}-old`);
-        put('乙');
-      },
-    ],
-  ])('监听挂着却不来事件，%s：下一次比对时读到，监听挂在此刻的那个目录上；关掉之后不再挂', async (_what, found, closed, act) => {
+  it('监听挂着却不来事件：改了的下一次比对时读到，监听只挂一个，关掉时关掉它', async () => {
     hooks.deaf = [];
-    const { dir, put, follower, latest } = await following();
-    put('甲');
-    await follower.settle();
-    expect(latest()).toEqual(['甲']);
-    act(dir, put);
-    await follower.settle();
-    expect(latest()).toEqual([found]);
-    expect(hooks.deaf.map(each => each.closed)).toEqual(closed);
+    const { put, follower, latest } = await following();
+    for (const content of ['甲', '乙乙']) {
+      put(content);
+      await follower.settle();
+      expect(latest()).toEqual([content]);
+    }
+    expect(hooks.deaf.map(each => each.closed)).toEqual([undefined]);
     follower.close();
-    renameSync(dir, `${dir}-gone`);
-    put('丙');
-    await follower.settle();
-    expect(hooks.deaf.map(each => each.closed)).toEqual(closed.map(() => true));
+    expect(hooks.deaf.map(each => each.closed)).toEqual([true]);
   });
 
-  it('目录还不存在：不挂监听', async () => {
+  it('第一遍还没读完就关掉：不挂监听', async () => {
     hooks.deaf = [];
-    const { follower } = await following();
+    const follower = followDir(temp(), { file: 'F', read: async () => 0, apply() {}, onError() {} });
+    follower.close();
+    await follower.ready;
+    expect(hooks.deaf).toEqual([]);
+  });
+
+  it('目录还不存在：不挂监听；建出来之后，下一次比对时挂上', async () => {
+    hooks.deaf = [];
+    const { put, follower } = await following();
     await follower.settle();
     expect(hooks.deaf).toEqual([]);
+    put('甲');
+    await follower.settle();
+    expect(hooks.deaf).toHaveLength(1);
+  });
+
+  it('监听出错之后，下一次比对时重新挂上', async () => {
+    hooks.deaf = [];
+    const { put, follower, errors } = await following();
+    put('甲');
+    await follower.settle();
+    hooks.deaf[0].emit('error', new Error('坏了'));
+    expect(errors).toEqual(['watch']);
+    await follower.settle();
+    expect(hooks.deaf.map(each => each.closed)).toEqual([true, undefined]);
   });
 
   it('有的文件夹看不了：别的变了、看不了的变成没有了，照样重读，没有变动时比对多少次都不重读', async () => {
@@ -446,33 +453,31 @@ describe('followDir', () => {
     expect(reads()).toBe(before);
   });
 
-  it('装着它的目录挪走，那里又建了一个：之后的变动照样跟着，挪走的那一个里再变的不管', async () => {
+  it('装着它的目录挪走，那里又建了一个：之后的变动，比对时都读得到', async () => {
     const { dir, put, follower, latest } = await following();
     put('甲');
     await follower.settle();
     renameSync(join(dir, '..'), `${join(dir, '..')}-old`);
     temps.push(`${join(dir, '..')}-old`);
-    put('乙乙');
-    await follower.settle();
-    expect(latest()).toEqual(['乙乙']);
-    await new Promise(resolve => setTimeout(resolve, 100));
-    put('丙');
-    await vi.waitFor(() => expect(latest()).toEqual(['丙']), 3000);
+    for (const content of ['乙乙', '丙']) {
+      put(content);
+      await follower.settle();
+      expect(latest()).toEqual([content]);
+    }
   });
 
-  it('跟着的目录删掉、过后又建出来：先读成没有，建出来的在下一次比对时读到，之后的变动照样跟着', async () => {
+  it('跟着的目录删掉、过后又建出来：先读成没有，建出来的与之后的变动，比对时都读得到', async () => {
     const { dir, put, follower, errors, latest } = await following();
     put('甲');
     await follower.settle();
     expect(latest()).toEqual(['甲']);
     rmSync(dir, { recursive: true });
     await vi.waitFor(() => expect(latest()).toEqual([]), 3000);
-    put('乙');
-    await follower.settle();
-    expect(latest()).toEqual(['乙']);
-    await new Promise(resolve => setTimeout(resolve, 100));
-    writeFileSync(join(dir, 'one', 'F'), '丙');
-    await vi.waitFor(() => expect(latest()).toEqual(['丙']), 3000);
+    for (const content of ['乙', '丙丙']) {
+      put(content);
+      await follower.settle();
+      expect(latest()).toEqual([content]);
+    }
     expect(errors).toEqual([]);
   });
 

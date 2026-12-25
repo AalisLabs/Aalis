@@ -114,15 +114,6 @@ export async function itemAt<T>(
   return view.lstat(join((await view.stat(dirname(path))).path, basename(path)));
 }
 
-/** 目录此刻是哪一个：删掉、挪走之后又建的是另一个（编号会重用，带上建立时间）；没有的为空串，别的看不了的抛出 */
-export async function identityOf(dir: string): Promise<string> {
-  await diskAnswers(dir);
-  const s = await stat(dir).catch(err => {
-    if (!isNotFound(err)) throw err;
-  });
-  return s ? `${s.dev} ${s.ino} ${s.birthtimeMs}` : '';
-}
-
 /**
  * 递归监听目录，变动静下 300 毫秒才调一次 onChange；监听出错时关掉并交给 onError，之后不再调。挂不上时抛错，Linux 上目录不存在、监听数
  * 用完时不一定抛，只是没有事件；目录删掉、挪走之后那里又建了的，也不一定有事件。交回关掉监听
