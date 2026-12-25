@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ASRService, asr } from '../../packages/api-asr/src/index.js';
-import { network } from '../../packages/api-network/src/index.js';
 import { type ExecResult, processService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -12,7 +11,6 @@ import { LocalProcessService } from '../../packages/plugin-process-local/src/ind
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { defineTexts, TextError, textOf } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { registerNetwork } from '../fixtures/network.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -40,7 +38,7 @@ afterEach(async () => {
 
 const leftovers = () => readdirSync(join(base, 'tmp'));
 
-/** 从第 fullFrom 次写盘起盘就满了；exec 是 ffmpeg 与 whisper-cli 的替身，fetchUntrusted 是网络服务的 */
+/** 从第 fullFrom 次写盘起盘就满了；exec 是 ffmpeg 与 whisper-cli 的替身，paths 是配置里的两个路径 */
 async function boot(
   fullFrom = Number.POSITIVE_INFINITY,
   exec: (cmd: string, args: readonly string[]) => Promise<ExecResult> = async () => ({
@@ -69,8 +67,6 @@ async function boot(
   const host = app.bind({ provide });
   host.provide.use(storage, filling);
   host.provide.use(processService, new Tools(filling));
-  if (fetchUntrusted) host.provide.use(network, { fetchUntrusted } as never);
-  else await registerNetwork(app);
   await app.plugins.register(whisper, { modelPath: '/models/ggml.bin', ...paths });
   return app.bind({ asr }).asr.use;
 }
@@ -152,21 +148,20 @@ it.each([
       if (cmd === 'ffmpeg') return { stdout: '', stderr: '', code: 0, signal: null };
       throw failure(cmd, args);
     },
-    undefined,
     { binaryPath: '/Users/zz someone/My Tools/whisper-cli', modelPath: '/Users/zz someone/my models/ggml.bin' },
   );
   await expect(transcribe(service)).rejects.toThrow(new Error(`whisper-cli 失败：${shown}`));
 });
 
 it.each([
-  ['读不了 file:// 指的那个文件', (args: readonly string[]) => args[args.indexOf('-i') + 1], 'a b.mp3'],
+  ['读不了解码出的音频', (args: readonly string[]) => args[args.indexOf('-i') + 1], 'audio.bin'],
   ['写不进临时目录', (args: readonly string[]) => args.at(-1), 'audio.16k.wav'],
 ])('ffmpeg %s，目录名里有空格：原因里只写文件名', async (_what, file, shown) => {
   const service = await boot(undefined, async (_cmd, args) => {
     const stderr = `Error opening ${file(args)}.\nConversion failed`;
     throw Object.assign(new Error('zz'), { result: { stderr } });
   });
-  await expect(transcribe(service, 'file:///Users/zz someone/App Data/a b.mp3')).rejects.toThrow(
+  await expect(transcribe(service)).rejects.toThrow(
     new Error(`ffmpeg 转码失败：Error opening ${shown}.\nConversion failed`),
   );
 });
@@ -185,16 +180,18 @@ const inHome = async () => {
   throw new Error("EACCES: permission denied, open '/Users/zz-someone/App Data/audio.bin'");
 };
 it.each([
-  ['临时目录建不成', AUDIO, [processService, { makeTempDir: inHome }], "EACCES: permission denied, open 'audio.bin'"],
-  ['临时音频写不进盘', AUDIO, [storage, { writeFile: inHome }], "EACCES: permission denied, open 'audio.bin'"],
-  ['不认的来源', '/Users/zz-someone/App Data/a.mp3', [storage, {}], '不支持的附件来源：a.mp3'],
-  ['网址写坏了', 'https://bad host.invalid/a?rkey=SIGNED', [storage, {}], '网址写错了：…'],
-])('%s：原因里不写在本机哪个目录，也不写签名', async (_what, data, [service, broken], said) => {
-  const transcriber = await boot(undefined, undefined, async (_caller, url) => {
-    throw new Error(`网址写错了：${url}`);
-  });
+  ['临时目录建不成', [processService, { makeTempDir: inHome }]],
+  ['临时音频写不进盘', [storage, { writeFile: inHome }]],
+])('%s：原因里不写在本机哪个目录', async (_what, [service, broken]) => {
+  const transcriber = await boot();
   app.bind({ provide }).provide.use(service as typeof storage, broken as never, { priority: 200 });
-  await expect(transcribe(transcriber, data)).rejects.toThrow(new Error(said));
+  await expect(transcribe(transcriber)).rejects.toThrow(new Error("EACCES: permission denied, open 'audio.bin'"));
+});
+
+it('不是内联数据的来源：不转写，写明只收内联的', async () => {
+  const service = await boot();
+  for (const data of ['https://a.invalid/a.mp3', 'data:/voice.amr', 'file:///zz/a.mp3'])
+    await expect(transcribe(service, data)).rejects.toThrow('只收内联的音频');
 });
 
 it('音频没备好的原因是文字对象、里面没有位置的：照旧可译', async () => {
@@ -205,30 +202,4 @@ it('音频没备好的原因是文字对象、里面没有位置的：照旧可�
   };
   app.bind({ provide }).provide.use(storage, { writeFile } as never, { priority: 200 });
   expect(textOf(await transcribe(service).catch((err: unknown) => err))).toBe(full);
-});
-
-it('下载途中中止：抛中止原因', async () => {
-  const stop = new AbortController();
-  const service = await boot(undefined, undefined, async () => {
-    stop.abort(new Error('不要了'));
-    throw new Error('fetch failed');
-  });
-  const attachment = { kind: 'audio' as const, data: 'https://a.invalid/a.mp3' };
-  const said = service.transcribe({ attachment, signal: stop.signal }).catch((err: unknown) => err);
-  expect(await said).toBe(stop.signal.reason);
-});
-
-it.each([
-  ['内联的写进临时目录', AUDIO, /\/tmp\/whisper-[^/]+\/audio\.bin$/],
-  ['file:// 直接用它指的文件', 'file:///zz/voice.amr', /^\/zz\/voice\.amr$/],
-  ['存储地址解析成本地路径', 'data:/voice.amr', /^\/.+\/voice\.amr$/],
-])('交给 ffmpeg 的音频：%s', async (_label, data, path) => {
-  const inputs: string[] = [];
-  const service = await boot(undefined, async (cmd, args) => {
-    if (cmd === 'ffmpeg') inputs.push(args[args.indexOf('-i') + 1]);
-    return { stdout: '', stderr: '', code: 0, signal: null };
-  });
-  await disks.bind({ storage }).storage.use.writeFile('data:/voice.amr', 'placeholder');
-  await transcribe(service, data);
-  expect(inputs).toEqual([expect.stringMatching(path)]);
 });

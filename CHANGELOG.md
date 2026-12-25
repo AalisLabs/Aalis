@@ -492,6 +492,7 @@
 
 ## 未发布
 
+- @aalis/api-asr、@aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp（破坏性）：语音识别服务只收内联的音频（`attachment.data` 是 base64 的 data URL），写网址、存储地址、`file://` 或本机路径的报「语音识别只收内联的音频」；直接调 `asr` 服务的要先把音频读出来，经媒体服务转写的不用改。写提供者的用新导出的 `inlineAudio` 取内容，不必再下载、读文件。@aalis/plugin-asr-openai 不再用 `process`、`storage`，@aalis/plugin-asr-whisper-cpp 不再用 `network`。契约去掉没有谁用的 `withTimestamps`、`context` 与 `segments`。
 - @aalis/plugin-tool-search：没先用 `search_tools` 搜过的工具也能经 `dispatch_tool` 直接调用，参数不对时由工具服务报出缺哪一项；原先回「工具尚未在此会话发现」，要多花一次请求。会话选的工具、门槛与审批照旧。搜索结果总带参数定义。`maxDiscoveredKeep` 只管 `stableDispatch` 关着的情形；这时回滚对话，撤掉的那几轮里搜到的工具仍然带着定义。去掉导出 `DiscoveredToolsRegistry` 与 `extractDiscoveredTools`，不再依赖 `contributions`。
 - @aalis/util-content-dirs、@aalis/plugin-reach、@aalis/api-sandbox、@aalis/api-reach、@aalis/plugin-storage-local、@aalis/plugin-sandbox-os：一块断开的网络盘不再让整个进程停住。碰项目、附加目录、当前目录之前先看它在的盘回不回话：头一次等 5 秒，之后随即报错、写明是哪一处没有回话，一块盘只占一个读写线程，接回来就恢复。她读写那里的文件、在那里起命令时得到这个原因；附加目录在那里的会话照样调得了工具，受保护的路径写着那里的照样启动，项目里的技能、用户工具保留上一版。原先每次工具调用、每一轮各占住一个线程，几次之后整个进程的文件读写都停住；在那里起命令、比对那里的技能与用户工具时，整个进程当场停住。`ReachCredential.permitted` 与 `require` 碰到没回话的盘抛错。
 - @aalis/plugin-webui-client：插件详情写明改配置会不会重载。改了、保存会让插件重载的项，控件下面写「保存后会重载插件」；底部写「3 项未保存，保存会重载插件，连带重启 28 个」；头部一行写「重载它会连带重启 28 个插件」，点开看是哪些。可按会话设置的项只标「可按会话设置」。启动失败或还在启动的插件，只改了可按会话设置的项时按钮也写「保存并重载」：原先写「保存」，实际会重载。
@@ -672,7 +673,7 @@
 - @aalis/plugin-webui-client：连文件回滚（或撤销回滚）有几处没回去时，提示里把各处连原因都列出来，「查看日志」打开检查点插件的日志。原先只写第一处，另外几个文件是哪几个看不到；「查看日志」打开的是会话服务的日志，写着全部原因的那一行不在那里。
 - @aalis/plugin-persona：人设卡的 `nick_name` 里不加引号的数字（如 `- 2233`）照写的收下，叫她 2233 她应；只写一个数字、不写成列表的也一样。原先 YAML 把它读成数字，这一项悄悄丢掉。别的类型（如 `true`）写在列表里时记一条警告，写明是第几项。
 - @aalis/plugin-user-relation：`/relation compress` 的回执里，人物一行与事件、实体两行同一写法（「删 N，阈 M」）；原先写成「删 N 个孤儿」，按人物上限淘汰掉的人也说成没有连边的，主人会以为只清了没用的节点。
-- @aalis/plugin-asr-whisper-cpp：转写超时被停下的，报错写明是音频转码还是语音识别、超过了多少秒、要更久改哪一项（`timeoutMs`）。原先写的是「失败」加子进程 stderr 的末尾，多半是加载模型的日志，看着像模型或安装坏了。
+- @aalis/plugin-asr-whisper-cpp：转写超时被停下的，报错写明超过了多少秒、要更久改哪一项（`timeoutMs`）。原先写的是「失败」加子进程 stderr 的末尾，多半是加载模型的日志，看着像模型或安装坏了。转码与识别各能用满 `timeoutMs`，原先转码只有一半。
 - @aalis/plugin-webui-client：从表格、文档软件里复制一段粘进输入框，进来的是文字；原先剪贴板里带着这一段的图时，只变成一张图片附件，文字没进来。复制的图片与文件照旧成为附件，剪贴板里没有纯文字的也是。
 - @aalis/plugin-flow-control：把回复后冷却（`cooldownSeconds`）调小或关掉，已经在冷却的群从下一条消息起就按新的算；原先要等旧的时长走完，设过 600 秒、回过一句之后改回 0，这个群还要十分钟才理人。调大、打开也按上次回复的时刻算。
 - @aalis/plugin-user-relation：查关系图的工具，`session_scope` 写成 `*`、`auto`、`current` 或一类会话（如 `onebot:group`）时当场说清它只认一个会话 id 或 `global`、别的写在 `sessions` 里。原先写 `*` 或一类会话时先请人批一次，四种写法都回「共 0 条」，她会照着说查过了、没有。
@@ -720,7 +721,6 @@
 - @aalis/plugin-subagent：改这个插件的任何一项配置（它随之重载）时，正在跑的子代理、给别的会话传的话做完了，派它的会话照样收到结果，攒着没交的结果与订的空闲通知也照样来，各一次；「全部停止」之后保持安静、用 `subagent_wait` 取走的不再说、清空或删掉的会话不再收，都与没重载过一样。停用了再启用的也一样，停用期间结束的写明没看到怎样结束、去看它的会话。`subagent_wait` 与带 `wait` 的 `session_send` 等着时重载，照旧当场回错误，结果改为之后以通知送来。原先重载时这些全丢掉，派它的会话一直等不到结果。
 - @aalis/api-network：加 `readCapped(response, maxBytes)`，边读边计地读完应答的正文，超过上限就断开、交回 `undefined`，没有正文时是零字节。取图片给服务商、收发附件、语音识别、文件读取、识图、Office 插图与 `http_request`、`http_download` 的下载都改用它。
 - @aalis/api-llm、@aalis/plugin-adapter-onebot、@aalis/plugin-file-reader、@aalis/plugin-tool-system：下载超过上限或对方回错误状态时，断开正文失败（对方的流已经坏了）的，照样报超限或状态码。原先报的是断开时的那句错，看不出是文件太大还是取不到。
-- @aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp：下载语音时对方回错误状态的，断开不再读。原先不断开，对方一直发时连接占到 15 秒的时限。
 - @aalis/plugin-webui-client：一段 Markdown 渲染出错时，这一段照原文显示，别处照常。原先整个网页变空白，如她的回复里有嵌套两千层左右的列表时；它留在历史里，这个会话每次打开都是空白。
 - @aalis/plugin-skills：用 `/skills 名字` 加载一个正文超过上限的技能，她会看到这个技能多长、上限多少、放不下，能告诉你它没生效；别的已加载的技能照常放。连着加载几个、合计放不下时，没放进去的那几个同样写明，她要用时再加载一次就换成它。原先指令回「已加载」，实际这个技能与比它早加载的一个都没给她，哪里都不说。
 - @aalis/plugin-process-local：Windows 上起命令不再弹控制台窗口。原先以服务方式（没有控制台）运行时，每起一条命令闪出一个黑窗。
@@ -747,7 +747,7 @@
 - @aalis/plugin-tool-system：`http_request` 用 HEAD 查大小超过 `http.maxResponseSize` 的文件，照常交回状态与响应头。原先报「响应体过大」，HEAD 的应答其实没有正文。
 - @aalis/plugin-media：语音没转写出文字时，按原因分开写：语音识别服务回了空文字的写 `[音频] 没有转写出文字，可能没有人声`；听语音的模型回了空响应的写 `[音频] 识别失败（识别模型没有返回内容）`；没有能转写的模型或服务的照实写；下载、转码、转写出错的写 `[音频：获取或识别失败，内容未知]`，识别失败的原因写进 `media:processed` 报告。原先都写 `[音频] 识别失败（模型未返回内容，详见日志）`。没有人声的，识别的那一步报完成，原先报出错。视频一段都没识别出来时同样分开写：转写出错、识图模型没返回内容的写 `[视频：获取或识别失败，内容未知]`，原因写进报告；听语音的模型没返回内容的写明是它没返回；没有识别画面、声音里也没有转写出文字的，写 `[视频] 画面没有识别，声音里没有转写出文字（可能没有音轨或没有人声）`；原先都写成可能缺少 ffmpeg。
 - @aalis/plugin-asr-openai：接口回 200 却没有 `text` 的，报「Whisper API 的应答里没有 text」，带上应答的前 200 个字。原先当成转写出了空文字：网关把错误写在 200 的应答里时，写成没有人声，看不到真正的原因。
-- @aalis/plugin-embedding-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-websearch-serper、@aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp、@aalis/plugin-webui-server：请求回错误码、图片代理的图报的大小超过上限时，不读的应答正文当场取消，连接随即放开。原先正文大的（如整页的错误页）一直占着连接，到超时或内存回收时才放。
+- @aalis/plugin-embedding-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-websearch-serper、@aalis/plugin-webui-server：请求回错误码、图片代理的图报的大小超过上限时，不读的应答正文当场取消，连接随即放开。原先正文大的（如整页的错误页）一直占着连接，到超时或内存回收时才放。
 - @aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：别名与禁言关键词的全角逗号、顿号也算分隔，与会话设置里写列表时一样。原先 `闭嘴，安静` 整串当成一个关键词，两个都不起作用，也没有提示。
 - @aalis/util-cron：cron 表达式一栏里有一项写错或超出范围（如 `1,FRI` 里的 `FRI`、小时里的 `24`、`9am`）就整条不收，原因写明是第几栏的哪一项，多打了逗号的（如 `9,18,`）写明多了逗号；全角逗号也当逗号认。原先认不出的那一项悄悄丢掉、照样收下，任务少触发，没有任何提示。已存的定时任务与工作流里有这样写的，载入时不再排上，按写错的提示，改对之后照常。
 - @aalis/plugin-okx-trading：`okx_get_max_size` 与 `okx_get_max_avail_size` 加 `ccy`（保证金币种），查逐仓杠杆、合约模式下查全仓杠杆时要给。原先参数表里没有，要给也给不了。
@@ -773,7 +773,7 @@
 - @aalis/plugin-user-relation：几个会话的提取先后写完、都看到图超过配额时，提取之后的整理与淘汰只跑一份，没跑完时后写完的不再起。原先各自起一次，同一批候选各问一遍模型。
 - @aalis/plugin-user-relation（破坏性）：清理指令、`/relation forget-me` 与原始数据页删节点走同一个方法 `RelationService.removeNode(kind, id)`：核到这种节点再删，交回名字与删掉几条边，没有时交回 `undefined`。它取代 `deletePerson`、`deleteEvent`、`deleteEntity` 与 `findNodeById`。
 - @aalis/plugin-okx-trading（破坏性）：单向持仓的永续与交割合约上，止盈止损单（`okx_place_algo_order` 的 `conditional` 与 `oco`）没写 `reduceOnly` 时按只减仓发，拿它们开仓要写 `reduceOnly: false`。原先参数表里没有这个参数，OKX 默认不是只减仓：仓位先平掉了、止损单还挂着，触发时照原数量反向开出一个新仓。另收 `cxlOnClosePos`（仓位全部平掉时撤掉这张单）；`okx_place_order` 与 `okx_batch_place_orders` 也收 `reduceOnly`，不写时照旧。
-- @aalis/plugin-asr-whisper-cpp：盘满时转写语音不再留下写到一半的音频。解码与下载到的音频和转码的产物放同一个临时目录，成没成都清。原先盘满时每来一条语音留下一两个目录，盘越满漏得越多。
+- @aalis/plugin-asr-whisper-cpp：盘满时转写语音不再留下写到一半的音频。解码出的音频和转码的产物放同一个临时目录，成没成都清。原先盘满时每来一条语音留下一两个目录，盘越满漏得越多。
 - @aalis/util-file-signature、@aalis/plugin-session-manager、@aalis/plugin-file-reader：ZIP 按末尾的中央目录认是不是 DOCX。原先在整份字节里找，不压缩的压缩包里装着一份 DOCX 时，压缩包被存成 `.docx`、按文档去读。主文档叫 `word/document2.xml` 这类带序号名字的（有的网页版 Word 与文档库这样存）也认得出，原先当成认不出的文件、读不了。截断了、末尾没有目录的 DOCX 现在读不出的原因写「不是 UTF-8 文本，也不是 PDF 或完整的 DOCX」，原先写「DOCX 解析失败」。
 - @aalis/plugin-office：PowerPoint 工具的颜色参数收十六进制的 `RRGGBB` 与简写的 `RGB`（可带 `#`，写成六位），别的写法报错、不改文稿。原先 `white`、`#FFF`、`rgb(255,0,0)` 这类写法一律变成黑色，工具照样回成功，深色底上的字看不见。
 - @aalis/plugin-media：动图与视频抽帧不再用 `-vsync`，FFmpeg 9.0 以上也抽得出，更早的版本照旧。这个参数在 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交。
@@ -2592,7 +2592,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek（破坏性）：消息里网址形式的图片先经网络服务的 `fetchUntrusted` 取回、内联成 data URL 再发；取不到的（应答不是 2xx、超过 20 MiB、30 秒内没取完、被出口策略拒绝或连不上）丢掉这张、记一条 warn，请求照发；请求带 `requireImages` 而一张都没留下时报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求。原先网址原样写进 `image_url`，由服务商去取。
 - @aalis/plugin-llm-ollama：网址形式的图片经网络服务的 `fetchUntrusted` 取，按网络服务的出口策略判目标；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判。取不到时的 warn 改成「取不到图片，这张不交给模型: <主机名>」并带原因，原先按情形分「下载图片失败 (<状态码>)」「下载图片超过体积上限」「下载图片异常」三句。
 - @aalis/plugin-embedding-openai、@aalis/plugin-embedding-ollama（破坏性）：新声明 network 为必需，没有网络服务时停在等待。连 `baseUrl` 的请求（向量化、启动时的连通性检查、列模型）经网络服务的 `fetchFixed`、按本实例的出口走（连本机回环的一律直连）；原先经 Node 自带的 fetch，`NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它起作用。
-- @aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的音频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判，去掉对它的依赖。目标被拒时转写报网络服务的文字（如「拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」），原先是「拒绝访问私网/回环地址: <地址>」。@aalis/plugin-asr-openai 的转写请求经 `fetchFixed`，原先经 Node 自带的 fetch。
+- @aalis/plugin-asr-openai（破坏性）：新声明 network 为必需，没有网络服务时停在等待。转写请求经网络服务的 `fetchFixed`、按本实例的出口走，原先经 Node 自带的 fetch；去掉对 @aalis/util-network-guard 的依赖，@aalis/plugin-asr-whisper-cpp 同样去掉。
 - @aalis/plugin-media（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的图片、音频与视频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`，去掉对它的依赖。
 - @aalis/plugin-media：网址形式的图片不交给识别模型或主模型的提供方去取。没读到图片的字节（下载失败、被出口策略拒绝或内容不是图片）时，到达时识别记成识别失败，原因写「网址没取到图片的字节，这张不交给模型: <网址>」；`describeImage`（看图工具与转发、读文件等按网址识图的调用方）以同一句报错；直通主模型时丢掉这张并记一条 warn。原先没读到字节的网址原样交给识别模型或主模型，由提供方去取。
 - @aalis/plugin-package-manager：新增必需的 `network`，没有网络服务时停在等待。起 npm（查安装源、看包类型、安装、卸载、更新的预检与安装）的环境由网络服务按本实例的出口给：宿主环境去掉代理变量一族，经代理出口时写上出口的代理地址与 `NO_PROXY`，直连时不写。原先安装与更新预检的 npm 拿到宿主环境叠上 `npm_config_legacy_peer_deps=false`，其余的继承宿主进程的整份环境，宿主环境里的代理变量都照样传给 npm。

@@ -181,9 +181,7 @@ describe('按需转写音频和视频', () => {
     expect(open).toHaveBeenCalledWith(uri);
     expect(execFile).not.toHaveBeenCalled();
     expect(hear).toHaveBeenCalledTimes(1);
-    expect(hear).toHaveBeenCalledWith(
-      expect.objectContaining({ attachment: audioOf(MP3), language: 'zh', sessionId: 's' }),
-    );
+    expect(hear).toHaveBeenCalledWith(expect.objectContaining({ attachment: audioOf(MP3), language: 'zh' }));
   });
 
   it('直通时也能指定语种转写视频，只抽音轨，转写前释放两份临时文件', async () => {
@@ -199,9 +197,7 @@ describe('按需转写音频和视频', () => {
     expect(cleanup).toHaveBeenCalledTimes(2);
     expect(remaining).toEqual([]);
     expect(hear).toHaveBeenCalledTimes(1);
-    expect(hear).toHaveBeenCalledWith(
-      expect.objectContaining({ attachment: audioOf(TRACK), language: 'ja', sessionId: 's' }),
-    );
+    expect(hear).toHaveBeenCalledWith(expect.objectContaining({ attachment: audioOf(TRACK), language: 'ja' }));
   });
 
   it.each(['写入失败', '没有音轨'])('视频%s时回抽不出的原因，释放临时目录，不转写', async problem => {

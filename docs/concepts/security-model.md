@@ -684,7 +684,7 @@ symlink realpath 校验。但这层校验的目的是**防止上层代码出 bug
 **完全绕过 storage 的 root 沙箱**。它本质上就是 `fs.readFile` 再加一层 `file://` 剥壳。
 
 它存在的理由是确实有合法场景需要读取「外部推来的本地路径」，例如 OneBot 实现端动作的应答里交回的本机路径（`get_record` 的 `file`）、
-ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、asr-openai、media 等插件。
+ollama 探测本地文件等。现有消费者包括 onebot 适配器、media 等插件。
 
 **这是一个 confused-deputy（混淆代理）面**：daemon 进程是受信的，但「要读哪个 path」这个参数
 可能源自不可信输入。如果路径来自聊天用户或 LLM，攻击者就可以诱导你读取 `/etc/passwd`、

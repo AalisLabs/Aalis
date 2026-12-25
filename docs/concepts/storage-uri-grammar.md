@@ -28,7 +28,7 @@ Aalis 里所有「文件」都不用宿主机绝对路径表示，而是用一�
 消费方只认存储地址，不把相对路径（如 `attachments/…`）补成存储地址；会话附件的目录布局见 [media 服务的「会话附件」](../services/media.md#会话附件)。
 
 **核心原则：文法与判别一律复用 `@aalis/api-storage` 导出的 helper，不要各自重写正则。**
-这几个函数是「权威文法」（authoritative grammar），全体内置消费者（onebot / media / asr / persona /
+这几个函数是「权威文法」（authoritative grammar），全体内置消费者（onebot / media / persona /
 checkpoint …）都复用它们。自行重写一份正则，迟早与它们漂移，触发下文「常见错误与边界情形」列出的问题。
 
 ---

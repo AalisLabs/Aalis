@@ -136,7 +136,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     expect(llmProc?.describe).toBeUndefined();
   });
 
-  it('消息里的语音转写时带上消息所在的会话，供记账', async () => {
+  it('消息里的语音按原样交给语音识别服务', async () => {
     const seen: TranscribeInput[] = [];
     const ear: ASRService = {
       model: 'm',
@@ -156,7 +156,6 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
       platform: 'test',
       attachments: [{ ...audioAtt(wavDataUrl('记账')), name: 'a.wav' }],
     } as IncomingMessage);
-    expect(seen.map(input => input.sessionId)).toEqual(['s1']);
     expect(seen[0].attachment).toEqual({ kind: 'audio', name: 'a.wav', data: wavDataUrl('记账') });
   });
 

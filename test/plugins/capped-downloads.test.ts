@@ -1,18 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { asr } from '../../packages/api-asr/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { fetchImageAsDataUrl } from '../../packages/api-llm/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { type Network, network } from '../../packages/api-network/src/index.js';
-import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
-import { App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { downloadForInline, MAX_INLINE_BYTES } from '../../packages/plugin-adapter-onebot/src/attachments.js';
-import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
-import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import fileReader from '../../packages/plugin-file-reader/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { safeFetchBuffer } from '../../packages/plugin-media/src/safe-fetch.js';
@@ -49,7 +45,7 @@ afterEach(async () => {
 function appWith(fetchUntrusted: FetchUntrusted) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
-  const host = app.bind({ provide, hooks, asr });
+  const host = app.bind({ provide, hooks });
   host.provide.use(network, {
     fetchUntrusted: (_caller: string, url: string, init?: RequestInit) => fetchUntrusted(url, init),
   } as never);
@@ -61,14 +57,6 @@ const failure = (run: Promise<unknown>) =>
     () => '没有报错',
     (err: unknown) => (err instanceof Error ? err.message : String(err)),
   );
-
-const transcribe = (plugin: PluginDefinition, config: Record<string, unknown>) => async (fetch: FetchUntrusted) => {
-  const { app, host } = appWith(fetch);
-  host.provide.use(processService, { makeTempDir: async () => ({ cleanup: async () => {} }) } as never);
-  host.provide.use(storage, {} as never);
-  await app.plugins.register(plugin, config);
-  return failure(host.asr.use.transcribe({ attachment: { kind: 'audio', data: FILE_URL } }));
-};
 
 /** 文件读取给这个附件写的描述 */
 async function describeFile(fetch: FetchUntrusted) {
@@ -122,13 +110,6 @@ interface Place {
   readonly status?: string;
 }
 
-const audio = {
-  empty: '下载失败：上游无响应体',
-  over: `音频过大 (流式累计 > ${LIMIT})`,
-  declared: `音频过大 (${LIMIT + 1} > ${LIMIT})`,
-  status: '下载失败 404',
-};
-
 const PLACES: Place[] = [
   {
     name: 'fetchImageAsDataUrl',
@@ -179,8 +160,6 @@ const PLACES: Place[] = [
     declared: '超过内联上限，不交给实现端去下载，已拒发',
     status: `download failed (404): ${new URL(FILE_URL).hostname}`,
   },
-  { name: 'plugin-asr-openai', run: transcribe(asrOpenai, { apiKey: 'k' }), ...audio },
-  { name: 'plugin-asr-whisper-cpp', run: transcribe(asrWhisper, { modelPath: '/nonexistent/ggml.bin' }), ...audio },
   {
     name: 'plugin-file-reader',
     run: describeFile,

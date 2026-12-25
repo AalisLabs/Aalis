@@ -11,9 +11,7 @@ export default defineLocale<Source>()({
   threadsLabel: 'Threads',
   timeoutMsLabel: 'Subprocess timeout (ms)',
   timeoutMsDescription:
-    'Maximum run time of the transcoding and recognition subprocesses; they are stopped when it runs out. 10 minutes by default. With 0 (no limit), a stuck subprocess blocks the whole turn.',
-  convertTimedOut:
-    'Audio conversion did not finish within {seconds} s and was stopped. It gets half of “Subprocess timeout” (timeoutMs); raise that setting if it needs longer',
-  transcribeTimedOut:
-    'Speech recognition did not finish within {seconds} s and was stopped. Long audio or a large model needs longer: raise “Subprocess timeout” (timeoutMs)',
+    'Maximum run time of each of the transcoding and recognition subprocesses; they are stopped when it runs out. 10 minutes by default. With 0 (no limit), a stuck subprocess blocks the whole turn.',
+  timedOut:
+    'Audio conversion or recognition did not finish within {seconds} s and was stopped. Long audio or a large model needs longer: raise “Subprocess timeout” (timeoutMs)',
 });

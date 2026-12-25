@@ -362,7 +362,7 @@ describe('识别时带了会话语境的只在本会话复用', () => {
     await receive(svc, kind, data, 'room-a');
     await receive(svc, kind, data, 'room-b');
     expect(calls.hear).toBe(1);
-    expect(inputs[0].context, '用不上的语境不交出去').toBeUndefined();
+    expect(inputs[0], '用不上的语境不交出去').not.toHaveProperty('context');
   });
 });
 

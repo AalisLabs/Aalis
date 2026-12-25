@@ -1,5 +1,3 @@
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { App, type PluginDefinition, provide } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ASRService, asr } from '../../packages/api-asr/src/index.js';
@@ -11,10 +9,9 @@ import { registerNetwork } from '../fixtures/network.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 转写接调用方的中止信号（TranscribeInput.signal）：远程音频的下载、云端转写请求、ffmpeg 转码与 whisper-cli 随之停下，
-// 抛出中止原因，不按转码或识别失败报；超时照旧。调用方没中止、提供转写的插件停用或重启时同样停下（实现另接自己这次激活的
-// 信号）。下载打到本机一个只收不回的上游桩；转写请求的 fetch 与 process 服务是替身，卡住的那一步只在中止时拒绝（与 process
-// 服务停掉进程组后一样）。
+// 转写接调用方的中止信号（TranscribeInput.signal）：云端转写请求、ffmpeg 转码与 whisper-cli 随之停下，抛出中止原因，不按转码
+// 或识别失败报；超时照旧。调用方没中止、提供转写的插件停用或重启时同样停下（实现另接自己这次激活的信号）。转写请求的 fetch 与
+// process 服务是替身，卡住的那一步只在中止时拒绝（与 process 服务停掉进程组后一样）。
 // ════════════════════════════════════════════════════════════
 
 const WAV = `data:audio/wav;base64,${Buffer.from('RIFF\0\0\0\0WAVEfmt ').toString('base64')}`;
@@ -24,23 +21,6 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-/** 只收不回的上游桩：requested 为收到请求，closed 为那条请求断开 */
-async function hangingUpstream() {
-  const seen = { requested: false, closed: false };
-  const server = createServer(req => {
-    seen.requested = true;
-    req.on('close', () => {
-      seen.closed = true;
-    });
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  cleanups.push(async () => {
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
-  });
-  return { seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/a.wav` };
-}
 
 /** 在 signal 中止时以 reject 落定；没有 signal 就一直不落定 */
 const untilAborted = (signal: AbortSignal | undefined, error: () => unknown) =>
@@ -69,40 +49,11 @@ async function boot(plugin: PluginDefinition, config: Record<string, unknown>, h
     writeFile: async () => {},
     readFile: async () => '转写文本',
   } as never);
-  await registerNetwork(app, { policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的上游桩
+  await registerNetwork(app);
   await app.plugins.register(plugin, config);
   if (!host.asr.present) throw new Error(`${plugin.name} 没有注册 asr`);
   return { service: host.asr.use as ASRService, execs, disable: () => app.plugins.disable(plugin.name) };
 }
-
-describe.each([
-  ['plugin-asr-openai', asrOpenai, { apiKey: 'k' }],
-  ['plugin-asr-whisper-cpp', asrWhisper, { modelPath: '/tmp/ggml-base.bin' }],
-] as const)('%s：远程音频下载随中止停下', (_name, plugin, config) => {
-  it('下载途中中止：到上游的请求随之断开，转写以中止原因拒绝', async () => {
-    const upstream = await hangingUpstream();
-    const { service } = await boot(plugin, config);
-    const ac = new AbortController();
-    const pending = service.transcribe({ attachment: { kind: 'audio', data: upstream.url }, signal: ac.signal });
-    await expect.poll(() => upstream.seen.requested).toBe(true);
-    ac.abort();
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    await expect.poll(() => upstream.seen.closed).toBe(true);
-  });
-
-  it('调用方没给信号，下载途中停用插件：到上游的请求随之断开，转写以中止原因拒绝', async () => {
-    const upstream = await hangingUpstream();
-    const { service, disable } = await boot(plugin, config);
-    const failure = service.transcribe({ attachment: { kind: 'audio', data: upstream.url } }).then(
-      () => undefined,
-      (err: unknown) => err,
-    );
-    await expect.poll(() => upstream.seen.requested).toBe(true);
-    await disable();
-    await expect.poll(() => upstream.seen.closed).toBe(true);
-    expect(await failure).toMatchObject({ name: 'AbortError' });
-  });
-});
 
 describe('plugin-asr-openai：转写请求随中止停下', () => {
   /** fetch 替身：sent 记下每次请求收到的中止信号，请求只在中止时以中止原因拒绝 */

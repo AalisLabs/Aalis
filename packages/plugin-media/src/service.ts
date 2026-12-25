@@ -396,7 +396,7 @@ export class MediaServiceImpl implements MediaService {
         transcribe: async input => {
           const data = dataUrl(await readSourceBytes(input.attachment.data, '音频', input.signal));
           const attachment = { ...input.attachment, data };
-          const { text } = await asr.transcribe({ ...input, attachment, context: undefined });
+          const { text } = await asr.transcribe({ attachment, language: input.language, signal: input.signal });
           if (!text.trim()) throw new NoSpeech('没有转写出文字，可能没有人声');
           return text;
         },

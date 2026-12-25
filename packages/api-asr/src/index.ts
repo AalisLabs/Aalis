@@ -14,19 +14,12 @@ import { defineService } from '@aalis/core';
 import type { MessageAttachment } from '@aalis/schema-message';
 
 export interface TranscribeInput {
-  /** 单条音频 attachment */
+  /** 单条音频，data 是内联数据（base64 的 data URL）：网址、存储地址与本机文件由调用方先读出来 */
   attachment: MessageAttachment;
   /** 期望语种（ISO 639-1，如 'zh' / 'en'）；不填由 backend 自检 */
   language?: string;
-  /** 是否需要时间戳分段 */
-  withTimestamps?: boolean;
   /**
-   * 对话上下文文本（可选）：仅当 backend 为 LLM-as-audio 时有意义；
-   * 传统 Whisper 类 ASR 会忽略。
-   */
-  context?: string;
-  /**
-   * 调用方的中止信号：调用方不再要结果时（停用、停机、调用被中止），后端的下载、转码与识别随之停下，以中止原因拒绝；
+   * 调用方的中止信号：调用方不再要结果时（停用、停机、调用被中止），后端的转码与识别随之停下，以中止原因拒绝；
    * 后端自己的超时照旧，谁先到按谁停
    */
   signal?: AbortSignal;
@@ -35,8 +28,6 @@ export interface TranscribeInput {
 export interface TranscribeResult {
   /** 完整文本 */
   text: string;
-  /** 分段（如 backend 提供） */
-  segments?: Array<{ start: number; end: number; text: string }>;
   /** 检测到的语种 */
   language?: string;
   meta?: { processor?: string; model?: string };
@@ -50,6 +41,13 @@ export interface ASRService {
   /** 此刻转写用的模型：模型名或模型文件。消费方按它存转写结果，换了它的同一段音频重新转写 */
   readonly model: string;
   transcribe(input: TranscribeInput): Promise<TranscribeResult>;
+}
+
+/** 这条音频的内容（base64）；不是内联数据的报错 */
+export function inlineAudio(attachment: MessageAttachment): string {
+  const data = /^data:[^,]*;base64,(.+)$/i.exec(attachment.data)?.[1];
+  if (!data) throw new Error('语音识别只收内联的音频（base64 的 data URL）');
+  return data;
 }
 
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----

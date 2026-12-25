@@ -1209,12 +1209,6 @@ importers:
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
-      '@aalis/api-process':
-        specifier: workspace:>=0.10.0 <1.0.0
-        version: link:../api-process
-      '@aalis/api-storage':
-        specifier: workspace:>=0.9.0 <1.0.0
-        version: link:../api-storage
       '@aalis/schema-config':
         specifier: workspace:>=0.16.0 <1.0.0
         version: link:../schema-config
@@ -1243,9 +1237,6 @@ importers:
       '@aalis/api-asr':
         specifier: workspace:>=0.12.1 <1.0.0
         version: link:../api-asr
-      '@aalis/api-network':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-network
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process

@@ -2,16 +2,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { asr } from '../../packages/api-asr/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { type Network, network } from '../../packages/api-network/src/index.js';
-import { processService } from '../../packages/api-process/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { IMAGE_PROXY_HEADER } from '../../packages/api-webui/src/index.js';
 import { App, type PluginDefinition, provide, services } from '../../packages/core/src/index.js';
-import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
-import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
 import type { Account } from '../../packages/plugin-llm-openai-account/src/account.js';
@@ -65,8 +60,6 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   const host = app.bind({ provide, services });
   const handlers = new Map<string, (args: object, ctx: ToolCallContext) => Promise<string>>();
   host.provide.use(network, net as never);
-  host.provide.use(processService, { makeTempDir: async () => ({ cleanup: async () => {} }) } as never);
-  host.provide.use(storage, {} as never);
   host.provide.use(tools, {
     register: (tool: never) => {
       const { definition, handler } = tool as { definition: { function: { name: string } }; handler: never };
@@ -113,17 +106,6 @@ describe('请求失败时取消应答正文', () => {
     const { handlers } = await start(serper, { apiKey: 'k' });
     const reply = await handlers.get('search_images')?.({ query: '猫' }, toolContext({ sessionId: 's' }));
     expect(reply).toContain('Serper images API 错误 503');
-    expectReleased();
-  });
-
-  it.each([
-    ['OpenAI 接口', asrOpenai, { apiKey: 'k' }],
-    ['whisper.cpp', asrWhisper, { modelPath: '/zz-nonexistent/ggml.bin' }],
-  ] as const)('语音转写（%s）：下载网址形式的音频', async (_name, plugin, config) => {
-    const { get } = await start(plugin, config);
-    await expect(
-      get(asr)?.transcribe({ attachment: { kind: 'audio', data: 'https://example.invalid/a.mp3' } }),
-    ).rejects.toThrow('下载失败 503');
     expectReleased();
   });
 
