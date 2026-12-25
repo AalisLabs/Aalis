@@ -68,6 +68,9 @@ const cutTo = (text: string, maxTokens: number, note = '') =>
 /** 摘要预算的下限：比例乘出来很少（小窗口、小比例）、要压的内容很少时也留够写全各小节的篇幅；压缩线的四分之一与物理上限仍压过它 */
 const MIN_BUDGET = 1000;
 
+/** 请求里放对话的地方至少这么多（估算的 token）：截下来还放得下一个代理对 */
+const MIN_ROOM = 4;
+
 /** 摘要估出来超过预算这么多倍的算太长，单独请模型缩短一次（见 shorten） */
 const TOO_LONG = 1.5;
 const tooLong = (summary: string, budget: number) => estimateTextTokens(summary) > TOO_LONG * budget;
@@ -181,26 +184,13 @@ function buildUnits(snapshot: Message[], from: number, now: number) {
 }
 
 /**
- * 单位的文字稿只交出前 end 个字时，组首的那条消息读到哪里；它的正文全在里面时没有。正文在文字稿里写成别的样子（结构化回复是整串
- * JSON）时对不上，按一个字没读算
- */
-function clippedOf(m: Message, text: string, end: number): Clipped | undefined {
-  const body = oneLine(visibleText(m));
-  const start = text.indexOf(body);
-  const read = start < 0 ? 0 : Math.max(0, end - start);
-  return read < body.length ? { at: m.timestamp!, chars: body.length, read } : undefined;
-}
-
-/**
- * 压成的结果：新摘要、挑中要原样保留的单位、归档段截到哪里（count，压进去的最后一条之后）、其中没压进去要照留的各条（stay）、
- * 只读了开头的那条
+ * 压成的结果：新摘要、挑中要原样保留的单位、归档段截到哪里（count，压进去的最后一条之后）、其中没压进去要照留的各条（stay）
  */
 interface Compressed {
   summary: string;
   kept: Unit[];
   count: number;
   stay: number[];
-  clipped?: Clipped;
 }
 
 /** 编号为 id 的单位在摘要输入里的写法：开头加「#编号〔约 N token〕」，N 是 cost */
@@ -269,9 +259,6 @@ function parseSummary(text: string): { summary: string; keep?: string } {
   return { summary: summary.join('\n').trim(), keep: keep?.join('\n') };
 }
 
-/** 按字数取一条消息的工具（plugin-tool-session） */
-const READ_TOOL = 'session_read_message';
-
 /** 找回原文的工具（plugin-tool-session）与各自怎么找 */
 const LOOKUPS = [
   ['session_search_messages', '按字、按人找用 session_search_messages（只找本会话时 sessions 写 ["current"]）'],
@@ -282,19 +269,6 @@ const LOOKUPS = [
 function lookupNote(tools: ReadonlySet<string>): string | undefined {
   const ways = LOOKUPS.filter(([name]) => tools.has(name)).map(([, how]) => how);
   return ways.length > 0 ? `压缩掉的原文都还在会话记录里，摘要里没写的细节别猜：${ways.join('；')}。` : undefined;
-}
-
-/** 接在摘要后面的一段：哪几条只有开头进了摘要；这一轮有按字数取消息的工具时，各写上接着取的参数 */
-function clippedNote(clipped: readonly Clipped[], canRead: boolean): string {
-  const now = Date.now();
-  return [
-    `下面几条很长，只有开头进了摘要，全文在会话记录里${canRead ? `；要看后面的，按各条末尾写的参数调 ${READ_TOOL}` : ''}：`,
-    ...clipped.map(({ at, chars, read }) => {
-      const seen = read > 0 ? `前 ${read} 个字` : '只有开头';
-      const args = canRead ? `；${JSON.stringify({ at, from: read })}` : '';
-      return `- ${formatTimeLabel(at, now)}：共 ${chars} 个字，进了摘要的${read > 0 ? '是' : ''}${seen}${args}`;
-    }),
-  ].join('\n');
 }
 
 /** 摘要请求不执行工具，调用前的说明不能当成摘要。 */
@@ -527,24 +501,12 @@ function hasSections(summary: string, sections: SummaryTemplate['sections']): bo
 // namespace 固定为 'summary'，key 为 sessionId。
 // 摘要带上较晚的回合记录，没装进这次请求的入站也能在下一次压缩时判定；另记压到哪里（through，压过的消息里最晚的时间戳）与压完仍活
 // 跃的各条（kept，时间戳），回滚对话时据此把这份摘要之后归档的原文恢复成活跃。
-// 太长、只有开头进了摘要的各条另记着（clipped），注入摘要时写明，她要用后面的就按字数取。
-/** 只有开头进了摘要的一条消息：时刻（毫秒）、可见正文共几个字、进了摘要的是前几个字 */
-interface Clipped {
-  at: number;
-  chars: number;
-  read: number;
-}
-
-/** 只有开头进了摘要的，记最近这么多条 */
-const MAX_CLIPPED = 10;
-
 type SummaryData = Record<string, unknown> & {
   summary: string;
   updatedAt?: string;
   turnRecord?: Record<string, unknown>;
   through?: number;
   kept?: number[];
-  clipped?: Clipped[];
 };
 
 const SUMMARY_NAMESPACE = 'summary';
@@ -565,12 +527,11 @@ class SummaryStore {
   async getSummary(sessionId: string) {
     const data = await this.provider.getMetadata(SUMMARY_NAMESPACE, sessionId);
     if (data === undefined) return;
-    const { summary, turnRecord, through, kept, clipped } = data;
+    const { summary, turnRecord, through, kept } = data;
     if (
       typeof summary !== 'string' ||
       (turnRecord !== undefined && (!isRecord(turnRecord) || !Number.isSafeInteger(turnRecord.from))) ||
-      (through !== undefined && !(Number.isSafeInteger(through) && Array.isArray(kept))) ||
-      (clipped !== undefined && !Array.isArray(clipped))
+      (through !== undefined && !(Number.isSafeInteger(through) && Array.isArray(kept)))
     )
       throw new TextError(t('invalidSummary'));
     return data as SummaryData & { turnRecord?: { from: number } };
@@ -948,7 +909,8 @@ async function run(caps: Caps): Promise<void> {
         left -= size;
         taken.push(unit);
       }
-      let clipped: Clipped | undefined;
+      /** 接在摘要末尾：这一条只有开头进了摘要，全文怎么取（plugin-tool-session 的工具） */
+      let cutNote = '';
       if (taken.length === 0) {
         // 工具组有好几行：都截到同样长，每条结果都留着开头
         const { at, text } = units[0];
@@ -960,7 +922,9 @@ async function run(caps: Caps): Promise<void> {
           left - 1,
         );
         taken.push({ ...units[0], text: cut, whole: false });
-        clipped = clippedOf(span[at[0]], head, cut.split('\n', 1)[0].length);
+        const { timestamp } = span[at[0]];
+        if (results.length === 0)
+          cutNote = `\n\n${formatTimeLabel(timestamp!, Date.now())}的那条太长，只有开头进了摘要；全文在会话记录里，有 session_read_message 时用它取，at 写 ${timestamp}。`;
       }
       const rest = units.slice(taken.length);
       const count = rest.length === 0 ? span.length : taken.reduce((last, unit) => Math.max(last, ...unit.at), 0) + 1;
@@ -973,13 +937,7 @@ async function run(caps: Caps): Promise<void> {
       const reply = await askSummaryModel(model, sessionId, system, user, physical, pending.signal);
       const summary = await shorten(model, sessionId, template, reply.summary, budget, pending.signal);
       const kept = keptOf({ ...reply, summary }, offered, budget, keepCap, sessionId);
-      return {
-        summary,
-        kept,
-        count,
-        stay: rest.flatMap(unit => unit.at).filter(i => i < count),
-        clipped,
-      };
+      return { summary: summary + cutNote, kept, count, stay: rest.flatMap(unit => unit.at).filter(i => i < count) };
     };
     try {
       return await press(room);
@@ -1122,7 +1080,7 @@ async function run(caps: Caps): Promise<void> {
     store: SummaryStore,
     sessionId: string,
     span: Message[],
-    { summary, kept: picked, stay, clipped }: Compressed,
+    { summary, kept: picked, stay }: Compressed,
     { data: previous, prior, history }: Awaited<ReturnType<SummaryStore['snapshot']>>,
     pending: PendingCompression,
   ): Promise<void> {
@@ -1142,7 +1100,6 @@ async function run(caps: Caps): Promise<void> {
     const through = Math.max(span.at(-1)!.timestamp!, previous?.through ?? 0);
     const later = history.findLast(m => settledBefore([m]) > prior);
     const record = later?.metadata?.[WellKnownMetadataKeys.TurnRecord] ?? previous?.turnRecord;
-    const partly = [...(previous?.clipped ?? []), ...(clipped ? [clipped] : [])].slice(-MAX_CLIPPED);
     await store.upsertSummary(sessionId, {
       summary,
       // 总比上一份晚：回滚时按它判哪一份新，墙钟往回校过也不颠倒
@@ -1150,7 +1107,6 @@ async function run(caps: Caps): Promise<void> {
       through,
       kept: current.filter((_, i) => i >= span.length || staying.has(i)).map(m => m.timestamp!),
       ...(isRecord(record) ? { turnRecord: record } : {}),
-      ...(partly.length ? { clipped: partly } : {}),
     });
     let archived: number;
     try {
@@ -1291,13 +1247,8 @@ async function run(caps: Caps): Promise<void> {
       try {
         const data = await new SummaryStore(memory.use).getSummary(view.sessionId);
         if (!data?.summary || read.cleared) return null;
-        return [
-          `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${data.summary}`,
-          lookupNote(view.tools),
-          data.clipped?.length ? clippedNote(data.clipped, view.tools.has(READ_TOOL)) : undefined,
-        ]
-          .filter(part => part !== undefined)
-          .join('\n\n');
+        const note = lookupNote(view.tools);
+        return `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${data.summary}${note ? `\n\n${note}` : ''}`;
       } finally {
         reads.delete(read);
       }
