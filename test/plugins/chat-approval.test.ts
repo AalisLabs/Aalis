@@ -1341,8 +1341,7 @@ describe('1 级以上的人能批的审批（群里）', () => {
     const r = s.ask(OWNER_DM);
     await s.posted(1, OWNER_DM);
     up.resolve();
-    await settle();
-    expect(s.received.map(m => m.content)).toEqual(['同意']);
+    await vi.waitFor(() => expect(s.received.map(m => m.content)).toEqual(['同意']));
     expect(r.outcome).toBeUndefined();
   });
 

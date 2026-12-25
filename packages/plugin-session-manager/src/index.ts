@@ -64,6 +64,7 @@ import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { asText, TextError, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
 import type { FromTurn, IncomingMessage, Message } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
+import { createWriteChain } from '@aalis/util-write-chain';
 import { ATTACHMENT_KINDS, createSessionAttachments } from './attachments.js';
 import { t } from './texts.js';
 
@@ -233,21 +234,16 @@ class SessionManager implements SessionManagerService {
   /** 场所记录：键 → 记录。与会话表一同加载与落盘 */
   private readonly places: Map<string, PlaceRecord>;
   private caps: ManagerCaps;
-  private persistTimer: ReturnType<typeof setTimeout> | null = null;
-  private dirty = false;
-  /** 在途的那一批落盘，落定（成败都算）时兑现；没有在途的时为 undefined（见 {@link persist}） */
-  private flushing: Promise<void> | undefined;
+  private persistTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly writes = createWriteChain({
+    write: () => this.write(),
+    onError: err => this.caps.logger.use.warn('持久化会话失败:', err),
+  });
   /**
-   * shutdown 开始刷盘时置真：之后的改动不再排落盘定时器（本激活已关掉，不另起新的落盘）。等着在途那一批的收尾不受它管：
-   * 停机等到上限不再等时它仍在等，那一批落定后照样写一次
+   * 本进程显式删除、还没写进后端的记录（墓碑），按表分开。落盘写全量快照，但只删这些键，不按「后端有、内存无」清扫：后端里还可能有
+   * 本进程没读到的记录，按差集清扫会把它们当孤儿删掉
    */
-  private closed = false;
-  /**
-   * 本进程显式删除、尚未落盘的记录（墓碑），按表分开。persist 写全量快照，但只删这些键，不按「后端有、内存无」清扫：
-   * 后端里还可能有本进程没读到的记录，按差集清扫会把它们当孤儿删掉。每条墓碑带令牌，提交成功后只清掉
-   * 提交时那一版，提交期间再删的保留到下一次。
-   */
-  private deleted: Record<Table, Map<string, symbol>> = { [SESSIONS]: new Map(), [PLACES]: new Map() };
+  private deleted: Record<Table, Set<string>> = { [SESSIONS]: new Set(), [PLACES]: new Set() };
   /** 已告警过的问题（坏数据、声明里没有的类型名）：同一处只告警一次 */
   private readonly warned = new Set<string>();
   /**
@@ -296,87 +292,43 @@ class SessionManager implements SessionManagerService {
     if (!places.has(DEFAULT_PLACE.key)) places.set(DEFAULT_PLACE.key, newPlace(DEFAULT_PLACE));
   }
 
-  private cancelPersistTimer(): void {
-    if (this.persistTimer) clearTimeout(this.persistTimer);
-    this.persistTimer = null;
-  }
-
+  /** 有改动：1 秒后落盘，期间的改动并入同一批，不重置计时。本插件开始关之后不排，由 {@link shutdown} 写最后一次 */
   private markDirty(): void {
-    this.dirty = true;
-    this.schedule();
+    if (this.persistTimer || this.caps.lifecycle.use.signal.aborted) return;
+    this.persistTimer = setTimeout(() => this.save(), 1000);
+  }
+
+  /** 现在就落盘；有一批在途时排在它之后，几次并成一次 */
+  private save(): void {
+    clearTimeout(this.persistTimer);
+    this.persistTimer = undefined;
+    this.writes.request();
   }
 
   /**
-   * 首次改动排 1 秒后落盘，期间的改动并入同一批，不重置计时。关停后不排。有一批在途时等它落定，有改动再排（见 {@link persist}），
-   * 避免后端提交慢于 1 秒时待提交的批次越积越多。
+   * 两张表的全量快照一次提交给记忆后端。后端不保证一批原子（见 api-memory 契约：mongodb 按序执行、遇错即停），几批之间谁先生效也不
+   * 承诺，所以一次一批（见 {@link writes}），一批里墓碑的 del 都在记录的 put 之前：停在半途少的是还没写到的新记录，不会旧的没删、新的
+   * 已写（取消登记后马上再登记同一个目录，重启后同一个目录两条登记）。失败时墓碑放回去，下一批连同它们把完整状态重写一遍
    */
-  private schedule(): void {
-    if (this.persistTimer || this.flushing || this.closed) return;
-    this.persistTimer = setTimeout(() => {
-      this.persistTimer = null;
-      this.persist().catch(err => this.caps.logger.use.warn('持久化会话失败:', err));
-    }, 1000);
-  }
-
-  /**
-   * 持久化到 memory metadata：一次批量提交；有一批在途时等它落定再取快照、发出。
-   *
-   * 整批提交的原子性按后端分档（见 api-memory 契约）：sqlite/inmemory 真事务，mongodb 只保证按序执行、遇错即停，可能停在
-   * 半途；几批之间谁先生效，契约不承诺。所以：
-   * - 串行：同一时间只有一批在途，到点的、停机的落盘都等它落定再取快照、发出。两批同时在途时，先发出、后落地的一批会把它快照里已删的记录写回去，后一批成功时墓碑已清，之后不会再删。
-   *   在途的那一批一直不落定时，后面的都等着它。
-   * - 一批里先删后写：墓碑的 del 都在记录的 put 之前（del 只发给表里已经没有的键，不会与 put 是同一个键）。停在半途、进程
-   *   又停了时，少的是还没写到的新记录，不会旧的没删、新的已写（取消登记后马上再登记同一个目录，重启后同一个目录两条登记）。
-   * - 幂等、可重试：两张表每次写的是全量快照（不是增量），删除只针对墓碑；失败时 dirty 复位、墓碑保留，下一次落盘把完整状态
-   *   重写一遍，前一次的半成品被整体覆盖。
-   * 落定时在途期间有改动的随后排 1 秒后落盘（在途时不排，见 {@link schedule}）；这一批失败而在途期间没有改动的不另排，等下
-   * 一次改动或停机再写。
-   */
-  async persist(): Promise<void> {
-    // 几个等着的同时醒来时只有头一个接着发，其余的看到新的在途接着等
-    while (this.flushing) await this.flushing;
-    if (!this.dirty) return;
-    this.dirty = false;
-    const { ops, tombstones } = this.snapshot();
-    let release!: () => void;
-    this.flushing = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let committed = false;
-    try {
-      await this.store.commitMetadata(ops);
-      committed = true;
-      for (const [table, key, token] of tombstones) {
-        if (this.deleted[table].get(key) === token) this.deleted[table].delete(key);
-      }
-    } finally {
-      // 在途期间有没有改动：在失败复位 dirty 之前取，复位不算
-      const changed = this.dirty;
-      if (!committed) this.dirty = true; // 失败要能重试，否则这批变更永远落不了盘
-      this.flushing = undefined;
-      release();
-      if (changed) this.schedule();
-    }
-  }
-
-  /** 全量快照：两张表的墓碑各一条 del 在前，每条记录一条 put 在后（见 {@link persist}） */
-  private snapshot(): { ops: MetadataOp[]; tombstones: Array<[Table, string, symbol]> } {
+  private async write(): Promise<void> {
+    const { deleted } = this;
+    this.deleted = { [SESSIONS]: new Set(), [PLACES]: new Set() };
     const dels: MetadataOp[] = [];
     const puts: MetadataOp[] = [];
-    const tombstones: Array<[Table, string, symbol]> = [];
     for (const [namespace, rows] of [
       [SESSIONS, this.sessions],
       [PLACES, this.places],
     ] as const) {
-      for (const [key, token] of this.deleted[namespace]) {
-        tombstones.push([namespace, key, token]);
-        if (!rows.has(key)) dels.push({ op: 'del', namespace, key });
-      }
-      for (const [key, data] of rows) {
+      for (const key of deleted[namespace]) if (!rows.has(key)) dels.push({ op: 'del', namespace, key });
+      for (const [key, data] of rows)
         puts.push({ op: 'put', namespace, key, data: data as unknown as Record<string, unknown> });
-      }
     }
-    return { ops: [...dels, ...puts], tombstones };
+    try {
+      await this.store.commitMetadata([...dels, ...puts]);
+    } catch (err) {
+      for (const table of [SESSIONS, PLACES] as const) for (const key of deleted[table]) this.deleted[table].add(key);
+      throw err;
+    }
   }
 
   /**
@@ -539,7 +491,7 @@ class SessionManager implements SessionManagerService {
     const session = this.register(id, {}, { originPlatform: platform, originChat, idGenerated: true });
     const place = this.placeOf(id);
     if (!this.places.has(place.key)) this.places.set(place.key, newPlace(place, place.key));
-    this.persist().catch(err => this.caps.logger.use.warn('持久化会话失败:', err));
+    this.save();
     void this.announce(session).then(() => this.recordOriginInstance(session));
     return session;
   }
@@ -791,7 +743,7 @@ class SessionManager implements SessionManagerService {
     if (workspace !== undefined) {
       this.places.delete(workspace);
       this.unregistering.delete(workspace);
-      this.deleted[PLACES].set(workspace, Symbol(workspace));
+      this.deleted[PLACES].add(workspace);
       this.markDirty();
     }
     if (failures.length === 1) throw failures[0];
@@ -823,7 +775,7 @@ class SessionManager implements SessionManagerService {
     }
     sessions.delete(id);
     this.roomIndex = undefined;
-    this.deleted[SESSIONS].set(id, Symbol(id));
+    this.deleted[SESSIONS].add(id);
     this.markDirty();
     let done!: () => void;
     removing.set(id, { parentId: session.parentId, done: new Promise<void>(resolve => (done = resolve)) });
@@ -1267,7 +1219,7 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 关闭：仍 `active` 的会话收口为 `completed`，清定时器，整批落盘；之后的改动不再排落盘定时器。
+   * 关闭：仍 `active` 的会话收口为 `completed`，整批落盘；之后的改动不再落盘。
    *
    * 会话状态不为关闭另造值：回合结束（含被停下、被打断）既有收口就是 `completed`，被打断的从 lastTurn 看出，
    * 关闭时收口的与那条路径同义，沿用同一状态。
@@ -1284,15 +1236,13 @@ class SessionManager implements SessionManagerService {
     while (this.steps.size + this.clears.size)
       await Promise.all([...this.steps, ...this.clears].map(({ done }) => done));
     while (this.removals.size) await Promise.allSettled(this.removals);
-    this.closed = true;
     for (const session of this.sessions.values()) {
       if (session.status !== 'active') continue;
       session.status = 'completed';
       session.updatedAt = Date.now();
     }
-    this.cancelPersistTimer();
-    this.dirty = true;
-    await this.persist();
+    this.save();
+    await this.writes.flushed();
   }
 }
 

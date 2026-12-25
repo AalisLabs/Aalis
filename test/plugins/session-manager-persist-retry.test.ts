@@ -9,10 +9,9 @@ import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 会话表落盘失败后可重试：每次写全量快照，删除只针对墓碑；提交失败时墓碑保留，下一次落盘把删除补上。
-// 墓碑按令牌清：提交期间新删的会话留下新令牌，不被这次提交的收尾清掉。
+// 提交期间新删的会话记在下一批，不被这次提交的收尾清掉。
 // mongodb 后端没有事务，瞬时失败后墓碑一旦丢失，用户显式删掉的会话会在下次加载时复活。
-// 落盘串行：后端不承诺几批之间的先后，同一时间只有一批在途，后来的（停机的）等它落定再取快照；在途时不另排，
-// 它落定后在途期间有改动的再过 1 秒发出。两批同时在途时，先发出、后落地的一批会把它快照里已删的记录写回去。
+// 落盘串行：后端不承诺几批之间的先后，同一时间只有一批在途，后来的（到点的、停机的）等它落定再取快照，几次并成一次。两批同时在途时，先发出、后落地的一批会把它快照里已删的记录写回去。
 
 const session = (id: string) => ({
   id,
@@ -22,8 +21,6 @@ const session = (id: string) => ({
   createdAt: 1,
   updatedAt: 1,
 });
-
-type Persistable = { persist(): Promise<void> };
 
 async function setup(store: ReturnType<typeof fakeMemory>, { logger = silentLogger() }: { logger?: Logger } = {}) {
   const app = new App({ logger });
@@ -66,7 +63,7 @@ describe('session-manager 落盘失败后的重试', () => {
     const { app, sm } = await setup(store);
 
     await sm.deleteSession('drop');
-    await expect((sm as unknown as Persistable).persist()).rejects.toThrow('transient');
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 3000 });
     expect(store.meta.has('drop')).toBe(true);
 
     await app.stop();
@@ -79,12 +76,9 @@ describe('session-manager 落盘失败后的重试', () => {
     const { app, sm } = await setup(store);
 
     await sm.deleteSession('a');
-    const pending = (sm as unknown as Persistable).persist();
     await held.entered;
     await sm.deleteSession('b');
     held.release();
-    await pending;
-
     await app.stop();
     expect([...store.meta.keys()]).toEqual(['keep']);
   });
@@ -123,7 +117,7 @@ describe('session-manager 落盘失败后的重试', () => {
 });
 
 describe('session-manager 落盘串行', () => {
-  it('第一批在途时来了改动：过了 1 秒也不另发；它落定后再过 1 秒才发出，后端最终没有删掉的会话与工作区', async () => {
+  it('第一批在途时来了改动：过了 1 秒也不另发，它落定才发出，后端最终没有删掉的会话与工作区', async () => {
     const store = fakeMemory(
       { keep: session('keep'), drop: session('drop') },
       { 'workspace:w9': { key: 'workspace:w9', kind: 'workspace', root: '/zz-w9', createdAt: 1, updatedAt: 1 } },
@@ -140,9 +134,8 @@ describe('session-manager 落盘串行', () => {
     expect(held.calls, '第一批在途时不另发').toBe(1);
 
     held.release();
-    await new Promise(resolve => setTimeout(resolve, 500));
-    expect(held.calls, '落定后不马上发：在途期间的改动等这批落定后再过 1 秒提交').toBe(1);
-    await vi.waitFor(() => expect(held.calls).toBe(2), { timeout: 3000 });
+    await vi.waitFor(() => expect(store.meta.has('drop')).toBe(false), { timeout: 3000 });
+    expect(held.calls).toBe(2);
     await app.stop();
     expect(store.meta.has('drop')).toBe(false);
     expect(store.places.has('workspace:w9')).toBe(false);
