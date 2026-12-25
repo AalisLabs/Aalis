@@ -270,6 +270,16 @@ function registerDraw(caps: Caps): void {
       : message;
   };
 
+  /** 参数 source：空的、超过大小上限的不画 */
+  const checkSource = (value: unknown): string => {
+    const source = String(value ?? '');
+    if (!source.trim()) throw new Error('source 为空');
+    if (Buffer.byteLength(source) > cfg.maxSourceBytes) {
+      throw new Error(`source 超过大小上限 ${Math.floor(cfg.maxSourceBytes / 1024)}KB`);
+    }
+    return source;
+  };
+
   tools.use.registerGroup({
     name: 'draw',
     label: t('displayName'),
@@ -317,11 +327,7 @@ function registerDraw(caps: Caps): void {
     },
     handler: async (args, callCtx) => {
       try {
-        const source = String(args.source ?? '');
-        if (!source.trim()) return JSON.stringify({ error: 'source 为空' });
-        if (Buffer.byteLength(source) > cfg.maxSourceBytes) {
-          return JSON.stringify({ error: `source 超过大小上限 ${Math.floor(cfg.maxSourceBytes / 1024)}KB` });
-        }
+        const source = checkSource(args.source);
         // 按 scale² 折算：resolveCanvas 收的是 CSS 像素，但真实光栅 = CSS 像素 × scale²，
         // 用折算后的 CSS 像素预算让设备像素峰值不超过 maxPixels 的既定内存含义
         const cssPixelBudget = Math.floor(cfg.maxPixels / (cfg.scale * cfg.scale));
@@ -392,11 +398,7 @@ function registerDraw(caps: Caps): void {
     },
     handler: async (args, callCtx) => {
       try {
-        const source = String(args.source ?? '');
-        if (!source.trim()) return JSON.stringify({ error: 'source 为空' });
-        if (Buffer.byteLength(source) > cfg.maxSourceBytes) {
-          return JSON.stringify({ error: `source 超过大小上限 ${Math.floor(cfg.maxSourceBytes / 1024)}KB` });
-        }
+        const source = checkSource(args.source);
         const plan = resolveCanvas(source, args.width as number | undefined, cfg);
         const reqDur = Number(args.duration_seconds);
         const reqFps = Number(args.fps);

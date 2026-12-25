@@ -189,17 +189,8 @@ export function renderRequest(
  * 这几个都没给；外链（别的主机的 http、https 网址）不算，照旧拦下、缺着画：外链的字体与样式缺了也画得出
  */
 export function checkImages(request: RenderRequest, requested: readonly string[]): string[] {
-  const shell = new TextDecoder().decode(request.resources.get(DRAW_ENTRY)?.body);
-  // 接在外壳文档网址后面的写回 source 里的样子。本机的绝对路径与相对地址落在同一个网址上，开头有没有斜杠看 source
-  const written = (url: string) => {
-    if (!url.startsWith(DRAW_ENTRY)) return url;
-    const path = percentDecode(url.slice(DRAW_ENTRY.length - 1));
-    const absolute = shell
-      .split(path)
-      .slice(0, -1)
-      .some(before => !/[\w.]$/.test(before));
-    return absolute ? path : path.slice(1);
-  };
+  // 接在外壳文档网址后面的写回 source 里的样子，绝对路径开头的斜杠不写
+  const written = (url: string) => (url.startsWith(DRAW_ENTRY) ? percentDecode(url.slice(DRAW_ENTRY.length)) : url);
   const missing = requested.filter(
     url => !request.resources.has(url) && (url.startsWith(DRAW_ENTRY) || !isWebUrl(url)),
   );

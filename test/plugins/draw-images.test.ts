@@ -293,7 +293,7 @@ describe('source 里写的与给的对照', () => {
   it.each([
     ['只给两张却写了 img3', '<img src="img1"><b style="background:url(img3)"></b><img src="img2">', 'img3'],
     ['名字写错', '<img src="img1.png"><img src="img2">', 'img1.png'],
-    ['本机的绝对路径', '<b style="background:url(/zz/图%.png)"></b>', '/zz/图%.png'],
+    ['本机的绝对路径，开头的斜杠不写', '<b style="background:url(/zz/图%.png)"></b>', 'zz/图%.png'],
     ['相对的路径', '<img src="./zz/a.png">', 'zz/a.png'],
     ['把引用直接写进来', '<img src="attachments:/s/a.png">', 'attachments:/s/a.png'],
   ])('%s：报错点名，不留下产物', async (_label, source, name) => {
