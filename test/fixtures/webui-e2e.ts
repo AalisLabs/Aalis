@@ -4,15 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import puppeteer, {
-  type Browser,
-  type HTTPRequest,
-  type HTTPResponse,
-  type Page,
-  TimeoutError,
-  type Viewport,
-  type WaitForNetworkIdleOptions,
-} from 'puppeteer';
+import puppeteer, { type Browser, type HTTPRequest, type HTTPResponse, type Page, type Viewport } from 'puppeteer';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
@@ -252,8 +244,8 @@ export async function webuiStack(options: {
 }
 
 /**
- * openWebui 打开的各页面此刻还没收到响应的请求：networkIdle 没等到时据此点名。与 waitForNetworkIdle 同一口径：
- * 收到响应头就不再算在途，正文还在传的不算
+ * openWebui 打开的各页面此刻还没收到响应的请求，networkIdle 据此判断。收到响应头就不再算在途，正文还在传的不算；页面跳走之后，
+ * 前一个页面没收到响应的也不算：浏览器不报它们作废
  */
 const pendingRequests = new WeakMap<Page, Set<HTTPRequest>>();
 
@@ -270,7 +262,11 @@ export async function openWebui(browser: Browser, origin: string, viewport: View
   const pending = new Set<HTTPRequest>();
   pendingRequests.set(page, pending);
   page.on('request', request => void pending.add(request));
-  page.on('response', response => void pending.delete(response.request()));
+  page.on('response', response => {
+    const request = response.request();
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) pending.clear();
+    else pending.delete(request);
+  });
   page.on('requestfinished', request => void pending.delete(request));
   page.on('requestfailed', request => void pending.delete(request));
   const problems: string[] = [];
@@ -294,24 +290,31 @@ const requestLine = (request: HTTPRequest) => `${request.method()} ${request.url
 const listed = (lines: string[]) => (lines.length > 0 ? lines.join('、') : '没有');
 
 /**
- * 等 openWebui 打开的页面网络空闲。没等到时报错里写出此刻还没收到响应的请求，与等待期间发起的请求（条数与最后几条）：
- * 前者指向某条请求挂住，后者指向请求一条接一条、中间没有空档
+ * 等 openWebui 打开的页面网络空闲：连着 idleTime 毫秒没有在途的请求，也没有新发起的。没等到时报错里写出此刻还没收到响应的请求，与
+ * 等待期间发起的请求（条数与最后几条）：前者指向某条请求挂住，后者指向请求一条接一条、中间没有空档。不用 puppeteer 的
+ * waitForNetworkIdle：它把前一个页面没收到响应的一直算在途，跳得早就永远等不到
  */
-export async function networkIdle(page: Page, options?: WaitForNetworkIdleOptions): Promise<void> {
+export async function networkIdle(page: Page, { idleTime = 500, timeout = 30_000 } = {}): Promise<void> {
   const pending = pendingRequests.get(page);
   if (!pending) throw new Error('networkIdle 只收 openWebui 打开的页面');
   const started: string[] = [];
   const note = (request: HTTPRequest) => void started.push(requestLine(request));
   page.on('request', note);
+  const deadline = Date.now() + timeout;
+  let seen = 0;
+  let quietFrom = Date.now();
   try {
-    await page.waitForNetworkIdle(options);
-  } catch (error) {
-    if (!(error instanceof TimeoutError)) throw error;
-    throw new Error(
-      `${error.message}。还没收到响应的请求：${listed([...pending].map(requestLine))}；` +
-        `等待期间发起了 ${started.length} 条，最后几条：${listed(started.slice(-5))}`,
-      { cause: error },
-    );
+    for (;;) {
+      if (pending.size > 0 || started.length > seen) quietFrom = Date.now();
+      seen = started.length;
+      if (Date.now() - quietFrom >= idleTime) return;
+      if (Date.now() >= deadline)
+        throw new Error(
+          `等了 ${timeout} 毫秒，网络没有空闲。还没收到响应的请求：${listed([...pending].map(requestLine))}；` +
+            `等待期间发起了 ${started.length} 条，最后几条：${listed(started.slice(-5))}`,
+        );
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
   } finally {
     page.off('request', note);
   }

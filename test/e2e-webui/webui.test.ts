@@ -903,14 +903,18 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await newSession(page);
     await send(page, '你好');
     const region = aria('对话', 'region');
-    const row = await page.waitForSelector(`${region} .notice`);
-    expect(await row?.evaluate(element => [element.textContent, element.querySelector('.spin') !== null])).toEqual([
-      '正在看附件',
-      true,
-    ]);
+    // 机器慢时先画出「正在处理」那一行，这一步的说明随后才到
+    const row = await page.waitForSelector(`${region} .notice ${text('正在看附件')}`);
+    expect(
+      await row?.evaluate(element => {
+        const notice = element.closest('.notice');
+        return [notice?.textContent, notice?.querySelector('.spin') !== null];
+      }),
+    ).toEqual(['正在看附件', true]);
     expect(await page.$$(`${region} .message[data-from="user"]`)).toHaveLength(0);
     release.resolve();
     await page.waitForSelector(`${region} ${text('看到了。')}`);
+    await page.waitForSelector(`${region} .notice`, { hidden: true });
     const shown = await page.$$eval('.message[data-from="user"], .notice', elements =>
       elements.map(element => [
         element.matches('.notice') ? element.textContent : '提问',
@@ -3643,7 +3647,8 @@ describe('网页组件的隔离', () => {
     expect(await frame.$eval('p', element => getComputedStyle(element).color)).toBe('rgb(1, 2, 3)');
     // 框架里的跳转也占一条历史：关详情照样一次关上
     await frame.click('#sub');
-    await frame.waitForFunction(() => document.body.textContent?.trim() === '子页');
+    // 刚跳到的那一瞬还没有 body：条件抛错的话 puppeteer 不再试，一直等到超时
+    await frame.waitForFunction(() => document.body?.textContent?.trim() === '子页');
     await leave();
     for (const go of [
       (inside: typeof frame) => inside.click('#out'),
@@ -4703,6 +4708,12 @@ describe('等网络空闲没等到', () => {
     await expect(networkIdle(page, { idleTime: 100, timeout: 500 })).rejects.toThrow(
       `还没收到响应的请求：GET ${origin}/hang；`,
     );
+  }, 30_000);
+
+  it('页面跳走之后，前一个页面没收到响应的不算', async () => {
+    const { origin, page } = await pageRunning(`if (location.pathname === '/') fetch('/hang')`);
+    await page.goto(`${origin}/next`);
+    await networkIdle(page, { idleTime: 100, timeout: 2_000 });
   }, 30_000);
 
   it('请求一条接一条、中间没有空档：报错写出等待期间发起的请求', async () => {
