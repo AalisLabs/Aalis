@@ -900,9 +900,10 @@ async function run(caps: Caps): Promise<void> {
    * 正文为空。预算不超过物理上限的三分之二：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密。请求的输入加
    * 输出上限要装进摘要模型的窗口，输入按估算算，实际分词可能比估算密，只用窗口余下的四分之三；去掉系统提示、已有摘要与请求里的固定
    * 文字，余下的是放对话的 token（容量）。
-   * 容量按全部单位的提示词算：压进去的只是其中一部分时预算与保留上限只会更小，提示词不会更长。待办那一段排在最后，先给它留出地方（至多容量的一半）；单位按带编号标注算（编不上号的只会更短），从最早的起装到
-   * 装不下为止；第一个就装不下（一条很长的消息）时截到装得下、不编号。模型服务没接受、说不清是不是太长的，容量减半再发，至多两次；
-   * 要压的占不到容量一半的，当成别的错。会话在请求期间被清空过的，作废
+   * 容量按全部单位的提示词算：压进去的只是其中一部分时预算与保留上限只会更小，提示词不会更长。待办那一段排在最后，先给它留出地方
+   * （至多容量的一半）；单位按带编号标注算（编不上号的只会更短），从最早的起装到装不下为止；第一个就装不下（一条很长的消息）时
+   * 截到装得下、不编号。模型服务一段都没交出就不收的（Refused）多半是太长：只压这次要压的三分之一再发一次，输出上限不变，还不收就
+   * 照抛。会话在请求期间被清空过的，作废
    */
   async function summarize(
     model: LLMModel,
@@ -928,17 +929,16 @@ async function run(caps: Caps): Promise<void> {
       const { budget } = allowance(sessionId, physical, given, total);
       previous = await shorten(model, sessionId, template, given, budget, pending.signal);
     }
-    /** 这些单位连同待办压成一次、至多输出 maxTokens 时的预算、保留上限与系统提示 */
-    const planOf = (tokens: number, maxTokens: number) => {
-      const { budget, keepCap } = allowance(sessionId, maxTokens, previous, tokens);
+    /** 这些单位连同待办压成一次时的预算、保留上限与系统提示 */
+    const planOf = (tokens: number) => {
+      const { budget, keepCap } = allowance(sessionId, physical, previous, tokens);
       return { budget, keepCap, system: instructions(template, budget, keepCap) };
     };
-    const room =
-      space - estimateTextTokens(planOf(total, physical).system) - estimateTextTokens(summaryRequest(previous, ''));
+    const room = space - estimateTextTokens(planOf(total).system) - estimateTextTokens(summaryRequest(previous, ''));
     if (room < MIN_ROOM) {
       throw new TextError(t('windowTooSmall', { contextLength: model.contextLength, maxTokens: physical }));
     }
-    const press = async (capacity: number, share: number): Promise<Compressed> => {
+    const press = async (capacity: number): Promise<Compressed> => {
       const tail = todo && cutTo(todo, Math.floor(capacity / 2) - 1);
       let left = capacity - (tail ? estimateTextTokens(tail) + 1 : 0);
       const taken: Unit[] = [];
@@ -964,14 +964,13 @@ async function run(caps: Caps): Promise<void> {
       }
       const rest = units.slice(taken.length);
       const count = rest.length === 0 ? span.length : taken.reduce((last, unit) => Math.max(last, ...unit.at), 0) + 1;
-      const maxTokens = Math.ceil(physical * share);
-      const { budget, keepCap, system } = planOf(transcriptTokens(taken, todo), maxTokens);
+      const { budget, keepCap, system } = planOf(transcriptTokens(taken, todo));
       const offered = numberUnits(taken, keepCap);
       const lines = offered.map(unit => unit.text);
       if (tail) lines.push(tail);
       const conversation = lines.join('\n');
       const user = summaryRequest(previous, conversation);
-      const reply = await askSummaryModel(model, sessionId, system, user, maxTokens, pending.signal);
+      const reply = await askSummaryModel(model, sessionId, system, user, physical, pending.signal);
       const summary = await shorten(model, sessionId, template, reply.summary, budget, pending.signal);
       const kept = keptOf({ ...reply, summary }, offered, budget, keepCap, sessionId);
       return {
@@ -982,34 +981,14 @@ async function run(caps: Caps): Promise<void> {
         clipped,
       };
     };
-    return sendFitting(sessionId, room, Math.min(room, total), press);
-  }
-
-  /**
-   * send 照给它的地方（放内容的，估算的 token）与申请几成输出装好一次请求送去。没接受、说不清是不是太长的（Refused）原样再送一次，还
-   * 不收的只放 amount 的四分之三、三分之一，申请的输出也裁到这几成（同 agent 被拒之后的重发：窗口填得比实际大时，输出上限自己就可能
-   * 占满实际的窗口），至多送四次；别的错与最后一次的照抛
-   */
-  async function sendFitting<T>(
-    sessionId: string,
-    room: number,
-    amount: number,
-    send: (room: number, share: number) => Promise<T>,
-  ): Promise<T> {
-    const fewer = [3 / 4, 1 / 3]
-      .map(share => ({ room: Math.floor(amount * share), share }))
-      .filter(each => each.room >= MIN_ROOM);
-    const tries = [{ room, share: 1 }, { room, share: 1 }, ...fewer];
-    const last = tries.pop()!;
-    for (const each of tries) {
-      try {
-        return await send(each.room, each.share);
-      } catch (err) {
-        if (!(err instanceof Refused)) throw err;
-        logger.use.warn(`摘要模型没有接受请求，再发一次: session=${sessionId}`, err);
-      }
+    try {
+      return await press(room);
+    } catch (err) {
+      const less = Math.floor(Math.min(room, total) / 3);
+      if (!(err instanceof Refused) || less < MIN_ROOM) throw err;
+      logger.use.warn(`摘要模型没有接受请求，只压三分之一再发一次: session=${sessionId}`, err);
+      return press(less);
     }
-    return send(last);
   }
 
   /**

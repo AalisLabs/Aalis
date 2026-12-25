@@ -260,20 +260,23 @@ describe('plugin-memory-summary：已有的摘要太长时先缩短再合并', (
   });
 
   it('合并的请求没被接受、少压一些重发时不再缩一遍', async () => {
-    let left = 2;
+    let refused = false;
     const s = await setup({
       previous: sizedSummary(5000, '旧的'),
       limits: { contextLength: 16_000, maxOutputTokens: 4000 },
       write: () => {
-        if (left-- > 0) throw new Error('ZZ-TOO-LONG');
+        if (!refused) {
+          refused = true;
+          throw new Error('ZZ-TOO-LONG');
+        }
         return '【目标】写好的\n【保留原文】无';
       },
     });
 
     await s.compress();
 
-    expect(s.requests.map(shortening)).toEqual([true, false, false, false]);
-    expect(conversationOf(s.requests[3]).length).toBeLessThan(conversationOf(s.requests[2]).length);
+    expect(s.requests.map(shortening)).toEqual([true, false, false]);
+    expect(conversationOf(s.requests[2]).length).toBeLessThan(conversationOf(s.requests[1]).length);
   });
 
   // 窗口去掉输出上限剩 6144，其中放得下的取四分之三，已有的摘要至多占一半

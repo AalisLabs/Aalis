@@ -794,7 +794,7 @@ describe('plugin-memory-summary: 一次装不下', () => {
     // 每条估算约 310；容量约 4600，40 条装不下，10 条占七成、5 条占三成
     it.each([
       40, 10, 5,
-    ])('说不清是不是太长，要压 %i 条：原样再发一次，再依次只压这次装进去的四分之三、三分之一，压成的归档，别的留在活跃历史里', async count => {
+    ])('说不清是不是太长，要压 %i 条：只压这次要压的三分之一再发一次，输出上限不变，压成的归档，别的留在活跃历史里', async count => {
       let limit = Infinity;
       const { llm, memory, compression, statuses } = await boot(request => {
         // 头一次多大，就只收得下它的一半
@@ -804,62 +804,40 @@ describe('plugin-memory-summary: 一次装不下', () => {
       }, count);
       await compression.compress('s', { reason: 'manual' });
 
-      const [first, again, second, third] = llm.requests.map(sizeOf);
-      expect(llm.requests).toHaveLength(4);
-      expect(again).toBe(first);
-      expect(second).toBeLessThanOrEqual(first * 0.8);
-      expect(second, '压得尽量多').toBeGreaterThan(first * 0.5);
-      expect(third).toBeLessThanOrEqual(first * 0.4);
-      expect(third).toBeGreaterThan(first * 0.15);
-      const taken = conversationOf(llm.requests[3]).match(/第 \d+ 条/g)!.length;
+      expect(llm.requests).toHaveLength(2);
+      const [first, second] = llm.requests.map(sizeOf);
+      expect(second).toBeLessThanOrEqual(first * 0.4);
+      expect(second, '压得尽量多').toBeGreaterThan(first * 0.15);
+      const taken = conversationOf(llm.requests[1]).match(/第 \d+ 条/g)!.length;
       expect((await active(memory, 's')).filter(m => m.role === 'user')).toHaveLength(count - taken);
       expect(statuses).toEqual(['s:start', 's:done']);
-      // 申请的输出跟着裁到同样几成，写进提示的预算随它降，写得完
-      expect(llm.requests.map(r => r.maxTokens)).toEqual([1024, 1024, 768, 342]);
-      expect(budgetOf(llm.requests[3])).toBeLessThanOrEqual(342 / 1.5);
-    });
-
-    it('窗口填成实际的四倍、输出上限自己就占满实际的窗口：申请的输出也往下裁，压得成', async () => {
-      const llm = fakeSummaryLLM({
-        contextLength: 32_768,
-        maxOutputTokens: 8192,
-        reply: request => {
-          if (requestTokens(request) > 8192) throw tooLong();
-          return '摘要';
-        },
-      });
-      const { memory, compression, statuses } = await setup({}, llm.model);
-      await seed(memory, 12);
-      await compression.compress('s', { reason: 'manual' });
-      expect(statuses).toEqual(['s:start', 's:done']);
-      expect(await summaryOf(memory, 's')).toBe('摘要');
+      expect(llm.requests.map(request => request.maxTokens)).toEqual([1024, 1024]);
     });
 
     it.each([
-      ['一直不收：至多发四次', tooLong, 40, 4],
+      ['一直不收：再发一次，报模型的原话', tooLong, 40, 2],
       [
         '过一会儿就好的错与长短无关：不重发',
         () => new TransientError({ i18n: 'test', key: 'k', source: '限速' }),
         40,
         1,
       ],
-      ['要压的很少，一直不收：也至多发四次', tooLong, 6, 4],
     ])('%s', async (_name, error, count, sent) => {
       const { llm, memory, compression } = await boot(() => {
         throw error();
       }, count);
-      await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow();
+      await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow(error().message);
       expect(llm.requests).toHaveLength(sent);
       expect(await active(memory, 's')).toHaveLength(count);
     });
 
-    it('要压的只有一句极短的、一直不收：再截就放不下一个代理对的那一次不发', async () => {
+    it('要压的只有一句极短的、不收：再截就放不下一个代理对，不再发', async () => {
       const { llm, memory, compression } = await boot(() => {
         throw tooLong();
       }, 0);
       await memory.saveMessage('s', { role: 'assistant', content: '好' });
       await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow();
-      expect(llm.requests.map(conversationOf)).toEqual(['助手: 好', '助手: 好', '助手']);
+      expect(llm.requests.map(conversationOf)).toEqual(['助手: 好']);
     });
 
     it('不收之前只流出一段用量：不算交出，照样重发', async () => {
@@ -874,7 +852,7 @@ describe('plugin-memory-summary: 一次装不下', () => {
         yield* answer(request);
       };
       await compression.compress('s', { reason: 'manual' });
-      expect(llm.requests).toHaveLength(3);
+      expect(llm.requests).toHaveLength(2);
       expect(statuses).toEqual(['s:start', 's:done']);
     });
 
