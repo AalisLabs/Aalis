@@ -34,13 +34,14 @@ import {
   config,
   definePlugin,
   lifecycle,
+  liveConfig,
   logger,
   optional,
   ownHostConfig,
   provide,
   saveFailureText,
 } from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { defineConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { type DirFollower, followDir, isNotFound, listFiles, listFolders, readWithin } from '@aalis/util-content-dirs';
 import { t } from './texts.js';
@@ -104,6 +105,12 @@ interface SourceState {
   dirs: Map<string, DirState>;
 }
 
+/** 已加载技能的总量上限：多少 token，与取它用的占模型窗口的比例 */
+interface Cap {
+  readonly tokens: number;
+  readonly ratio: number;
+}
+
 /** 注册表里的一条：对外的 SkillInfo 与读到的技能 */
 interface Row {
   readonly info: SkillInfo;
@@ -119,6 +126,7 @@ const configSchema = defineConfig({
     label: t('maxSkillBytesLabel'),
     default: 200_000,
     description: t('maxSkillBytesDescription'),
+    live: true,
   },
   maxListed: {
     type: 'number',
@@ -127,6 +135,7 @@ const configSchema = defineConfig({
     min: 1,
     integer: true,
     description: t('maxListedDescription'),
+    live: true,
   },
   loadedMaxRatio: {
     type: 'number',
@@ -135,12 +144,14 @@ const configSchema = defineConfig({
     min: 0.01,
     max: 0.5,
     description: t('loadedMaxRatioDescription'),
+    live: true,
   },
   discoveryEnabled: {
     type: 'boolean',
     label: t('discoveryEnabledLabel'),
     default: true,
     description: t('discoveryEnabledDescription'),
+    live: true,
   },
   // 按会话字段：'*' 即全部技能（与工具分组同一写法），空列表一个都不启用；只有 owner 能改
   enabledSkills: {
@@ -184,7 +195,7 @@ const uses = {
   sessionSettings,
   /** 场所与会话记录上的设置变了：会话右侧的技能页重取 */
   events,
-  /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
+  /** 各项配置都从它现读（按会话字段读它作全局层）：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   contributions,
   /** memory:clear 清空会话已加载的技能；agent:turn:before 取各来源的目录、比对、等这个会话看得见的目录读完 */
@@ -209,7 +220,7 @@ export default definePlugin({
 async function run(caps: Caps): Promise<void> {
   const { tools, commands, webui, contributions, hooks, provide } = caps;
   const logger = caps.logger.use.child('skills');
-  const config = parseConfig(configSchema, caps.config.use, logger);
+  const live = liveConfig(configSchema, caps);
   const fields = caps.sessionSettings.use.fields(configSchema, caps);
 
   // ── 收贡献与读目录 ──
@@ -222,11 +233,11 @@ async function run(caps: Caps): Promise<void> {
     panel.invalidate();
   }
 
-  /** 读一个技能文件夹；没有 SKILL.md 的不是技能，读不出、超过上限、经链接指到外面与写坏的抛出原因 */
-  async function loadSkill(dir: string): Promise<Skill | undefined> {
+  /** 读一个技能文件夹；没有 SKILL.md 的不是技能，读不出、超过 maxBytes、经链接指到外面与写坏的抛出原因 */
+  async function loadSkill(dir: string, maxBytes: number): Promise<Skill | undefined> {
     let raw: string;
     try {
-      raw = await readWithin(dir, 'SKILL.md', config.maxSkillBytes);
+      raw = await readWithin(dir, 'SKILL.md', maxBytes);
     } catch (err) {
       if (isNotFound(err)) return undefined;
       throw err;
@@ -257,11 +268,12 @@ async function run(caps: Caps): Promise<void> {
 
   /** 读一遍目录；不存在算零个 */
   async function readDir(dir: string): Promise<DirRead> {
+    const { maxSkillBytes } = live();
     const skills: Skill[] = [];
     const invalid = new Map<string, string | TextRef>();
     for (const folder of await listFolders(dir)) {
       try {
-        const skill = await loadSkill(folder);
+        const skill = await loadSkill(folder, maxSkillBytes);
         if (skill) skills.push(skill);
       } catch (err) {
         invalid.set(folder, textOf(err));
@@ -348,6 +360,17 @@ async function run(caps: Caps): Promise<void> {
     const dirs = [...sources.values()].flatMap(source => [...source.dirs.values()]);
     await Promise.all(dirs.filter(({ place }) => wanted(place)).map(({ follower }) => follower.settle()));
   }
+
+  // SKILL.md 的大小上限改了：各目录重读一遍（正读着的读完再读一遍），不等文件变动
+  let readUpTo = live().maxSkillBytes;
+  caps.document.follow(document =>
+    document.watch(() => {
+      const { maxSkillBytes } = live();
+      if (maxSkillBytes === readUpTo) return;
+      readUpTo = maxSkillBytes;
+      for (const { dirs } of sources.values()) for (const { follower } of dirs.values()) void follower.reread();
+    }),
+  );
 
   // ── 同名规则：次序与露出 ──
   let registered: Row[] = [];
@@ -761,8 +784,12 @@ async function run(caps: Caps): Promise<void> {
     return tokens;
   }
 
-  /** 已加载技能的总量上限（token）：模型窗口的 loadedMaxRatio */
-  const capOf = (contextWindow: number) => Math.floor(contextWindow * config.loadedMaxRatio);
+  /** 已加载技能的总量上限（token）：模型窗口的 loadedMaxRatio；没给窗口时没有上限。一次加载、一次组装各取一次 */
+  function capOf(contextWindow: number | undefined): Cap | undefined {
+    if (contextWindow === undefined) return undefined;
+    const { loadedMaxRatio: ratio } = live();
+    return { tokens: Math.floor(contextWindow * ratio), ratio };
+  }
 
   /**
    * 这个会话已加载、此刻能用（见 usableSkills）的技能，最久没用的在前。停用了的与此刻不在登记里的（来源在重载、目录还没读完，
@@ -773,23 +800,23 @@ async function run(caps: Caps): Promise<void> {
     return [...(sessionLoaded.get(sessionId) ?? [])].flatMap(alias => usable.get(alias) ?? []);
   }
 
-  /** 单个就超过这个窗口的上限的：写明超了多少、怎么办。放得下的、没给窗口的为 undefined */
-  function overCap(row: Row, contextWindow: number | undefined): string | undefined {
-    if (contextWindow === undefined || tokensOf(row) <= capOf(contextWindow)) return undefined;
+  /** 单个就超过上限的：写明超了多少、怎么办。放得下的、没有上限的为 undefined */
+  function overCap(row: Row, cap: Cap | undefined): string | undefined {
+    if (!cap || tokensOf(row) <= cap.tokens) return undefined;
     return (
       `skill「${row.info.exposed}」的正文约 ${tokensOf(row)} token，超过这个会话已加载技能的总量上限 ` +
-      `${capOf(contextWindow)} token（这次所用模型窗口的 ${config.loadedMaxRatio}），加载不了。` +
+      `${cap.tokens} token（这次所用模型窗口的 ${cap.ratio}），加载不了。` +
       '可以把细节拆进 references/ 按需读取，让正文变短。'
     );
   }
 
-  /** 已加载的（最久没用的在前）里窗口放得下的：从最近用过的往前数，单个就超了的跳过，合计超了就停。没给窗口时是全部 */
-  function fitting(loaded: Row[], contextWindow: number | undefined): Set<Row> {
-    if (contextWindow === undefined) return new Set(loaded);
+  /** 已加载的（最久没用的在前）里放得下的：从最近用过的往前数，单个就超了的跳过，合计超了就停。没有上限时是全部 */
+  function fitting(loaded: Row[], cap: Cap | undefined): Set<Row> {
+    if (!cap) return new Set(loaded);
     const kept = new Set<Row>();
-    let left = capOf(contextWindow);
+    let left = cap.tokens;
     for (const row of loaded.toReversed()) {
-      if (overCap(row, contextWindow)) continue;
+      if (overCap(row, cap)) continue;
       left -= tokensOf(row);
       if (left < 0) break;
       kept.add(row);
@@ -801,13 +828,13 @@ async function run(caps: Caps): Promise<void> {
    * load_skill 与 /skills 共用，交回合计超了卸下的技能，最久没用的排在前面。单个就超了的不占合计，不卸：正文的位置已写明放不下，
    * 换成窗口大的模型时照常生效
    */
-  function activate(row: Row, sessionId: string, platform: string | undefined, contextWindow?: number): Row[] {
+  function activate(row: Row, sessionId: string, platform: string | undefined, cap?: Cap): Row[] {
     touch(sessionId, row.info.alias);
     contributeActivation(row.info.alias);
-    if (contextWindow === undefined) return [];
+    if (!cap) return [];
     const loaded = loadedUsable(sessionId, platform);
-    const kept = fitting(loaded, contextWindow);
-    const unloaded = loaded.filter(each => !kept.has(each) && !overCap(each, contextWindow));
+    const kept = fitting(loaded, cap);
+    const unloaded = loaded.filter(each => !kept.has(each) && !overCap(each, cap));
     for (const each of unloaded) sessionLoaded.get(sessionId)?.delete(each.info.alias);
     if (unloaded.length) releaseUnused();
     return unloaded;
@@ -865,13 +892,14 @@ async function run(caps: Caps): Promise<void> {
         let blocks = perPrompt.get(view.messages);
         if (!blocks) {
           const loaded = loadedUsable(view.sessionId, view.platform);
-          const kept = fitting(loaded, view.contextWindow);
+          const cap = capOf(view.contextWindow);
+          const kept = fitting(loaded, cap);
           blocks = new Map(
             loaded.map(row => [
               row.info.alias,
               kept.has(row)
                 ? activationText(row)
-                : (overCap(row, view.contextWindow) ??
+                : (overCap(row, cap) ??
                   `skill「${row.info.exposed}」这次没有放进来：已加载的技能合计超过总量上限，先放了最近用过的。要用它时再调用 load_skill。`),
             ]),
           );
@@ -921,25 +949,24 @@ async function run(caps: Caps): Promise<void> {
   });
 
   // ── Discovery: agent:prompt 贡献（knowledge 槽）列出这个会话能用的技能，每个一行「露出的名字：描述」，描述照技能写的原样；
-  // 最多列 maxListed 个，其余由她用 list_skills 查 ──
-  if (config.discoveryEnabled) {
-    contributions.use.contribute('agent:prompt', {
-      id: DISCOVERY_SOURCE,
-      rebuildEachCall: true,
-      anchor: 'knowledge',
-      build(view) {
-        if (!view.sessionId || !view.tools.has('load_skill')) return null;
-        const usable = enabledSkills(view.sessionId, view.platform);
-        if (usable.length === 0) return null;
-        const more = usable.length - config.maxListed;
-        return [
-          '可用的技能（名称：描述）。任务用得上某个技能时，先调用 load_skill(name) 加载它的完整指令：',
-          ...usable.slice(0, config.maxListed).map(({ info }) => `${info.exposed}：${info.description}`),
-          ...(more > 0 ? [`另有 ${more} 个没有列出，用 list_skills 按关键词查。`] : []),
-        ].join('\n');
-      },
-    });
-  }
+  // 最多列 maxListed 个，其余由她用 list_skills 查；关了 discoveryEnabled 的不列 ──
+  contributions.use.contribute('agent:prompt', {
+    id: DISCOVERY_SOURCE,
+    rebuildEachCall: true,
+    anchor: 'knowledge',
+    build(view) {
+      const { discoveryEnabled, maxListed } = live();
+      if (!discoveryEnabled || !view.sessionId || !view.tools.has('load_skill')) return null;
+      const usable = enabledSkills(view.sessionId, view.platform);
+      if (usable.length === 0) return null;
+      const more = usable.length - maxListed;
+      return [
+        '可用的技能（名称：描述）。任务用得上某个技能时，先调用 load_skill(name) 加载它的完整指令：',
+        ...usable.slice(0, maxListed).map(({ info }) => `${info.exposed}：${info.description}`),
+        ...(more > 0 ? [`另有 ${more} 个没有列出，用 list_skills 按关键词查。`] : []),
+      ].join('\n');
+    },
+  });
 
   // /skills：不带参数列出这个会话能用的技能（与清单同一份）；带名字的加载它（只认列出的那些，与 load_skill 同一份），名字后面还有话
   // 的让这条消息以那段话接着往下走。不排队：接着走的那条按到的先后进这个会话
@@ -967,7 +994,9 @@ async function run(caps: Caps): Promise<void> {
     });
 
   const service: SkillsService = {
-    maxSkillBytes: config.maxSkillBytes,
+    get maxSkillBytes() {
+      return live().maxSkillBytes;
+    },
     list: () => rows().map(row => row.info),
     async listFresh() {
       await settleDirs(() => true);
@@ -1029,10 +1058,10 @@ async function run(caps: Caps): Promise<void> {
       }
       const { skill } = row;
       // 有这次调用的模型窗口时按它的上限：单个就超了的不加载，加上之后超了的从最久没用的起卸
-      const { contextWindow } = callCtx;
-      const tooLong = overCap(row, contextWindow);
+      const cap = capOf(callCtx.contextWindow);
+      const tooLong = overCap(row, cap);
       if (tooLong) return JSON.stringify({ error: tooLong });
-      const unloadedNames = activate(row, sessionId, platform, contextWindow).map(each => each.info.exposed);
+      const unloadedNames = activate(row, sessionId, platform, cap).map(each => each.info.exposed);
       return JSON.stringify({
         ok: true,
         message:
