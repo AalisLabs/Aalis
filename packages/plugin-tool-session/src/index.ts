@@ -63,20 +63,17 @@ type PluginConfig = ConfigOf<typeof configSchema>;
 
 type SessionHistoryResult = Extract<SessionHistoryReadResult, { ok: true }>;
 
-// ===== 时间区间解析（纯函数，单测覆盖见 test/plugins/session-history-range.test.ts） =====
+// ===== 时间区间 =====
 
 /**
- * 把一个时间值解析为毫秒时间戳。接受：
- * - 数或纯数字字符串：毫秒时间戳，0 是从头。别的早于 1973 年 3 月的不收，多半是别的写法（不带分隔的日期 20261222、按秒的时间戳）。
- * - ISO 8601 等写明年月日的字符串，读法见 schema-message 的 parseTime：没写时区的按进程的时区，只写日期的取那天的 timeOfDay。
- * 无法解析时返回 `null`。
+ * 一个时间值的毫秒时刻，读不成时 null。纯数字是毫秒时间戳，0 是从头，别的早于 1973 年 3 月的不收（多半是不带分隔的日期、按秒的
+ * 时间戳）；别的读法见 parseTime，只写日期的取那天的 timeOfDay（缺省零点）
  */
 export function parseTimestamp(value: unknown, timeOfDay?: string): number | null {
-  if (typeof value === 'number' || (typeof value === 'string' && /^\s*\d+\s*$/.test(value))) {
-    const ms = Number(value);
-    return ms === 0 || (Number.isFinite(ms) && ms >= 1e11) ? ms : null;
-  }
-  return typeof value === 'string' ? (parseTime(value, timeOfDay) ?? null) : null;
+  const text = String(value ?? '').trim();
+  if (!/^\d+$/.test(text)) return parseTime(text, timeOfDay) ?? null;
+  const ms = Number(text);
+  return ms === 0 || ms >= 1e11 ? ms : null;
 }
 
 /** 读不成时间的报错后面写明该怎么写：没有那一天、带 T 而有一项只写一位或用斜杠的也读不成，不能只说要写明年月日 */
@@ -84,51 +81,30 @@ const TIME_HINT =
   '（写成 2026-12-24、2026-12-24T08:00 这样：年月日写全、有这一天，带 T 的月、日、时、分各两位、用连字符；也可以给毫秒时间戳）';
 
 /**
- * 根据工具入参解析出时间区间 [fromTs, toTs]（毫秒）。
- * - 给定 `since`/`until`（ISO 或毫秒）→ 绝对区间；`until` 省略时取 `now`。只写日期的，`since` 从那天零点起，`until` 到那天的最后一刻。
- * - 否则给定 `within_minutes`（正数）→ 相对区间 [now - N 分钟, now]。
- * - 都没给 → 返回 `null`（调用方退回纯条数检索）。
- * 解析失败或区间非法时返回 `{ error }`。
+ * 工具参数里的时间区间：写了 since 或 until 的按它们（until 缺省到 now，只写日期的到那天最后一刻），否则按 within_minutes，都没写时
+ * null
  */
 export function resolveTimeRange(
   args: { within_minutes?: unknown; since?: unknown; until?: unknown },
   now: number,
 ): { fromTs: number; toTs: number } | { error: string } | null {
-  const hasSince = args.since != null && args.since !== '';
-  const hasUntil = args.until != null && args.until !== '';
-  const hasWithin = args.within_minutes != null && args.within_minutes !== '';
-
-  if (hasSince || hasUntil) {
-    let fromTs = 0;
-    if (hasSince) {
-      const parsed = parseTimestamp(args.since);
-      if (parsed == null) {
-        return { error: `无法解析 since 时间：${String(args.since)}${TIME_HINT}` };
-      }
-      fromTs = parsed;
-    }
-    let toTs = now;
-    if (hasUntil) {
-      const parsed = parseTimestamp(args.until, '23:59:59.999');
-      if (parsed == null) {
-        return { error: `无法解析 until 时间：${String(args.until)}${TIME_HINT}` };
-      }
-      toTs = parsed;
-    }
-    if (fromTs > toTs) return { error: 'since 不能晚于 until' };
-    return { fromTs, toTs };
+  const [since, until, within] = [args.since, args.until, args.within_minutes].map(value =>
+    value === '' ? undefined : (value ?? undefined),
+  );
+  if (since !== undefined || until !== undefined) {
+    const fromTs = since === undefined ? 0 : parseTimestamp(since);
+    const toTs = until === undefined ? now : parseTimestamp(until, '23:59:59.999');
+    if (fromTs === null) return { error: `无法解析 since 时间：${since}${TIME_HINT}` };
+    if (toTs === null) return { error: `无法解析 until 时间：${until}${TIME_HINT}` };
+    return fromTs > toTs ? { error: 'since 不能晚于 until' } : { fromTs, toTs };
   }
-
-  if (hasWithin) {
-    const minutes = Number(args.within_minutes);
-    if (!Number.isFinite(minutes) || minutes <= 0) {
-      return { error: `within_minutes 必须为正数：${String(args.within_minutes)}` };
-    }
-    return { fromTs: now - minutes * 60_000, toTs: now };
-  }
-
-  return null;
+  if (within === undefined) return null;
+  const minutes = Number(within);
+  if (!Number.isFinite(minutes) || minutes <= 0) return { error: `within_minutes 必须为正数：${within}` };
+  return { fromTs: now - minutes * 60_000, toTs: now };
 }
+
+// ===== 一条消息怎样写给模型 =====
 
 /** 交给模型的历史不含事件标记（CONTROL_KINDS，如压缩分隔线、指令的回复）：它们不是对话内容 */
 const isSaid = (message: Message) => !CONTROL_KINDS.includes(message.kind ?? '');
@@ -154,74 +130,38 @@ const sourceOf = ({ role, metadata }: Message) =>
 function formatHistoryMessage(message: Message, index: number, maxChars: number): Record<string, unknown> {
   const text = fullText(message);
   // 写文件这类调用的参数可能有几万字，读历史多半不为看它：带调用的一条至多给这么多
-  const most = Math.min(maxChars, message.toolCalls?.length ? READ_DEFAULT_CHARS : Infinity);
-  const cut = text.length > most;
-  const { content, to } = spanOf(text, 0, most);
+  const { content, to } = spanOf(
+    text,
+    0,
+    Math.min(maxChars, message.toolCalls?.length ? READ_DEFAULT_CHARS : Infinity),
+  );
+  const cut = to < text.length;
   return {
     index,
     role: message.role,
     source: sourceOf(message),
-    // 长的带毫秒时刻与全文几个字，截断了的另写给到第几个字：session_read_message 凭它们接着取。结果太长时截掉的是尾部：时刻与全文
-    // 几个字排在正文前面，给到第几个字排在后面，看得到它的，正文也都看到了
-    ...(cut || text.length > READ_DEFAULT_CHARS ? { at: message.timestamp, total: text.length } : {}),
+    // 长的带毫秒时刻与全文几个字，截断了的另写给到第几个字：session_read_message 凭它们接着取。to 排在正文后面：结果的尾部被截掉时，
+    // 看得到它的，正文也都看到了
+    ...((cut || text.length > READ_DEFAULT_CHARS) && { at: message.timestamp, total: text.length }),
     content: cut ? `${content}…[已截断，还剩 ${text.length - to} 个字符未展示]` : text,
-    ...(cut ? { to } : {}),
-    timestamp: typeof message.timestamp === 'number' ? formatTimeLabel(message.timestamp, Date.now()) : null,
+    ...(cut && { to }),
+    timestamp: message.timestamp === undefined ? null : formatTimeLabel(message.timestamp, Date.now()),
     name: message.name ?? null,
     // 存档记的别的几项不带：里面有同一份正文、调用参数的又一份，也没有哪个工具收它们
     messageId: message.metadata?.[WellKnownMetadataKeys.MessageId],
   };
 }
 
+// ===== 读历史 =====
+
 /** 历史的结果比上限少写这么多 token：调服务的工具还要把时刻换成标签、添上自己的几项 */
 const WRAP_TOKENS = 100;
 
-/** 各条（按时间升序）写成历史的结果：放不下时先截短、再少给几条（fitEntries）。about 按留下的几条写别的几项 */
-function historyOf(
-  wanted: readonly Message[],
-  keep: 'earliest' | 'latest',
-  about: (given: readonly Message[]) => Omit<SessionHistoryResult, 'ok' | 'count' | 'messages'>,
-  perMessageMaxChars: number,
-  { resultMaxTokens = Infinity }: ToolCallContext,
-): SessionHistoryResult {
-  const write = (given: readonly Message[], maxChars: number): SessionHistoryResult => ({
-    ok: true,
-    count: given.length,
-    ...about(given),
-    messages: given.map((message, i) =>
-      formatHistoryMessage(message, i + 1, Math.min(perMessageMaxChars || Infinity, maxChars)),
-    ),
-  });
-  return fitEntries(wanted, keep, message => fullText(message).length, write, resultMaxTokens - WRAP_TOKENS);
-}
+/** 读几条：没写时按配置的缺省，不超过配置的上限 */
+const limitOf = (wanted: unknown, cfg: PluginConfig) =>
+  Math.max(1, Math.min(cfg.maxLimit, Math.floor(Number(wanted) || cfg.defaultLimit)));
 
-/**
- * 接着取的记号（next）：一页末尾那条的毫秒时刻，与那一毫秒里已经给过几条。times 是这一页各条的时刻，这一页自己是从 edge 接着取的
- * 时算上它跳过的 skip 条
- */
-const markAfter = (times: readonly (number | undefined)[], edge: number | undefined, skip: number) => {
-  const last = times.at(-1);
-  return `${last}#${times.filter(time => time === last).length + (last === edge ? skip : 0)}`;
-};
-
-/** 起止时刻写的是 next 时拆成时刻与要跳过的条数，不是时原样 */
-const readMark = (value: unknown): { at: unknown; skip: number } => {
-  const [, at = value, skip = 0] = /^(\d+)#(\d+)$/.exec(String(value)) ?? [];
-  return { at, skip: Number(skip) };
-};
-
-/** 从 edge 接着取的一页里去掉那一毫秒里已经给过的 skip 条；页里头几条就是那一毫秒的 */
-const pastMark = <T>(
-  page: readonly T[],
-  timeOf: (entry: T) => number | undefined,
-  edge: number | undefined,
-  skip: number,
-) => page.filter((entry, i) => i >= skip || timeOf(entry) !== edge);
-
-/**
- * 会话里 [fromTs, toTs] 内最早的 count 条对话消息，按时间升序（同毫秒按写入序）。一页页读：区间查询一次给几条由记忆后端封顶，
- * 封掉的看不出来
- */
+/** 会话里 [fromTs, toTs] 内最早的至少 count 条对话消息（不够的有几条给几条），按时间升序 */
 async function saidBetween(
   store: MemoryService,
   sessionId: string,
@@ -238,10 +178,6 @@ async function saidBetween(
   }
 }
 
-/** 读几条：没写时按配置的缺省，不超过配置的上限 */
-const limitOf = (wanted: unknown, cfg: PluginConfig) =>
-  Math.max(1, Math.min(cfg.maxLimit, Math.floor(Number(wanted) || cfg.defaultLimit)));
-
 function createSessionHistoryService(
   { memory, logger, sessionManager }: HistoryCaps,
   cfg: PluginConfig,
@@ -249,63 +185,51 @@ function createSessionHistoryService(
   return {
     async getHistory(options, callCtx) {
       if (!memory.present) return { error: '没有记忆服务' };
-      const store = memory.use;
-
-      const targetSessionId = String(options.sessionId ?? '').trim();
-      if (!targetSessionId) return { error: 'sessionId 不能为空' };
-
+      const sessionId = options.sessionId.trim();
+      if (!sessionId) return { error: 'sessionId 不能为空' };
       // 会话管理给的取用判定交给 approveFor（门槛与出卡由权限守卫判）
-      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, targetSessionId, 'read')]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, sessionId, 'read')]);
       if (!verdict.ok) return { error: toSource(verdict.reason) };
 
       const limit = limitOf(options.limit, cfg);
-      const includeArchived =
-        typeof options.includeArchived === 'boolean' ? options.includeArchived : cfg.includeArchivedDefault;
-
-      // 区间检索模式：给定 sinceTs / untilTs 任一即进入。区间查询天然含归档（含完整记录），
-      // 故 include_archived 在此模式下不再区分，结果统一回显 includeArchived: true。
-      const hasRange = typeof options.sinceTs === 'number' || typeof options.untilTs === 'number';
-
+      const { sinceTs, untilTs } = options;
+      const ranged = sinceTs !== undefined || untilTs !== undefined;
+      const range = ranged ? { fromTs: sinceTs ?? 0, toTs: untilTs ?? Date.now() } : undefined;
+      // 按区间读的总含归档
+      const includeArchived = ranged || (options.includeArchived ?? cfg.includeArchivedDefault);
       try {
-        if (hasRange) {
-          const fromTs = typeof options.sinceTs === 'number' ? options.sinceTs : 0;
-          const toTs = typeof options.untilTs === 'number' ? options.untilTs : Date.now();
-          const range = { fromTs, toTs };
-          const skip = options.skip ?? 0;
-          const timeOf = (message: Message) => message.timestamp;
-          // 窗口内超过 limit 或放不下时取最早的几条（按阅读顺序），truncated 写明窗口内还有，next 写从哪接着读。多读一条就知道还有没有
-          const read = await saidBetween(store, targetSessionId, range, skip + limit + 1);
-          const said = pastMark(read, timeOf, fromTs, skip);
-          const about = (given: readonly Message[]) => ({
-            sessionId: targetSessionId,
-            limit,
-            includeArchived: true,
-            range,
-            ...(given.length < said.length
-              ? { truncated: true, next: markAfter(given.map(timeOf), fromTs, skip) }
-              : {}),
-          });
-          return historyOf(said.slice(0, limit), 'earliest', about, cfg.perMessageMaxChars, callCtx);
-        }
-
-        // 多读一倍再去掉事件标记，取最后 limit 条；还是凑不满时写明略去了几条非对话记录
-        const read = includeArchived
-          ? await store.getFullHistory(targetSessionId, limit * 2)
-          : await store.getHistory(targetSessionId, limit * 2);
+        const store = memory.use;
+        // 按区间读的取最早的 limit 条，多读一条就知道还有没有；按条数读的多读一倍再去掉事件标记，取最后 limit 条
+        const read = range
+          ? await saidBetween(store, sessionId, range, limit + 1)
+          : await (includeArchived
+              ? store.getFullHistory(sessionId, limit * 2)
+              : store.getHistory(sessionId, limit * 2));
         const said = read.filter(isSaid);
-        const history = said.slice(-limit);
-        const omitted = history.length < limit ? read.length - said.length : 0;
-        const about = (given: readonly Message[]) => ({
-          sessionId: targetSessionId,
+        const wanted = range ? said.slice(0, limit) : said.slice(-limit);
+        const omitted = wanted.length < limit ? read.length - said.length : 0;
+        const left = range ? said.length : wanted.length;
+        const write = (given: readonly Message[], maxChars: number): SessionHistoryResult => ({
+          ok: true,
+          count: given.length,
+          sessionId,
           limit,
           includeArchived,
-          ...(given.length < history.length ? { truncated: true } : {}),
-          ...(omitted > 0 ? { omittedNonConversation: omitted } : {}),
+          range,
+          ...(given.length < left && {
+            truncated: true,
+            next: range && String((given.at(-1)?.timestamp ?? range.fromTs) + 1),
+          }),
+          ...(omitted > 0 && { omittedNonConversation: omitted }),
+          messages: given.map((message, i) =>
+            formatHistoryMessage(message, i + 1, Math.min(cfg.perMessageMaxChars || Infinity, maxChars)),
+          ),
         });
-        return historyOf(history, 'latest', about, cfg.perMessageMaxChars, callCtx);
+        const most = (callCtx.resultMaxTokens ?? Infinity) - WRAP_TOKENS;
+        return fitEntries(wanted, range ? 'earliest' : 'latest', message => fullText(message).length, write, most);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        logger.use.warn(`session-history 读取失败 (${targetSessionId}): ${message}`);
+        logger.use.warn(`session-history 读取失败 (${sessionId}): ${message}`);
         return { error: `读取会话历史失败：${message}` };
       }
     },
@@ -315,6 +239,13 @@ function createSessionHistoryService(
 /** 一次至多取这么多个字，与没写时取的 */
 const READ_MAX_CHARS = 10_000;
 const READ_DEFAULT_CHARS = 4000;
+
+interface ReadArgs {
+  sessionId?: string;
+  at: number;
+  from?: number;
+  length?: number;
+}
 
 /**
  * 按字数取一条消息的全文（fullText）里的一段（含归档的）：at 是它的毫秒时刻，同一毫秒有几条时取最长的；跳过前 from 个字，取至多
@@ -335,26 +266,22 @@ async function readMessage(
   if (!message) return { error: `会话 ${target} 里没有时刻是 ${at} 的消息：at 照摘要或历史里给的写` };
   const text = fullText(message);
   const { from } = spanOf(text, span.from ?? 0, 0);
+  if (from >= text.length) return { error: `这条消息只有 ${text.length} 个字，前 ${from} 个之后没有了` };
   // 至少两个字：一个代理对放得下，接着取总能往前走
   const length = Math.min(READ_MAX_CHARS, Math.max(2, span.length ?? READ_DEFAULT_CHARS));
-  if (from >= text.length) return { error: `这条消息只有 ${text.length} 个字，前 ${from} 个之后没有了` };
-  const part = (chars: number) => {
-    const { content, to } = spanOf(text, from, chars);
-    return {
-      ok: true,
-      sessionId: target,
-      role: message.role,
-      ...(message.name === undefined ? {} : { name: message.name }),
-      timestamp: formatTimeLabel(at, Date.now()),
-      total: text.length,
-      from,
-      content,
-      // 排在正文后面，同 formatHistoryMessage
-      to,
-    };
-  };
+  const part = (chars: number) => ({
+    ok: true,
+    sessionId: target,
+    role: message.role,
+    name: message.name,
+    timestamp: formatTimeLabel(at, Date.now()),
+    total: text.length,
+    ...spanOf(text, from, chars),
+  });
   return largestFitting(2, length, part, callCtx.resultMaxTokens);
 }
+
+// ===== 搜原话 =====
 
 const SEARCH_TOOL = 'session_search_messages';
 /** 搜索结果的开头：存下的工具结果不带工具名，凭它认出是搜索的结果 */
@@ -363,15 +290,9 @@ const SEARCH_HEAD = `{"tool":"${SEARCH_TOOL}"`;
 const HIT_CHARS = 240;
 const HIT_LEAD = 80;
 
-/** 搜索工具自己以前的调用（经转调入口调的，名字在参数里） */
+/** 搜索工具自己以前的调用（经转调入口调的，名字在参数里）与结果不算命中：不然搜过一次之后每次都先搜到它们 */
 const isSearch = ({ function: { name, arguments: args } }: ToolCall) =>
   name === SEARCH_TOOL || args.includes(`"${SEARCH_TOOL}"`);
-
-/** 一条里只有搜索工具自己以前的结果或调用：不算命中，不然搜过一次之后每次都先搜到它们 */
-const isOwnSearch = (message: Message) =>
-  message.role === 'tool'
-    ? message.content?.startsWith(SEARCH_HEAD)
-    : !visibleText(message) && message.toolCalls?.length && message.toolCalls.every(isSearch);
 
 interface SearchArgs {
   text?: string;
@@ -394,9 +315,7 @@ async function searchMessages(
   const speaker = args.speaker?.trim();
   if (!text && !speaker) return { error: 'text（要找的字）与 speaker（谁说的）至少写一个' };
   const now = Date.now();
-  // until 写的是上一页的 next 时，读到那一毫秒为止，去掉那一毫秒里已经给过的几条
-  const { at: until, skip } = readMark(args.until);
-  const range = resolveTimeRange({ since: args.since, until }, now);
+  const range = resolveTimeRange({ since: args.since, until: args.until }, now);
   if (range && 'error' in range) return range;
   const search = sessionsToSearch(sessionManager, callCtx.sessionId, args.sessions);
   if ('error' in search) return search;
@@ -404,8 +323,11 @@ async function searchMessages(
   if (!verdict.ok) return { error: toSource(verdict.reason) };
 
   const listed = sessionManager.present ? sessionManager.use.listSessions().map(session => session.id) : [];
-  const find = text === undefined ? undefined : textFinder(text, isSearch);
   const limit = limitOf(args.limit, cfg);
+  const find: ReturnType<typeof textFinder> =
+    text !== undefined
+      ? textFinder(text, isSearch)
+      : message => (visibleText(message) || !message.toolCalls?.every(isSearch) ? { at: 0 } : undefined);
   const found = await memory.use.searchMessages({
     sessionIds: [...new Set([callCtx.sessionId, ...listed])].filter(search.includes),
     text,
@@ -413,45 +335,42 @@ async function searchMessages(
     speaker: speaker === 'me' ? undefined : speaker || undefined,
     sinceTs: range?.fromTs,
     untilTs: range?.toTs,
-    accept: message => !isOwnSearch(message) && (!find || find(message) !== undefined),
-    limit: skip + limit + 1,
+    accept: message => !message.content?.startsWith(SEARCH_HEAD) && find(message) !== undefined,
+    limit: limit + 1,
   });
-  const fresh = pastMark(found.reverse(), ({ message }) => message.timestamp, range?.toTs, skip);
-  const messages = fresh.slice(0, limit).map(({ sessionId, message }) => {
-    const full = fullText(message);
-    const { at: hitAt, call } = find?.(message) ?? { at: 0 };
-    // 在调用的参数里的，换成全文里的位置
-    const at = call ? full.indexOf(callLine(call)) + callLine(call).indexOf(call.function.arguments) + hitAt : hitAt;
-    const { from, content, to } = spanOf(full, Math.min(at - HIT_LEAD, full.length - HIT_CHARS), HIT_CHARS);
-    const cut = content.length < full.length;
-    return {
-      sessionId,
-      at: message.timestamp,
-      timestamp: formatTimeLabel(message.timestamp ?? 0, now),
-      role: message.role,
-      source: sourceOf(message),
-      name: archivedLine(message.metadata, '').speaker,
-      ...(cut ? { total: full.length, from } : {}),
-      content,
-      // 排在正文后面，同 formatHistoryMessage
-      ...(cut ? { to } : {}),
-    };
+  const messages = found
+    .reverse()
+    .slice(0, limit)
+    .map(({ sessionId, message }) => {
+      const full = fullText(message);
+      const { at: hitAt = 0, call } = find(message) ?? {};
+      // 在调用的参数里的，换成全文里的位置
+      const at = call ? full.indexOf(callLine(call)) + callLine(call).indexOf(call.function.arguments) + hitAt : hitAt;
+      const { from, content, to } = spanOf(full, Math.min(at - HIT_LEAD, full.length - HIT_CHARS), HIT_CHARS);
+      const cut = content.length < full.length;
+      return {
+        sessionId,
+        at: message.timestamp ?? 0,
+        timestamp: formatTimeLabel(message.timestamp ?? 0, now),
+        role: message.role,
+        source: sourceOf(message),
+        name: archivedLine(message.metadata, '').speaker,
+        ...(cut && { total: full.length, from }),
+        content,
+        // 排在正文后面，同 formatHistoryMessage
+        ...(cut && { to }),
+      };
+    });
+  const page = (count: number) => ({
+    tool: SEARCH_TOOL,
+    count,
+    ...(found.length > count && { next: String((messages[count - 1]?.at ?? 0) - 1) }),
+    messages: messages.slice(0, count),
   });
-  const page = (count: number) => {
-    const given = messages.slice(0, count);
-    const times = given.map(({ at }) => at);
-    const next = fresh.length > count ? { next: markAfter(times, range?.toTs, skip) } : {};
-    return { tool: SEARCH_TOOL, count, ...next, messages: given };
-  };
   return largestFitting(Math.min(1, messages.length), messages.length, page, callCtx.resultMaxTokens);
 }
 
-interface ReadArgs {
-  sessionId?: string;
-  at: number;
-  from?: number;
-  length?: number;
-}
+// ===== 工具 =====
 
 function registerSessionHistoryTools(
   { tools, logger, ...caps }: HistoryToolCaps,
@@ -526,22 +445,20 @@ function registerSessionHistoryTools(
     touches: ['session:read'],
     parallel: true,
     handler: async (args, callCtx) => {
-      const { at: since, skip } = readMark(args.since);
-      const range = resolveTimeRange({ ...args, since }, Date.now());
-      if (range && 'error' in range) return JSON.stringify({ error: range.error });
+      const now = Date.now();
+      const range = resolveTimeRange(args, now);
+      if (range && 'error' in range) return JSON.stringify(range);
       const result = await historyService.getHistory(
         {
           sessionId: String(args.sessionId ?? '').trim() || callCtx.sessionId,
           limit: Number(args.limit) || undefined,
           includeArchived: args.include_archived as boolean | undefined,
-          sinceTs: range ? range.fromTs : undefined,
-          untilTs: range ? range.toTs : undefined,
-          skip,
+          sinceTs: range?.fromTs,
+          untilTs: range?.toTs,
         },
         callCtx,
       );
       if ('error' in result || !result.range) return JSON.stringify(result);
-      const now = Date.now();
       const { fromTs, toTs } = result.range;
       // 没给起点时服务交的是 0，不写成 1970 年
       const from = fromTs > 0 ? formatTimeLabel(fromTs, now) : undefined;

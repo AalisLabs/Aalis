@@ -23,7 +23,7 @@ export type SessionHistoryReadResult =
       range?: { fromTs: number; toTs: number };
       /** 还有没给的时为 true：区间模式是窗口内更晚的（超过 limit 或整个结果放不下），条数模式是放不下的更早的。 */
       truncated?: boolean;
-      /** 区间模式还有没给的时，接着读的记号：给到的最后一条的毫秒时刻与那一毫秒里给过几条，写作「时刻#条数」。拆开写进 sinceTs 与 skip */
+      /** 区间模式还有没给的时，从哪接着读：毫秒时刻，写进 sinceTs */
       next?: string;
       /**
        * 条数模式：返回不满 limit 条时，读到的记录里略去的非对话记录（事件标记，如指令的回复、压缩分隔线）条数；没略去时缺省。
@@ -52,8 +52,6 @@ export interface SessionHistoryService {
       sinceTs?: number;
       /** 时间区间上界（毫秒）。区间模式下省略时默认取「现在」。 */
       untilTs?: number;
-      /** 区间模式：sinceTs 那一毫秒里跳过前几条（上一页给过的） */
-      skip?: number;
     },
     callCtx: ToolCallContext,
   ): Promise<SessionHistoryReadResult>;
