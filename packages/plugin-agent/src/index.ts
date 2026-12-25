@@ -870,7 +870,7 @@ class DefaultAgent implements AgentService {
   /**
    * 交给通道，等这条落定（所在的一轮结束，或它被放掉、被丢掉）才返回。停机之后才到这里的、等放开时叫停了的都放掉，照到的样子记下
    */
-  async handleMessage(incoming: IncomingMessage): Promise<undefined> {
+  async handleMessage(incoming: IncomingMessage): Promise<'returned' | undefined> {
     const { sessionId } = incoming;
     // 清消息历史与删会话期间按住的会话等放开再交给通道；等的期间会话删过的放掉、不归档。等的期间记在 handing 里，放开之后与交进通道
     // 同一拍移出：idle 看得到它，不会在它交进通道之前当作空闲。放开时已不在里面的是叫停撤出的（见 abort），不进通道
@@ -903,11 +903,16 @@ class DefaultAgent implements AgentService {
       this.logRoute(incoming, '放掉');
       await this.queues.settled(sessionId);
       await this.recordArrival(incoming);
-      return;
+      return 'returned';
     }
     if (placement.route !== 'open') this.logRoute(incoming, placement.route === 'join' ? '待插入' : '排队');
     // 等这条落定（它所在的一轮结束，或它被放掉、撤出）；轮到它开轮时由它跑这一轮
     const turn = placement.route === 'open' ? placement.turn : await placement.ready;
+    if (turn === 'returned') {
+      // 逐条处理可能换成了拷贝：记下的时刻写回交来的这一条，再交来时认得历史里的是同一条
+      incoming.recordedAt ??= (await processing)?.recordedAt;
+      return turn;
+    }
     // 开始了的逐条处理等它做完（被作废的也等），抛的错交给调用方；这一轮出错时也先等它做完，交出这一轮的错，处理的错记进日志
     try {
       if (turn) await this.playTurn(turn);
@@ -985,10 +990,11 @@ class DefaultAgent implements AgentService {
         });
       }
       for (let dropped = this.queues.drain(turn); dropped.length > 0; dropped = this.queues.drain(turn)) {
-        for (const { message, prepared, settle } of dropped) {
+        for (const { message, left, prepared, settle } of dropped) {
           this.logRoute(message, '放掉');
           const processed = await prepared();
-          if (processed) await this.archiveIncomingMessage(processed);
+          // 还要由网关再交或定稿的照到的样子记
+          if (processed) await (left ? this.recordArrival(processed) : this.archiveIncomingMessage(processed));
           settle();
         }
       }

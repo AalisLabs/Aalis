@@ -483,12 +483,12 @@ describe('发出方：只有 agent 的回复设 markup', () => {
     return { sent, ask };
   }
 
-  it('回复设 markup；[错误] 与 [系统] 提示不设', async () => {
+  it('回复设 markup；[被打断] 与 [系统] 提示不设', async () => {
     const a = await bootAgent(true);
     await a.ask();
     await a.ask();
     expect(a.sent.map(m => [m.content, m.markup])).toEqual([
-      ['[错误] <模型出错>', undefined],
+      ['[被打断] <模型出错>', undefined],
       ['好', true],
     ]);
 

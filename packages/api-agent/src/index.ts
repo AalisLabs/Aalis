@@ -48,7 +48,8 @@ export interface AgentService {
    * 删除之前的一代：放掉、不归档。
    *
    * 自己停下（停机、重载、停用）时还没进一轮的、等按住的放开时连排着的一起叫停了（{@link abort} 的 queued）的都放掉，记进聊天记录、不开轮。
-   * 交回 'returned' 是请网关等 agent 回来再交同一条，参考实现不交回
+   * 前一种交回 'returned'，记下的时刻写在消息的 recordedAt 上：网关等 agent 回来，把这个会话里最后交回的那一条再交一次，前面的她在
+   * 历史里看得到
    */
   handleMessage(message: IncomingMessage): Promise<'returned' | undefined>;
   /**

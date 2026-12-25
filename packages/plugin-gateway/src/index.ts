@@ -187,6 +187,9 @@ function runGateway({
 
   // ----- 入站 -----
 
+  /** 各会话里 agent 停下时还没轮到、交了回来的最后一条：等 agent 回来再交这一条，前面的定稿在历史里，一轮一起答 */
+  const left = new Map<string, IncomingMessage>();
+
   /** 不交给 agent 的一条记进历史；写不进的告警 */
   async function record(message: IncomingMessage): Promise<void> {
     if (!messageArchive.present) return;
@@ -278,7 +281,14 @@ function runGateway({
         // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回
         const answered = agent.present ? agent.use.handleMessage(message) : unanswered(message);
         hand();
-        await answered;
+        if ((await answered) !== 'returned') return;
+        left.set(sessionId, message);
+        await hostSettled(message);
+        const last = left.get(sessionId) === message;
+        if (last) left.delete(sessionId);
+        if (over(INBOUND_PHASE.DISPATCH)) return;
+        if (last && agent.present) await agent.use.handleMessage(message);
+        else await record(message);
       };
       const actions: Partial<Record<InboundPhase, () => Promise<void>>> = {
         [INBOUND_PHASE.COMMAND]: runCommand,

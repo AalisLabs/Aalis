@@ -730,7 +730,7 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     expect(s.host.agent.present).toBe(false);
     await expect(
       instance.handleMessage({ sessionId: ROOM, platform: 'onebot', userId: '1', content: '<甲>' }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('returned');
   });
 });
 

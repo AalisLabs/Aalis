@@ -12,7 +12,7 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
-import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { type IncomingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -23,7 +23,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 真的定时任务、网关、agent 与存档：agent 停下（重载、停用、停机）时在跑的一轮被打断，已经发出的宿主注入与人说的话不论在网关里还没交、
-// 还是交给了 agent 排在一轮后面，都留在历史里、各一条，不单独再开一轮。
+// 还是交给了 agent 排在一轮后面，都留在历史里、各一条；它回来之后，排在它那里的几条一起答一轮，由最后那一条开。
 // ════════════════════════════════════════════════════════════
 
 const stops: Array<() => unknown> = [];
@@ -103,20 +103,93 @@ it('提醒在网关里排在一条还在判的话后面，这时 agent 停用了
   expect([h.turns, h.said]).toEqual([[], []]);
 });
 
-it('提醒与人说的话交给了 agent、排在一轮后面，这时它重载了：都留在历史里，各一条；之后说的照常答', async () => {
-  const h = await setup();
-  h.say('<先说的>');
-  await h.held.entered;
-  await h.remind();
-  h.say('<后说的>');
-  await quiet();
-  await h.app.plugins.reload(agentPlugin.name);
-  await quiet();
-  h.say('<之后说的>');
-  await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', '<之后说的> replied']));
-  const history = await h.history();
-  expect([count(history, REMINDER), count(history, '[console]: <后说的>')]).toEqual([1, 1]);
-  expect(h.said).toEqual(['<回复>']);
+describe('提醒与人说的两句交给了 agent、排在一轮后面', () => {
+  const [ONE, TWO] = ['<后说的>', '<又说的>'];
+  /** 在跑一轮，后面排着提醒与两句；逐条处理换成拷贝 */
+  async function queued() {
+    const h = await setup();
+    h.host.hooks.use.middleware('agent:input:before', async (data, next) => {
+      data.message = { ...data.message };
+      await next();
+    });
+    h.say('<先说的>');
+    await h.held.entered;
+    await h.remind();
+    h.say(ONE);
+    h.say(TWO);
+    await quiet();
+    return h;
+  }
+  const counts = (lines: readonly unknown[]) =>
+    [REMINDER, ONE, TWO].map(line => lines.filter(each => typeof each === 'string' && each.includes(line)).length);
+
+  it.each<[string, (h: Awaited<ReturnType<typeof setup>>) => Promise<unknown>]>([
+    ['agent 重载', async h => h.app.plugins.reload(agentPlugin.name)],
+    ['它靠的模型插件重载', async h => h.app.plugins.reload(h.model.providerId)],
+  ])('%s：回来之后只开一轮，三条都看得到，历史里各一条', async (_name, restart) => {
+    const h = await queued();
+    await restart(h);
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', `${TWO} replied`]));
+    await quiet();
+    expect(h.turns).toHaveLength(2);
+    expect(counts(h.model.requests.at(-1)!.messages.map(({ content }) => content))).toEqual([1, 1, 1]);
+    expect(counts(await h.history())).toEqual([1, 1, 1]);
+    const rows = await h.host.services.use.get(memory)!.getHistory(h.sessionId, Infinity);
+    expect(rows.filter(({ metadata }) => metadata?.[WellKnownMetadataKeys.Arrived])).toEqual([]);
+    expect(h.said).toEqual(['<回复>']);
+  });
+
+  it('最后一句被逐条处理丢掉了：交回来的里不算它，前面一句照样答', async () => {
+    const h = await setup();
+    h.host.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
+      if (message.content !== TWO) await next();
+    });
+    h.say('<先说的>');
+    await h.held.entered;
+    h.say(ONE);
+    h.say(TWO);
+    await quiet();
+    await h.app.plugins.reload(agentPlugin.name);
+    await vi.waitFor(() => expect(h.turns).toEqual(['<先说的> interrupted', `${ONE} replied`]));
+  });
+
+  it('agent 重载途中会话删了：回来之后不为它开轮', async () => {
+    const h = await queued();
+    let deleted: Promise<unknown> | undefined;
+    // 在跑的一轮被打断、agent 还没回来
+    h.host.hooks.use.middleware('agent:turn:after', async (_data, next) => {
+      deleted ??= h.host.sessionManager.use.deleteSession(h.sessionId);
+      await next();
+    });
+    await h.app.plugins.reload(agentPlugin.name);
+    await deleted;
+    await quiet();
+    expect(h.turns).toEqual(['<先说的> interrupted']);
+  });
+
+  it('再交的那一轮也被打断：不再来，历史里各一条', async () => {
+    const h = await queued();
+    const again = h.model.hold(2);
+    await h.app.plugins.reload(agentPlugin.name);
+    await again.entered;
+    await h.app.plugins.reload(agentPlugin.name);
+    await quiet();
+    expect(h.turns).toEqual(['<先说的> interrupted', `${TWO} interrupted`]);
+    expect(counts(await h.history())).toEqual([1, 1, 1]);
+  });
+
+  it.each<[string, (h: Awaited<ReturnType<typeof setup>>) => Promise<unknown>, number[]]>([
+    ['停用了没再回来', async () => {}, [1, 1, 1]],
+    ['它回来之前会话删了', async h => h.host.sessionManager.use.deleteSession(h.sessionId), [0, 0, 0]],
+  ])('%s：不再开轮，不往会话里说什么', async (name, then, left) => {
+    const h = await queued();
+    await h.app.plugins.disable(agentPlugin.name);
+    await then(h);
+    if (name !== '停用了没再回来') await h.app.plugins.enable(agentPlugin.name);
+    await quiet();
+    expect([h.turns, h.said]).toEqual([['<先说的> interrupted'], []]);
+    expect(counts(await h.history())).toEqual(left);
+  });
 });
 
 describe('agent 停下时排在一轮后面的注入', () => {
