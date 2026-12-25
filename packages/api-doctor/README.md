@@ -26,7 +26,7 @@ import { doctor } from '@aalis/api-doctor';
 
 ## 文档
 
-详见 [docs/services/doctor.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/doctor.md)。
+详见 [services/doctor](https://aalis.acenyan.com/services/doctor)。
 
 ## 许可
 

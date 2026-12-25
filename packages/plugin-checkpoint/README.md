@@ -20,4 +20,4 @@ Aalis 用文件工具改你电脑上的文件之前，它先备份原来的内�
 
 安装：在 WebUI 的插件市场里搜 `@aalis/plugin-checkpoint`，点「安装」。用默认模板建的项目已经带上了。
 
-[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-checkpoint.md)
+[完整说明](https://aalis.acenyan.com/plugins/plugin-checkpoint)

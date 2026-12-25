@@ -85,7 +85,7 @@ export default definePlugin({
 
 ## 改了当场生效的条目（`live`）
 
-顶层条目（字段、分组、数组，后两种整块算）写了 `live: true`，改它不重载插件：宿主不把它交给插件的运行态配置，插件用时现读。插件一般用 `@aalis/core` 的 `liveConfig`，写法与该守的规矩见 [运行态与配置文档](https://github.com/AalisLabs/Aalis/blob/main/docs/core/config.md#改了当场生效的配置)。写在分组或数组元素里的字段上编译报错。
+顶层条目（字段、分组、数组，后两种整块算）写了 `live: true`，改它不重载插件：宿主不把它交给插件的运行态配置，插件用时现读。插件一般用 `@aalis/core` 的 `liveConfig`，写法与该守的规矩见 [运行态与配置文档](https://aalis.acenyan.com/core/config#改了当场生效的配置)。写在分组或数组元素里的字段上编译报错。
 
 - **`isLiveEntry(entry)`**：一个顶层条目改了是不是当场生效：写了 `live`，或是可按会话覆盖的字段（它本来就不重载）。
 - **`withoutLiveEntries(schema, config)`**：去掉这些条目的键，交回浅拷贝。宿主用它得到运行态配置。

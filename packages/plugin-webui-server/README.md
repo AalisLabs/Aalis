@@ -23,4 +23,4 @@
 
 安装：在 WebUI 的插件市场里搜 `@aalis/plugin-webui-server`，点「安装」。建项目时选了 WebUI 的已经带上了；没带的还没有市场，要在项目目录里执行 `npm install @aalis/plugin-webui-server @aalis/plugin-webui-client @aalis/plugin-package-manager`，再重启 Aalis。
 
-[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-webui-server.md)
+[完整说明](https://aalis.acenyan.com/plugins/plugin-webui-server)

@@ -29,7 +29,7 @@ start({ name: 'Aalis', appDir: dirname(fileURLToPath(import.meta.url)) });
 
 ## 文档
 
-详见 [docs/architecture/runtime.md](https://github.com/AalisLabs/Aalis/blob/main/docs/architecture/runtime.md)。
+详见 [architecture/runtime](https://aalis.acenyan.com/architecture/runtime)。
 
 ## 许可
 

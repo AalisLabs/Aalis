@@ -20,7 +20,7 @@ import { flowControl } from '@aalis/api-flow-control';
 
 ## 文档
 
-详见 [docs/services/flow-control.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/flow-control.md)。
+详见 [services/flow-control](https://aalis.acenyan.com/services/flow-control)。
 
 ## 许可
 

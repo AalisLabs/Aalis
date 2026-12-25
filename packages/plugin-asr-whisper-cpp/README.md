@@ -25,4 +25,4 @@ macOS 上，前两样可以用 Homebrew 装，名字是 `whisper-cpp` 和 `ffmpe
 
 安装：在 WebUI 的插件市场里搜 `@aalis/plugin-asr-whisper-cpp`，点「安装」。
 
-[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-asr-whisper-cpp.md)
+[完整说明](https://aalis.acenyan.com/plugins/plugin-asr-whisper-cpp)

@@ -3,12 +3,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 包的 README 随包发到 npm，包页上没有仓库里的别的文件：指向包外的相对链接在那里是死链，写成主仓 main 上的绝对地址；
-// 指向 docs/ 的绝对地址要对得上仓库里有的文件
+// 包的 README 随包发到 npm，包页上没有仓库里的别的文件：指向包外的相对链接在那里是死链，写成文档站上的地址
+// （地址对不对由 doc-site-links.test.ts 查）
 // ════════════════════════════════════════════════════════════
 
 const ROOT = join(__dirname, '../..');
-const DOCS_ON_MAIN = /\]\(https:\/\/github\.com\/AalisLabs\/Aalis\/blob\/main\/(docs\/[^)#\s]+)/g;
 
 const readmes = readdirSync(join(ROOT, 'packages'))
   .map(pkg => ({ pkg, path: join(ROOT, 'packages', pkg, 'README.md') }))
@@ -21,14 +20,6 @@ describe('包的 README 里的链接', () => {
       [...text.matchAll(/\]\((\.\.\/[^)\s]*)/g)].map(m => `${pkg}: ${m[1]}`),
     );
     expect(outside).toEqual([]);
-  });
-
-  it('指向主仓 docs/ 的地址都有对应的文件', () => {
-    const links = readmes.flatMap(({ pkg, text }) => [...text.matchAll(DOCS_ON_MAIN)].map(m => ({ pkg, file: m[1] })));
-    expect(links.length).toBeGreaterThan(0);
-    expect(links.filter(({ file }) => !existsSync(join(ROOT, file))).map(({ pkg, file }) => `${pkg}: ${file}`)).toEqual(
-      [],
-    );
   });
 });
 
@@ -70,9 +61,7 @@ describe('插件的 README', () => {
 
   it('最后一行链到文档页', () => {
     const missing = plugins.filter(
-      ({ pkg, text }) =>
-        text.trimEnd().split('\n').at(-1) !==
-        `[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/${pkg}.md)`,
+      ({ pkg, text }) => text.trimEnd().split('\n').at(-1) !== `[完整说明](https://aalis.acenyan.com/plugins/${pkg})`,
     );
     expect(missing.map(({ pkg }) => pkg)).toEqual([]);
   });

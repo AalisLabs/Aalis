@@ -18,7 +18,7 @@ import { skills } from '@aalis/api-skills';
 
 ## 文档
 
-详见 [docs/api/api-skills.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-skills.md)。
+详见 [api/api-skills](https://aalis.acenyan.com/api/api-skills)。
 
 ## 许可
 

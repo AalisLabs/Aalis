@@ -21,4 +21,4 @@ Aalis 上网走哪条路由它定：各个插件是直连还是经代理。它�
 
 安装：在 WebUI 的插件市场里搜 `@aalis/plugin-network`，点「安装」。用默认模板建的项目已经带上了。
 
-[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-network.md)
+[完整说明](https://aalis.acenyan.com/plugins/plugin-network)

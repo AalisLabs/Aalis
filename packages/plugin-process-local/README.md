@@ -6,4 +6,4 @@
 
 安装：在 WebUI 的插件市场里搜 `@aalis/plugin-process-local`，点「安装」。用默认模板建的项目已经带上了。
 
-[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-process-local.md)
+[完整说明](https://aalis.acenyan.com/plugins/plugin-process-local)

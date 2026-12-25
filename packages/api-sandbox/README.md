@@ -18,7 +18,7 @@ import { sandbox } from '@aalis/api-sandbox';
 
 ## 文档
 
-详见 [docs/services/sandbox.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/sandbox.md)。
+详见 [services/sandbox](https://aalis.acenyan.com/services/sandbox)。
 
 ## 许可
 

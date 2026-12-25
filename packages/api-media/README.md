@@ -26,7 +26,7 @@ import { media } from '@aalis/api-media';
 
 ## 文档
 
-详见 [docs/services/media.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/media.md)。
+详见 [services/media](https://aalis.acenyan.com/services/media)。
 
 ## 许可
 

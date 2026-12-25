@@ -109,6 +109,8 @@ interface AttachmentReceipt {
 - **还在路上的附件**：`receive` 交回的 `store` 存下的附件，起到这条消息交接完（schema-message 的 `handedOver`：进了 agent 的通道，或网关处理完没进通道）为止还在路上，清理与保留期都不删。`handOver` 在交出这条消息之前调：收到之后这个会话删了的回 `false`，不交出，存下的附件删掉（删会话时的清理可能在存完之前就跑过；同一个地址还有别的消息在路上或新一代已写过的不删）；其余记下这条消息、回 `true`。`dropped` 是不交了，附件不再在路上，留给之后的清理。删会话时删除之前那一代还在路上的附件随删除一并删，删除开始之后收到的是新的一代，留着。清消息历史时已在 agent 通道里的输入由它放掉，它们进通道时就标上了交接完，附件随清理删；还在路上的（写入方还没交出、网关还在相位里、等在 agent 入口的），清理时附件留着。
 - **说明、清理与保留期**：由服务的提供者做，第一方是会话管理，见 [plugin-session-manager 的「会话附件」](../plugins/plugin-session-manager.md#会话附件)。
 
+<a id="attachment-scope"></a>
+
 ### 附件判据
 
 契约包另导出一组纯函数，判一次调用能取哪些会话附件。`send_attachment`、`analyze_image`、`transcribe_audio`、读收到的文件（plugin-file-reader 的 `read_uploaded_file`）、画图（plugin-draw、plugin-image-generation）、取文件与 plugin-image-sender 的出站转换共用它；它不是 `media` 服务的方法，media 缺席时也能判。

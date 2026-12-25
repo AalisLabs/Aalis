@@ -15,7 +15,7 @@ npm create aalis@latest my-bot -- --yes --webui-host 0.0.0.0   # 服务器与容
 
 没给 `--lang` 时，安装界面按系统语言预选中文或英文，其他语言预选英文。交互模式下，脚手架先问安装界面的语言，只有所选插件包含 `@aalis/plugin-i18n` 时才在最后问 Aalis 的语言顺序。`bare` 档没有这个插件。给了 `--lang`、`--yes`、`-y` 或 `--tier` 时，脚手架跳过这两问。
 
-不给 `--channel` 时，模板包与各包都装默认标签（`latest`）上的版本。`--channel` 取 `rc`、`beta` 或 `alpha`：模板包与各包连同 `latest` 另查 `rc`、`beta`、`alpha` 里成熟度不低于它的标签（alpha < beta < rc < 正式版），在这些标签指的版本里取成熟度不低于它、按 semver 最高的那一版，`latest` 指着更不成熟的版本时不取它。写进 `package.json` 时正式版写 `^<版本>`，预发布版写确切的版本号；有一个标签查询失败、或没有够成熟版本的包写 `latest`。取法的细节见 [scaffolding.md](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/scaffolding.md) 的「生成了什么（项目布局）」。
+不给 `--channel` 时，模板包与各包都装默认标签（`latest`）上的版本。`--channel` 取 `rc`、`beta` 或 `alpha`：模板包与各包连同 `latest` 另查 `rc`、`beta`、`alpha` 里成熟度不低于它的标签（alpha < beta < rc < 正式版），在这些标签指的版本里取成熟度不低于它、按 semver 最高的那一版，`latest` 指着更不成熟的版本时不取它。写进 `package.json` 时正式版写 `^<版本>`，预发布版写确切的版本号；有一个标签查询失败、或没有够成熟版本的包写 `latest`。取法的细节见 [scaffolding.md](https://aalis.acenyan.com/guide/scaffolding) 的「生成了什么（项目布局）」。
 
 ## 提供 / 依赖
 
@@ -25,7 +25,7 @@ npm create aalis@latest my-bot -- --yes --webui-host 0.0.0.0   # 服务器与容
 
 ## 文档
 
-详见 [docs/guide/scaffolding.md](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/scaffolding.md)。
+详见 [guide/scaffolding](https://aalis.acenyan.com/guide/scaffolding)。
 
 ## 许可
 

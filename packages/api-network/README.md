@@ -31,4 +31,4 @@ const page = await network.use.fetchUntrusted(urlFromModel, { signal });
 const bytes = await readCapped(page, 20 * 1024 * 1024); // 超过上限时是 undefined
 ```
 
-详见 [docs/services/network.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/network.md)。
+详见 [services/network](https://aalis.acenyan.com/services/network)。

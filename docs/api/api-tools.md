@@ -107,6 +107,8 @@ interface RegisteredTool {
 
 没声明的工具照旧等到底，照它们自己的超时。`background` 不进 `ToolDefinition`（那是交给模型服务的工具声明，服务商适配照它发出，函数名不合服务商的格式时改写）。
 
+<a id="same-step-order"></a>
+
 ### 同一步里的先后
 
 模型在同一步里叫的几次可以同时交给 `execute`。同一回合（`turnId` 相同）里的几次按交来的先后做，效果与一步一次叫一样：

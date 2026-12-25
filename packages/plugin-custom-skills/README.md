@@ -28,4 +28,4 @@ description: 要写周报或工作总结时用
 
 安装：在 WebUI 的插件市场里搜 `@aalis/plugin-custom-skills`，点「安装」。用默认模板建的项目已经带上了。
 
-[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-custom-skills.md)
+[完整说明](https://aalis.acenyan.com/plugins/plugin-custom-skills)

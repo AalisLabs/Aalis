@@ -25,7 +25,7 @@ export default definePlugin({
 });
 ```
 
-`apply` 做完（交回 Promise 的等它兑现）这次激活就完成；登记的清理属于这次激活，关闭时执行。参见 [插件定义与生命周期](https://github.com/AalisLabs/Aalis/blob/main/docs/core/context.md)、[服务](https://github.com/AalisLabs/Aalis/blob/main/docs/core/service.md) 和 [第三方插件指南](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/third-party-plugin.md)。
+`apply` 做完（交回 Promise 的等它兑现）这次激活就完成；登记的清理属于这次激活，关闭时执行。参见 [插件定义与生命周期](https://aalis.acenyan.com/core/context)、[服务](https://aalis.acenyan.com/core/service) 和 [第三方插件指南](https://aalis.acenyan.com/guide/third-party-plugin)。
 
 ## 许可
 

@@ -25,4 +25,4 @@
 
 安装：在 WebUI 的插件市场里搜 `@aalis/plugin-memory-vector`，点「安装」。
 
-[完整说明](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-vector.md)
+[完整说明](https://aalis.acenyan.com/plugins/plugin-memory-vector)

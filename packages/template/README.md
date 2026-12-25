@@ -14,7 +14,7 @@
 
 ## 文档
 
-详见 [docs/guide/scaffolding.md](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/scaffolding.md)。
+详见 [guide/scaffolding](https://aalis.acenyan.com/guide/scaffolding)。
 
 ## 许可
 
