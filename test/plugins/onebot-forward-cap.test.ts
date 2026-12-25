@@ -288,6 +288,7 @@ describe('合并转发的拉取与缓存', () => {
   });
 
   it('节点超限的转发：信封带截断标志，再收到时信封与给界面的事实都与第一次相同', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const { expander } = setup(async () => ({ messages: [node('一'), node('二'), node('三')] }), {
       maxNodesPerLevel: 2,
     });
