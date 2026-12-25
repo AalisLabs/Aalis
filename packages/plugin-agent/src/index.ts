@@ -60,6 +60,7 @@ import {
   definePlugin,
   type Logger,
   lifecycle,
+  liveConfig,
   logger as loggerCap,
   optional,
   ownHostConfig,
@@ -68,7 +69,7 @@ import {
   provide,
   services,
 } from '@aalis/core';
-import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
+import { defineConfig, type LiveConfigOf } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import type {
   ContentSegment,
@@ -161,7 +162,7 @@ const uses = {
   authority: optional(authorityService),
   /** 按会话读本插件的五项（模型、深度思考、最大工具迭代、历史条数上限、新消息进来的方式）；缺席时只取插件配置里的值 */
   sessionFields: optional(sessionFieldsService),
-  /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
+  /** 按会话字段的全局层，与写了 live 的配置（改了当场生效）：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   platform: optional(platformService),
   media: optional(mediaService),
@@ -329,15 +330,6 @@ type ModelCall = Pick<LastRequest, 'messages' | 'tools'>;
 class DefaultAgent implements AgentService {
   private caps: AgentCaps;
   private logger: Logger;
-  private systemPrompt: string;
-  /** 注入的 system 块合计的额度占上下文窗口的比例（配置键 memoryTokenBudget），见 trimMessages 第 4 步 */
-  private memoryTokenBudget: number;
-  /** 单个 agent:prompt 贡献 build 的等待上限（毫秒；0=不设限）——见 prompt-assembly 的 buildWithTimeout */
-  private readonly promptBuildTimeoutMs: number;
-  /** 单条工具结果（按 token 估）占上下文窗口的最大比例 (0~1)，超出则截断 */
-  private toolResultMaxRatio: number;
-  /** 裁剪触发比例 (0~1)，见 computeTokenBudget */
-  private trimThresholdRatio: number;
 
   /** 各会话的通道：在跑的一轮、待插入与排队的输入（见 session-queue.ts）。停机由 run() 直接经它停，清消息历史经 clearing */
   readonly queues: SessionQueues;
@@ -367,7 +359,8 @@ class DefaultAgent implements AgentService {
 
   constructor(
     caps: AgentCaps,
-    cfg: ConfigOf<typeof configSchema>,
+    /** 读不分会话的各项配置：开一轮时、现组一份请求时各读一次 */
+    private readonly live: () => LiveConfigOf<typeof configSchema>,
     /** 本插件实例 id：读它的本插件偏好 */
     private readonly instanceId: string,
     /** 本插件这次激活的中止信号：交给输入阶段的中间件（见 prepareInput） */
@@ -384,11 +377,6 @@ class DefaultAgent implements AgentService {
       },
     });
     this.logger = caps.logger.use.child('agent');
-    this.systemPrompt = cfg.systemPrompt;
-    this.memoryTokenBudget = cfg.memoryTokenBudget;
-    this.promptBuildTimeoutMs = cfg.promptBuildTimeoutMs;
-    this.toolResultMaxRatio = cfg.toolResultMaxRatio;
-    this.trimThresholdRatio = cfg.trimThresholdRatio;
     this.logger.info('默认对话代理已初始化');
   }
 
@@ -1125,7 +1113,7 @@ class DefaultAgent implements AgentService {
 
     // 这一轮的设置在开轮时读一次（下一轮再读，改了不必重载）：插进来的输入不重读，同一轮里换模型或工具列表会改掉之后各次调用的
     // 前缀。同一会话的输入会话相同，入口平台只对没有出生平台的会话起作用，取开轮那条的。逐条处理期间被停下的不读设置、不解析模型
-    const settings = signal.aborted ? undefined : this.fields.get(sessionId, { platform });
+    const settings = signal.aborted ? undefined : { ...this.fields.get(sessionId, { platform }), ...this.live() };
     const resolved = settings && (await this.settledLLM(settings.llm, signal));
 
     // 这一轮的主模型能不能亲眼看图：按模型服务登记的能力（端点报告或单模型能力覆盖），工具上下文与 agent:llm:before 同一个值
@@ -1191,7 +1179,7 @@ class DefaultAgent implements AgentService {
         acceptsImages,
         multiParty,
         personaOpts,
-        llm.id,
+        this.buildSystemPrompt(personaOpts, llm.id, settings.systemPrompt),
       );
       let base = built.messages;
       /** 这一轮开头 agent 自己写的：输入或指令块，与说明它们的各块。每轮的材料按它们定落点 */
@@ -1211,7 +1199,7 @@ class DefaultAgent implements AgentService {
           ? this.caps.tools.use.getDefinitions({ selection, sessionId })
           : [];
 
-      const buildOptions = { buildTimeoutMs: this.promptBuildTimeoutMs, signal, timedOut: new Set<string>() };
+      const buildOptions = { buildTimeoutMs: settings.promptBuildTimeoutMs, signal, timedOut: new Set<string>() };
       const assemble = (messages: Message[], given: readonly TurnInput[], added?: ReadonlySet<Message>) =>
         assemblePromptContributions(
           this.caps,
@@ -1316,9 +1304,19 @@ class DefaultAgent implements AgentService {
       /** 没裁的整份里量过的有多大（估算）：上一次调用连同它的回复，头一次调用是这一轮的输入之外的 */
       let known: number | undefined;
       const trimForCall = ({ messages, tools }: ModelCall) => {
-        const budget = this.computeTokenBudget(llm.contextLength, getModelMaxOutput(llm));
+        const budget = this.computeTokenBudget(llm.contextLength, getModelMaxOutput(llm), settings.trimThresholdRatio);
         known ??= estimateTokens(messages.filter(m => !opening.has(m))) + estimateToolTokens(tools);
-        const sent = this.trimMessages(messages, budget, llm.contextLength, built.history, tools, ratio, known, limit);
+        const sent = this.trimMessages(
+          messages,
+          budget,
+          llm.contextLength,
+          built.history,
+          tools,
+          ratio,
+          settings.memoryTokenBudget,
+          known,
+          limit,
+        );
         if (messages.length - sent.messages.length > removed) {
           removed = messages.length - sent.messages.length;
           this.logger.info(`上下文硬裁剪: session=${sessionId}, ${messages.length} → ${sent.messages.length} 条消息`);
@@ -1454,7 +1452,7 @@ class DefaultAgent implements AgentService {
 
       const assistantMetadata = this.buildAssistantMetadata(first, turnId);
 
-      const toolResultMaxTokens = () => Math.floor(llm.contextLength * this.toolResultMaxRatio);
+      const toolResultMaxTokens = () => Math.floor(llm.contextLength * settings.toolResultMaxRatio);
       /**
        * 结果超过上限时只给开头。给了 ctx 的先请工具服务留下全文，后面的怎么取写在正文前面：放在末尾的话会落进不可信内容的边界里，
        * 之后裁剪历史时也先被截掉
@@ -1955,7 +1953,7 @@ class DefaultAgent implements AgentService {
    * 对象，硬裁剪按它认出历史；readThrough 是已计数历史的末尾时间戳（含跳过的），unsettled 是其中还没判完、跳过了的。历史之后先是各条输入
    * （或指令块），再是附件描述怎么用、易变块、由排着的真人消息开的一轮的说明、看不了的图、多方房间里各条输入对谁说的：每轮都变的排在
    * 输入之后，到输入为止的那一段下一轮原样排在最前面，服务商存下的前缀接得上。acceptsImages 是这一轮的主模型能不能看图，
-   * media 缺席时由它定当轮的图交不交；model 是这一轮的主模型的 id，写进系统提示
+   * media 缺席时由它定当轮的图交不交；system 是这一轮的系统提示
    */
   private async buildMessages(
     turn: Turn,
@@ -1965,7 +1963,7 @@ class DefaultAgent implements AgentService {
     acceptsImages: boolean,
     multiParty: boolean,
     personaOpts: PersonaSessionOptions,
-    model: string,
+    system: Message,
   ): Promise<{
     messages: Message[];
     historyMessages: number;
@@ -1975,7 +1973,7 @@ class DefaultAgent implements AgentService {
     unsettled: ReadonlySet<number>;
     readReply: ReturnType<NonNullable<PersonaService['getReplyReader']>>;
   }> {
-    const messages = [this.buildSystemPrompt(personaOpts, model)];
+    const messages = [system];
     // 与系统提示同一刻取
     const readReply = this.caps.persona.present ? this.caps.persona.use.getReplyReader?.(personaOpts) : undefined;
     const history = new Set<Message>();
@@ -2199,18 +2197,16 @@ class DefaultAgent implements AgentService {
    * trimThresholdRatio < 1 可提前触发裁剪，默认 1.0 = 用满扣除输出预留后的可用窗口。
    * 真实回合与 token:request 快照共用，两处的预算口径因此一致。
    */
-  private computeTokenBudget(contextLength: number, maxTokens: number): number {
-    return Math.floor(contextLength * this.trimThresholdRatio) - maxTokens - 512;
+  private computeTokenBudget(contextLength: number, maxTokens: number, trimThresholdRatio: number): number {
+    return Math.floor(contextLength * trimThresholdRatio) - maxTokens - 512;
   }
 
   /** 系统提示末尾写明本轮模型。模型与人设等输入不变时，这条消息保持不变。 */
-  private buildSystemPrompt(personaOpts: PersonaSessionOptions, model: string): Message {
+  private buildSystemPrompt(personaOpts: PersonaSessionOptions, model: string, systemPrompt: string): Message {
     // 人设服务对子会话给空串：空的段不占位
     const persona = this.caps.persona.present ? this.caps.persona.use.getSystemPrompt(personaOpts) : '';
     const current = `【当前模型】\n生成你这一轮回复的模型是 ${model}；被问到你是什么模型时以此为准。`;
-    const content = [persona, this.systemPrompt, INPUT_CONVENTIONS, DOING_CONVENTIONS, current]
-      .filter(Boolean)
-      .join('\n\n');
+    const content = [persona, systemPrompt, INPUT_CONVENTIONS, DOING_CONVENTIONS, current].filter(Boolean).join('\n\n');
     return { role: 'system', content, metadata: { injector: 'persona' } };
   }
 
@@ -2220,11 +2216,12 @@ class DefaultAgent implements AgentService {
    * 处理；干跑，昂贵的注入者（向量检索、档案加载）据此跳过副作用。交回一条用量的素材，消息与拆分都按裁剪之后的算
    */
   async snapshot(sessionId: string, platform: string, historyLimit: number, { use: llm }: ProviderEntry<LLMModel>) {
+    const { systemPrompt, promptBuildTimeoutMs, memoryTokenBudget, trimThresholdRatio } = this.live();
     const contextLength = llm.contextLength;
     const maxTokens = getModelMaxOutput(llm);
-    const tokenBudget = this.computeTokenBudget(contextLength, maxTokens);
+    const tokenBudget = this.computeTokenBudget(contextLength, maxTokens, trimThresholdRatio);
     // 人设覆盖、结构化输出开关、额外提示由人设服务按会话读，都影响系统提示长度
-    const messages = [this.buildSystemPrompt({ sessionId, platform }, llm.id)];
+    const messages = [this.buildSystemPrompt({ sessionId, platform }, llm.id, systemPrompt)];
     const history = await this.modelHistory(sessionId, historyLimit);
     for (const m of history.messages) messages.push(m);
     const tools =
@@ -2248,7 +2245,7 @@ class DefaultAgent implements AgentService {
       { ...llmBeforeData, history: past, opening: new Set(), contextWindow: contextLength },
       [],
       {
-        buildTimeoutMs: this.promptBuildTimeoutMs,
+        buildTimeoutMs: promptBuildTimeoutMs,
       },
     );
     await this.caps.hooks.use.run('agent:llm:before', llmBeforeData, undefined, { warnOnStall: true });
@@ -2259,6 +2256,7 @@ class DefaultAgent implements AgentService {
       past,
       llmBeforeData.tools,
       history.ratio,
+      memoryTokenBudget,
     );
     return {
       sessionId,
@@ -2443,6 +2441,7 @@ class DefaultAgent implements AgentService {
     history: ReadonlySet<Message>,
     tools: ToolDefinition[],
     ratio: number,
+    memoryTokenBudget: number,
     known = Infinity,
     limit = Infinity,
   ) {
@@ -2492,7 +2491,7 @@ class DefaultAgent implements AgentService {
     const shrinkInjected = () => {
       const injected = injectedAt();
       const total = injected.reduce((sum, i) => sum + estimateMsgTokens(result[i]), 0);
-      const allowance = Math.floor((contextWindow * this.memoryTokenBudget) / ratio);
+      const allowance = Math.floor((contextWindow * memoryTokenBudget) / ratio);
       if (total <= allowance) return;
       const kept = allowance / total;
       for (const i of injected) {
@@ -2798,12 +2797,14 @@ const configSchema = defineConfig({
     label: t('systemPromptLabel'),
     description: t('systemPromptDescription'),
     default: '',
+    live: true,
   },
   memoryTokenBudget: {
     type: 'number',
     label: t('memoryTokenBudgetLabel'),
     // 常用的 128K 窗口下约 3900 token
     default: 0.03,
+    live: true,
     min: 0,
     max: 1,
     secret: false,
@@ -2813,6 +2814,7 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('promptBuildTimeoutMsLabel'),
     default: 10000,
+    live: true,
     min: 0,
     // 定时器最长 2^31−1 毫秒，更长的会被它当成 1 毫秒，每一块都超时
     max: 2147483647,
@@ -2822,6 +2824,7 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('toolResultMaxRatioLabel'),
     default: 0.15,
+    live: true,
     min: 0,
     max: 1,
     description: t('toolResultMaxRatioDescription'),
@@ -2830,6 +2833,7 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('trimThresholdRatioLabel'),
     default: 1.0,
+    live: true,
     min: 0,
     max: 1,
     description: t('trimThresholdRatioDescription'),
@@ -2883,8 +2887,8 @@ const configSchema = defineConfig({
 });
 
 function run(caps: Caps): void {
-  const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-  const agentImpl = new DefaultAgent(caps, cfg, caps.lifecycle.use.id, caps.lifecycle.use.signal);
+  const live = liveConfig(configSchema, caps);
+  const agentImpl = new DefaultAgent(caps, live, caps.lifecycle.use.id, caps.lifecycle.use.signal);
   caps.provide.use(agentService, agentImpl);
   // 清理时停下全部在跑的一轮、放掉排着与待插入的，等它们以 AbortError 收尾落定：被打断标记、回合记录与放掉的这些输入都在清理返回之前写进
   // 历史；存档是 required，写的时候它还在。停下之后交给通道的（停下之前已进了 handleMessage、在等按住的会话放开的）照样去记，清理不等
