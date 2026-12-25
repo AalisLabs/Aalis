@@ -274,10 +274,16 @@ export class LocalProcessService implements ProcessService {
     if (opts.timeout && opts.timeout > 0) {
       timer = setTimeout(() => killTree(child), opts.timeout);
     }
-    // 契约不要求调用方 wait()：子进程自己退了也要清掉定时器，免得到点对可能已被复用的组发 SIGKILL
-    child.on('exit', () => {
-      if (timer) clearTimeout(timer);
+    // 契约不要求调用方 wait()，也没说要马上 wait()：退出与出错从起的时候就听着。没人听的 'error' 会让整个宿主退出；定时器随退出清掉，
+    // 免得到点对可能已被复用的组发 SIGKILL
+    const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
+      child.on('error', reject);
+      child.on('exit', (code, signal) => {
+        if (timer) clearTimeout(timer);
+        resolve([code, signal]);
+      });
     });
+    exited.catch(() => {});
     const handle: SpawnHandle = {
       pid: child.pid,
       stdout: child.stdout,
@@ -334,21 +340,21 @@ export class LocalProcessService implements ProcessService {
               ...(truncated ? { truncated: true } : {}),
             });
           };
-          child.on('error', err => {
-            if (settled) return;
-            settled = true;
-            clearTimers();
-            reject(err);
-          });
-          // 正常情况 'close'（pipe 全关）先于宽限到点，输出完整。
-          child.on('close', (code, signal) => finish(code, signal));
-          child.on('exit', (code, signal) => {
-            if (settled) return;
-            // 子进程已死但 'close' 未到 = 孙进程扣着 pipe 不放。给一个短宽限收尾，到点仍不来就用已收集的输出返回。
-            // 不销毁读端：销毁会让 `npm run dev &` 这类后台进程在下次写日志时收到 EPIPE 而异常退出；
-            // 管道保持打开、之后的输出经 collect 丢弃，该进程组留待停机收尸。
-            graceTimer = setTimeout(() => finish(code, signal), CLOSE_GRACE_MS);
-          });
+          // 正常情况 'close'（pipe 全关）先于宽限到点，输出完整。没起起来的没有 pid，没有管道时照样报 'close'，不当成退出
+          if (child.pid !== undefined) child.on('close', (code, signal) => finish(code, signal));
+          exited.then(
+            ([code, signal]) => {
+              if (settled) return;
+              // 子进程已死但 'close' 未到 = 孙进程扣着 pipe 不放（或 'close' 在 wait() 之前就到了）。给一个短宽限收尾，到点仍不来就用已
+              // 收集的输出返回。不销毁读端：销毁会让 `npm run dev &` 这类后台进程在下次写日志时收到 EPIPE 而异常退出；
+              // 管道保持打开、之后的输出经 collect 丢弃，该进程组留待停机收尸。
+              graceTimer = setTimeout(() => finish(code, signal), CLOSE_GRACE_MS);
+            },
+            err => {
+              clearTimeout(timer);
+              reject(err);
+            },
+          );
         }),
     };
     return handle;

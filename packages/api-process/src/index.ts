@@ -65,7 +65,10 @@ export interface SpawnHandle {
   pid: number | undefined;
   stdout: Readable | null;
   stderr: Readable | null;
-  /** 等待子进程结束 */
+  /**
+   * 等待子进程结束，结束了才调的随即落定；没起起来的（如没有这个命令）以原因拒绝，没人等的不出错。要它的输出就起了之后马上调
+   * （或自己读 stdout、stderr）：退出时还没人读过的输出已经丢了
+   */
   wait(): Promise<ExecResult>;
   /** 杀子进程 */
   kill(signal?: NodeJS.Signals): boolean;

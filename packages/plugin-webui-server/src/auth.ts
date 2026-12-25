@@ -336,22 +336,12 @@ export function createAuthSystem(
 
 /**
  * 跨平台打开默认浏览器到指定 URL（无外部依赖）
- * 失败静默；此为便利功能，不影响服务启动。
+ * 失败静默；此为便利功能，不影响服务启动。没有打开浏览器的命令时（如没有图形界面的 Linux、Docker）起不来，没人等它，不出错
  */
 export function openBrowser(url: string, proc: ProcessService): void {
   try {
-    const spawnDetached = (cmd: string, args: string[]) => {
-      const handle = proc.spawn(cmd, args, { detached: true, stdio: 'ignore' });
-      // **必须调 wait() 并接住它的拒绝**：`child.on('error')` 只在 wait() 内注册，而 `stdio:'ignore'`
-      // 让 stdin 为 null、那条 handler 也挂不上——于是 handle 上零 error 监听。
-      // spawn 失败（headless Linux/Docker 无 xdg-open 是常态）是**异步 emit**，
-      // 外层 try/catch 接不住，直达 uncaughtException → runtime 的 process.exit(1)，
-      // 把整个 bot 终止。而这只是个「启动时同时打开浏览器」的便利功能。
-      void handle.wait().catch(() => {
-        /* 打不开浏览器不影响服务；这里只是给 handle 挂上 error 监听 */
-      });
-      handle.unref();
-    };
+    const spawnDetached = (cmd: string, args: string[]) =>
+      proc.spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref();
     if (process.platform === 'darwin') {
       spawnDetached('open', [url]);
     } else if (process.platform === 'win32') {
