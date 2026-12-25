@@ -5,6 +5,7 @@ import { type App, services } from '../../packages/core/src/index.js';
 import type { EvidenceRef } from '../../packages/plugin-user-relation/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { makeService } from '../fixtures/user-relation.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
@@ -668,8 +669,64 @@ describe('user-relation: 图在内存里，写入与整理都不再整张读库'
     expect(await service.getEntity(e2.id), 'alias 必须真的被删掉').toBeUndefined();
   });
 
+  /** 甲与两个要并进它的 */
+  async function toMerge() {
+    const { app, service } = await makeService();
+    const make = (name: string) => service.createEntity({ name, entityKind: 'thing', evidence: [ev()] });
+    const [keep, second, third] = [await make('甲'), await make('乙'), await make('丙')];
+    const mem = app.bind({ services }).services.use.get(memory)!;
+    const merge = (...aliasIds: string[]) =>
+      service.mergeNodes({ kind: 'entity', canonicalId: keep.id, aliasIds, reason: '同一个' });
+    const names = async () => (await service.loadAll()).entities.map(e => e.name).sort();
+    return { mem, service, second, third, merge, names };
+  }
+
+  it('mergeNodes：图里没有这一类的这个节点的跳过、写进结果；一个都没有的报错，写明要的是哪一类', async () => {
+    const { service, second, third, merge, names } = await toMerge();
+    const event = await service.createEvent({ title: '丁', sessionScope: 's', evidence: [] });
+    await expect(merge('没有的一个', event.id)).rejects.toThrow(`图里没有这样的实体：[没有的一个,${event.id}]`);
+    await expect(
+      service.mergeNodes({ kind: 'event', canonicalId: event.id, aliasIds: [third.id], reason: '同一件' }),
+    ).rejects.toThrow(`图里没有这样的事件：[${third.id}]`);
+    expect(await merge(event.id, second.id)).toMatchObject({
+      mergedAliasIds: [second.id],
+      skippedAliasIds: [event.id],
+    });
+    expect(await names()).toEqual(['丙', '甲']);
+    expect(await service.getEvent(event.id)).toEqual(event);
+  });
+
+  it('mergeNodes：并到一半存储报错，报错写明并进去的与没并的', async () => {
+    const { mem, second, third, merge, names } = await toMerge();
+    const drop = mem.deleteMetadata.bind(mem);
+    vi.spyOn(mem, 'deleteMetadata').mockImplementation(async (namespace, key) => {
+      if (key === `entity:${third.id}`) throw new Error('存储出错');
+      await drop(namespace, key);
+    });
+    await expect(merge('没有的一个', second.id, third.id)).rejects.toThrow(
+      `存储出错，没合并完：已并入的 [${second.id}]，还没并的 [${third.id}]，图里没有的实体 [没有的一个]`,
+    );
+    expect(await names()).toEqual(['丙', '甲']);
+  });
+
+  it('mergeNodes：清空着的时候与别的写入一样被拒，清空没做成的话都还在', async () => {
+    const { mem, service, second, merge, names } = await toMerge();
+    const [reached, release] = [deferred(), deferred()];
+    vi.spyOn(mem, 'commitMetadata').mockImplementationOnce(async () => {
+      reached.resolve();
+      await release.promise;
+      throw new Error('存储出错');
+    });
+    const clearing = service.clearAll(silentLogger());
+    await reached.promise;
+    await expect(merge(second.id)).rejects.toThrow('取消写入');
+    release.resolve();
+    await expect(clearing).rejects.toThrow('存储出错');
+    expect(await names()).toEqual(['丙', '乙', '甲']);
+  });
+
   /** 每个前缀下建 size 个同类实体；模型对共同父实体的回话由 answer 给，别的问法都判否 */
-  async function families(prefixes: string[], size: number, answer: (parentName: string) => object) {
+  async function families(prefixes: string[], size: number, answer: (parentName: string) => object | Promise<object>) {
     const ctx = await makeService();
     for (const prefix of prefixes)
       for (let i = 0; i < size; i++)
@@ -679,7 +736,7 @@ describe('user-relation: 图在内存里，写入与整理都不再整张读库'
       const parent = /^候选父实体名：(.+)$/m.exec(String(messages.at(-1)?.content))?.[1];
       if (!parent) return { content: '[]' };
       asked.push(parent);
-      return { content: JSON.stringify({ reason: '占位', ...answer(parent) }) };
+      return { content: JSON.stringify({ reason: '占位', ...(await answer(parent)) }) };
     };
     const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
     const consolidate = () =>
@@ -726,19 +783,22 @@ describe('user-relation: 图在内存里，写入与整理都不再整张读库'
     expect(created).toHaveLength(1);
   });
 
-  it('推断共同父实体：等模型期间别处建了同名的父实体，挂到它下面，不另建', async () => {
-    const { service, consolidate } = await families(['三角洲'], 2, () => {
-      created = service.createEntity({ name: '三角洲', entityKind: 'work', evidence: [ev()] });
+  it('推断共同父实体：等模型期间别处建了同名的父实体、挂上了一个，只把另一个挂到它下面', async () => {
+    const { service, consolidate } = await families(['三角洲'], 2, async () => {
+      const [child] = (await service.loadAll()).entities;
+      const parent = await service.createEntity({ name: '三角洲', entityKind: 'work', evidence: [ev()] });
+      const link = { fromEntityId: child.id, toEntityId: parent.id, relationType: 'part-of' };
+      await service.addEntityEntityEdge({ ...link, evidence: [ev()] });
       return { accept: true };
     });
-    let created: ReturnType<typeof service.createEntity> | undefined;
-    expect(await consolidate()).toMatchObject({ lateralParentsCreated: 0, lateralEdgesCreated: 2 });
-    const graph = await service.loadAll();
-    expect(graph.entities).toHaveLength(3);
-    const toEntityId = (await created)?.id;
-    expect(graph.edges).toMatchObject([
-      { relationType: 'part-of', toEntityId },
-      { relationType: 'part-of', toEntityId },
-    ]);
+    expect(await consolidate()).toMatchObject({ lateralParentsCreated: 0, lateralEdgesCreated: 1 });
+    const { entities, edges } = await service.loadAll();
+    const [parents, children] = [true, false].map(isParent =>
+      entities.filter(e => (e.name === '三角洲') === isParent).map(e => e.id),
+    );
+    expect(parents).toHaveLength(1);
+    expect(
+      edges.map(e => e.kind === 'entity-entity' && `${e.relationType} ${e.fromEntityId} ${e.toEntityId}`).sort(),
+    ).toEqual(children.map(id => `part-of ${id} ${parents[0]}`).sort());
   });
 });

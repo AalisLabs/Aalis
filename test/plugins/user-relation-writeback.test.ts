@@ -304,6 +304,30 @@ it('传递合并保留有证据的层级边，已确认的配对清除失效的�
   }
 });
 
+it('传递合并：与先并进来的那个有证据写明是上下位的不并，层级边改指后留着', async () => {
+  const { app, service } = await setup();
+  const [a, b, c] = await Promise.all(
+    ['北站', '北站南站', '南站'].map(name => service.createEntity({ name, entityKind: 'place', evidence: [] })),
+  );
+  // 边最多的留下，另两个都直接与它成对，彼此之间有层级边
+  for (const fromPersonId of ['p:1', 'p:2'])
+    await service.addPersonEntityEdge({ fromPersonId, toEntityId: b.id, role: 'owner', evidence: evidence(1) });
+  const link = { fromEntityId: a.id, toEntityId: c.id, relationType: 'part-of', evidence: evidence(1) };
+  await service.addEntityEntityEdge(link);
+  await service.consolidate({
+    ...consolidationOptions(async () => ({ content: '{"verdict":"same"}' })),
+    skipLowScorePairs: false,
+  });
+  const graph = await service.loadAll();
+  await app.stop();
+  const [left] = graph.entities.filter(e => e.id !== b.id);
+  expect(graph.entities.map(e => e.id).sort()).toEqual([b.id, left?.id].sort());
+  const ends = left?.id === a.id ? { fromEntityId: a.id, toEntityId: b.id } : { fromEntityId: b.id, toEntityId: c.id };
+  expect(graph.edges.filter(e => e.kind === 'entity-entity')).toEqual([
+    expect.objectContaining({ ...ends, relationType: 'part-of', evidence: link.evidence }),
+  ]);
+});
+
 it.each(['same', 'hierarchy'])('宽召回期间改名失去包含关系，丢弃 %s 判定', async verdict => {
   const { app, service, store } = await setup();
   const a = await service.createEntity({ name: '茶园', entityKind: 'place', evidence: [] });
@@ -655,9 +679,9 @@ it('整理同端点边期间删除事件，整理不能把边写回', async () =
   await service.addEventEntityEdge({ ...ends, relationType: 'about', evidence: evidence(2).slice(1) });
   const entered = deferred(),
     resume = deferred();
-  const del = store.deleteEdge.bind(store);
-  vi.spyOn(store, 'deleteEdge').mockImplementationOnce(async id => {
-    await del(id);
+  const fold = store.foldEdges.bind(store);
+  vi.spyOn(store, 'foldEdges').mockImplementationOnce(async (kept, absorbed) => {
+    await fold(kept, absorbed);
     entered.resolve();
     await resume.promise;
   });
@@ -1099,15 +1123,13 @@ it.each([
 
 it('核验同一实体且两端仍在时完成合并并计入新标记边', async () => {
   const { app, service, reply, done } = await pair();
-  const lookup = vi.spyOn(service, 'findEntityEntityEdge');
   reply.resolve({ content: JSON.stringify({ verdict: 'same' }) });
   expect(await done).toMatchObject({ aliasEdgesCreated: 1, summariesRewritten: 1 });
   expect((await service.loadAll()).entities).toMatchObject([{ summary: '合并摘要' }]);
-  expect(lookup.mock.calls.filter(([, , type]) => type === 'is-alias-of')).toHaveLength(1);
   await app.stop();
 });
 
-it('核验期间已有别名标记时，只合并节点，回执不重复计入标记边', async () => {
+it('核验期间别处留下了没并完的别名边，合并后一条都不留', async () => {
   const { app, service, store, a, b, reply, done } = await pair();
   await store.upsertEdge({
     id: 'marker',
@@ -1122,7 +1144,7 @@ it('核验期间已有别名标记时，只合并节点，回执不重复计入�
     evidence: [],
   });
   reply.resolve({ content: JSON.stringify({ verdict: 'same' }) });
-  expect((await done).aliasEdgesCreated).toBe(0);
+  await done;
   const graph = await service.loadAll();
   await app.stop();
   expect(graph.entities).toHaveLength(1);
@@ -1288,7 +1310,7 @@ it('有向关系的图重要性只向目标传播', async () => {
   await app.stop();
 });
 
-it('反向的别名标记在合并时先按别名指向主节点写入，再随别名清除', async () => {
+it('留着的别名标记与这次的方向相反时，合并先换成这次的方向，并完一条都不留', async () => {
   const { app, store, service } = await setup();
   const [a, b] = await Promise.all(
     ['甲', '乙'].map(name => service.createEntity({ name, entityKind: 'thing', evidence: [] })),
@@ -1301,11 +1323,11 @@ it('反向的别名标记在合并时先按别名指向主节点写入，再随�
   });
   expect(edge.weight).toBe(0.3);
   await store.upsertEdge({ ...edge, relationType: 'is-alias-of' });
-  const save = vi.spyOn(store, 'upsertEdge');
+  const fold = vi.spyOn(store, 'foldEdges');
   await service.mergeAlias({ aliasId: b.id, canonicalId: a.id, kind: 'entity' });
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: edge.id, fromEntityId: b.id, toEntityId: a.id }));
-  expect(await store.getEdge(edge.id)).toBeUndefined();
-  expect((await service.loadAll()).entities.map(e => e.id)).toEqual([a.id]);
+  const forward = { relationType: 'is-alias-of', fromEntityId: b.id, toEntityId: a.id };
+  expect(fold.mock.calls[0]).toMatchObject([[forward], [{ id: edge.id }]]);
+  expect(await service.loadAll()).toMatchObject({ entities: [{ id: a.id }], edges: [] });
   await app.stop();
 });
 

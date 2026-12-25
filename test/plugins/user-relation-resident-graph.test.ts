@@ -114,7 +114,7 @@ describe('user-relation：整张图常驻内存', () => {
     await store.upsertPerson({ ...person('10000'), displayName: '新名字' });
     await store.upsertPerson(person('20001'));
     await store.deleteEntity('甲');
-    await store.upsertNodes({ persons: [], events: [], entities: [entity('乙')] });
+    await store.upsertBatch({ entities: [entity('乙')] });
     expect(before).toEqual(copy);
     expect(await store.loadAll()).toMatchObject({ persons: [{ displayName: '新名字' }, {}], entities: [{ id: '乙' }] });
   });
@@ -177,6 +177,15 @@ describe('user-relation：整张图常驻内存', () => {
     expect((await store.loadAll()).persons).toHaveLength(2);
   });
 
+  it('一批里没有要写的：不提交', async () => {
+    const { mem, store } = await setup();
+    const commit = vi.spyOn(mem, 'commitMetadata');
+    await store.upsertBatch({});
+    expect(commit).not.toHaveBeenCalled();
+    await store.upsertBatch({ entities: [entity('甲')] });
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+
   it('一批只写成一部分：之后读到写成的那几条', async () => {
     let limit = Number.POSITIVE_INFINITY;
     const { store } = await setup(inner => ({
@@ -185,7 +194,7 @@ describe('user-relation：整张图常驻内存', () => {
         if (ops.length > limit) throw new Error('写到一半');
       },
     }));
-    const batch = (...ids: string[]) => store.upsertNodes({ persons: [], events: [], entities: ids.map(entity) });
+    const batch = (...ids: string[]) => store.upsertBatch({ entities: ids.map(entity) });
     await batch('甲');
     await store.loadAll();
     limit = 2;
@@ -435,8 +444,7 @@ describe('user-relation：换了记忆服务，图跟着换', () => {
   it('一批写到一半换走又换回来：读到的是写之前的，写完一起换上', async () => {
     const { low, store, prefer } = await bootBoth();
     const names = async () => (await store.loadAll()).entities.map(({ name }) => name);
-    const batch = (name: string) =>
-      store.upsertNodes({ persons: [], events: [], entities: ['甲', '乙'].map(id => ({ ...entity(id), name })) });
+    const batch = (name: string) => store.upsertBatch({ entities: ['甲', '乙'].map(id => ({ ...entity(id), name })) });
     await batch('旧');
     expect(await names()).toEqual(['旧', '旧']);
     const half = deferred();

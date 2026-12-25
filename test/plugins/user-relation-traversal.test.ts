@@ -924,8 +924,17 @@ describe('plugin-user-relation: 多层遍历', () => {
         evidence: [],
       };
       await store.upsertEdge(e);
-      await expect(svc.correctEdge({ edgeId: e.id, action: 'weaken', reason: 'x' })).rejects.toThrow(/alias/);
-      await expect(svc.deleteEdgeWithGuard({ edgeId: e.id, reason: 'x' })).rejects.toThrow(/别名合并/);
+      // 两处拒绝说的是同一个办法，照着做得到：是同一个的并完，边随之没了
+      const refusals = await Promise.all([
+        svc.correctEdge({ edgeId: e.id, action: 'weaken', reason: 'x' }).catch(String),
+        svc.deleteEdgeWithGuard({ edgeId: e.id, reason: 'x' }).catch(String),
+      ]);
+      for (const refusal of refusals) {
+        expect(refusal).toContain('别名边（is-alias-of）不能');
+        expect(refusal).toContain('还没并完，下次整理会接着并。要现在并完，用 user_relation_merge_nodes');
+      }
+      await svc.mergeNodes({ kind: 'entity', canonicalId: b.id, aliasIds: [a.id], reason: '同一个' });
+      expect(await store.getEdge(e.id)).toBeUndefined();
     });
 
     it('图里留着的人物之间的别名边当普通关系：修边与删边照常', async () => {

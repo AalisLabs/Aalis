@@ -24,7 +24,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fixedRef } from '../fixtures/service-ref.js';
-import { extractNow } from '../fixtures/user-relation.js';
+import { ev, extractNow } from '../fixtures/user-relation.js';
 import { deferred } from '../helpers/deferred.js';
 import { busyClock, turnsDuring } from '../helpers/event-loop.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -1397,12 +1397,13 @@ describe('plugin-user-relation: 提取之后的整图维护不随提取会话的
   });
 });
 
-describe('plugin-user-relation: 提取写别名边时触发的合并不随提取会话的删除停在半路', () => {
+describe('plugin-user-relation: 提取写别名边时触发的合并不随提取会话的删除停在半路，存储报错时留到下一批并完', () => {
   /**
    * 图里已有「三角洲」「三角洲行动」两个实体（或两个事件），各连着实体「红狼」；提取写下「三角洲 is-alias-of 三角洲行动」，随即
-   * 把前者并进后者，两条连红狼的边并成一条（写下并好的边，再删别名一侧的旧边）。cut 为真时会话在这两步之间被删
+   * 把前者并进后者，两条连红狼的边并成一条。cut 时会话在写下并好的边之后、删掉别名之前被删；broken 时写并好的边那一次存储报错，
+   * 再来一批
    */
-  async function world(kind: 'entity' | 'event', cut: boolean) {
+  async function world(kind: 'entity' | 'event', how?: 'cut' | 'broken') {
     const evidence = { messageIds: ['m1'], quote: '三角洲就是三角洲行动' };
     const alias = { relationType: 'is-alias-of', directed: true, evidence };
     const extraction =
@@ -1439,7 +1440,7 @@ describe('plugin-user-relation: 提取写别名边时触发的合并不随提取
     await node('zz-alias', '三角洲');
     await node('zz-canonical', '三角洲行动');
     await node('zz-other', '红狼', 'entity');
-    const link = (id: string) =>
+    const link = (id: string, messageId: string) =>
       kind === 'entity'
         ? ctx.service.addEntityEntityEdge({
             fromEntityId: id,
@@ -1447,22 +1448,36 @@ describe('plugin-user-relation: 提取写别名边时触发的合并不随提取
             relationType: 'related',
             directed: false,
             weight: 0.4,
+            evidence: [ev({ messageIds: [messageId] })],
           })
         : ctx.service.addEventEntityEdge({
             fromEventId: id,
             toEntityId: 'zz-other',
             relationType: 'related',
             weight: 0.4,
+            evidence: [ev({ messageIds: [messageId] })],
           });
-    await link('zz-alias');
-    const kept = await link('zz-canonical');
-    const save = ctx.mem.saveMetadata.bind(ctx.mem);
-    vi.spyOn(ctx.mem, 'saveMetadata').mockImplementation(async (namespace, key, data) => {
-      await save(namespace, key, data);
-      if (cut && key === `edge:${kept.id}`) await ctx.host.events.use.emit('session:deleted', 's');
+    await link('zz-alias', 'm2');
+    const kept = await link('zz-canonical', 'm3');
+    const commit = ctx.mem.commitMetadata.bind(ctx.mem);
+    let broken = how === 'broken';
+    vi.spyOn(ctx.mem, 'commitMetadata').mockImplementation(async ops => {
+      const merging = ops.some(op => op.key === `edge:${kept.id}`);
+      if (merging && broken) {
+        broken = false;
+        throw new Error('存储出错');
+      }
+      await commit(ops);
+      if (merging && how === 'cut') await ctx.host.events.use.emit('session:deleted', 's');
     });
-    await say(ctx, 's', { ...mkUserMsg('m1', 'a', '三角洲就是三角洲行动', 'Alice'), timestamp: 10 });
+    const text = '三角洲就是三角洲行动';
+    await say(ctx, 's', { ...mkUserMsg('m1', 'a', text, 'Alice'), timestamp: 10 });
     await ctx.extractor.settled();
+    if (how === 'broken') {
+      expect(ctx.warns.filter(line => line.includes('提取失败'))).toHaveLength(1);
+      await say(ctx, 's', { ...mkUserMsg('m2', 'a', text, 'Alice'), timestamp: 20 });
+      await ctx.extractor.settled();
+    }
     const graph = await ctx.service.loadAll();
     await ctx.app.stop();
     return { graph, kept: graph.edges.find(e => e.id === kept.id) };
@@ -1471,15 +1486,15 @@ describe('plugin-user-relation: 提取写别名边时触发的合并不随提取
   it.each([
     'entity',
     'event',
-  ] as const)('%s：会话在写下并好的边与删旧边之间被删，合并照样做完，与不被打断时一样，别名与旧边都不留，下次整理没有可再并的', async kind => {
-    const whole = await world(kind, false);
-    const cut = await world(kind, true);
-    for (const { graph } of [whole, cut]) {
+  ] as const)('%s：会话在写下并好的边之后被删的照样并完，存储报错的下一批并完，都与不被打断时一样，别名与旧边都不留，下次整理没有可再并的', async kind => {
+    const whole = await world(kind);
+    const [cut, broken] = [await world(kind, 'cut'), await world(kind, 'broken')];
+    for (const { graph, kept } of [whole, cut, broken]) {
       expect([...graph.entities, ...graph.events].map(n => n.id).sort()).toEqual(['zz-canonical', 'zz-other']);
       expect(graph.edges.filter(e => JSON.stringify(e).includes('zz-alias'))).toEqual([]);
+      expect(kept?.weight).toBeGreaterThan(0.4);
+      expect(kept?.weight).toBe(whole.kept?.weight);
     }
-    expect(cut.kept?.weight).toBeGreaterThan(0.4);
-    expect(cut.kept?.weight).toBe(whole.kept?.weight);
   });
 });
 

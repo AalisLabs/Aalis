@@ -243,7 +243,7 @@ async function runSequence(seed: number, memories: MemoryService[]) {
         ...(chance(0.3) ? { embeddingVector: [1, 2], seen: new Date(0) } : {}),
       }));
       return later(async () => {
-        if (chance(0.5)) await store.upsertNodes({ persons: [], events: [], entities: storedValue(entities) });
+        if (chance(0.5)) await store.upsertBatch({ persons: [], events: [], entities: storedValue(entities) });
         else for (const node of entities) await store.upsertEntity(node);
       });
     },

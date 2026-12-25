@@ -305,9 +305,9 @@ describe('两两比的循环按时让出事件循环', () => {
     const llm = { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} };
     busyClock(50);
     await service.consolidate({ autoLink: true, llm, lowScoreThreshold: 2 });
-    // 开头、折叠、重写摘要前后、层级推断之后、事件查重
-    expect(reads).toHaveLength(6);
-    expect(new Set(reads).size).toBe(6);
+    // 找没并完的别名边、开头、折叠、重写摘要前后、层级推断之后、事件查重
+    expect(reads).toHaveLength(7);
+    expect(new Set(reads).size).toBe(7);
     expect(asked).toHaveLength(siblings.length / 2);
     expect(new Set(asked).size).toBe(asked.length);
   });
@@ -479,13 +479,13 @@ describe('两两比的循环按时让出事件循环', () => {
         else await store.upsertEntity({ ...at, id: `n${i}`, name, entityKind: 'topic' });
       const { chat, llm } = agreeing();
       busyClock(50);
-      // 实体两两比用开头读到的图，事件用开头、折叠之后它自己读的第三份
+      // 实体两两比用找过没并完的别名边之后读到的图，事件用再往后、折叠之后它自己读的那份
       const reads = vi.spyOn(store, 'loadAll');
       let renamed: Promise<unknown> | undefined;
       const { result } = await turnsDuring(
         () => service.consolidate({ autoLink: true, llm, lowScoreThreshold: 0 }),
         () => {
-          if (reads.mock.calls.length < (kind === 'event' ? 3 : 1)) return;
+          if (reads.mock.calls.length < (kind === 'event' ? 4 : 2)) return;
           renamed ??= service.renameNode({ kind, id: 'n1', newName: '围棋比赛' });
         },
       );

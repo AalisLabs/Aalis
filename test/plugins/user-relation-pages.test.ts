@@ -187,9 +187,9 @@ describe('关系图原始数据页', () => {
     const { persons, events, entities } = await service.loadAll();
     let at = Date.now();
     const later = () => now.mockReturnValue(++at);
-    for (const { userId } of persons) {
+    for (const person of persons) {
       later();
-      await service.observePerson('onebot', userId);
+      await service.countMentions([person]);
     }
     for (const { title } of events) {
       later();
@@ -331,5 +331,5 @@ it('原始数据页核对后到达的同账号写入排在删除之后', async (
   release.resolve();
   expect((await removal).status).toBe(200);
   await added;
-  expect(await service.loadAll()).toMatchObject({ persons: [{ displayName: '新称呼', mentionCount: 1 }], edges: [] });
+  expect(await service.loadAll()).toMatchObject({ persons: [{ displayName: '新称呼', mentionCount: 0 }], edges: [] });
 });

@@ -105,7 +105,7 @@ export function roleOwner(kind: RoleEdge['kind'], role: string, roles: ReadonlyS
 /**
  * 同一人对同一事件（或实体）的几条角色边按 roleOwner 并成每个角色一条；roles 是判定用的并存角色：整理与合并就是这几条的角色，
  * 建边时另加要写入的那个。并到同一角色的几条留一条：本来就是这个角色的第一条，没有就是第一条、改成这个角色；其余的经
- * mergeTwoEdges 并进来（证据合并、权重按强化累加），留下的那条没有态度时带上被并的那条的。返回留下的边（并进过别的或
+ * mergeTwoEdges 并进来，留下的那条没有态度时带上被并的那条的。返回留下的边（并进过别的或
  * 改了角色的是新对象）与被并掉的边。
  */
 export function foldRoleEdges<E extends RoleEdge>(
@@ -123,13 +123,16 @@ export function foldRoleEdges<E extends RoleEdge>(
   const absorbed: E[] = [];
   for (const [role, group] of groups) {
     const keeper = group.find(e => e.role === role) ?? group[0];
+    const others = group.filter(e => e !== keeper);
     let merged = keeper.role === role ? keeper : ({ ...keeper, role } as E);
-    for (const e of group) {
-      if (e === keeper) continue;
-      merged = { ...mergeTwoEdges(merged, e), sentiment: merged.sentiment ?? e.sentiment };
-      absorbed.push(e);
+    for (const e of others) merged = { ...mergeTwoEdges(merged, e), sentiment: merged.sentiment ?? e.sentiment };
+    // 几条的证据放在一起裁：并好的那条与其中几条再并一遍时，留下的还是这几条证据
+    if (others.length > 1) {
+      const incoming = others.flatMap(e => e.evidence);
+      merged = { ...merged, evidence: mergeEvidence(keeper.evidence, incoming) };
     }
     kept.push(merged);
+    absorbed.push(...others);
   }
   return { kept, absorbed };
 }
@@ -333,11 +336,12 @@ export function trimEvidence(list: readonly EvidenceRef[]): EvidenceRef[] {
   // 1) 按 sessionId|quote 分桶，桶内按 messageIds 是否相交进行合并。桶里的是拷贝，合并时改它们
   type Merging = { -readonly [K in keyof EvidenceRef]: EvidenceRef[K] };
   const buckets = new Map<string, Merging[]>(); // key = sessionId|q:quote
-  const passthrough: EvidenceRef[] = []; // 无 quote → 不参与内容合并，仅走 evidenceKey 兜底
+  // 合并后的各条，按在 list 里头一次出现的先后：同一时刻的先留在前的，留下的与裁掉的再裁一遍还是这几条
+  const merges = new Set<EvidenceRef>();
   for (const e of list) {
     const qk = quoteKey(e);
     if (!qk) {
-      passthrough.push(e);
+      merges.add(e); // 无 quote → 不参与内容合并，仅走 evidenceKey 兜底
       continue;
     }
     const arr = buckets.get(qk) ?? [];
@@ -349,17 +353,22 @@ export function trimEvidence(list: readonly EvidenceRef[]): EvidenceRef[] {
       const cur = arr[i];
       if (!cur.messageIds.some(id => ids.has(id))) continue;
       if (!merged) merged = cur;
-      else arr.splice(i--, 1);
+      else {
+        arr.splice(i--, 1);
+        merges.delete(cur);
+      }
       for (const id of cur.messageIds) ids.add(id);
       merged.extractedAt = Math.max(merged.extractedAt, cur.extractedAt, e.extractedAt);
     }
     if (merged) merged.messageIds = [...ids];
-    else arr.push({ ...e, messageIds: [...ids] });
+    else {
+      const copy = { ...e, messageIds: [...ids] };
+      arr.push(copy);
+      merges.add(copy);
+    }
   }
   // 2) 合并后做 messageIds-key 兜底去重并截断
-  const merged: EvidenceRef[] = [...passthrough];
-  for (const arr of buckets.values()) merged.push(...arr);
-  const sorted = merged.sort((a, b) => b.extractedAt - a.extractedAt);
+  const sorted = [...merges].sort((a, b) => b.extractedAt - a.extractedAt);
   const seen = new Set<string>();
   const sessions = new Set<string>();
   const kept: EvidenceRef[] = [];
@@ -371,6 +380,28 @@ export function trimEvidence(list: readonly EvidenceRef[]): EvidenceRef[] {
     sessions.add(e.sessionId);
   }
   return kept;
+}
+
+/**
+ * 把被并的证据并进留下的一方，一起裁；两边都是裁过的。被并的每一条，引的消息都已在留下的同一会话某一条里、又不比它新，或加进来也会被
+ * 裁掉的，留下的原样不动。
+ *
+ * 并好的再并一遍因此什么都不变：当初一起裁时，被并的每一条都归到了某一条（合进引文相同的，或按消息去重；它的消息都在那一条里，也不比
+ * 那一条新）。那一条留下了，是前一种；那一条被裁掉了，留下的里就有 EVIDENCE_SLOTS 条不比它旧、同一会话也有一条不比它旧，引文相同的又都
+ * 与它没有共同的消息（有的话当初就并在一起了），是后一种
+ */
+export function mergeEvidence(kept: readonly EvidenceRef[], incoming: readonly EvidenceRef[]): readonly EvidenceRef[] {
+  const oldest = kept[EVIDENCE_SLOTS - 1]?.extractedAt ?? Number.NEGATIVE_INFINITY;
+  const present = (e: EvidenceRef) => {
+    const quote = quoteKey(e);
+    const newer = kept.filter(k => k.sessionId === e.sessionId && k.extractedAt >= e.extractedAt);
+    const joins = (k: EvidenceRef) => quoteKey(k) === quote && k.messageIds.some(id => e.messageIds.includes(id));
+    return (
+      newer.some(k => e.messageIds.every(id => k.messageIds.includes(id))) ||
+      (oldest >= e.extractedAt && newer.length > 0 && !(quote && kept.some(joins)))
+    );
+  };
+  return incoming.every(present) ? kept : trimEvidence([...kept, ...incoming]);
 }
 
 /** 两条 evidence 是否识别为「同一条」（来自同会话 + 同批 messageIds）。 */
@@ -674,21 +705,30 @@ export function findEdge<T extends RelationIdentity>(snap: RelationGraphSnapshot
   );
 }
 
-/** 合并两条边（同 dedupKey 的，或并到同一角色的角色边）：保留 keeper.id，合并 evidence、weight 取强化、时间取较新 */
+/**
+ * 合并两条边（同 dedupKey 的，或并到同一角色的角色边）：保留 keeper.id，合并 evidence、时间取较新。weight 在证据多出新的时按强化累加，
+ * 没有多出时取大的：已经并过、还没删掉的那条再并一遍不再累加。时间不重新起算，累加的是两条衰减之前的权重；较新的那条写回过衰减的，
+ * 并好的照它衰减到的比例算出此刻的权重，累加出的那个留作基准，与并好之后再写回一遍得到的相同
+ */
 export function mergeTwoEdges<T extends RelationEdge>(keeper: T, incoming: T): T {
-  const allEvidence = trimEvidence([...keeper.evidence, ...incoming.evidence]);
-  const weight = clamp01(reinforceWeight(keeper.weight, incoming.weight));
-  const lastReinforcedAt = Math.max(keeper.lastReinforcedAt, incoming.lastReinforcedAt);
+  const evidence = mergeEvidence(keeper.evidence, incoming.evidence);
+  const known = new Set(keeper.evidence.map(evidenceKey));
+  const [kept, added] = [keeper, incoming].map(e => e.decayBase ?? e.weight);
+  const base = evidence.every(e => known.has(evidenceKey(e)))
+    ? Math.max(kept, added)
+    : clamp01(reinforceWeight(kept, added));
+  const newer = incoming.lastReinforcedAt > keeper.lastReinforcedAt ? incoming : keeper;
+  const faded = newer.decayBase && newer.weight * (base / newer.decayBase);
   const firstSeenAt = Math.min(keeper.firstSeenAt, incoming.firstSeenAt);
   const description = keeper.description ?? incoming.description;
   return {
     ...keeper,
-    weight,
-    decayBase: undefined,
-    lastReinforcedAt,
+    weight: faded ?? base,
+    decayBase: newer.decayBase && base,
+    lastReinforcedAt: newer.lastReinforcedAt,
     firstSeenAt,
     description,
-    evidence: allEvidence,
+    evidence,
   } as T;
 }
 
@@ -1353,6 +1393,17 @@ export function pickCanonicalByMergeScore(
     }
   }
   return canonicalId;
+}
+
+/** 一簇里除 canonicalId 外的各成员，从它起沿 yesPairs 一圈圈往外：直接与它成对的在前，隔着别的成员才连上的在后 */
+export function nearestFirst(canonicalId: string, yesPairs: ReadonlyArray<{ aId: string; bId: string }>): string[] {
+  const reached = new Set([canonicalId]);
+  for (const id of reached)
+    for (const { aId, bId } of yesPairs) {
+      if (aId === id) reached.add(bId);
+      if (bId === id) reached.add(aId);
+    }
+  return [...reached].slice(1);
 }
 
 /** 一次遍历按指定类型汇总端点的权重和边数，同类边的两端都计入。 */

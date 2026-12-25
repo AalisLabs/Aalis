@@ -229,9 +229,9 @@ describe('判了不从属的记进否决缓存', () => {
       });
       return { asked: asked.flat(), reads: reads.mock.calls.length };
     };
-    // 开头、折叠角色边，问过的另有落笔时与之后各一次
-    expect(await round()).toEqual({ asked: childNames(3), reads: 4 });
-    expect(await round()).toEqual({ asked: [], reads: 2 });
+    // 找没并完的别名边、开头、折叠角色边，问过的另有落笔时与之后各一次
+    expect(await round()).toEqual({ asked: childNames(3), reads: 5 });
+    expect(await round()).toEqual({ asked: [], reads: 3 });
     await service.renameNode({ kind: 'entity', id: childId(1), newName: `${PARENT}序章` });
     expect((await round()).asked).toEqual([`${PARENT}序章`]);
     await service.reinforceEntity(childId(2), { evidence: [ev()] });

@@ -836,14 +836,13 @@ export class RelationExtractor {
       for (const e of group) refToEntityId.set(e.refKey, node.id);
     }
 
-    // 另一端落库后再写人物。模型可以漏列人物，同一个人在这批只记一次提及。这批里没说过带昵称的话的人，名字用模型给的、不记时间
-    const observed = new Set<string>();
+    // 另一端落库后再写人物。模型可以漏列人物。这批里没说过带昵称的话的人，名字用模型给的、不记时间
+    const observed = new Map<string, PersonNode>();
     const observe = async (platform: string, userId: string) => {
       const id = identityKey(platform, userId);
       if (!observed.has(id)) {
         const said = latestNickname.get(id);
-        await this.service.observePerson(platform, userId, said?.nickname ?? names.get(id), said?.at);
-        observed.add(id);
+        observed.set(id, await this.service.observePerson(platform, userId, said?.nickname ?? names.get(id), said?.at));
       }
       return id;
     };
@@ -887,6 +886,21 @@ export class RelationExtractor {
       });
     }
 
+    for (const ee of eventEntityEdges) {
+      await breathe();
+      const eventId = refToEventId.get(ee.eventRefKey);
+      const entityId = refToEntityId.get(ee.entityRefKey);
+      if (!eventId || !entityId) continue;
+      await this.service.addEventEntityEdge({
+        fromEventId: eventId,
+        toEntityId: entityId,
+        relationType: ee.relationType,
+        description: ee.description,
+        evidence: evidenceOf(ee.evidence),
+      });
+    }
+
+    // 别名边放在别的边之后写：合并时这批的边都已在两头，留到下一批再提一次、再并一次，折出来的是一样的。
     // 合并会删除别名节点，同批中指向它的所有引用随之改指主节点。
     function redirect(refs: Map<string, string>, from: string, to: string) {
       for (const [key, id] of refs) if (id === from) refs.set(key, to);
@@ -907,39 +921,23 @@ export class RelationExtractor {
       if (written.relationType === 'is-alias-of') redirect(refToEventId, fromId, toId);
     }
 
-    for (const ee of eventEntityEdges) {
-      await breathe();
-      const eventId = refToEventId.get(ee.eventRefKey);
-      const entityId = refToEntityId.get(ee.entityRefKey);
-      if (!eventId || !entityId) continue;
-      await this.service.addEventEntityEdge({
-        fromEventId: eventId,
-        toEntityId: entityId,
-        relationType: ee.relationType,
-        description: ee.description,
-        evidence: evidenceOf(ee.evidence),
-      });
-    }
-
     for (const ee of entityEntityEdges) {
       await breathe();
       const fromId = refToEntityId.get(ee.fromEntityRefKey);
       const toId = refToEntityId.get(ee.toEntityRefKey);
       if (!fromId || !toId || fromId === toId) continue;
-      try {
-        const written = await this.service.addEntityEntityEdge({
-          fromEntityId: fromId,
-          toEntityId: toId,
-          relationType: ee.relationType,
-          directed: ee.directed,
-          description: ee.description,
-          evidence: evidenceOf(ee.evidence),
-        });
-        if (written.relationType === 'is-alias-of') redirect(refToEntityId, fromId, toId);
-      } catch (err) {
-        debugSkip('entity-entity', stringifyErr(err));
-      }
+      const written = await this.service.addEntityEntityEdge({
+        fromEntityId: fromId,
+        toEntityId: toId,
+        relationType: ee.relationType,
+        directed: ee.directed,
+        description: ee.description,
+        evidence: evidenceOf(ee.evidence),
+      });
+      if (written.relationType === 'is-alias-of') redirect(refToEntityId, fromId, toId);
     }
+
+    await this.service.countMentions(observed.values());
 
     const persons = observed.size;
     const edges =

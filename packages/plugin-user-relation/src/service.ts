@@ -15,7 +15,7 @@ import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import type { EmbeddingService } from '@aalis/api-embedding';
 import type { LLMModel, ModelRef } from '@aalis/api-llm';
-import type { MemoryService } from '@aalis/api-memory';
+import { type MemoryService, storedValue } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { getSenderLabel, identityKey, parseIdentityKey } from '@aalis/schema-message';
 
@@ -29,7 +29,7 @@ import {
   verifyAliasPair,
   verifyEventPair,
 } from './consolidate-llm.js';
-import type { MergeRejectRecord, RelationStore } from './store.js';
+import { CANCELLED, type MergeRejectRecord, type RelationStore } from './store.js';
 import type {
   CommunityMembership,
   ConsolidateCounts,
@@ -89,8 +89,10 @@ import {
   isEvidenceFullyCovered,
   isTwoWay,
   mergeAliases,
+  mergeEvidence,
   mergeTwoEdges,
   type NodeKind,
+  nearestFirst,
   neighborsOf,
   normalizeName,
   normalizeRelationType,
@@ -225,26 +227,90 @@ function restartDecay(lastReinforcedAt = Date.now()) {
 function reinforcedFields(edge: RelationEdge, input: EdgeObservation) {
   const incoming = input.evidence ?? [];
   const evidence = trimEvidence([...incoming, ...edge.evidence]);
-  if (!input.description && input.sentiment === undefined && isEvidenceFullyCovered(incoming, edge.evidence)) {
-    // 同句证据即使仍是一组，也可能补充消息编号或提取时间。只保存变化，不重复强化。
-    return isDeepStrictEqual(evidence, edge.evidence) ? undefined : { evidence };
+  const description = trimDescription(input.description) ?? edge.description;
+  if (isEvidenceFullyCovered(incoming, edge.evidence)) {
+    // 收录过的证据又来一遍（同一批话再提取一次），不重复强化。说明照新的换，同句证据也可能补充消息编号或提取时间，有变化才写。
+    const changed = description !== edge.description || !isDeepStrictEqual(evidence, edge.evidence);
+    return changed ? { description, evidence } : undefined;
   }
   return {
     weight: clamp01(reinforceWeight(edge.weight, input.weight ?? 0.1)),
     ...restartDecay(),
-    description: trimDescription(input.description) ?? edge.description,
+    description,
     evidence,
   };
 }
 
-function reinforceNode(node: EventNode | EntityNode, now: number) {
+// 又提到一次。收录过的证据又来一遍（同一批话再提取一次）不算，与边同一规矩。
+function reinforceNode(node: EventNode | EntityNode, incoming: readonly EvidenceRef[]) {
+  const evidence = trimEvidence([...incoming, ...node.evidence]);
+  if (isEvidenceFullyCovered(incoming, node.evidence)) return { evidence };
+  const now = Date.now();
   return {
     weight: clamp01(node.weight + 0.3),
     ...restartDecay(now),
     lastMentionedAt: now,
     mentionCount: node.mentionCount + 1,
+    evidence,
   };
 }
+
+function newEntity(input: Pick<EntityNode, 'entityKind' | 'name' | 'aliases' | 'summary' | 'evidence'>): EntityNode {
+  const now = Date.now();
+  return {
+    id: globalThis.crypto.randomUUID(),
+    entityKind: input.entityKind,
+    name: input.name,
+    aliases: mergeAliases(undefined, input.aliases, input.name),
+    summary: input.summary,
+    firstSeenAt: now,
+    lastReinforcedAt: now,
+    lastMentionedAt: now,
+    mentionCount: 1,
+    evidence: trimEvidence(input.evidence),
+    weight: 0.5,
+  };
+}
+
+interface MergePair {
+  aliasId: string;
+  canonicalId: string;
+}
+
+type LinkEnds =
+  | Pick<EntityEntityEdge, 'kind' | 'fromEntityId' | 'toEntityId'>
+  | Pick<EventEventEdge, 'kind' | 'fromEventId' | 'toEventId'>;
+
+/** 实体之间、事件之间新建一条边 */
+function newLink<T extends LinkEnds>(
+  ends: T,
+  input: Omit<EdgeObservation, 'sentiment'> & { relationType: string; directed: boolean },
+) {
+  const now = Date.now();
+  return {
+    ...ends,
+    id: globalThis.crypto.randomUUID(),
+    relationType: input.relationType,
+    directed: input.directed,
+    weight: clamp01(input.weight ?? roleDefaultWeight(ends.kind, input.relationType)),
+    description: trimDescription(input.description),
+    firstSeenAt: now,
+    lastReinforcedAt: now,
+    evidence: trimEvidence(input.evidence ?? []),
+  };
+}
+
+/** 合并的标记边：aliasId 并进 canonicalId */
+function aliasEdge(kind: 'entity' | 'event', { aliasId, canonicalId }: MergePair) {
+  const marker = { relationType: 'is-alias-of', directed: true };
+  return kind === 'entity'
+    ? newLink({ kind: 'entity-entity', fromEntityId: aliasId, toEntityId: canonicalId }, marker)
+    : newLink({ kind: 'event-event', fromEventId: aliasId, toEventId: canonicalId }, marker);
+}
+
+// 别名边改不得、删不得，回给她的话里写明该怎么办
+const ALIAS_EDGE_ADVICE =
+  '它记着两端是同一个、还没并完，下次整理会接着并。要现在并完，用 user_relation_merge_nodes；两端不是同一个的，由 owner 赶在下次整理之前用指令 relation cleanup 删掉其中一个节点，边随之删掉。';
 
 const cutoffForDays = (days = 0) => (days > 0 ? Date.now() - days * 86400_000 : 0);
 
@@ -553,8 +619,9 @@ export class RelationService {
   // ----- Person -----
 
   /**
-   * 提取记下这个人被提到一次。还没有名字的人写上 displayName，连同它取自的那一句的时间戳 nicknameSeenAt（名字取自他自己说的一句
-   * 时才给，见 PersonNode.nicknameSeenAt）；已有名字的不改名字，也不动 nicknameSeenAt
+   * 提取写这个人的边之前先有他的节点：图里没有的新建，提及先不计（见 countMentions）。还没有名字的人写上 displayName，连同它取自的
+   * 那一句的时间戳 nicknameSeenAt（名字取自他自己说的一句时才给，见 PersonNode.nicknameSeenAt）；已有名字的不改名字，也不动
+   * nicknameSeenAt
    */
   @graphWrite
   async observePerson(
@@ -566,26 +633,35 @@ export class RelationService {
     const now = Date.now();
     const existing = await this.store.getPerson(platform, userId);
     const named = !existing?.displayName && displayName ? { displayName, nicknameSeenAt } : undefined;
-    const node: PersonNode = existing
-      ? {
-          ...existing,
-          ...named,
-          lastSeenAt: now,
-          lastMentionedAt: now,
-          mentionCount: existing.mentionCount + 1,
-        }
-      : {
-          id: identityKey(platform, userId),
-          platform,
-          userId,
-          ...named,
-          firstSeenAt: now,
-          lastSeenAt: now,
-          lastMentionedAt: now,
-          mentionCount: 1,
-        };
+    if (existing && !named) return existing;
+    const node: PersonNode = {
+      ...(existing ?? {
+        id: identityKey(platform, userId),
+        platform,
+        userId,
+        firstSeenAt: now,
+        lastSeenAt: now,
+        lastMentionedAt: now,
+        mentionCount: 0,
+      }),
+      ...named,
+    };
     await this.store.upsertPerson(node);
     return node;
+  }
+
+  /**
+   * 一批提取写完了，给这批提到的人各计一次提及。提及没有证据可认，所以放在一批的最后、一次提交：前面断了的，下一批重来时还没计过
+   */
+  @graphWrite
+  async countMentions(people: Iterable<Pick<PersonNode, 'platform' | 'userId'>>): Promise<void> {
+    const now = Date.now();
+    const persons: PersonNode[] = [];
+    for (const { platform, userId } of people) {
+      const node = await this.store.getPerson(platform, userId);
+      if (node) persons.push({ ...node, lastSeenAt: now, lastMentionedAt: now, mentionCount: node.mentionCount + 1 });
+    }
+    await this.store.upsertBatch({ persons });
   }
 
   /**
@@ -651,19 +727,18 @@ export class RelationService {
       'id' | 'firstSeenAt' | 'lastReinforcedAt' | 'weight' | 'decayBase' | 'lastMentionedAt' | 'mentionCount'
     >,
   ): Promise<EventNode> {
-    const now = Date.now();
     const dup = await this.findEventByTitle(input.title, input.sessionScope);
     if (dup) {
       const merged: EventNode = {
         ...dup,
         summary: input.summary ?? dup.summary,
         category: input.category ?? dup.category,
-        ...reinforceNode(dup, now),
-        evidence: trimEvidence([...input.evidence, ...dup.evidence]),
+        ...reinforceNode(dup, input.evidence),
       };
       await this.store.upsertEvent(merged);
       return merged;
     }
+    const now = Date.now();
     const node: EventNode = {
       id: globalThis.crypto.randomUUID(),
       title: input.title,
@@ -721,15 +796,12 @@ export class RelationService {
     const finalTitle = patchTitle ? this.matchNodeName(existing, patchTitle) : existing.title;
     if (finalTitle === undefined) return undefined;
 
-    const now = Date.now();
     const merged: EventNode = {
       ...existing,
-      ...reinforceNode(existing, now),
-
+      ...reinforceNode(existing, patch.evidence ?? []),
       title: finalTitle,
       summary: patch.summary ?? existing.summary,
       category: patch.category ?? existing.category,
-      evidence: trimEvidence([...(patch.evidence ?? []), ...existing.evidence]),
     };
     await this.store.upsertEvent(merged);
     return merged;
@@ -751,34 +823,19 @@ export class RelationService {
       EntityNode,
       'id' | 'firstSeenAt' | 'lastReinforcedAt' | 'weight' | 'decayBase' | 'lastMentionedAt' | 'mentionCount'
     >,
-    graph?: RelationGraphSnapshot,
   ): Promise<EntityNode> {
-    const now = Date.now();
-    const dup = await this.findEntityByKindAndName(input.entityKind, input.name, graph);
+    const dup = await this.findEntityByKindAndName(input.entityKind, input.name);
     if (dup) {
       const merged: EntityNode = {
         ...dup,
         aliases: mergeAliases(dup.aliases, input.aliases, dup.name),
         summary: input.summary ?? dup.summary,
-        ...reinforceNode(dup, now),
-        evidence: trimEvidence([...input.evidence, ...dup.evidence]),
+        ...reinforceNode(dup, input.evidence),
       };
       await this.store.upsertEntity(merged);
       return merged;
     }
-    const node: EntityNode = {
-      id: globalThis.crypto.randomUUID(),
-      entityKind: input.entityKind,
-      name: input.name,
-      aliases: mergeAliases(undefined, input.aliases, input.name),
-      summary: input.summary,
-      firstSeenAt: now,
-      lastReinforcedAt: now,
-      lastMentionedAt: now,
-      mentionCount: 1,
-      evidence: trimEvidence(input.evidence),
-      weight: 0.5,
-    };
+    const node = newEntity(input);
     await this.store.upsertEntity(node);
     return node;
   }
@@ -827,16 +884,13 @@ export class RelationService {
     const finalName = patchName ? this.matchNodeName(existing, patchName) : existing.name;
     if (finalName === undefined) return undefined;
 
-    const now = Date.now();
     const merged: EntityNode = {
       ...existing,
-      ...reinforceNode(existing, now),
-
+      ...reinforceNode(existing, patch.evidence ?? []),
       name: finalName,
       aliases: mergeAliases(existing.aliases, patch.aliases, finalName),
       summary: patch.summary ?? existing.summary,
       // entityKind 锁死：无视 patch.entityKind
-      evidence: trimEvidence([...(patch.evidence ?? []), ...existing.evidence]),
     };
     await this.store.upsertEntity(merged);
     return merged;
@@ -888,7 +942,10 @@ export class RelationService {
     const roles = new Set<string>([...sameLink.map(e => e.role), input.role]);
     const { kept, absorbed } = foldRoleEdges(sameLink, roles);
     const role = roleOwner(kind, input.role, roles);
+    const own = input.role === role;
     const target = kept.find(e => e.role === role);
+    // 并进哪个角色看当时有哪些角色，并过之后可能又有了更强的：证据已收在别的角色那条上的是又来一遍，什么都不变，不另记进更强的那条
+    const repeated = !own && kept.some(e => e !== target && isEvidenceFullyCovered(input.evidence ?? [], e.evidence));
     let written: E;
     if (!target) {
       const now = Date.now();
@@ -901,28 +958,23 @@ export class RelationService {
         lastReinforcedAt: now,
         evidence: trimEvidence(input.evidence ?? []),
       });
-    } else {
-      const fields = reinforcedFields(target, input);
-      const sentiment =
-        input.role === role ? (input.sentiment ?? target.sentiment) : (target.sentiment ?? input.sentiment);
-      written = fields ? { ...target, sentiment, ...fields } : target;
+    } else if (repeated) written = target;
+    else {
+      // 并入更强的角色时，那条自己的说明与态度不换，缺的才补上
+      const description = own || !target.description ? input.description : undefined;
+      const fields = reinforcedFields(target, { ...input, description });
+      const sentiment = own ? (input.sentiment ?? target.sentiment) : (target.sentiment ?? input.sentiment);
+      written = fields || sentiment !== target.sentiment ? { ...target, sentiment, ...fields } : target;
     }
-    await this.writeRoleFold(
-      sameLink,
-      target ? kept.map(e => (e === target ? written : e)) : [...kept, written],
-      absorbed,
-    );
+    // 折好的先落库，再写这一次的：一起写又停在删并掉的之前，新证据可能把留下的两条连成一条、空出位置，再折时当初裁掉的又算新的
+    if (absorbed.length)
+      await this.store.foldEdges(
+        kept.filter(e => !sameLink.includes(e)),
+        absorbed,
+      );
+    const stored = absorbed.length ? kept : sameLink;
+    if (!stored.includes(written)) await this.store.foldEdges([written], []);
     return written;
-  }
-
-  /** 角色边折叠的结果落库：并掉的删掉，留下的里不是 stored 里原来那个对象的（新建、改过的）写入 */
-  private async writeRoleFold(
-    stored: readonly RoleEdge[],
-    kept: readonly RoleEdge[],
-    absorbed: readonly RoleEdge[],
-  ): Promise<void> {
-    for (const e of absorbed) await this.store.deleteEdge(e.id);
-    for (const e of kept) if (!stored.includes(e)) await this.store.upsertEdge(e);
   }
 
   /**
@@ -941,27 +993,40 @@ export class RelationService {
     const folded: EventEntityEdge[][] = [];
     for (const link of links.values()) {
       if (link.length < 2) continue;
-      const [keep, ...absorbed] = link.sort((a, b) => strength(b) - strength(a) || b.weight - a.weight);
-      const evidence = trimEvidence(link.flatMap(e => e.evidence));
+      // 都一样的按 id 定：合并途中停下再来时，几条的先后会变
+      const [keep, ...absorbed] = link.sort(
+        (a, b) => strength(b) - strength(a) || b.weight - a.weight || (a.id < b.id ? -1 : 1),
+      );
+      const evidence = mergeEvidence(
+        keep.evidence,
+        absorbed.flatMap(e => e.evidence),
+      );
       const weight = Math.max(...link.map(e => e.weight));
-      for (const e of absorbed) await this.store.deleteEdge(e.id);
-      if (!isDeepStrictEqual(evidence, keep.evidence) || weight !== keep.weight)
-        await this.store.upsertEdge({ ...keep, evidence, weight, ...restartDecay() });
+      const changed = !isDeepStrictEqual(evidence, keep.evidence) || weight !== keep.weight;
+      await this.store.foldEdges(changed ? [{ ...keep, evidence, weight, ...restartDecay() }] : [], absorbed);
       folded.push(absorbed);
     }
     return folded;
+  }
+
+  /**
+   * 写下或又提到一条边之后：是别名边的，照这次给的方向合并。边早就在、两端也都在的是上一次合并停在半路，由此接着并完。合并整步做完，不随
+   * 提取会话的删除停在两步写之间
+   */
+  private async mergeByAliasEdge(kind: 'entity' | 'event', relationType: string, aliasId: string, canonicalId: string) {
+    if (relationType === 'is-alias-of') await this.detached(() => this.mergeAlias({ aliasId, canonicalId, kind }));
   }
 
   private async updateRelation<E extends Exclude<RelationEdge, RoleEdge>>(
     existing: E,
     input: EdgeObservation,
     layer?: Pick<PersonPersonEdge, 'hierarchy'>,
+    superseded: readonly RelationEdge[] = [],
   ): Promise<E> {
     const fields = reinforcedFields(existing, input);
-    if (!fields && !layer) return existing;
-    const merged = { ...existing, ...fields, ...layer };
-    await this.store.upsertEdge(merged);
-    return merged;
+    const updated = fields || layer ? { ...existing, ...fields, ...layer } : existing;
+    await this.store.foldEdges(updated === existing ? [] : [updated], superseded);
+    return updated;
   }
 
   // ----- Edge: event → event -----
@@ -1001,29 +1066,16 @@ export class RelationService {
     }
     const directed = input.directed ?? isDirectedEventEventRelation(normalizedType);
     const existing = await this.findEventEventEdge(input.fromEventId, input.toEventId, normalizedType, directed);
-    if (existing) return this.updateRelation(existing, input);
-    const now = Date.now();
-    const fresh: EventEventEdge = {
-      id: globalThis.crypto.randomUUID(),
-      kind: 'event-event',
-      fromEventId: input.fromEventId,
-      toEventId: input.toEventId,
-      relationType: normalizedType,
-      directed,
-      weight: clamp01(input.weight ?? roleDefaultWeight('event-event', normalizedType)),
-      description: trimDescription(input.description),
-      firstSeenAt: now,
-      lastReinforcedAt: now,
-      evidence: trimEvidence(input.evidence ?? []),
-    };
-    await this.store.upsertEdge(fresh);
-    if (normalizedType === 'is-alias-of') {
-      // 合并整步做完，不随提取会话的删除停在两步写之间
-      await this.detached(() =>
-        this.mergeAlias({ aliasId: fresh.fromEventId, canonicalId: fresh.toEventId, kind: 'event' }),
-      );
+    let edge: EventEventEdge;
+    if (existing) edge = await this.updateRelation(existing, input);
+    else {
+      const { fromEventId, toEventId } = input;
+      const ends = { kind: 'event-event', fromEventId, toEventId } as const;
+      edge = newLink(ends, { ...input, relationType: normalizedType, directed });
+      await this.store.upsertEdge(edge);
     }
-    return fresh;
+    await this.mergeByAliasEdge('event', normalizedType, input.fromEventId, input.toEventId);
+    return edge;
   }
 
   async findEventEventEdge(fromEventId: string, toEventId: string, relationType: string, directed: boolean) {
@@ -1071,78 +1123,40 @@ export class RelationService {
   // ----- Edge: entity → entity -----
 
   @graphWrite
-  async addEntityEntityEdge(
-    input: {
-      fromEntityId: string;
-      toEntityId: string;
-      relationType: string;
-      directed?: boolean;
-      weight?: number;
-      description?: string;
-      evidence?: EvidenceRef[];
-    },
-    graph?: RelationGraphSnapshot,
-  ): Promise<EntityEntityEdge> {
+  async addEntityEntityEdge(input: {
+    fromEntityId: string;
+    toEntityId: string;
+    relationType: string;
+    directed?: boolean;
+    weight?: number;
+    description?: string;
+    evidence?: EvidenceRef[];
+  }): Promise<EntityEntityEdge> {
     if (input.fromEntityId === input.toEntityId) {
       throw new Error('addEntityEntityEdge: 不允许实体自环');
     }
     const normalizedType = normalizeRelationType(input.relationType, '-');
     const directed = input.directed ?? isDirectedEntityEntityRelation(normalizedType);
-    const existing = await this.findEntityEntityEdge(
-      input.fromEntityId,
-      input.toEntityId,
-      normalizedType,
-      directed,
-      graph,
-    );
-    if (existing) return this.updateRelation(existing, input);
-    return this.insertEntityEdge({ ...input, relationType: normalizedType, directed });
+    const existing = await this.findEntityEntityEdge(input.fromEntityId, input.toEntityId, normalizedType, directed);
+    const edge = existing
+      ? await this.updateRelation(existing, input)
+      : await this.insertEntityEdge({ ...input, relationType: normalizedType, directed });
+    await this.mergeByAliasEdge('entity', normalizedType, input.fromEntityId, input.toEntityId);
+    return edge;
   }
 
-  // 调用方在写入队列里确认边不存在。别名核验已查过两个方向，直接写入。
+  // 调用方在写入队列里确认边不存在。
   private async insertEntityEdge(
     input: Parameters<RelationService['addEntityEntityEdge']>[0] & { directed: boolean },
   ): Promise<EntityEntityEdge> {
-    const now = Date.now();
-    const fresh: EntityEntityEdge = {
-      id: globalThis.crypto.randomUUID(),
-      kind: 'entity-entity',
-      fromEntityId: input.fromEntityId,
-      toEntityId: input.toEntityId,
-      relationType: input.relationType,
-      directed: input.directed,
-      weight: clamp01(input.weight ?? roleDefaultWeight('entity-entity', input.relationType)),
-      description: trimDescription(input.description),
-      firstSeenAt: now,
-      lastReinforcedAt: now,
-      evidence: trimEvidence(input.evidence ?? []),
-    };
+    const { fromEntityId, toEntityId } = input;
+    const fresh = newLink({ kind: 'entity-entity', fromEntityId, toEntityId }, input);
     await this.store.upsertEdge(fresh);
-    if (input.relationType === 'is-alias-of') {
-      // 合并整步做完，不随提取会话的删除停在两步写之间
-      await this.detached(() =>
-        this.mergeAlias({ aliasId: fresh.fromEntityId, canonicalId: fresh.toEntityId, kind: 'entity' }),
-      );
-    }
     return fresh;
   }
 
-  async findEntityEntityEdge(
-    fromEntityId: string,
-    toEntityId: string,
-    relationType: string,
-    directed: boolean | 'either',
-    graph?: RelationGraphSnapshot,
-  ) {
-    const snapshot = graph ?? (await this.store.loadAll());
-    if (directed === 'either')
-      return snapshot.edges.find(
-        (e): e is EntityEntityEdge =>
-          e.kind === 'entity-entity' &&
-          e.relationType === relationType &&
-          edgeReferences(e, fromEntityId, 'entity') &&
-          edgeReferences(e, toEntityId, 'entity'),
-      );
+  async findEntityEntityEdge(fromEntityId: string, toEntityId: string, relationType: string, directed: boolean) {
+    const snapshot = await this.store.loadAll();
     return findEdge(snapshot, { kind: 'entity-entity', fromEntityId, toEntityId, relationType, directed });
   }
 
@@ -1201,17 +1215,14 @@ export class RelationService {
     // 一旦同一对人之间出现任何**身份性**关系（friend/cp/mentor/colleague/rival/...），
     // familiar 就不再有信息量。在新建或加强非 familiar 关系时同时删除同对的 familiar 边，
     // 避免视觉冗余。
-    if (normalizedType !== 'familiar') {
-      for (const e of snapshot.edges) {
-        if (e.kind !== 'person-person') continue;
-        if (e.relationType !== 'familiar') continue;
-        const sameDyad =
-          (e.fromPersonId === input.fromPersonId && e.toPersonId === input.toPersonId) ||
-          (e.fromPersonId === input.toPersonId && e.toPersonId === input.fromPersonId);
-        if (!sameDyad) continue;
-        await this.store.deleteEdge(e.id);
-      }
-    }
+    const superseded = snapshot.edges.filter(
+      e =>
+        normalizedType !== 'familiar' &&
+        e.kind === 'person-person' &&
+        e.relationType === 'familiar' &&
+        ((e.fromPersonId === input.fromPersonId && e.toPersonId === input.toPersonId) ||
+          (e.fromPersonId === input.toPersonId && e.toPersonId === input.fromPersonId)),
+    );
     if (existing) {
       let hierarchy = input.hierarchy;
       if (!hierarchy || hierarchy === 'unknown') hierarchy = existing.hierarchy ?? hierarchy;
@@ -1219,7 +1230,8 @@ export class RelationService {
         if (hierarchy === 'superior') hierarchy = 'subordinate';
         else if (hierarchy === 'subordinate') hierarchy = 'superior';
       }
-      return this.updateRelation(existing, input, hierarchy === existing.hierarchy ? undefined : { hierarchy });
+      const layer = hierarchy === existing.hierarchy ? undefined : { hierarchy };
+      return this.updateRelation(existing, input, layer, superseded);
     }
     const now = Date.now();
     const fresh: PersonPersonEdge = {
@@ -1236,7 +1248,7 @@ export class RelationService {
       lastReinforcedAt: now,
       evidence: trimEvidence(input.evidence ?? []),
     };
-    await this.store.upsertEdge(fresh);
+    await this.store.foldEdges([fresh], superseded);
     return fresh;
   }
 
@@ -1354,6 +1366,9 @@ export class RelationService {
       await this.store.deleteEdge(edge.id);
       counts.deletedEdges++;
     }
+    // 节点还在，就还会再清一次：否决记录先删
+    const removed = new Set([...events, ...entities].map(e => e.id));
+    if (removed.size) await this.store.deleteMergeRejects(removed);
     for (const p of persons) {
       await breathe();
       if (this.cleared) return skipped;
@@ -1372,8 +1387,6 @@ export class RelationService {
       await this.store.deleteEntity(e.id);
       counts.deletedEntities++;
     }
-    const removed = new Set([...events, ...entities].map(e => e.id));
-    if (removed.size) await this.store.deleteMergeRejects(removed);
     return { counts, complete: true };
   }
 
@@ -1632,7 +1645,7 @@ export class RelationService {
         }
         return written;
       };
-      await this.store.upsertNodes({
+      await this.store.upsertBatch({
         persons: await ranked(snap.persons, p => this.store.getPerson(p.platform, p.userId)),
         events: await ranked(snap.events, e => this.store.getEvent(e.id)),
         entities: await ranked(snap.entities, e => this.store.getEntity(e.id)),
@@ -2245,7 +2258,9 @@ export class RelationService {
       await breathe();
       return this.store.loadAll();
     };
-    const snapshot = await this.store.loadAll();
+    // 上次判定过、停在半路的先并完：并到一半的两个，少了的边会让它们不再像是同一个，靠下面找候选找不回来
+    await this.finishMerges();
+    const snapshot = await reread();
     const hierarchyEdges = (graph: RelationGraphSnapshot, aId: string, bId: string) =>
       graph.edges.filter(
         e =>
@@ -2307,28 +2322,12 @@ export class RelationService {
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
     // 这一轮的 embedding 提供者钉在开头选中的那一条登记上，中途换人不跟过去：两家的向量空间不同，不能混在一轮里比
     const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
-    const mergeConfirmed = async (
-      live: RelationGraphSnapshot,
-      aliasId: string,
-      canonicalId: string,
-      weight: number,
-      description: string,
-    ) => {
-      const existing = await this.findEntityEntityEdge(aliasId, canonicalId, 'is-alias-of', 'either', live);
-      if (existing) {
-        await this.mergeAlias({ aliasId, canonicalId, kind: 'entity' });
-      } else {
-        await this.insertEntityEdge({
-          fromEntityId: aliasId,
-          toEntityId: canonicalId,
-          relationType: 'is-alias-of',
-          directed: true,
-          weight,
-          description,
-        });
-        aliasEdgesCreated++;
-      }
-      await this.writeBackEntityIfLive(snapshotNodes().entity.get(canonicalId)!, { summaryStale: true });
+    const mergeEntities = async (pairs: readonly MergePair[]) => {
+      // 先标上再合并：合并完才标的，停在两者之间就没人再标
+      for (const id of new Set(pairs.map(pair => pair.canonicalId)))
+        await this.writeBackEntityIfLive(snapshotNodes().entity.get(id)!, { summaryStale: true });
+      await this.mergeConfirmed('entity', pairs);
+      aliasEdgesCreated += pairs.length;
     };
 
     // ─── (1) 别名候选：实体之间 name/aliases 完全相同（不同 id）→ 高置信
@@ -2412,7 +2411,7 @@ export class RelationService {
             // 名字相同给不出谁并进谁：与宽召回同一个合并分挑留下的一方
             const canonicalId = pickCanonicalByMergeScore(new Set([a.id, b.id]), snapshotNodes().entity, entityStats);
             const aliasId = canonicalId === a.id ? b.id : a.id;
-            await mergeConfirmed(live, aliasId, canonicalId, 0.8, 'consolidate 自动识别：名称/别名等价');
+            await mergeEntities([{ aliasId, canonicalId }]);
           });
         }
       }
@@ -2444,7 +2443,6 @@ export class RelationService {
       type Candidate = {
         a: EntityNode;
         b: EntityNode;
-        reason: string;
         pairKey: string;
         /** embedding 余弦相似（仅 embed-hit 路径有；其它路径为 null） */
         cosineScore: number | null;
@@ -2502,7 +2500,7 @@ export class RelationService {
             }
             reason += `：${a.name} ↔ ${b.name}`;
             aliasCandidates.push({ aId: a.id, bId: b.id, reason });
-            candidates.push({ a, b, reason, pairKey, cosineScore });
+            candidates.push({ a, b, pairKey, cosineScore });
           }
         }
       };
@@ -2602,7 +2600,6 @@ export class RelationService {
           // 等待其余候选时图仍可变动。失效的配对不能通过传递关系把两个簇连起来。
           const entities = indexEntities(live);
           const yesPairs = [];
-          const reasonLookup = new Map<string, string>();
           for (const { candidate, cached, reason } of confirmed) {
             if (!stillCandidate(candidate, live, entities)) continue;
             const { a, b } = candidate;
@@ -2610,29 +2607,20 @@ export class RelationService {
             this.logger.info(`[user-relation] consolidate LLM 同意合并（宽召回）${a.id} ↔ ${b.id}: ${reason}`);
             if (cached) await this.store.deleteMergeReject(a.id, b.id);
             yesPairs.push({ aId: a.id, bId: b.id });
-            reasonLookup.set(candidate.pairKey, candidate.reason);
           }
           // 并查集分簇：自然处理传递闭包 (A↔B yes & B↔C yes ⇒ {A,B,C} 一簇)
-          const clusters = clusterEntitiesByPairs(yesPairs);
-
-          for (const [, members] of clusters) {
-            // 簇内 mergeScore 最高者当 canonical
+          const pairs: MergePair[] = [];
+          for (const members of clusterEntitiesByPairs(yesPairs).values()) {
+            // 簇内 mergeScore 最高者当 canonical，其他成员并进它；与已算进来的哪个有证据写明是上下位的不并
             const canonicalId = pickCanonicalByMergeScore(members, snapshotNodes().entity, entityStats);
-
-            // 把其他成员逐个合并到 canonical
-            for (const memberId of members) {
-              if (memberId === canonicalId) continue;
-              await breathe();
-              const reason =
-                reasonLookup.get(pairKeyOf(memberId, canonicalId)) ??
-                `consolidate 簇内传递闭包：${snapshotNodes().entity.get(memberId)?.name ?? memberId} ↔ ${snapshotNodes().entity.get(canonicalId)?.name ?? canonicalId}`;
-              // 同一簇内前一次合并可能把层级边改指到这一对。
-              const current = await this.store.loadAll();
-              if (this.cleared) return;
-              if (hasEvidencedHierarchy(current, memberId, canonicalId)) continue;
-              await mergeConfirmed(current, memberId, canonicalId, 0.7, `consolidate LLM 确认：${reason}`);
+            const joined = [canonicalId];
+            for (const aliasId of nearestFirst(canonicalId, yesPairs)) {
+              if (joined.some(id => hasEvidencedHierarchy(live, aliasId, id))) continue;
+              joined.push(aliasId);
+              pairs.push({ aliasId, canonicalId });
             }
           }
+          await mergeEntities(pairs);
         });
     }
 
@@ -2651,7 +2639,10 @@ export class RelationService {
         if (link.length < 2) continue;
         const { kept, absorbed } = foldRoleEdges(link);
         if (absorbed.length === 0) continue;
-        await this.writeRoleFold(link, kept, absorbed);
+        await this.store.foldEdges(
+          kept.filter(e => !link.includes(e)),
+          absorbed,
+        );
         eventEdgesNormalized++;
       }
 
@@ -2661,28 +2652,17 @@ export class RelationService {
     // (B) 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），基于最新 snapshot 收集它的别名/相关事件/相关人物
     if (llmModel && graph.entities.some(e => e.summaryStale)) {
       graph = await reread();
-      const { person: personById, event: eventById, entity: entityById } = indexNodes(graph);
+      const { person: personById, event: eventById } = indexNodes(graph);
       for (const ent of graph.entities) {
         if (this.cleared) break;
         if (!ent.summaryStale) continue;
         const canonicalId = ent.id;
-        // 收集别名（含 is-alias-of 关联实体的 name 与 aliases）
-        const aliasSet = new Set<string>(ent.aliases ?? []);
+        // 还有没并完的别名边：并完再写，下次整理补上
+        if (graph.edges.some(e => isAliasMarkerEdge(e) && edgeReferences(e, canonicalId, 'entity'))) continue;
         const recentEvents: Array<Pick<EventNode, 'title' | 'summary'>> = [];
         const relatedPersons: PersonNode[] = [];
         for (const e of graph.edges) {
-          if (e.kind === 'entity-entity' && e.relationType === 'is-alias-of') {
-            const other =
-              e.fromEntityId === canonicalId
-                ? entityById.get(e.toEntityId)
-                : e.toEntityId === canonicalId
-                  ? entityById.get(e.fromEntityId)
-                  : undefined;
-            if (other) {
-              aliasSet.add(other.name);
-              for (const al of other.aliases ?? []) aliasSet.add(al);
-            }
-          } else if (e.kind === 'event-entity' && e.toEntityId === canonicalId) {
+          if (e.kind === 'event-entity' && e.toEntityId === canonicalId) {
             const ev = eventById.get(e.fromEventId);
             if (ev) recentEvents.push({ title: ev.title, summary: ev.summary });
           } else if (e.kind === 'person-entity' && e.toEntityId === canonicalId) {
@@ -2696,7 +2676,7 @@ export class RelationService {
           llmModel,
           ent,
           {
-            aliases: [...aliasSet].filter(a => a && a !== ent.name).slice(0, 10),
+            aliases: (ent.aliases ?? []).filter(a => a && a !== ent.name).slice(0, 10),
             recentEvents: recentEvents.slice(0, 6),
             relatedPersons: relatedPersons.slice(0, 8),
           },
@@ -2815,10 +2795,11 @@ export class RelationService {
     let lateralEdgesCreated = 0;
     if (opts.autoLink) {
       const minLcpLen = 3;
-      // 已经有 entity-entity[part-of] 出边的子实体 id 集合
+      // 已经有 entity-entity[part-of] 出边、父实体也还在的子实体 id 集合
+      const present = indexEntities(graph);
       const hasParent = new Set<string>();
       for (const e of graph.edges) {
-        if (e.kind === 'entity-entity' && e.relationType === 'part-of') {
+        if (e.kind === 'entity-entity' && e.relationType === 'part-of' && present.has(e.toEntityId)) {
           hasParent.add(e.fromEntityId);
         }
       }
@@ -2883,34 +2864,28 @@ export class RelationService {
             const finalName = verdict.suggestedName ?? cluster.lcp;
             // 再次按 finalName 检查（LLM 可能修正成已有名）
             const dup = await this.findEntityByKindAndName(entityKind, finalName, live);
-            const parentEntity =
+            const parent =
               dup ??
-              (await this.createEntity(
-                {
-                  name: finalName,
-                  entityKind,
-                  evidence: [],
-                  summary: `consolidate 侧向推断：根据 ${cluster.members.length} 个子实体共同前缀建立。`,
-                },
-                live,
-              ));
+              newEntity({
+                name: finalName,
+                entityKind,
+                evidence: [],
+                summary: `consolidate 侧向推断：根据 ${cluster.members.length} 个子实体共同前缀建立。`,
+              });
+            const children = cluster.members.filter(
+              child => child.id !== parent.id && hierarchyEdges(live, child.id, parent.id).length === 0,
+            );
+            const edges = children.map(child =>
+              newLink(
+                { kind: 'entity-entity', fromEntityId: child.id, toEntityId: parent.id },
+                { relationType: 'part-of', directed: true, weight: 0.7 },
+              ),
+            );
+            // 一次提交：只写成一部分的话，剩下一个没挂上的凑不成一簇，下次整理不再问到它
+            await this.store.upsertBatch(storedValue({ entities: dup ? [] : [parent], edges }));
+            graph = { ...graph, entities: [...graph.entities, parent] };
             if (!dup) lateralParentsCreated++;
-            graph = { ...graph, entities: [...graph.entities, parentEntity] };
-            for (const child of cluster.members) {
-              if (child.id === parentEntity.id) continue;
-              await this.addEntityEntityEdge(
-                {
-                  fromEntityId: child.id,
-                  toEntityId: parentEntity.id,
-                  relationType: 'part-of',
-                  directed: true,
-                  weight: 0.7,
-                  evidence: [],
-                },
-                live,
-              );
-              lateralEdgesCreated++;
-            }
+            lateralEdgesCreated += edges.length;
           });
         }
       }
@@ -3086,20 +3061,10 @@ export class RelationService {
         if (!hub) continue;
         const decision = await judge(opts.llmModel, ev, hub, 'strict-equiv');
         if (!decision?.verdict.isSame) continue;
-        try {
-          await this.withUnchangedNames([ev, hub], async () => {
-            llmVerified++;
-            const r = await this.mergeAlias({ aliasId: ev.id, canonicalId: hub.id, kind: 'event' });
-            if (r.aliasDeleted) {
-              crossScopeMerged++;
-              logger.info(
-                `[user-relation] consolidate cross-scope 同名合并：${ev.id}(scope=${ev.sessionScope}) → ${hub.id}(global)「${hub.title}」`,
-              );
-            }
-          });
-        } catch (err) {
-          logger.warn(`[user-relation] consolidate cross-scope 合并失败 ${ev.id} → ${hub.id}: ${stringifyErr(err)}`);
-        }
+        await this.withUnchangedNames([ev, hub], async () => {
+          llmVerified++;
+          crossScopeMerged += await this.mergeConfirmed('event', [{ aliasId: ev.id, canonicalId: hub.id }]);
+        });
       }
     }
 
@@ -3229,26 +3194,11 @@ export class RelationService {
           .map(({ a, b }) => ({ aId: a.id, bId: b.id }));
         llmVerified += yesPairs.length;
         const eventEdgeStats = computeEdgeStats('event', live.edges);
-        const clusters = clusterEntitiesByPairs(yesPairs);
-        for (const [, members] of clusters) {
+        const pairs = [...clusterEntitiesByPairs(yesPairs).values()].flatMap(members => {
           const canonicalId = pickCanonicalByMergeScore(members, eventById, eventEdgeStats);
-          for (const memberId of members) {
-            if (memberId === canonicalId) continue;
-            await breathe();
-            try {
-              const r = await this.mergeAlias({ aliasId: memberId, canonicalId, kind: 'event' });
-              if (r.aliasDeleted) {
-                merged++;
-                logger.info(`[user-relation] consolidate event 真合并：${memberId} → ${canonicalId}`);
-              }
-            } catch (err) {
-              if (this.cleared) return;
-              logger.warn(
-                `[user-relation] consolidate event 合并失败 ${memberId} → ${canonicalId}: ${stringifyErr(err)}`,
-              );
-            }
-          }
-        }
+          return nearestFirst(canonicalId, yesPairs).map(aliasId => ({ aliasId, canonicalId }));
+        });
+        merged = await this.mergeConfirmed('event', pairs);
       });
 
     return {
@@ -3350,8 +3300,7 @@ export class RelationService {
    *
    * 设计原则（小破坏性 + 高效修正）：
    * - **删除保护**：只有证据不足五条且权重低于 0.5 的边可直接删除。
-   * - **alias 边禁操作**：实体之间、事件之间的 is-alias-of 是结构性边，
-   *   修改会破坏 mergeAlias 不变量。alias 边目前没有纠错入口（splitAlias 只处理 entity.aliases 字符串）。
+   * - **alias 边禁操作**：实体之间、事件之间的 is-alias-of 是合并的标记边，该怎么办见 ALIAS_EDGE_ADVICE。
    * - **必填 reason**（≤80 字），写入 weightHistory[] 留痕
    * - **物理删除清理干净**：deleteEdge 直接落盘，不留墓碑（避免脏数据）
    *
@@ -3381,9 +3330,7 @@ export class RelationService {
     if (!edge) throw new Error(`correctEdge: edge ${opts.edgeId} 不存在`);
 
     if (isAliasMarkerEdge(edge)) {
-      throw new Error(
-        'correctEdge: 禁止操作 alias 边 (relationType=is-alias-of)。alias 是结构性边，不要直接 weaken/remove；alias 边目前没有纠错入口（split_alias 只处理 entity.aliases 字符串）。',
-      );
+      throw new Error(`correctEdge: 别名边（is-alias-of）不能 weaken、strengthen、remove。${ALIAS_EDGE_ADVICE}`);
     }
 
     const by = opts.by ?? 'llm';
@@ -3436,12 +3383,12 @@ export class RelationService {
   //  Alias merging（真合并：rewire 边 + 合并 aliases + 删 alias 节点）
   //  实体之间、事件之间的 is-alias-of 边写入后立即触发（人物之间没有别名，不合并）：
   //    - 照调用方给的方向：aliasId 并进 canonicalId（提取按模型给的边方向，整理在没有方向时先按合并分挑）
+  //    - 动别的之前先有 alias → canonical 的 is-alias-of 标记边，停在半路时整理照它接着并完（finishMerges）
   //    - 将所有引用 aliasId 的其它边重写为指向 canonicalId
   //    - 同 dedup key 冲突时合并 evidence/weight 并删除冗余；人与事件、人与实体的角色边改指后与同一人在 canonical 上
   //      已有的按建边规则折叠（foldRoleEdges）；事件与实体的边改指后，同一事件对同一实体只留关系最强的一条（foldEventEntityEdges）
   //    - 合并 alias 的 name（或 title）+ aliases 到 canonical.aliases
-  //    - 级联删除 alias 节点本身（含 alias↔canonical 的 is-alias-of 标记边，
-  //      由 cascade 自动清掉）
+  //    - 删除 alias 节点本身与它的否决记录，最后删标记边
   //  设计对齐：docs/plugins/user-relation.md §3 合并语义
   // ============================================================
   @graphWrite
@@ -3467,21 +3414,48 @@ export class RelationService {
       opts.kind === 'entity'
         ? { kind: opts.kind, ...findPair(snapshot.entities) }
         : { kind: opts.kind, ...findPair(snapshot.events) };
-    if (!pair.alias || !pair.canonical || this.cleared) return noop;
+    // 两者之间的别名边，与 canonical 上另一端已经不在的（上一次并完、停在删掉它之前）
+    const present = new Set((opts.kind === 'entity' ? snapshot.entities : snapshot.events).map(n => n.id));
+    const markers = snapshot.edges.filter(
+      e =>
+        isAliasMarkerEdge(e) &&
+        edgeReferences(e, canonicalId, opts.kind) &&
+        edgeEndpoints(e).some(id => id === aliasId || (id !== canonicalId && !present.has(id))),
+    );
+    const deleteEdges = async (edges: readonly RelationEdge[]) => {
+      for (const e of edges) await this.store.deleteEdge(e.id);
+    };
+    if (!pair.alias || !pair.canonical || this.cleared) {
+      await deleteEdges(markers);
+      return noop;
+    }
 
-    // 索引：未被 alias 引用的现有边按 dedupKey 入索引，用于冲突检测；角色边不按键，收同一人在 canonical 上已有的那几条
-    const byKey = new Map<string, RelationEdge>();
-    const storedRoles = new Map<string, RoleEdge[]>();
+    // 动别的之前先有一条照这次方向的别名边，alias 节点删掉之后才删它：停在半路时，整理照它接着并完（见 finishMerges）
+    const [reversed, forward] = [true, false].map(back =>
+      markers.filter(e => (edgeEndpoints(e)[0] === canonicalId) === back),
+    );
+    const added = forward.some(e => edgeEndpoints(e)[0] === aliasId) ? [] : [aliasEdge(opts.kind, opts)];
+    await this.store.foldEdges(added, reversed);
+
+    // 索引：未被 alias 引用的现有边按 dedupKey 入索引，用于冲突检测；角色边不按键，收各人在 canonical 上已有的与改指过来的，等改指完
+    // 一起折叠
+    const byKey = new Map<string, Exclude<RelationEdge, RoleEdge>>();
+    /** canonical 上的边，按 id：没整理过的旧边可以有几条同键，byKey 每个键只留一条 */
+    const onCanonical = new Map<string, RelationEdge>();
+    const index = (e: Exclude<RelationEdge, RoleEdge>) => {
+      byKey.set(edgeDedupKey(e), e);
+      if (edgeReferences(e, canonicalId, opts.kind)) onCanonical.set(e.id, e);
+    };
+    const roleLinks = new Map<string, RoleEdge[]>();
+    const addRole = (e: RoleEdge) => {
+      if (!roleLinks.has(e.fromPersonId)) roleLinks.set(e.fromPersonId, []);
+      roleLinks.get(e.fromPersonId)!.push(e);
+    };
     for (const e of snapshot.edges) {
       if (edgeReferences(e, aliasId, opts.kind)) continue;
-      if (e.kind !== 'person-event' && e.kind !== 'person-entity') byKey.set(edgeDedupKey(e), e);
-      else if (edgeEndpoints(e)[1] === canonicalId) {
-        if (!storedRoles.has(e.fromPersonId)) storedRoles.set(e.fromPersonId, []);
-        storedRoles.get(e.fromPersonId)!.push(e);
-      }
+      if (e.kind !== 'person-event' && e.kind !== 'person-entity') index(e);
+      else if (edgeEndpoints(e)[1] === canonicalId) addRole(e);
     }
-    /** 同一人从 alias 改指到 canonical 的角色边，等改指完与他在 canonical 上已有的一起折叠 */
-    const movedRoles = new Map<string, RoleEdge[]>();
 
     /** 改指到 canonical 后留着的边 */
     const rewrittenIds = new Set<string>();
@@ -3489,19 +3463,7 @@ export class RelationService {
     let edgesDeleted = 0;
 
     for (const e of snapshot.edges) {
-      if (!edgeReferences(e, aliasId, opts.kind)) continue;
-
-      // 保留 alias↔canonical 的 alias 标记边自身；必要时翻转方向到 alias→canonical
-      if (isAliasMarkerEdge(e) && edgeReferences(e, canonicalId, opts.kind)) {
-        if (edgeEndpoints(e)[0] !== aliasId) {
-          await this.store.upsertEdge(
-            e.kind === 'entity-entity'
-              ? { ...e, fromEntityId: aliasId, toEntityId: canonicalId }
-              : { ...e, fromEventId: aliasId, toEventId: canonicalId },
-          );
-        }
-        continue;
-      }
+      if (!edgeReferences(e, aliasId, opts.kind) || markers.includes(e)) continue;
 
       const rewritten = rewriteEdgeIds(e, aliasId, canonicalId);
 
@@ -3513,57 +3475,97 @@ export class RelationService {
       }
 
       if (rewritten.kind === 'person-event' || rewritten.kind === 'person-entity') {
-        if (!movedRoles.has(rewritten.fromPersonId)) movedRoles.set(rewritten.fromPersonId, []);
-        movedRoles.get(rewritten.fromPersonId)!.push(rewritten);
+        addRole(rewritten);
+        rewrittenIds.add(e.id);
         continue;
       }
 
-      const newKey = edgeDedupKey(rewritten);
-      const conflict = byKey.get(newKey);
+      const conflict = byKey.get(edgeDedupKey(rewritten));
       if (conflict) {
         const merged = mergeTwoEdges(conflict, rewritten);
-        await this.store.upsertEdge(merged);
-        await this.store.deleteEdge(e.id);
-        byKey.set(newKey, merged);
+        await this.store.foldEdges([merged], [e]);
+        index(merged);
         edgesMerged++;
       } else {
         await this.store.upsertEdge(rewritten);
-        byKey.set(newKey, rewritten);
+        index(rewritten);
         rewrittenIds.add(e.id);
       }
     }
 
     // 改指之后同一事件对同一实体可以有几种关系，与整理同一折法
-    const onCanonical = [...byKey.values()].filter(e => edgeReferences(e, canonicalId, opts.kind));
-    for (const e of (await this.foldEventEntityEdges(onCanonical)).flat()) {
+    for (const e of (await this.foldEventEntityEdges(onCanonical.values())).flat()) {
       rewrittenIds.delete(e.id);
       edgesMerged++;
     }
 
-    // 角色边按建边规则折叠：同角色的并成一条，不能并存的并入该并入的角色，被并的证据转过去
-    for (const [personId, moved] of movedRoles) {
-      const stored = storedRoles.get(personId) ?? [];
-      const { kept, absorbed } = foldRoleEdges([...stored, ...moved]);
-      await this.writeRoleFold(stored, kept, absorbed);
-      for (const e of moved) if (!absorbed.includes(e)) rewrittenIds.add(e.id);
+    // 角色边按建边规则折叠：同角色的并成一条，不能并存的并入该并入的角色，被并的证据转过去。没有边改指过来的人也看：上一次停在写下
+    // 留下的、还没删并掉的之间时，两条都已在 canonical 上
+    for (const link of roleLinks.values()) {
+      const { kept, absorbed } = foldRoleEdges(link);
+      await this.store.foldEdges(
+        kept.filter(e => rewrittenIds.has(e.id) || !link.includes(e)),
+        absorbed,
+      );
+      for (const e of absorbed) rewrittenIds.delete(e.id);
       edgesMerged += absorbed.length;
     }
 
     // 节点名称与证据都迁入主节点，按来源会话读图仍能找到迁移后的边。
-    const evidence = trimEvidence([...pair.canonical.evidence, ...pair.alias.evidence]);
+    const evidence = mergeEvidence(pair.canonical.evidence, pair.alias.evidence);
     if (pair.kind === 'entity') {
       const { alias, canonical } = pair;
       const aliases = mergeAliases(canonical.aliases, alias.aliases, canonical.name, alias.name);
       await this.store.upsertEntity({ ...canonical, aliases, evidence });
-      await this.store.deleteEntityCascade(aliasId);
     } else {
       const { alias, canonical } = pair;
       const names = new Set([...(canonical.aliases ?? []), alias.title, ...(alias.aliases ?? [])]);
       const aliases = [...names].filter(v => v && v !== canonical.title);
       await this.store.upsertEvent({ ...canonical, aliases, evidence });
-      await this.store.deleteEventCascade(aliasId);
     }
+    await this.store.deleteMergeRejects(new Set([aliasId]));
+    await (pair.kind === 'entity' ? this.store.deleteEntity(aliasId) : this.store.deleteEvent(aliasId));
+    await deleteEdges([...forward, ...added]);
     return { edgesRewritten: rewrittenIds.size, edgesMerged, edgesDeleted, aliasDeleted: true };
+  }
+
+  /**
+   * 整理里判定过是同一个的几对：先把判定作为别名边一次写下，再并，交回并完了几对。停在半路的由下次整理照留着的别名边接着并。
+   * pairs 里同一簇的，直接连着主节点的在前（见 nearestFirst）；写边倒过来，隔得远的先写：逐条落库的后端没写全时，还没写下的与主节点
+   * 之间隔着的成员也都没写、没并掉，下次照样认得出是一簇
+   */
+  @graphWrite
+  private async mergeConfirmed(kind: 'entity' | 'event', pairs: readonly MergePair[]): Promise<number> {
+    await this.store.foldEdges(pairs.map(pair => aliasEdge(kind, pair)).reverse(), []);
+    return this.finishMerges();
+  }
+
+  /**
+   * 图里两端都在的别名边，是判定过、没并完的（并完的随 alias 节点删掉了），逐条照边的方向并完，交回并完了几对。没并成的只告警，边还
+   * 留着，下次整理再并
+   */
+  @graphWrite
+  private async finishMerges(): Promise<number> {
+    const breathe = timeSlice(this.signal);
+    const { edges } = await this.store.loadAll();
+    let merged = 0;
+    for (const { id } of edges.filter(isAliasMarkerEdge)) {
+      await breathe();
+      try {
+        // 前面并的可能把这一条改指了，或随节点删掉了
+        const edge = await this.store.getEdge(id);
+        if (!edge) continue;
+        const [aliasId, canonicalId] = edgeEndpoints(edge);
+        const kind = edge.kind === 'event-event' ? 'event' : 'entity';
+        if (!(await this.mergeAlias({ aliasId, canonicalId, kind })).aliasDeleted) continue;
+        merged++;
+        this.logger.info(`[user-relation] consolidate 已合并 ${kind} ${aliasId} → ${canonicalId}`);
+      } catch (err) {
+        if (this.cleared) break;
+        this.logger.warn(`[user-relation] consolidate 没并完，留到下次整理 alias 边=${id}: ${stringifyErr(err)}`);
+      }
+    }
+    return merged;
   }
 
   // ============================================================
@@ -3645,7 +3647,7 @@ export class RelationService {
     if (!edge) throw new Error(`deleteEdgeWithGuard: edge ${opts.edgeId} 不存在`);
     const rt = String((edge as { relationType?: string }).relationType ?? '');
     if (isAliasMarkerEdge(edge)) {
-      throw new Error('alias 边（is-alias-of）禁止删除——会破坏别名合并。请由 owner 用指令 relation cleanup 删。');
+      throw new Error(`别名边（is-alias-of）不能单独删。${ALIAS_EDGE_ADVICE}`);
     }
     if (edge.weight >= 0.8) {
       throw new Error(`边权重 ${edge.weight.toFixed(2)} ≥ 0.8（强边保护）。请先用 correctEdge weaken 衰减。`);
@@ -3660,8 +3662,8 @@ export class RelationService {
 
   /**
    * 物理合并：把 aliasIds 全部并入 canonicalId，并物理删除 aliasIds。
-   * 仅支持 event / entity（人物不合并）。两次合并之间让出（见 timeSlice）；停用、停机时停在两个之间、抛错写明并完了哪几个，
-   * 并完的留着
+   * 仅支持 event / entity（人物不合并）。图里没有这个 kind 的这个节点的跳过、记进 skippedAliasIds，一个都没有的抛错。两次合并之间
+   * 让出（见 timeSlice）；停用、停机时停在两个之间。没并完的（停用、清空、存储出错）抛错写明并完了哪几个，并完的留着
    */
   async mergeNodes(opts: {
     kind: 'event' | 'entity';
@@ -3672,6 +3674,7 @@ export class RelationService {
   }): Promise<{
     canonicalId: string;
     mergedAliasIds: string[];
+    skippedAliasIds: string[];
     totalEdgesRewritten: number;
     totalEdgesMerged: number;
     totalEdgesDeleted: number;
@@ -3683,51 +3686,58 @@ export class RelationService {
       const aliasIds = Array.from(new Set(opts.aliasIds)).filter(id => id && id !== opts.canonicalId);
       if (aliasIds.length === 0) throw new Error('mergeNodes: aliasIds 至少 1 个且不可等于 canonicalId');
 
-      // 校验 canonical 存在
-      const canonical =
-        opts.kind === 'event'
-          ? await this.store.getEvent(opts.canonicalId)
-          : await this.store.getEntity(opts.canonicalId);
-      if (!canonical) throw new Error(`mergeNodes: canonical ${opts.kind} ${opts.canonicalId} 不存在`);
+      const assertCanonical = async () => {
+        const { kind, canonicalId: id } = opts;
+        const canonical = kind === 'event' ? await this.store.getEvent(id) : await this.store.getEntity(id);
+        if (!canonical) throw new Error(`mergeNodes: canonical ${kind} ${id} 不存在`);
+      };
+      await assertCanonical();
 
       let totalEdgesRewritten = 0;
       let totalEdgesMerged = 0;
       let totalEdgesDeleted = 0;
       const mergedAliasIds: string[] = [];
-      let left: string[] = [];
+      const skippedAliasIds: string[] = [];
+      let failure: string | undefined;
 
       const breathe = timeSlice(undefined);
-      for (const [i, aliasId] of aliasIds.entries()) {
-        await breathe();
-        if (this.signal?.aborted) {
-          left = aliasIds.slice(i);
-          break;
+      try {
+        for (const aliasId of aliasIds) {
+          await breathe();
+          if (this.signal?.aborted) throw new Error('插件正在停用');
+          // 不做删除保护（合并是「保留语义」而非「丢失」），但仍记审计
+          const r = await this.mergeAlias({ aliasId, canonicalId: opts.canonicalId, kind: opts.kind });
+          if (!r.aliasDeleted) {
+            // 什么都没改：图正在清空、主节点刚被删，都不是的话是图里没有它（编号错了，或是另一类节点的）
+            if (this.cleared) throw new Error(CANCELLED);
+            await assertCanonical();
+            skippedAliasIds.push(aliasId);
+            continue;
+          }
+          totalEdgesRewritten += r.edgesRewritten;
+          totalEdgesMerged += r.edgesMerged;
+          totalEdgesDeleted += r.edgesDeleted;
+          mergedAliasIds.push(aliasId);
         }
-        // alias 节点也要存在 & 与 canonical 同类
-        const aliasNode =
-          opts.kind === 'event' ? await this.store.getEvent(aliasId) : await this.store.getEntity(aliasId);
-        if (!aliasNode) {
-          this.logger.warn(`[user-relation] mergeNodes 跳过不存在的 alias ${aliasId}`);
-          continue;
-        }
-        // 不做删除保护（合并是「保留语义」而非「丢失」），但仍记审计
-        const r = await this.mergeAlias({ aliasId, canonicalId: opts.canonicalId, kind: opts.kind });
-        totalEdgesRewritten += r.edgesRewritten;
-        totalEdgesMerged += r.edgesMerged;
-        totalEdgesDeleted += r.edgesDeleted;
-
-        if (!r.aliasDeleted) continue;
-        mergedAliasIds.push(aliasId);
+      } catch (err) {
+        failure = stringifyErr(err);
       }
 
+      const label = opts.kind === 'event' ? '事件' : '实体';
+      const [merged, skipped] = [mergedAliasIds, skippedAliasIds].map(ids => `[${ids.join(',')}]`);
       this.logger.warn(
-        `[user-relation][AUDIT] mergeNodes kind=${opts.kind} canonical=${opts.canonicalId} aliases=[${mergedAliasIds.join(',')}] by=${by} reason="${reason}" edges(rewritten=${totalEdgesRewritten} merged=${totalEdgesMerged} deleted=${totalEdgesDeleted})`,
+        `[user-relation][AUDIT] mergeNodes kind=${opts.kind} canonical=${opts.canonicalId} aliases=${merged} skipped=${skipped} by=${by} reason="${reason}" edges(rewritten=${totalEdgesRewritten} merged=${totalEdgesMerged} deleted=${totalEdgesDeleted})`,
       );
-      if (left.length > 0)
-        throw new Error(`插件正在停用，没合并完：已并入的 [${mergedAliasIds.join(',')}]，还没并的 [${left.join(',')}]`);
+      if (failure !== undefined) {
+        const left = aliasIds.slice(mergedAliasIds.length + skippedAliasIds.length);
+        const missing = skippedAliasIds.length ? `，图里没有的${label} ${skipped}` : '';
+        throw new Error(`${failure}，没合并完：已并入的 ${merged}，还没并的 [${left.join(',')}]${missing}`);
+      }
+      if (!mergedAliasIds.length) throw new Error(`mergeNodes: 图里没有这样的${label}：${skipped}`);
       return {
         canonicalId: opts.canonicalId,
         mergedAliasIds,
+        skippedAliasIds,
         totalEdgesRewritten,
         totalEdgesMerged,
         totalEdgesDeleted,

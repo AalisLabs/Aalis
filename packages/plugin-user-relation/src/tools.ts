@@ -1142,7 +1142,7 @@ export function registerRelationTools(
           '- evidence.length ≥ 5 时禁止 remove，证据不足 5 条时再看权重。',
           '- weight ≥ 0.5：禁止直接 remove，必须先 weaken 到 < 0.5（建议反复 weaken 至 < 0.3 再 remove）',
           '- weight < 0.5 且证据不足 5 条时可 remove。',
-          '禁止操作 **alias 边**（实体之间、事件之间 relationType = is-alias-of）—— 这是结构性边，不要 weaken/remove；alias 边目前没有纠错入口（split_alias 只处理 entity.aliases 字符串）。',
+          '禁止操作 **alias 边**（实体之间、事件之间 relationType = is-alias-of）：它记着两端是同一个、还没并完，下次整理会接着并；要现在并完用 merge_nodes。',
           '使用准则：必须先用 list_edges / find_path 拿到具体 edge id；必填 reason（≤80 字）说明判断依据。',
         ].join('\n'),
         parameters: {
@@ -1260,7 +1260,7 @@ export function registerRelationTools(
         description: [
           '物理删除一条关系边（与 correct_edge.remove 不同：本工具适用于「确信彻底无效」的场景，直接删；correct_edge 适用于「权重需要调整」的场景）。',
           '保护门（任一命中则拒绝）：',
-          '- 实体之间、事件之间 relationType = is-alias-of → alias 边禁删（破坏别名合并）',
+          '- 实体之间、事件之间 relationType = is-alias-of → alias 边禁删：它记着两端是同一个、还没并完，下次整理会接着并；要现在并完用 merge_nodes',
           '- weight ≥ 0.8 → 强边保护，请先 correct_edge weaken',
           '- evidence.length ≥ 5 → 强证据保护',
           '使用准则：先用 list_edges / find_path 拿到 edge_id；必填 reason（≤120 字）。',
@@ -1308,6 +1308,7 @@ export function registerRelationTools(
           '准则：',
           '- 先用 search_* / resolve_node 确认 canonical 与 aliasIds 全部存在且语义相同',
           '- 不可逆操作，务必谨慎；reason 必填（≤120 字）',
+          '结果：mergedAliasIds 是并进去的，skippedAliasIds 是图里没有这个 kind 的这个节点、没并的（编号错了，或 kind 给错了）。报错时看写明的「已并入的」：那几个已经并完、删掉了；没并完的可以再调一次，并到一半的那个下次整理也会接着并完。',
         ].join('\n'),
         parameters: {
           type: 'object',

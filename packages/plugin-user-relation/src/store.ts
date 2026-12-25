@@ -127,6 +127,15 @@ interface Graph {
   readonly writes: Set<Promise<unknown>>;
 }
 
+export const CANCELLED = '关系图已清空或来源会话已删除，取消写入';
+
+const putOp = (key: string, data: object): MetadataOp => ({
+  op: 'put',
+  namespace: RELATION_NAMESPACE,
+  key,
+  data: data as Record<string, unknown>,
+});
+
 /** 记进 set，落定时移出 */
 function tracked<T>(set: Set<Promise<unknown>>, work: Promise<T>) {
   set.add(work);
@@ -311,7 +320,7 @@ export class RelationStore {
   /**
    * 跑 run，不看外层操作的取消判定（如某个会话的提取在会话删掉后不再写），其余沿用外层：同一家记忆服务、同一清空代次，外层占着
    * 写入队列的照旧占着（脱离上下文的写要排到队尾，而队首正等着它，会卡死）。给不该随那次操作停在半路的整图的事用：提取之后
-   * 的维护，提取写别名边时触发的合并（两步写之间停下，下次再并会把边多强化一次）。清空图照样让它停下
+   * 的维护，提取写别名边时触发的合并。清空图照样让它停下
    */
   detached<T>(run: () => Promise<T>): Promise<T> {
     const current = this.context.getStore();
@@ -325,7 +334,7 @@ export class RelationStore {
   }
 
   private async put(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
-    if (this.cleared) throw new Error('关系图已清空或来源会话已删除，取消写入');
+    if (this.cleared) throw new Error(CANCELLED);
     // 与存库一样在调用时规整：之后别处再改 data，库里与内存里的都不受影响
     const stored = storedValue(data);
     await this.write([{ op: 'put', namespace, key, data: stored }], memory =>
@@ -404,8 +413,8 @@ export class RelationStore {
   }
 
   async deleteEvent(eventId: string): Promise<void> {
-    await this.remove(RELATION_NAMESPACE, eventKey(eventId));
     await this.remove(RELATION_VECTOR_NAMESPACE, vectorKey('event', eventId));
+    await this.remove(RELATION_NAMESPACE, eventKey(eventId));
   }
 
   // ----- Entity -----
@@ -420,27 +429,27 @@ export class RelationStore {
   }
 
   async deleteEntity(entityId: string): Promise<void> {
-    await this.remove(RELATION_NAMESPACE, entityKey(entityId));
     await this.remove(RELATION_VECTOR_NAMESPACE, vectorKey('entity', entityId));
+    await this.remove(RELATION_NAMESPACE, entityKey(entityId));
   }
 
   /**
-   * 一次提交三类节点（原子性按后端分档，见 MemoryService.commitMetadata）；图已清空的不写。交来的要是刚从库里取回、只有自己拿着的，
-   * 直接换进内存里的那份
+   * 一次提交一批边与节点（原子性按后端分档，见 MemoryService.commitMetadata），边在节点前面；没有要写的、图已清空的不写。交来的要是
+   * 刚从库里取回的或规整过的（见 storedValue）、只有自己拿着的，直接换进内存里的那份
    */
-  async upsertNodes({ persons, events, entities }: Omit<RelationGraphSnapshot, 'edges'>): Promise<void> {
-    if (this.cleared) return;
-    const put = (key: string, node: unknown): MetadataOp => ({
-      op: 'put',
-      namespace: RELATION_NAMESPACE,
-      key,
-      data: node as Record<string, unknown>,
-    });
+  async upsertBatch({
+    persons = [],
+    events = [],
+    entities = [],
+    edges = [],
+  }: Partial<RelationGraphSnapshot>): Promise<void> {
     const ops = [
-      ...persons.map(node => put(personKey(node.platform, node.userId), node)),
-      ...events.map(node => put(eventKey(node.id), node)),
-      ...entities.map(node => put(entityKey(node.id), node)),
+      ...edges.map(edge => putOp(edgeKey(edge.id), edge)),
+      ...persons.map(node => putOp(personKey(node.platform, node.userId), node)),
+      ...events.map(node => putOp(eventKey(node.id), node)),
+      ...entities.map(node => putOp(entityKey(node.id), node)),
     ];
+    if (ops.length === 0 || this.cleared) return;
     await this.write(ops, memory => memory.commitMetadata(ops));
   }
 
@@ -457,6 +466,20 @@ export class RelationStore {
 
   async deleteEdge(edgeId: string): Promise<void> {
     await this.remove(RELATION_NAMESPACE, edgeKey(edgeId));
+  }
+
+  /**
+   * 几条边并成几条：一次提交，先写留下的 kept，再删并掉的（或被取代的）absorbed，都没有时不提交。逐条落库的后端（见
+   * MemoryService.commitMetadata）停在半路时，要并的都还在库里，再并一遍与一次做完的相同
+   */
+  async foldEdges(kept: readonly RelationEdge[], absorbed: readonly RelationEdge[]): Promise<void> {
+    const ops: MetadataOp[] = [
+      ...kept.map(edge => putOp(edgeKey(edge.id), storedValue(edge))),
+      ...absorbed.map(edge => ({ op: 'del', namespace: RELATION_NAMESPACE, key: edgeKey(edge.id) }) as const),
+    ];
+    if (ops.length === 0) return;
+    if (this.cleared) throw new Error(CANCELLED);
+    await this.write(ops, memory => memory.commitMetadata(ops));
   }
 
   // ----- MergeReject 缓存（consolidate LLM 判否的持久化去重） -----
@@ -586,19 +609,19 @@ export class RelationStore {
     return { deletedEdges };
   }
 
-  /** 级联删除事件：移除所有指向该事件的边，然后删除事件本身 */
+  /** 级联删除事件：移除所有指向该事件的边与否决记录，最后删除事件本身，停在半路时它还在图里、可以再删 */
   async deleteEventCascade(eventId: string): Promise<{ deletedEdges: number }> {
     const deletedEdges = await this.deleteIncidentEdges(eventId, 'event');
-    await this.deleteEvent(eventId);
     await this.deleteMergeRejects(new Set([eventId]));
+    await this.deleteEvent(eventId);
     return { deletedEdges };
   }
 
-  /** 级联删除实体：移除所有指向该实体的 person-entity / event-entity / entity-entity 边 */
+  /** 级联删除实体：移除所有指向该实体的边与否决记录，最后删除实体本身，停在半路时它还在图里、可以再删 */
   async deleteEntityCascade(entityId: string): Promise<{ deletedEdges: number }> {
     const deletedEdges = await this.deleteIncidentEdges(entityId, 'entity');
-    await this.deleteEntity(entityId);
     await this.deleteMergeRejects(new Set([entityId]));
+    await this.deleteEntity(entityId);
     return { deletedEdges };
   }
 
