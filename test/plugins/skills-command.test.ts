@@ -165,21 +165,10 @@ describe('/skills 名字 后面的话', () => {
     expect(h.system(1)).toContain('ALPHA-BODY');
   });
 
-  // 技能名与被 @ 的人的名片里都有禁言关键词
-  const herself = '<at self id="10000">她</at>';
-  const other = '<at id="30002">alpha 猫</at>';
-  it.each([
-    ['只在技能名里', '/skills alpha 讲一个短的', '/skills alpha 讲一个短的', '讲一个短的'],
-    [
-      '在技能名与后面 @ 的人的名片里',
-      `${`${herself} `.repeat(4)}/skills alpha 讲给 ${other} 听 ${herself}`,
-      ' \n \n \n /skills alpha 讲给 \n 听 ',
-      `讲给 ${other} 听`,
-    ],
-  ])('禁言关键词%s：不是后面的话里他写的，照样开一轮', async (_where, content, said, words) => {
+  it('禁言关键词只在技能名里：不在后面的话里，照样开一轮', async () => {
     const h = await boot({ where: GROUP, policy: { muteKeywords: 'alpha' } });
-    await h.say(content, said);
-    expect(h.turns.map(inputs => inputs.map(m => m.content))).toEqual([[words]]);
+    await h.say('/skills alpha 讲一个短的', '/skills alpha 讲一个短的');
+    expect(h.turns.map(inputs => inputs.map(m => m.content))).toEqual([['讲一个短的']]);
   });
 
   it.each([

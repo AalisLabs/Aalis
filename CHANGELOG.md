@@ -693,7 +693,7 @@
 - @aalis/plugin-network：取不可信网址跟随跳转时，对方回了跳转就断开连接的，照去跳转后的地址。原先取消跳转应答的正文会抛错，整次请求按失败交回。
 - @aalis/plugin-subagent、@aalis/plugin-tool-session：工作流 `once` 的 `runAt`、会话工具的 `since` 与 `until` 读不成时间的，报错写明该怎么写（年月日写全、有这一天，带 T 的月、日、时、分各两位、用连字符）。原先一律说要写明年月日，写了 `2026-02-30T08:00`、`2026-12-22T8:00` 或 `2026/12/22T08:00` 的照着报错改不对。
 - @aalis/plugin-scheduler：`scheduler_create_job` 与「定时任务」页里，一次性运行时间或「X 秒后执行一次」填错时，报错写明是哪一项、该怎么写：运行时间给一个例子，年月日用连字符、月日时分各两位、带时区；秒数要大于 0。原先只说「必须是 ISO 8601 绝对时间」或「一次性运行时间无效」：没写时区的本身也合 ISO 8601，照着改不对；秒数填错的也说成运行时间无效。
-- @aalis/plugin-commands：QQ 群里敲 `/skills 名字 后面的话`，禁言关键词只查后面的话里发言人写的字。原先查的是整条指令原文：技能名里有禁言关键词时，这句话没交给她，群也跟着禁言。别的交回 `continueWith` 的指令同样。
+- @aalis/plugin-commands：QQ 群里敲 `/skills 名字 后面的话`，禁言关键词只查后面的话。原先查的是整条指令原文：技能名里有禁言关键词时，这句话没交给她，群也跟着禁言。别的交回 `continueWith` 的指令同样。
 - @aalis/plugin-adapter-onebot：清空历史之前漏收的消息不再补回来，不论什么时候清的：正在补、还没轮到、适配器停用着或正在重载。清空之后漏收的从清空的时刻往后照补。原先补存档靠适配器自己听到清空：停用着时清空的，再启用后刚清空的历史里又冒出清空之前别人说的话；清空之后只收到一条就又掉线的，漏收的补不回来，也没有提示。
 - @aalis/plugin-session-manager、@aalis/api-session-manager、@aalis/plugin-gateway、@aalis/plugin-adapter-onebot：清空一个 QQ 群、历史已经清掉、还在等它的子代理停下时，号上线补漏收的消息等到整次清空做完再写。原先历史一清掉就写：这期间收到、还被按着没记的一条，之后才记进历史，先说的排到了后说的后面。
 - @aalis/api-session-manager、@aalis/plugin-session-manager：`SessionInfo` 加 `historyClearedAt`（最近一次清成消息历史的时刻，随会话落盘，不收调用方传值），往历史里补旧消息的一方据它不补清掉之前的。

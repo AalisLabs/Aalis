@@ -223,7 +223,7 @@ describe('群里经触发插件', () => {
     expect(s.host.flowControl.use.isMuted(GROUP.sessionId)).toBe(true);
   });
 
-  it('分不出后面哪些是他写的（交回的不是照原文截的，或指令那一截拆在两段文字里）：查的是交回的整段，不再查指令', async () => {
+  it('禁言关键词：查的是交回的整段，不再查指令', async () => {
     const s = await boot({ kind: 'policy', config: { muteKeywords: '闭嘴、go' } });
     await s.send({ ...GROUP, content: '/go 你好', said: '/go\n 你好' });
     expect(s.handled.map(m => m.content)).toEqual(['你好']);
