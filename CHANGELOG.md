@@ -14,6 +14,7 @@
 - @aalis/plugin-tool-system、@aalis/plugin-custom-tools、@aalis/api-sandbox：命令的输出太长时给开头与末尾，中间写明略去多少字。原先只给开头，写在末尾的报错与汇总她看不到。`maxOutputSize` 改为按字数算，原先按字节算。
 - @aalis/api-tools（破坏性）：`BackgroundTaskService.output` 改为返回 Promise；`ToolService` 加 `keepResult`，自己实现工具注册表的要补上；调用上下文加 `keep`，结果只给得出一部分的工具用它留下写进 `output` 的全文。
 - @aalis/plugin-session-server：新指令 `/continue`，接着做本会话里被打断的最近一轮（同 WebUI 的「继续」），终端、QQ 等各平台都能用。那一轮里说过话的人与 owner 能用，不看等级；续的那一轮仍算原来那些人的。不排队，接不上时当场说明原因。被打断之后清掉了消息历史的没有可接着做的：`/continue` 与「继续」都不再开轮，会话列表也不再标着被打断。@aalis/api-session-manager、@aalis/plugin-session-manager：清了消息历史时去掉 `lastTurn.origin`、发 `session:updated`。
+- @aalis/plugin-message-archive：开关归档调试日志（`debugLogs`）当场生效，不再重启插件。原先切一下就停下全部会话在跑的一轮，agent 与定时任务跟着重启。新可选依赖 `host-config`。
 - @aalis/plugin-adapter-onebot：改「合并转发处理」「引用消息处理」「附件本地缓存」三组配置不再断开 QQ：之后收到的消息、发出与取回的附件按新值，正在处理的照旧做完。原先改其中一项就重启适配器：全部 QQ 连接断开重连，还没处理的好友与入群申请、她近期发出的消息的记录（撤回用）一并丢掉。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-openai-account、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：改 `timeout`，与 OpenAI、DeepSeek、Ollama 的 `temperature`，不再重启插件：在等回复的照旧收完，之后发出的按新值，超时了等着重发的那一次也是，所以看到超时再调大也来得及。原先改了就重启这个插件，它在等的回复全部中断；只装了这一家模型时，对话代理也跟着重启，各个会话在跑的一轮都停下。
 - @aalis/plugin-trigger-laya：点名的认法、别名、禁言关键词与时长（`triggerOnAt`、`triggerOnPoke`、`triggerNames`、`muteKeywords`、`muteTimeSeconds`）可以按平台、群与会话设，与 @aalis/plugin-trigger-policy 的同名几项一样，例如只给某个群设别的禁言关键词；没另设的会话照旧用插件配置。改它们与窗口行数、请求超时（`historyRows`、`timeoutMs`）当场生效，下一条消息按新的，不再重启这个插件。原先改一次，托管的侧车停掉，再起来要约 11 秒，这期间群里只回点名。

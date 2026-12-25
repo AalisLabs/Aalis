@@ -15,8 +15,18 @@ import {
 import { sessionManager } from '@aalis/api-session-manager';
 import { isWebUrl } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
+import { defineConfig } from '@aalis/schema-config';
 import { isTextRef, type TextRef, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message, OutgoingMessage } from '@aalis/schema-message';
 import {
@@ -36,6 +46,7 @@ const configSchema = defineConfig({
     type: 'boolean',
     label: t('debugLogsLabel'),
     default: true,
+    live: true,
     description: t('debugLogsDescription'),
   },
 });
@@ -151,6 +162,8 @@ const uses = {
   logger,
   lifecycle,
   config,
+  /** 写了 live 的配置（改了当场生效）从这里现读：宿主配置文档里本实例的那一段 */
+  document: optional(ownHostConfig),
   provide,
 };
 type Caps = BoundOf<typeof uses>;
@@ -162,7 +175,7 @@ export default definePlugin({
   configSchema,
   uses,
   apply(caps) {
-    const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
+    const live = liveConfig(configSchema, caps);
     // 本插件自己发起的后台写（认领或送达之后记出站、补描述、入站与补记的识别落定之后补那一条）记在这里：清理时等它们落定。开始关时监听与
     // 服务已撤、信号已断，识图停在当前这一步，已经开始的写入写完；入站的识别是媒体服务的，等它落定（图有上限，媒体服务停用时随之停下）
     // 再补，补记的还没轮到识别的不再开始；memory 是 required，它的提供者等本插件关完才开始关
@@ -174,7 +187,7 @@ export default definePlugin({
     caps.lifecycle.use.onDispose(async () => {
       while (running.size > 0) await Promise.all(running);
     }, '等在途的出站记录、补描述与入站补写');
-    const archive = createArchiveService(caps, cfg.debugLogs, track);
+    const archive = createArchiveService(caps, () => live().debugLogs, track);
     caps.provide.use(messageArchive, archive);
     // 适配器送达之后发的快照记进会话历史；不等它写完，免得阻塞同一事件的其它监听
     caps.events.use.on('outbound:delivered', msg => {
@@ -192,7 +205,8 @@ type Stamped = Message & { timestamp: number };
 
 function createArchiveService(
   { memory, media, sessionManager, authority, events, logger, lifecycle }: Caps,
-  debugLogs: boolean,
+  /** 归档调试日志此刻开没开 */
+  debugLogs: () => boolean,
   /** 记下本插件自己发起的后台写，清理时等它们落定 */
   track: (work: Promise<unknown>) => void,
 ): MessageArchiveService {
@@ -346,7 +360,7 @@ function createArchiveService(
     if (!incoming.attachments?.length || !media.present) return undefined;
     return media.use.processMessage(incoming).then(
       report => {
-        if (debugLogs && report.total > 0) {
+        if (debugLogs() && report.total > 0) {
           logger.use.debug(`附件识别完成: ${report.successCount}/${report.total} 个成功 | ${incoming.content}`);
         }
       },
@@ -481,7 +495,7 @@ function createArchiveService(
       else if (turn)
         message = await write(sessionId, entry, { wanted: recordedAt, at: current ? undefined : recordedAt });
     }
-    if (message && debugLogs && working.attachments?.length) {
+    if (message && debugLogs() && working.attachments?.length) {
       logger.use.debug(
         `附件消息已写入记忆: session=${sessionId}, attachments=${working.attachments.length} | ${message.content}`,
       );
@@ -594,7 +608,7 @@ function createArchiveService(
       const message = await write(opts.sessionId, entry, { wanted: opts.timestamp });
       if (!message) return null;
 
-      if (debugLogs) {
+      if (debugLogs()) {
         logger.use.debug(
           `[notice 入档] session=${opts.sessionId} type=${opts.noticeType}${opts.subType ? `/${opts.subType}` : ''} | ${entry.content}`,
         );

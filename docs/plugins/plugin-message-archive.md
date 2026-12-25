@@ -48,6 +48,7 @@ export default definePlugin({
     logger,
     lifecycle,
     config,
+    document: optional(ownHostConfig),
     provide,
   },
   apply(caps) { /* 见源码 */ },
@@ -60,7 +61,7 @@ export default definePlugin({
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `debugLogs` | boolean | `true` | 归档调试日志：记录图片解释完成和消息写入记忆等调试日志。 |
+| `debugLogs` | boolean | `true` | 归档调试日志：记录图片解释完成和消息写入记忆等调试日志。改了当场生效。 |
 
 ## 相关
 

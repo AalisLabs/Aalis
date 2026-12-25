@@ -61,6 +61,7 @@
       ],
       "optional": [
         "authority",
+        "host-config",
         "media",
         "session-manager"
       ],
