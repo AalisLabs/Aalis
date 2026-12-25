@@ -182,8 +182,8 @@ type AgentCaps = Omit<Caps, 'provide' | 'commands' | 'lifecycle'>;
 const PROVIDER_WAIT_MS = 30_000;
 /** 模型未声明单次最大输出 token 数时使用的上限。 */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
-/** 读夹在插进来的输入之间的话时一页几条 */
-const HEARD_PAGE = 200;
+/** 夹在插进来的输入之间的话至多带几条 */
+const HEARD_LIMIT = 200;
 /** 存档里有调用、没有结果时，代替结果交给模型的 */
 const LOST_RESULT = JSON.stringify({
   error:
@@ -2698,8 +2698,8 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 夹在插进来的输入之间、没交给过这一轮的模型的话与平台通知（判定不回的、被流控挡下的），写法同上文里的：from 到 to 之间记下的
-   * 全读出来，留下 unheard 说没交给过的，跳过还没定稿的（排着的是下一轮的输入）。没有记忆服务时为空；读不出时记一条告警，插进来的
+   * 夹在插进来的输入之间、没交给过这一轮的模型的话与平台通知（判定不回的、被流控挡下的），写法同上文里的：读 from 到 to 之间记下的
+   * （至多 HEARD_LIMIT 条），留下 unheard 说没交给过的，跳过还没定稿的（排着的是下一轮的输入）。没有记忆服务时为空；读不出时记一条告警，插进来的
    * 照样交给模型
    */
   private async heardBetween(
@@ -2712,14 +2712,11 @@ class DefaultAgent implements AgentService {
     try {
       const heard: Message[] = [];
       const now = Date.now();
-      for (let after = from - 1; after < to; ) {
-        const page = await this.caps.memory.use.readEntries(sessionId, { after, limit: HEARD_PAGE });
-        for (const { message: m } of page) {
-          const at = m.timestamp!;
-          if (at > to || (m.role !== 'user' && m.role !== 'notice') || !unheard(at) || afterCut(m, from)) continue;
-          heard.push({ ...m, content: modelContent(m, now) });
-        }
-        after = page.length < HEARD_PAGE ? to : page.at(-1)!.message.timestamp!;
+      const page = await this.caps.memory.use.readEntries(sessionId, { after: from - 1, limit: HEARD_LIMIT });
+      for (const { message: m } of page) {
+        const at = m.timestamp!;
+        if (at > to || (m.role !== 'user' && m.role !== 'notice') || !unheard(at) || afterCut(m, from)) continue;
+        heard.push({ ...m, content: modelContent(m, now) });
       }
       return heard;
     } catch (err) {

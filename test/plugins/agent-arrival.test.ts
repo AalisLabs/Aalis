@@ -1219,21 +1219,24 @@ describe('交给她的先后照到的先后', () => {
     expect(appended(s, 3)).toEqual(['call', 'result', '<闲9>', '<丙>', DURING, '对谁说']);
   });
 
-  it('一轮里群里说了很多话：夹在中间的全带上，不受记忆服务范围查询的条数上限管', async () => {
+  it('一轮里群里说了很多话：夹在中间的从最早的起带上，连同这一轮自己写下的至多读 200 条', async () => {
     const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
     const [tool] = holdTool(s);
     const waiting = waitingOf(s);
     judgeIdle(s);
     await s.say(ROOM, '<甲>');
     await tool.entered;
-    const talk = Array.from({ length: 505 }, (_, i) => `<闲${i}>`);
+    const talk = Array.from({ length: 250 }, (_, i) => `<闲${i}>`);
     for (const content of talk) await s.say(ROOM, content);
     await noted(s, talk.at(-1)!);
     await s.say(ROOM, '<乙>');
     await waiting(1);
     tool.release();
     await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
-    expect(appended(s, 1)).toEqual(['call', 'result', ...talk, '<乙>', DURING, '对谁说']);
+    const given = appended(s, 1).filter(text => text?.startsWith('<闲'));
+    expect(given.length).toBeGreaterThan(190);
+    expect(given.length).toBeLessThanOrEqual(200);
+    expect(appended(s, 1)).toEqual(['call', 'result', ...talk.slice(0, given.length), '<乙>', DURING, '对谁说']);
   });
 
   it('夹在中间、排着等下一轮的话不带：它是下一轮的输入', async () => {
