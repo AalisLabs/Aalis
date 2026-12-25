@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -437,6 +437,30 @@ describe('清全部时已经交给 agent 的', () => {
     const history = await lines(s);
     expect(history.slice(0, 3).sort()).toEqual(['<提醒>', '[console]: <后到的>', '[console]: <带图的>']);
     expect(history.slice(3)).toEqual(['[console]: <之后的>', '<回复>']);
+  });
+
+  it('没清成，放掉的一句还在逐条处理时 agent 重载：等放开的由它交回来，更后的一句不越过', async () => {
+    const s = await setup();
+    const release = await waitingInAgent(s);
+    const heard: string[] = [];
+    s.host.hooks.use.middleware('agent:turn:after', async ({ inputs }, next) => {
+      heard.push(...inputs.map(({ message }) => message.content));
+      await next();
+    });
+    // 停下的那个往历史里记它们要一阵
+    const save = s.store.saveMessage.bind(s.store);
+    s.store.saveMessage = async (id, message) => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await save(id, message);
+    };
+    const reloading = s.app.plugins.reload(agentPlugin.name);
+    await quiet();
+    void s.send(s.chat, '<更后的>');
+    await quiet();
+    release();
+    await reloading;
+    await vi.waitFor(() => expect(heard).toHaveLength(3));
+    expect(heard).toEqual(['<提醒>', '<后到的>', '<更后的>']);
   });
 
   it.each([

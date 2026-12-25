@@ -1,5 +1,5 @@
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
-import { type AgentService, agent } from '@aalis/api-agent';
+import { type AgentService, agent as agentService } from '@aalis/api-agent';
 import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { events } from '@aalis/api-events';
@@ -48,7 +48,7 @@ const uses = {
   provide,
   services,
   plugins: pluginsService,
-  agent: optional(agent),
+  agent: optional(agentService),
   commands: optional(commands),
   sessionManager: optional(sessionManager),
   authority: optional(authority),
@@ -87,18 +87,12 @@ interface Inflight {
   readonly done: Promise<void>;
   /** 过了指令相位：是一句话，不是指令 */
   talk?: boolean;
+  /** 人说的一句上次交给了哪个 agent；它停下、交了回来，等着再交时还是它。没交过的没有 */
+  agent?: AgentService;
   /** 叫停的时刻（performance.now 的读数，见 abort）：走到下一步时放掉，记进历史 */
   stoppedAt?: number;
   /** 宿主注入留着时才有：不再留着，还要交的交给 agent，不交的落定 */
   release?(): void;
-}
-
-/** 人说的一句，agent 停下时还没进一轮、交了回来，等着再交 */
-interface Returned {
-  readonly message: IncomingMessage;
-  /** 再交了，或不再交了 */
-  release(): void;
-  readonly released: Promise<void>;
 }
 
 /** 一个宿主上的入站：网关重载时在途的旧处理与重载之后到的排同一条队、按同一串序号，留着的注入由接着的那次激活放行 */
@@ -109,7 +103,7 @@ interface Inbound {
   readonly inflight: Set<Inflight>;
   /** 正在清的消息历史，一次清空一份：管到一个会话，或全部会话（没有 sessionId）；done 在清完、留着的注入放行之后兑现 */
   readonly clears: Set<{ readonly sessionId: string | undefined; readonly done: Promise<void> }>;
-  /** 等着的（见 awaitService）：宿主动了，或在途的哪一条清空了、叫停了时各看一次还等不等 */
+  /** 等着的（见 awaitService）：宿主动了，或在途的哪一条清空了、叫停了、交出了、落定了时各看一次还等不等 */
   readonly waiting: Set<() => void>;
   /** 到达序号记到几：每条入站在所有相位之前加一，清空按它认之前到的，日志按它关联 */
   arrivals: number;
@@ -179,7 +173,7 @@ function runGateway({
     processing: new AsyncLocalStorage(),
   };
   if (host) hosts.set(host, inbound);
-  const { lines, inflight, clears, waiting, returned, processing } = inbound;
+  const { lines, inflight, clears, waiting, processing } = inbound;
 
   /** 交回前一条与本条的 place、give、hand（见 {@link InLine}）。被挡下的消息也传递前面的等待，handed 落定时仍是队尾就摘掉 */
   function enqueue(sessionId: string) {
@@ -219,20 +213,24 @@ function runGateway({
   const precedes = (earlier: IncomingMessage, message: IncomingMessage) =>
     earlier.sessionId === message.sessionId && earlier.arrival! < message.arrival!;
 
-  /** 同会话里比这条早到、agent 交回来还没再交的一句 */
-  const aheadOf = (message: IncomingMessage) => [...returned].find(back => precedes(back.message, message));
+  /** 此刻的 agent 实例：据它认出换过没有（业务句柄换了人也还是同一个） */
+  const holder = () => services.use.get(agentService);
 
-  /** 留着的注入里能交的，按到达的先后交出：网关与 agent 都在，它的会话没有正在清消息历史，也没有比它早到的话等着再交 */
+  /** 这条交出去会不会越过同会话里更早的一句：交出去过、却不在此刻的 agent 手里（还在停下的那个手里，或交了回来、等着再交） */
+  const overtakes = (message: IncomingMessage) =>
+    [...inflight].some(
+      ({ message: earlier, agent: given }) => precedes(earlier, message) && given !== undefined && given !== holder(),
+    );
+
+  /** 留着的注入里能交的，按到达的先后交出：网关与 agent 都在，它的会话没有正在清消息历史，也不越过更早的话（见 {@link overtakes}） */
   function admit(): void {
     if (!inbound.deliver) return;
     for (const { message, release } of inflight)
-      if (release && !clearOf(message.sessionId) && !aheadOf(message)) release();
+      if (release && !clearOf(message.sessionId) && !overtakes(message)) release();
   }
 
   agent.follow(current => {
     inbound.deliver = message => current.handleMessage(message);
-    // 等提供 agent 的那一步走完再交
-    queueMicrotask(admit);
     return () => {
       inbound.deliver = undefined;
     };
@@ -288,10 +286,9 @@ function runGateway({
         inflight.delete(kept);
         kept.release?.();
       }
-      wake();
     } finally {
       clears.delete(scope);
-      admit();
+      wake();
       finish();
     }
   }
@@ -309,9 +306,11 @@ function runGateway({
     return talk;
   }
 
-  /** 等着的各看一次还等不等 */
+  /** 等着的各看一次还等不等，留着的注入看能不能交。本插件停着时不看：注入这时交不了，先放后到的话就越过了它，由接着的那次激活叫 */
   const wake = () => {
+    if (!services.use.get(gateway)) return;
     for (const look of waiting) look();
+    admit();
   };
   plugins.use.watch(wake);
 
@@ -344,23 +343,6 @@ function runGateway({
         waiting.add(look);
       });
     }
-  }
-
-  /** agent 交回来的、人说的一句（它停下了，或叫停时还等在它的入口）：留到再交、不再交时为止，同会话里后到的等它 */
-  function takeBack(message: IncomingMessage): Returned {
-    logger.use.info(`agent 交回了这一条，还没进一轮${arrivalTag(message)}: session=${message.sessionId}`);
-    let resolve!: () => void;
-    const back: Returned = {
-      message,
-      released: new Promise<void>(r => (resolve = r)),
-      release: () => {
-        returned.delete(back);
-        resolve();
-        admit();
-      },
-    };
-    returned.add(back);
-    return back;
   }
 
   /**
@@ -424,8 +406,7 @@ function runGateway({
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
    * 指令相位放行、会话没删过时，等在清的消息历史清完，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
    * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）；那时 agent 不在、派发时它回来了的，派发之前补交一次。派发时 agent 不在的，
-   * 人说的话先等它回来（见 {@link awaitService}）；交给它之后它停下、交了回来的，留着等它回来再交（见 {@link takeBack}）。在指令相位里
-   * 处理掉的标上 takenAsCommand。
+   * 人说的话先等它回来（见 {@link awaitService}）；交给它之后它停下、交了回来的，等它回来再交。在指令相位里处理掉的标上 takenAsCommand。
    * 等收录之前按会话排队，没收录的在收尾时交出位置。arrive 等前一条的 placed，dispatch 等前一条的 handed（见 {@link InLine}）。前一条还在判定时，后到的
    * 可以记下和判定，交给 agent 的次序仍与聊天记录一致。排队的指令等前面的都判完、人说的都落定、agent 那里这个会话也空了再执行。
    * 指令执行完、这次入站处理结束之前，后到的不交给 agent。别的会话不等。
@@ -568,7 +549,25 @@ function runGateway({
           ownerOnly ??= isOwnerOnly(data.message.sessionId);
           if (ownerOnly) continue;
         }
-        if (!(await walk(phase, phase === INBOUND_PHASE.COMMAND ? command : undefined))) {
+        const t0 = performance.now();
+        let reachedEnd: boolean;
+        for (;;) {
+          const { moves } = inbound;
+          const moved = () => inbound.moves !== moves;
+          const calm = !unsettled();
+          reachedEnd = await hooks.use.run(phase, data);
+          // 指令相位走到了底、没有谁说它是普通的话，这期间宿主又动过或还没落定：指令服务或这条指令的登记方可能随重载停着。宿主每动一下
+          // 再走一遍，不等到都落定，别的插件可能要起很久。再走之前等前面的话都交给了 agent，叫停的指令才停得下它们开的一轮
+          if (phase !== INBOUND_PHASE.COMMAND || !reachedEnd || data.plainTalk) break;
+          if (calm && !moved()) break;
+          away ??= performance.now();
+          if (!(await awaitService(away, moved, always))) break;
+          await before?.given;
+          await awaitService(away, () => !overtakes(message), always);
+          if (superseded()) break;
+        }
+        phaseDone(phase, reachedEnd, t0);
+        if (!reachedEnd) {
           if (phase === INBOUND_PHASE.COMMAND) message.takenAsCommand = true;
           logger.use.debug(
             `[${phase}] 消息被 swallow${arrivalTag(message)}，未触达 agent: session=${message.sessionId} platform=${message.platform} source=${message.source ?? 'platform'}`,
@@ -596,11 +595,9 @@ function runGateway({
 
       // 终相：dispatch —— 默认动作为调用 agent
       await walk(INBOUND_PHASE.DISPATCH, async () => {
-        /** agent 停下时交回来过的，等着再交 */
-        let back: Returned | undefined;
         const gone = () => stale(INBOUND_PHASE.DISPATCH);
         /** 轮到交了：不用再交的也算，由 gone 放掉 */
-        const ready = () => lapsed() || (agent.present && !overtakes(message));
+        const ready = () => dropped() || (agent.present && !overtakes(message));
         /** 等不到了：都落定了还没有 agent，或过了时限。宿主注入的话不在这里等，见 {@link handOver} */
         let late = false;
         // 一步一步来，每等过一步都从头看：清到一半、记到一半它都可能又停下，或回来
@@ -623,19 +620,19 @@ function runGateway({
             // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回。留着的注入也
             // 算，后到的不等它；agent 刚回来、还没轮到放行的，在这里先交，它们早于这一条。人说的话等不到 agent 时回兜底的那句
             admit();
+            if (!injected && agent.present) mine.agent = holder();
             const handled = injected
               ? handOver(mine, gone)
               : agent.present
                 ? agent.use.handleMessage(message)
                 : replyUnavailable(message);
             hand();
-            back?.release();
+            wake();
             if ((await handled) !== 'returned') return;
-            back = takeBack(message);
+            logger.use.info(`agent 交回了这一条，还没进一轮${arrivalTag(message)}: session=${message.sessionId}`);
             away = undefined;
+            late = false;
           }
-        } finally {
-          back?.release();
         }
       });
     } catch (err) {
@@ -644,6 +641,7 @@ function runGateway({
       await record?.();
       inflight.delete(mine);
       hand();
+      wake();
       message.handedOver ??= Date.now();
       processing.getStore()!.arrival = undefined;
       settle();
