@@ -20,7 +20,7 @@ definePlugin({
 })
 ```
 
-出站都经 [network 服务](../services/network.md)、按本实例的出口走：SDK 的 `fetch` 换成网络服务的 `fetchFixed`（连 `baseUrl`），取消息里网址形式的图片用 `fetchUntrusted`。SDK 自己不重试（`maxRetries: 0`）。每个模型 ``provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), { entryId: `${lifecycle.use.id}/${modelId}`, label })``：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、429、5xx、流里报的过载、限速、处理超时或服务端内部错误，与结束原因是 [`schema_enforcement_failed`](#特性) 的报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），别的 4xx 不重发。每月花费到了用量档的上限时，状态码与错误类型同限速（429、`rate_limit_error`），应答里的 `details.error_code` 写明是 `enforced_spend_limit_reached`：到下个月才恢复，当场报错、不重发（[Anthropic 的说明](https://platform.claude.com/docs/en/api/rate-limits#reaching-your-spend-cap)）。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：SDK 的 `fetch` 换成网络服务的 `fetchFixed`（连 `baseUrl`），取消息里网址形式的图片用 `fetchUntrusted`。SDK 自己不重试（`maxRetries: 0`）。每个模型 ``provide.use(llm, retrying(metered(handle, events.use), events.use, lifecycle.use.signal), { entryId: `${lifecycle.use.id}/${modelId}`, label })``：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、429、5xx、流里报的过载、限速、处理超时或服务端内部错误，与结束原因是 [`schema_enforcement_failed`](#特性) 的报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），别的 4xx 不重发。每月花费到了用量档的上限时，状态码与错误类型同限速（429、`rate_limit_error`），应答里的 `details.error_code` 写明是 `enforced_spend_limit_reached`：到下个月才恢复，当场报错、不重发（[Anthropic 的说明](https://platform.claude.com/docs/en/api/rate-limits#reaching-your-spend-cap)）。
 
 ## 配置
 

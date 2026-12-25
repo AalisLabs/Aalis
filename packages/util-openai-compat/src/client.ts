@@ -2,7 +2,6 @@
 import type { APIUsage, ChatModelRequest, ChatResponse, ChatStreamChunk, ToolCallProgress } from '@aalis/api-llm';
 import {
   acceptToolId,
-  ChatFailureWithUsage,
   compatUsage,
   copyToolCall,
   describeError,
@@ -444,7 +443,7 @@ export class CompatClient {
     return this.parseReply(response, text, model, level, original);
   }
 
-  /** 整段应答写成回复，original 把应答里的函数名换回原名。应答报了用量、却写不成回复的（报错、半路断开等），抛的错误带着用量 */
+  /** 整段应答写成回复，original 把应答里的函数名换回原名；报了错、写明半路断开或不合形状的抛出 */
   private parseReply(
     response: Response,
     text: string,
@@ -455,15 +454,6 @@ export class CompatClient {
     if (!response.ok) throw this.apiError(response.status, text, model, level);
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
     const usage = data?.usage && compatUsage(data.usage, this.dialect.cachedTokens);
-    try {
-      return { ...this.replyOf(data, text, original), ...(usage && { usage }) };
-    } catch (err) {
-      throw usage ? new ChatFailureWithUsage(err, usage) : err;
-    }
-  }
-
-  /** 整段应答里的回复，不含用量；报了错、写明半路断开或不合形状的抛出。text 是应答的原文，记日志用 */
-  private replyOf(data: APIChatResponse, text: string, original: (wire: string) => string): ChatResponse {
     // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
     const failed = failedLayer(data);
     if (failed) throw this.upstreamError(text, failed, false);
@@ -488,6 +478,7 @@ export class CompatClient {
       content: content || null,
       reasoningContent: parts.reasoning || undefined,
       finishReason: finishReasonOf(choice.finish_reason),
+      ...(usage && { usage }),
     };
 
     if (hasCalls) result.toolCalls = calls;
@@ -550,16 +541,7 @@ export class CompatClient {
       const text = await responseText(response, requestSignal(request, this.activation)).catch((err: unknown) => {
         throw this.requestError(err, request, reqStart);
       });
-      let reply: ChatResponse;
-      try {
-        reply = this.parseReply(response, text, model, level, original);
-      } catch (err) {
-        // 流式的用量经交出的块记账
-        if (!(err instanceof ChatFailureWithUsage)) throw err;
-        yield { usage: err.usage };
-        throw err.cause;
-      }
-      const { content, reasoningContent, ...result } = reply;
+      const { content, reasoningContent, ...result } = this.parseReply(response, text, model, level, original);
       yield { ...result, contentDelta: content ?? '', reasoningDelta: reasoningContent ?? '', done: true };
       return;
     }
@@ -567,8 +549,6 @@ export class CompatClient {
     const ids = new Set<string>();
     const toolCallBuffers = new Map<number, { id: string; name: string; args: string; index: number }>();
     let finishReason: ChatStreamChunk['finishReason'];
-    /** 结束原因写明半路断开时要抛的错：用量可能写在后一帧（与说完时一样），读到用量或读不下去时才抛 */
-    let brokenOff: Error | undefined;
     const split = reasoningSplitter();
     const filter = this.dialect.content?.stream(model) ?? PASS_THROUGH;
 
@@ -585,7 +565,6 @@ export class CompatClient {
       for await (const payload of eventsOf(lines)) {
         timer.signal.throwIfAborted();
         if (payload.trim() === '[DONE]') {
-          if (brokenOff) throw brokenOff;
           const rest = split.end();
           const content = filter.end(rest.content);
           if (content || rest.reasoning) yield { contentDelta: content, reasoningDelta: rest.reasoning };
@@ -617,11 +596,9 @@ export class CompatClient {
         };
         const usage = data?.usage && compatUsage(data.usage, this.dialect.cachedTokens);
         const failed = failedLayer(data);
-        if (failed) brokenOff = this.upstreamError(payload, failed, true);
-        if (brokenOff) {
+        if (failed) {
           if (usage) yield { usage };
-          if (usage || hasResponseError(failed?.error)) throw brokenOff;
-          continue;
+          throw this.upstreamError(payload, failed, true);
         }
         if (data?.choices === undefined ? !data?.usage : !Array.isArray(data.choices)) throw incompleteStream();
         const chunk: ChatStreamChunk = {};
@@ -683,10 +660,9 @@ export class CompatClient {
         if (chunk.contentDelta || chunk.reasoningDelta || chunk.usage) yield chunk;
         for (const toolCallProgress of progress) yield { toolCallProgress };
       }
-      throw brokenOff ?? incompleteStream();
+      throw incompleteStream();
     } catch (err) {
-      // 等用量时连接断了或停顿满了时限的，照说已经知道的原因
-      throw this.requestError(brokenOff ?? err, request, reqStart);
+      throw this.requestError(err, request, reqStart);
     } finally {
       clearTimeout(stall);
     }

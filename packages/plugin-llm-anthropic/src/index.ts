@@ -1,7 +1,6 @@
 import { events } from '@aalis/api-events';
 import {
   acceptToolId,
-  ChatFailureWithUsage,
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
@@ -438,14 +437,9 @@ class AnthropicClient {
     );
   }
 
-  async *chatStream(
-    model: AnthropicModelHandle,
-    request: ChatModelRequest,
-    whole = false,
-  ): AsyncIterable<ChatStreamChunk> {
+  async *chatStream(model: AnthropicModelHandle, request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
     const level = requestedThinking(model, request);
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
-    const final: Pick<ChatStreamChunk, 'usage'> | undefined = whole ? {} : undefined;
     const original = originalFunctionNames(
       request,
       NAME_LIMIT,
@@ -459,21 +453,19 @@ class AnthropicClient {
     const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     try {
       const stream = await this.client.beta.messages.create(params, { signal: timer.signal });
-      for await (const chunk of this.read(stream, timer, model.id, original, final)) {
+      for await (const chunk of this.read(stream, timer, model.id, original)) {
         timer.pause();
         yield chunk;
         timer.resume();
       }
     } catch (err) {
-      const error = this.failure(err, request, timer.signal, model.id, level);
-      if (final?.usage) throw new ChatFailureWithUsage(error, final.usage);
-      throw error;
+      throw this.failure(err, request, timer.signal, model.id, level);
     }
   }
 
   /**
    * 一次回复的流式事件交成契约的增量：正文、思考、工具调用的名字与参数逐段交出并重新计时，done 那一段带工具调用、结束原因、
-   * 用量与 replay。流式调用的累计用量收到就交给重试层，首段之前的过载仍可重发。读流途中中止时 SDK 不抛、
+   * 用量与 replay。累计用量收到就交，首段之前的过载仍可重发。读流途中中止时 SDK 不抛、
    * 静默结束迭代，读完先按信号抛出中止原因。requested 是请求的模型：用量里没写模型的那次尝试记在它名下。original 把工具调用的
    * 名字换回原名，replay 里留发出的写法
    */
@@ -482,7 +474,6 @@ class AnthropicClient {
     timer: ReturnType<typeof idleTimeout>,
     requested: string,
     original: (wire: string) => string,
-    final?: Pick<ChatStreamChunk, 'usage'>,
   ): AsyncIterable<ChatStreamChunk> {
     /** 这次回复留下的块，按顺序；open 按事件里的序号找正在写的块，tools 记录工具调用的位次与参数原文 */
     let blocks: ReplayBlock[] = [];
@@ -560,13 +551,11 @@ class AnthropicClient {
           if (started) throw incompleteStream();
           started = true;
           addUsage(event.message.usage);
-          if (!final && snapshot) yield { usage: snapshot };
+          if (snapshot) yield { usage: snapshot };
           break;
         case 'message_delta':
           addUsage(event.usage);
-          // 整段调用只记消息增量报告的用量。
-          if (final) final.usage = snapshot;
-          else if (snapshot) yield { usage: snapshot };
+          if (snapshot) yield { usage: snapshot };
           stopReason = event.delta.stop_reason ?? stopReason;
           if (stopReason !== null && typeof stopReason !== 'string') throw incompleteStream();
           stopDetails = event.delta.stop_details ?? stopDetails;
@@ -858,7 +847,7 @@ class AnthropicModelHandle implements LLMModel {
   async chat(request: ChatModelRequest): Promise<ChatResponse> {
     let content = '';
     let done: ChatStreamChunk = {};
-    for await (const chunk of this.client.chatStream(this, request, true)) {
+    for await (const chunk of this.client.chatStream(this, request)) {
       content += chunk.contentDelta ?? '';
       if (chunk.done) done = chunk;
     }
@@ -933,7 +922,7 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
     };
     const { report, err, again } = lookups[i];
     const handle = new AnthropicModelHandle(client, id, lifecycle.use.id, settingsOf(report));
-    provide.use(llm, metered(retrying(handle, events.use, signal), events.use), {
+    provide.use(llm, retrying(metered(handle, events.use), events.use, signal), {
       label: `${baseLabel} / ${id}`,
       entryId: `${lifecycle.use.id}/${id}`,
     });

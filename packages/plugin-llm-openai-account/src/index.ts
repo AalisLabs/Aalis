@@ -210,7 +210,7 @@ async function apply(caps: Caps): Promise<void> {
         model.thinking,
         refresh,
       );
-      const withdraw = caps.provide.use(llm, metered(retrying(handle, caps.events.use, signal), caps.events.use), {
+      const withdraw = caps.provide.use(llm, retrying(metered(handle, caps.events.use), caps.events.use, signal), {
         label: `OpenAI (ChatGPT) / ${model.id}`,
         entryId: `${instance}/${model.id}`,
       });

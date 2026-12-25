@@ -167,7 +167,7 @@ interface LLMUsageEvent {
 export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel;
 ```
 
-- 服务商登记模型时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`，未使用它的调用不进用量统计和会话累计。`chat` 返回用量时记账，最终抛出 `ChatFailureWithUsage` 时也按所带用量记账并抛出原始错误。`chatStream` 在流结束、中止或失败时按最后报告的用量记账。用量带 `attempts` 时逐次各发一条、记在那次的模型下，外层的不另记；没有时发一条，记在登记的模型下。没有用量时不记账。`startedAt` 是调用 `chat`、开始读 `chatStream` 的那一刻，失败重发与重发前的等待都算在内，各次尝试写同一个。事件发出后不等监听器。
+- 服务商登记模型时套上 `retrying(metered(handle, events.use), events.use, lifecycle.use.signal)`，未使用它的调用不进用量统计和会话累计。`chat` 返回用量时记账，抛错的不记。`chatStream` 在流结束、中止或失败时按最后报告的用量记账。失败重发的每次各记各的。用量带 `attempts` 时逐次各发一条、记在那次的模型下，外层的不另记；没有时发一条，记在登记的模型下。没有用量时不记账。`startedAt` 是这一次调用 `chat`、开始读 `chatStream` 的那一刻，重发前的等待不算；`attempts` 列出的各次写同一个。事件发出后不等监听器。
 - **不经 `llm` 服务、自己调模型接口的插件**（如 [plugin-image-generation](../plugins/plugin-image-generation.md) 调图像模型）照样自己发一条 `llm:usage`，进同一份用量统计与会话累计；`startedAt` 写请求发出之前的时刻。用量用 `tokenUsage` 核成正常的数，服务商没报时不发。
 - **调用方：** `caller` 由 `llm` 的绑定接口按调用方这次激活填上，调用方自己填的不算。
 - **用途与会话：** 调用方在请求里带，可以缺。`purpose` 是给人看的短语，第一方的写法：对话代理的回合是「对话」，子会话里的回合是「子代理」；压缩服务的摘要是「摘要」；OneBot 适配器给合并转发写的摘要是「转发摘要」；媒体识别看图（含视频与动图的帧）是「识图」，转写语音（含视频的音轨）是「转写」；图像模型画图、改图是「生成图片」。
@@ -192,7 +192,7 @@ export function keepTrying(work: () => Promise<boolean>, signal: AbortSignal): P
 
 - **哪些算瞬时：** 服务商把底层错误换成给人看的说明时，可以原样重发的几类报成 `TransientError`：连不上、按停顿计的时限到了、读应答途中连接断开、限速（429）、服务端 5xx；应答头已是 200、之后才在应答里报的限速、服务端出错与生成半路断开，或整次应答作废、同一个请求可以再发的，服务商写明了的同样算。别的失败（429 以外的 4xx；应答不是 JSON 或不合形状；调用方中止；服务商已停用或重载）不报成它。429 的应答里写明是额度用完（余额、花费或用量到顶）的，重发没用，也不报成它；没写明的分不出，照限速多等 14 秒再报。取模型列表时，这几类同样报成它（429 不分是不是额度用完），服务商据此[在后台再取](../utils/util-openai-compat.md#取不到模型列表时)。`TransientError` 是 `TextError` 的子类，消息与文字对象照旧；判定用 `isTransient`，按 `name` 认（进程里装了两份本包时两份的类互不认得）。
 - **别的失败：** 还没交出回复就报错、又不是 `TransientError` 的，多半是请求太长：agent 与压缩服务裁短了再发一次，还不收才报它的原话。密钥不对、欠费、没有这个模型的也多发这一次。
-- 服务商将 `retrying` 套在 `metered` 里面。只有 `TransientError` 触发重发，依次等 2、4、8 秒，三次重发都失败时抛出最后一次的错误。等待中 `request.signal` 中止时立即以中止原因结束。`stopped` 传服务商这次激活的中止信号（`lifecycle.use.signal`）：等待中服务商停用或重载时，立即以上一次的错误结束，不传的等到时间到了才知道。流式调用交出正文、思考文字、工具进度、工具调用或结束块后不再重发。单报思考起止的 `hiddenReasoning` 只用于计时，重发时接着同一段思考算。只报用量的块也不阻止重发。一段算不算交出了回复由 `deliversReply` 判。因为没被接受而自己重发的一方（agent、压缩服务裁短了再发）另把 `hiddenReasoning` 也算上：报了思考起止，说明请求已经收下，不是太长。等的时候模型换了档位表（如换了账号）、没有请求带的那一档了，重发时不带它，按模型现在的默认档。实际重发时才丢弃上一次尝试的用量。若在等待期间中止，记账仍取上一次尝试最后报告的用量。
+- 服务商将 `retrying` 套在 `metered` 外面。只有 `TransientError` 触发重发，依次等 2、4、8 秒，三次重发都失败时抛出最后一次的错误。等待中 `request.signal` 中止时立即以中止原因结束。`stopped` 传服务商这次激活的中止信号（`lifecycle.use.signal`）：等待中服务商停用或重载时，立即以上一次的错误结束，不传的等到时间到了才知道。流式调用交出正文、思考文字、工具进度、工具调用或结束块后不再重发。单报思考起止的 `hiddenReasoning` 只用于计时，重发时接着同一段思考算。只报用量的块也不阻止重发。一段算不算交出了回复由 `deliversReply` 判。因为没被接受而自己重发的一方（agent、压缩服务裁短了再发）另把 `hiddenReasoning` 也算上：报了思考起止，说明请求已经收下，不是太长。
 - **进度：** 请求带会话 id 时，每次重发报一步 `session:step`（kind 为 `llm-retry`）：开始等时报 start（「模型请求没成，N 秒后第 n 次重试」），这一次拿到应答或交出第一块时报 done（「重试成功」），又失败或等的时候中止时报 error。插件等 start 派发完才派发结束事件，向调用方交付模型内容无需等待派发。
 - **代价：** 超时也重试，4 次都一直没有收到内容时，各等满时限再加 14 秒才报错。收到内容会重新计时，总时长因此可以更长；超时与中途断开的请求在服务端可能已经生成、已经计费，重发再计一次；服务真的不在时每次调用多等 14 秒才报错。
 - OpenAI、OpenAI 账号接入、DeepSeek、Ollama 与 Anthropic 都使用这个包装。不套的服务商不重试，它报的错照原样到调用方。
@@ -327,7 +327,7 @@ export default definePlugin({
         return { content: '' };
       },
     };
-    provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {
+    provide.use(llm, retrying(metered(handle, events.use), events.use, lifecycle.use.signal), {
       entryId: `${lifecycle.use.id}/demo`,
       label: 'demo',
     });

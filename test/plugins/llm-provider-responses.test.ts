@@ -1326,7 +1326,7 @@ it('只报输出用量时不记账，也不向消费方交出空增量', async (
   expect(usages).toEqual([]);
 });
 
-it.each(['整段', '流式'])('Anthropic %s收到最终用量后缺少结束帧，调用失败且按最后报告的用量记账', async mode => {
+it.each(['整段', '流式'])('Anthropic %s收到最终用量后缺少结束帧，调用失败；流式的按最后报告的用量记账', async mode => {
   const wire =
     textStart +
     event('message_delta', { delta: {}, usage: { output_tokens: 3 } }) +
@@ -1334,7 +1334,7 @@ it.each(['整段', '流式'])('Anthropic %s收到最终用量后缺少结束帧�
   const { model, usages, sent } = await setup(anthropic, () => sse(wire));
   await expect(mode === '整段' ? model.chat(ask) : chunks(model)).rejects.toThrow('不完整');
   expect(sent).toHaveLength(1);
-  expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 5 }]);
+  expect(usages).toMatchObject(mode === '整段' ? [] : [{ inputTokens: 2, outputTokens: 5 }]);
 });
 
 it('兼容请求先清理图片地址空白，取不到的网址与空图片都不发出', async () => {
@@ -1560,16 +1560,16 @@ it('Anthropic 工具开始块内的非空参数计入首次进度，空增量不
 const busy = event('error', { error: { type: 'overloaded_error', message: 'busy' } });
 const overloaded = (output: number) =>
   begin + event('message_delta', { delta: {}, usage: { output_tokens: output } }) + busy;
-it.each(['整段', '流式'])('等待重发时中止%s调用，保留中止原因并按最后一次请求的累计用量记一次账', async mode => {
+it.each(['整段', '流式'])('等待重发时中止%s调用，保留中止原因；流式的那一次按累计用量记账', async mode => {
   const { app, model, usages, sent } = await setup(anthropic, () => sse(overloaded(9)));
   const reason = new Error('停止');
   const request = abortOnRetry(app, reason);
   await expect(mode === '整段' ? model.chat(request) : chunks(model, request)).rejects.toBe(reason);
   expect(sent).toHaveLength(1);
-  expect(usages).toMatchObject([{ sessionId: 's', inputTokens: 2, outputTokens: 9 }]);
+  expect(usages).toMatchObject(mode === '整段' ? [] : [{ sessionId: 's', inputTokens: 2, outputTokens: 9 }]);
 });
 
-it.each(['中止', '退出', '读完'])('拿到暂存用量后%s，按已读到的最新用量记一次账', async action => {
+it.each(['中止', '退出', '读完'])('拿到用量后%s，按已读到的最新用量记一次账', async action => {
   const { model, usages } = await setup(openai, () =>
     sse(
       'data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1}}\n\n' +
@@ -1592,7 +1592,7 @@ it.each(['中止', '退出', '读完'])('拿到暂存用量后%s，按已读到�
   } finally {
     await stream.return?.();
   }
-  expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 8 }]);
+  expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: action === '读完' ? 8 : 1 }]);
 });
 
 it('加密思考单独报告起止，文字思考只交出文字', async () => {
@@ -1604,9 +1604,9 @@ it('加密思考单独报告起止，文字思考只交出文字', async () => {
     stop();
   const { model } = await setup(anthropic, () => sse(wire));
   expect((await chunks(model)).slice(0, -1)).toEqual([
+    { usage: expect.objectContaining({ completionTokens: 1 }) },
     { hiddenReasoning: 'start' },
     { hiddenReasoning: 'end' },
-    { usage: expect.objectContaining({ completionTokens: 1 }) },
     { reasoningDelta: '思路' },
     { contentDelta: '回答' },
     { usage: expect.objectContaining({ completionTokens: 4 }) },
@@ -1618,22 +1618,25 @@ it('收到加密思考开始就退出，仍记录开始帧的用量', async () =
     sse(begin + block(0, { type: 'redacted_thinking', data: 'opaque' }) + stop()),
   );
   const stream = model.chatStream!(ask)[Symbol.asyncIterator]();
-  const first = await stream.next();
+  expect((await stream.next()).value).toMatchObject({ usage: { completionTokens: 1 } });
+  expect((await stream.next()).value).toEqual({ hiddenReasoning: 'start' });
   await stream.return?.();
-  expect(first.value).toEqual({ hiddenReasoning: 'start' });
   expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 1 }]);
 });
 
-it('Anthropic 流只报用量就过载时重试，只交出和记录成功的用量', async () => {
+it('Anthropic 流只报用量就过载时重试，两次的用量各记一笔', async () => {
   const replies = [overloaded(9), textStart + stop()];
   const { app, model, usages, sent } = await setup(anthropic, () => sse(replies.shift()!));
   const restore = skipRetryWaits(app);
   try {
     const out = await chunks(model, { ...ask, sessionId: 's' });
     expect(out.map(c => c.contentDelta).join('')).toBe('甲');
-    expect(out.flatMap(c => (c.usage ? [c.usage.completionTokens] : []))).toEqual([1, 4, 4]);
+    expect(out.flatMap(c => (c.usage ? [c.usage.completionTokens] : []))).toEqual([1, 9, 1, 4, 4]);
     expect(sent).toHaveLength(2);
-    expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 4 }]);
+    expect(usages).toMatchObject([
+      { inputTokens: 2, outputTokens: 9 },
+      { inputTokens: 2, outputTokens: 4 },
+    ]);
   } finally {
     restore();
   }
@@ -1652,7 +1655,7 @@ it('Anthropic 整段调用重试成功时只按最终回复记一次账', async 
   }
 });
 
-it.each(['整段', '流式'])('Anthropic %s调用重试耗尽时保留最后一次的最终用量和错误', async mode => {
+it.each(['整段', '流式'])('Anthropic %s调用重试耗尽时交出最后一次的错误；流式的每次各记自己的用量', async mode => {
   let attempt = 0;
   const { app, model, usages } = await setup(anthropic, () => sse(overloaded(++attempt + 5)));
   const restore = skipRetryWaits(app);
@@ -1660,7 +1663,7 @@ it.each(['整段', '流式'])('Anthropic %s调用重试耗尽时保留最后一�
     const request = { ...ask, sessionId: 's' };
     await expect(mode === '整段' ? model.chat(request) : chunks(model, request)).rejects.toThrow('busy');
     expect(attempt).toBe(4);
-    expect(usages).toMatchObject([{ sessionId: 's', inputTokens: 2, outputTokens: 9 }]);
+    expect(usages.map(usage => usage.outputTokens)).toEqual(mode === '整段' ? [] : [6, 7, 8, 9]);
   } finally {
     restore();
   }

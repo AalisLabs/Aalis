@@ -25,7 +25,7 @@ definePlugin({
 })
 ```
 
-出站都经 [network 服务](../services/network.md)、按本实例的出口走：登录服务、令牌端点与模型请求用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`，登录回调口用 `serve` 开在 `127.0.0.1`。每个模型 ``provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), { entryId: `${lifecycle.use.id}/${modelId}`, label: `OpenAI (ChatGPT) / ${modelId}` })``：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、429、5xx 与流里报的服务端出错、一时不可用、限速（`rate_limit_exceeded`）报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)）。凭据存在插件私有目录（`storage.own`）的 `credentials.json`，按密钥写（见 [api-storage](../api/api-storage.md)）。WebUI 不在时没有「OpenAI 账号」页，已登录的照常提供模型，没登录的登录不了。i18n 不在时回调页用原文，宿主路径服务不在时登录报给 OpenAI 的应用名用缺省的显示名。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：登录服务、令牌端点与模型请求用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`，登录回调口用 `serve` 开在 `127.0.0.1`。每个模型 ``provide.use(llm, retrying(metered(handle, events.use), events.use, lifecycle.use.signal), { entryId: `${lifecycle.use.id}/${modelId}`, label: `OpenAI (ChatGPT) / ${modelId}` })``：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、429、5xx 与流里报的服务端出错、一时不可用、限速（`rate_limit_exceeded`）报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)）。凭据存在插件私有目录（`storage.own`）的 `credentials.json`，按密钥写（见 [api-storage](../api/api-storage.md)）。WebUI 不在时没有「OpenAI 账号」页，已登录的照常提供模型，没登录的登录不了。i18n 不在时回调页用原文，宿主路径服务不在时登录报给 OpenAI 的应用名用缺省的显示名。
 
 ## 配置
 

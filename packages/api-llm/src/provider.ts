@@ -4,7 +4,6 @@ import {
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
-  isTransient,
   type LLMCapability,
   type LLMModel,
   requestedThinking,
@@ -12,17 +11,6 @@ import {
   tokenUsage,
 } from './index.js';
 import { t } from './texts.js';
-
-/** 整段请求收到了最终用量后失败。保留重试所用的错误名，记账层只处理最后一次的结果并还原原错。 */
-export class ChatFailureWithUsage extends Error {
-  constructor(
-    cause: unknown,
-    readonly usage: NonNullable<ChatResponse['usage']>,
-  ) {
-    super('收到用量后调用失败', { cause });
-    if (isTransient(cause)) this.name = 'TransientError';
-  }
-}
 
 interface ModelClient {
   chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse>;

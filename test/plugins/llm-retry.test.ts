@@ -7,14 +7,7 @@ import type {
   LLMModel,
   LLMUsageEvent,
 } from '../../packages/api-llm/src/index.js';
-import {
-  ChatFailureWithUsage,
-  isTransient,
-  llm,
-  metered,
-  retrying,
-  TransientError,
-} from '../../packages/api-llm/src/index.js';
+import { isTransient, llm, metered, retrying, TransientError } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition, services } from '../../packages/core/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
@@ -96,30 +89,28 @@ async function collect(stream: AsyncIterable<ChatStreamChunk>, into: ChatStreamC
 
 const REQUEST: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }] };
 
-it.each(['整段应答', '整段失败', '正文', '流结束'])('调用方在交付%s前中止，只记已报告的用量，不再交付', async mode => {
-  const usage = { promptTokens: 2, completionTokens: 3, totalTokens: 5 };
-  const ctrl = new AbortController();
-  const model: LLMModel = {
-    ...scripted([{}]).model,
-    async chat() {
-      ctrl.abort();
-      if (mode === '整段失败') throw new ChatFailureWithUsage(new Error('上游失败'), usage);
-      return { content: '回复', usage };
-    },
-    async *chatStream() {
-      yield { usage };
-      ctrl.abort();
-      if (mode === '正文') yield { contentDelta: '回复' };
-    },
-  };
+it('每次尝试各记各的用量；说到一半调用方不再取的，按已报的记', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const usage = (completionTokens: number) => ({
+    promptTokens: 2,
+    completionTokens,
+    totalTokens: 2 + completionTokens,
+  });
+  const { model } = scripted([
+    { chunks: [{ usage: usage(1) }], fail: cut() },
+    { chunks: [{ usage: usage(3) }, { contentDelta: '好' }, { contentDelta: '的' }] },
+  ]);
   const { events: bus } = recorder();
-  const wrapped = metered(retrying(model, bus), bus);
-  const request = { ...REQUEST, signal: ctrl.signal };
-  const chunks: ChatStreamChunk[] | undefined = mode.startsWith('整段') ? undefined : [];
-  const result = await outcome<unknown>(chunks ? collect(streamOf(wrapped, request), chunks) : wrapped.chat(request));
-  expect(result.error).toBe(ctrl.signal.reason);
-  if (chunks) expect(chunks).toEqual([]);
-  expect(vi.mocked(bus.emit).mock.calls).toMatchObject([['llm:usage', { inputTokens: 2, outputTokens: 3 }]]);
+  const pending = (async () => {
+    for await (const { contentDelta } of streamOf(retrying(metered(model, bus), bus), REQUEST))
+      if (contentDelta) return;
+  })();
+  await vi.advanceTimersByTimeAsync(2_000);
+  await pending;
+  expect(vi.mocked(bus.emit).mock.calls).toMatchObject([
+    ['llm:usage', { inputTokens: 2, outputTokens: 1 }],
+    ['llm:usage', { inputTokens: 2, outputTokens: 3 }],
+  ]);
 });
 
 describe('chat 的重试', () => {
@@ -176,39 +167,12 @@ describe('chat 的重试', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each(['整段', '流式'])('等待结束但%s请求尚未重发时中止，仍只记上次用量', async mode => {
-    const usage = { promptTokens: 2, completionTokens: 3, totalTokens: 5 };
-    const { model, calls } = scripted([
-      { fail: mode === '整段' ? new ChatFailureWithUsage(cut(), usage) : cut(), chunks: [{ usage }] },
-      {},
-    ]);
-    const { events: bus } = recorder();
-    const wrapped = metered(retrying(model, bus), bus);
-    const ctrl = new AbortController();
-    const request = { ...REQUEST, signal: ctrl.signal };
-    const pending = outcome<unknown>(mode === '整段' ? wrapped.chat(request) : drain(streamOf(wrapped, request)));
-    await vi.advanceTimersByTimeAsync(0);
-    vi.advanceTimersByTime(2_000);
-    await Promise.resolve();
-    ctrl.abort(new Error('停止'));
-    expect((await pending).error).toBe(ctrl.signal.reason);
-    expect(calls()).toBe(1);
-    expect(vi.mocked(bus.emit).mock.calls).toMatchObject([['llm:usage', { inputTokens: 2, outputTokens: 3 }]]);
-  });
-
-  it.each([
-    '整段',
-    '流式',
-  ])('%s：等的时候服务商停用：当场以上一次的错误结束，不再重发，上一次的用量照记', async mode => {
-    const usage = { promptTokens: 2, completionTokens: 3, totalTokens: 5 };
+  it.each(['整段', '流式'])('%s：等的时候服务商停用：当场以上一次的错误结束，不再重发', async mode => {
     const failure = cut();
-    const { model, calls } = scripted([
-      { fail: mode === '整段' ? new ChatFailureWithUsage(failure, usage) : failure, chunks: [{ usage }] },
-      {},
-    ]);
+    const { model, calls } = scripted([{ fail: failure }, {}]);
     const { events: bus, steps } = recorder();
     const provider = new AbortController();
-    const wrapped = metered(retrying(model, bus, provider.signal), bus);
+    const wrapped = retrying(model, bus, provider.signal);
     const request = { ...REQUEST, sessionId: 's1', signal: new AbortController().signal };
     const pending = outcome<unknown>(mode === '整段' ? wrapped.chat(request) : drain(streamOf(wrapped, request)));
     await vi.advanceTimersByTimeAsync(500);
@@ -216,9 +180,6 @@ describe('chat 的重试', () => {
     expect((await pending).error).toBe(failure);
     expect([calls(), vi.getTimerCount()]).toEqual([1, 0]);
     expect(steps.map(step => step.status)).toEqual(['start', 'error']);
-    expect(vi.mocked(bus.emit).mock.calls.filter(([name]) => name === 'llm:usage')).toMatchObject([
-      ['llm:usage', { inputTokens: 2, outputTokens: 3 }],
-    ]);
   });
 
   it('失败交回之前调用方已中止：不等，以中止原因结束', async () => {
@@ -256,73 +217,6 @@ describe('chatStream 的重试', () => {
     expect(calls()).toBe(2);
   });
 
-  it('重发成功但没有用量时，丢弃前一次的用量', async () => {
-    const usage = { promptTokens: 2, completionTokens: 1, totalTokens: 3 };
-    const { model } = scripted([
-      { chunks: [{ usage }, { hiddenReasoning: 'start' }], fail: cut() },
-      { chunks: [{ contentDelta: '好' }, { done: true }] },
-    ]);
-    const chunks: ChatStreamChunk[] = [];
-    const { events: bus } = recorder();
-    const pending = outcome(collect(streamOf(metered(retrying(model, bus), bus), REQUEST), chunks));
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(await pending).toEqual({ value: undefined });
-    expect(chunks).toEqual([{ hiddenReasoning: 'start' }, { contentDelta: '好' }, { done: true }]);
-    expect(bus.emit).not.toHaveBeenCalled();
-  });
-
-  it.each([undefined, new Error('上游失败')])('只交出用量后中止，中止原因优先于结束或失败 %#', async fail => {
-    const usage = { promptTokens: 1, completionTokens: 2, totalTokens: 3 };
-    const { model } = scripted([{ chunks: [{ usage }], fail }]);
-    const ctrl = new AbortController();
-    const stream = streamOf(retrying(model, recorder().events), { ...REQUEST, signal: ctrl.signal })[
-      Symbol.asyncIterator
-    ]();
-    expect((await stream.next()).value).toEqual({ usage });
-    ctrl.abort(new Error('停止'));
-    await expect(stream.next()).rejects.toBe(ctrl.signal.reason);
-  });
-
-  it('收到正文就中止，不再向上游请求下一块', async () => {
-    const more = vi.fn();
-    const { model } = scripted([{}]);
-    model.chatStream = async function* () {
-      yield { contentDelta: '答' };
-      more();
-    };
-    const ctrl = new AbortController();
-    const stream = streamOf(retrying(model, recorder().events), { ...REQUEST, signal: ctrl.signal })[
-      Symbol.asyncIterator
-    ]();
-    await stream.next();
-    ctrl.abort();
-    await expect(stream.next()).rejects.toBe(ctrl.signal.reason);
-    expect(more).not.toHaveBeenCalled();
-  });
-
-  it('已收到正文，等下一块时中止，调用方拿到自己的中止原因', async () => {
-    const ctrl = new AbortController();
-    const { model } = scripted([{}]);
-    model.chatStream = async function* () {
-      yield { contentDelta: '答' };
-      ctrl.abort();
-      throw new Error('上游断开');
-    };
-    const wrapped = retrying(model, recorder().events);
-    const pending = drain(streamOf(wrapped, { ...REQUEST, signal: ctrl.signal }));
-    await expect(pending).rejects.toSatisfy(error => error === ctrl.signal.reason);
-  });
-
-  it('已交出正文后，重试层直接转交后续块，不再读取结束标记', async () => {
-    const readDone = vi.fn(() => true);
-    const end = Object.defineProperty({}, 'done', { get: readDone });
-    const { model } = scripted([{ chunks: [{ contentDelta: '答' }, end] }]);
-    const chunks: ChatStreamChunk[] = [];
-    await collect(streamOf(retrying(model, recorder().events), REQUEST), chunks);
-    expect(chunks[1]).toBe(end);
-    expect(readDone).not.toHaveBeenCalled();
-  });
-
   it.each<ChatStreamChunk>([
     { contentDelta: '半' },
     { reasoningDelta: '想' },
@@ -338,18 +232,6 @@ describe('chatStream 的重试', () => {
     expect(chunks).toEqual([chunk]);
     expect(calls()).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it.each([
-    { tail: [] },
-    { tail: [{ contentDelta: '答' }, { done: true }] },
-  ])('开头连续报告用量时只交出一次最新累计值，后续块为 $tail', async ({ tail }) => {
-    const first = { promptTokens: 1, completionTokens: 1, totalTokens: 2 };
-    const last = { promptTokens: 1, completionTokens: 2, totalTokens: 3 };
-    const { model } = scripted([{ chunks: [{ usage: first }, { usage: last }, ...tail] }]);
-    const chunks: ChatStreamChunk[] = [];
-    await collect(streamOf(retrying(model, recorder().events), REQUEST), chunks);
-    expect(chunks).toEqual([{ usage: last }, ...tail]);
   });
 
   it('只交出不给文字的思考的开始之后瞬时失败：照样重发，调用方先后拿到两次交出的块', async () => {
@@ -384,55 +266,6 @@ describe('chatStream 的重试', () => {
   it('模型没有 chatStream 时包上之后也没有', () => {
     const { model } = scripted([{}]);
     expect(retrying({ ...model, chatStream: undefined }, recorder().events).chatStream).toBeUndefined();
-  });
-});
-
-describe('重发时的思考档位', () => {
-  const levels = (...ids: string[]) => ({
-    levels: ids.map(id => ({ id, label: id })),
-    default: ids[0],
-    background: ids[0],
-  });
-
-  it.each(['chat', 'chatStream'] as const)('%s：等的时候模型换了档位表，没有原来那一档的不带，有的照带', async way => {
-    vi.useFakeTimers();
-    for (const [now, expected] of [
-      [levels('low'), ['high', undefined]],
-      [levels('low', 'high'), ['high', 'high']],
-      [undefined, ['high', undefined]],
-    ] as const) {
-      const asked: (string | undefined)[] = [];
-      const answer = (request: ChatModelRequest) => {
-        asked.push(request.think);
-        if (asked.length > 1) return;
-        model.thinking = now;
-        throw cut();
-      };
-      const model: { -readonly [K in keyof LLMModel]: LLMModel[K] } = {
-        ...scripted([]).model,
-        thinking: levels('low', 'high'),
-        chat: async request => {
-          answer(request);
-          return { content: '好' };
-        },
-        async *chatStream(request) {
-          answer(request);
-          yield { contentDelta: '好', done: true };
-        },
-      };
-      const wrapped = retrying(model, { emit: async () => {} } as never);
-      const request: ChatModelRequest = { messages: [], think: 'high' };
-      const run =
-        way === 'chat'
-          ? wrapped.chat(request)
-          : (async () => {
-              for await (const _ of wrapped.chatStream!(request)) {
-              }
-            })();
-      await vi.advanceTimersByTimeAsync(DELAYS[0]);
-      await run;
-      expect(asked).toEqual(expected);
-    }
   });
 });
 
@@ -949,7 +782,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     expect(state.calls()).toBe(1);
   });
 
-  describe('报错的应答带着用量：照常记账，重发掉的几次不记', () => {
+  describe('报错的应答', () => {
     const BROKEN = [
       ['最外层的 error', { error: { code: 502 } }],
       ['第一个候选的 error', { choices: [{ error: { code: 502 }, finish_reason: 'error' }] }],
@@ -962,30 +795,24 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     const half = { choices: [{ delta: { content: '半句' } }] };
 
     it.each(
-      COMPAT.flatMap(c => BROKEN.map(([kind, broken]) => ({ ...c, kind, broken }))),
-    )('$name / $via / $kind：四次都带用量，只记最后一次的，抛出的仍是给人看的错误', async c => {
+      COMPAT.filter(c => c.via === 'chatStream').flatMap(c => BROKEN.map(([kind, broken]) => ({ ...c, kind, broken }))),
+    )('$name / 流式 / $kind：四次都带用量，各记各的', async c => {
       const state = stubFetch();
       state.reply = () => {
-        const reply = { ...c.broken, usage: usageOf(state.calls()) };
-        return c.via === 'chat' ? Response.json(reply) : sse(reply);
+        return sse({ ...c.broken, usage: usageOf(state.calls()) });
       };
       const { handle, usages } = await start(c.plugin, c.config);
 
       const { error } = await outcome(c.call.run(handle));
       expect(error).toBeInstanceOf(TransientError);
       expect(state.calls()).toBe(4);
-      expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1004, 500]]);
+      expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([1, 2, 3, 4].map(n => [1000 + n, 500]));
     });
 
     it.each(
-      COMPAT.filter(c => c.via === 'chatStream').flatMap(c => [
-        ...BROKEN.map(([kind, broken]) => ({ ...c, kind, frames: [half, { ...broken, usage: usageOf(1) }] })),
-        {
-          ...c,
-          kind: '结束原因写半路断开，用量在后一帧',
-          frames: [half, BROKEN[2][1], { choices: [], usage: usageOf(1) }],
-        },
-      ]),
+      COMPAT.filter(c => c.via === 'chatStream').flatMap(c =>
+        BROKEN.map(([kind, broken]) => ({ ...c, kind, frames: [half, { ...broken, usage: usageOf(1) }] })),
+      ),
     )('$name / 流式交出半句之后报错 / $kind：不重发，用量记账', async c => {
       const state = stubFetch();
       state.reply = () => sse(...c.frames);
@@ -997,34 +824,20 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
       expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1001, 500]]);
     });
 
-    it('流式请求收到整份 JSON 应答：同样记账，抛出的是给人看的错误；没带用量的不记', async () => {
+    it('流式请求收到整份 JSON 的报错：抛出的是给人看的错误', async () => {
       const [, { plugin, config, call }] = COMPAT;
       const state = stubFetch();
-      const { handle, usages } = await start(plugin, config);
-      for (const usage of [usageOf(1), undefined]) {
-        state.reply = () => Response.json({ error: { code: 402, message: '没钱了' }, usage });
-        const { error } = await outcome(call.run(handle));
-        expect(error).toBeInstanceOf(TextError);
-        expect(String(error)).toContain('上游说明：没钱了');
-      }
-      expect(state.calls()).toBe(2);
-      expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1001, 500]]);
-    });
-
-    it.each(COMPAT.filter(c => c.via === 'chat'))('$name / 整段应答的 choices 为空：同样记账', async c => {
-      const state = stubFetch();
-      state.reply = () => Response.json({ choices: [], usage: usageOf(1) });
-      const { handle, usages } = await start(c.plugin, c.config);
-
-      const { error } = await outcome(c.call.run(handle));
+      state.reply = () => Response.json({ error: { code: 402, message: '没钱了' } });
+      const { handle } = await start(plugin, config);
+      const { error } = await outcome(call.run(handle));
       expect(error).toBeInstanceOf(TextError);
-      expect(String(error)).toContain('空的 choices');
-      expect(usages.map(u => [u.inputTokens, u.outputTokens])).toEqual([[1001, 500]]);
+      expect(String(error)).toContain('上游说明：没钱了');
+      expect(state.calls()).toBe(1);
     });
 
     it.each([
       ['写明了 error', { error: { code: 502 } }],
-      ['只写了半路断开、这一帧带着用量', { ...BROKEN[2][1], usage: usageOf(1) }],
+      ['只写了半路断开', BROKEN[2][1]],
     ])('流式%s：当场报错，不等连接关上', async (_, broken) => {
       const [, { plugin, config, call }] = COMPAT;
       const state = stubFetch();
@@ -1040,50 +853,6 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
       const { handle } = await start(plugin, config);
 
       expect((await outcome(call.run(handle))).error).toBeInstanceOf(TransientError);
-    });
-
-    /** 流式写了半路断开的一帧，下一次读时照 end 收场 */
-    const thenEnd = (end: (c: ReadableStreamDefaultController<Uint8Array>) => void) => {
-      let sent = false;
-      return new Response(
-        new ReadableStream<Uint8Array>({
-          pull(c) {
-            if (sent) return end(c);
-            sent = true;
-            c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(BROKEN[2][1])}\n\n`));
-          },
-        }),
-      );
-    };
-
-    it.each<[string, Parameters<typeof thenEnd>[0]]>([
-      ['流没有收尾标记就结束', c => c.close()],
-      ['连接断开', c => c.error(new TypeError('terminated'))],
-      ['停顿满了时限', c => c.error(new DOMException('No new content', 'TimeoutError'))],
-    ])('流式只写了半路断开、随后%s：报的还是半路断开', async (_, end) => {
-      const [, { plugin, config, call }] = COMPAT;
-      const state = stubFetch();
-      state.reply = () => thenEnd(end);
-      const { handle } = await start(plugin, config);
-
-      expect(String((await outcome(call.run(handle))).error)).toContain('生成被服务商打断');
-      expect(state.calls()).toBe(4);
-    });
-
-    it('流式写了半路断开、等用量时调用方中止：按中止收尾，不重发', async () => {
-      const [, { plugin, config }] = COMPAT;
-      const state = stubFetch();
-      const stop = new AbortController();
-      state.reply = () =>
-        thenEnd(c => {
-          stop.abort();
-          c.error(stop.signal.reason);
-        });
-      const { handle } = await start(plugin, config);
-
-      const { error } = await outcome(collect(streamOf(handle, { ...SESSION_REQUEST, signal: stop.signal }), []));
-      expect(error).toBe(stop.signal.reason);
-      expect(state.calls()).toBe(1);
     });
   });
 

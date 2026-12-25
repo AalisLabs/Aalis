@@ -199,7 +199,7 @@ export async function provideModels(
       capabilities.has(Thinking) ? thinking : undefined,
       refresh,
     );
-    const dispose = provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {
+    const dispose = provide.use(llm, retrying(metered(handle, events.use), events.use, lifecycle.use.signal), {
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });

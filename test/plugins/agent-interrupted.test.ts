@@ -308,7 +308,7 @@ describe('模型层重试等待期间被停下：按中止信号当场收尾', (
         caps.events.use.on('session:step', step => {
           if (step.kind === 'llm-retry' && step.status === 'start') waiting.resolve();
         });
-        caps.provide.use(llm, metered(retrying(model, caps.events.use), caps.events.use), {
+        caps.provide.use(llm, retrying(metered(model, caps.events.use), caps.events.use), {
           entryId: `${model.providerId}/${model.id}`,
         });
       },

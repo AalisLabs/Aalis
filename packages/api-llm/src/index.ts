@@ -11,7 +11,6 @@ import { defineService } from '@aalis/core';
 import { configError, type SchemaField } from '@aalis/schema-config';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
 import type { Message, ProviderReplay, SessionStepMessage, ToolCall } from '@aalis/schema-message';
-import { ChatFailureWithUsage } from './provider.js';
 import { t } from './texts.js';
 
 export * from './provider.js';
@@ -232,7 +231,7 @@ export interface LLMUsageEvent {
   caller?: string;
   sessionId?: string;
   purpose?: string;
-  /** 调用发出的毫秒时刻；事件在调用结束时发。重发与重发前的等待都在这两个时刻之间，各次尝试写同一个 */
+  /** 调用发出的毫秒时刻；事件在调用结束时发。重发的每次写自己的，等待不算在内 */
   startedAt: number;
   inputTokens: number;
   cachedTokens?: number;
@@ -298,8 +297,8 @@ export function tokenUsage(
 }
 
 /**
- * chat 返回或抛出 ChatFailureWithUsage 时、chatStream 结束时，按最后报告的用量发 llm:usage，不等监听器：用量列出了各次尝试时
- * 逐次各发一条、记在那次的模型下，没有时发一条。
+ * chat 返回、chatStream 结束（说完、出错、调用方不再取）时，按最后报告的用量发 llm:usage，不等监听器：用量列出了各次尝试时逐次各发
+ * 一条、记在那次的模型下，没有时发一条
  */
 export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel {
   const report = (request: ChatModelRequest, startedAt: number, usage: ChatResponse['usage']) => {
@@ -322,34 +321,22 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
   return withCalls(model, {
     async chat(request) {
       const startedAt = Date.now();
-      let response: ChatResponse;
-      try {
-        response = await model.chat(request);
-      } catch (err) {
-        const hasUsage = err instanceof ChatFailureWithUsage;
-        if (hasUsage) report(request, startedAt, err.usage);
-        request.signal?.throwIfAborted();
-        throw hasUsage ? err.cause : err;
-      }
+      const response = await model.chat(request);
       report(request, startedAt, response.usage);
-      request.signal?.throwIfAborted();
       return response;
     },
     chatStream:
       chatStream &&
       async function* (request) {
         const startedAt = Date.now();
-        // 重试层可能已预读下一块，甚至在交出第一份用量前就被关闭。记账以它读到的为准。
-        const stream: AsyncIterable<ChatStreamChunk> & { retryUsage?: Pick<ChatStreamChunk, 'usage'> } =
-          chatStream.call(model, request);
-        const current = stream.retryUsage ?? {};
+        let usage: ChatResponse['usage'];
         try {
-          for await (const chunk of stream) {
-            if (!stream.retryUsage && chunk.usage) current.usage = chunk.usage;
+          for await (const chunk of chatStream.call(model, request)) {
+            if (chunk.usage) usage = chunk.usage;
             yield chunk;
           }
         } finally {
-          report(request, startedAt, current.usage);
+          report(request, startedAt, usage);
         }
       },
   });
@@ -404,11 +391,10 @@ export const deliversReply = ({ done, contentDelta, reasoningDelta, toolCallProg
   Boolean(done || contentDelta || reasoningDelta || toolCallProgress || toolCalls?.length);
 
 /**
- * 模型抛出 {@link TransientError} 时，重试层依次等 2、4、8 秒各重发一次，耗尽后抛出最后一次的错误。其他错误原样抛出。
- * 等待重发时若 request.signal 中止，重试层把整段调用的 {@link ChatFailureWithUsage} 原样抛给 {@link metered}，由它记账后抛出中止原因。
- * 没有这类错误时，重试层直接抛出中止原因。stopped 是服务商这次激活的中止信号：等待重发时它中止（服务商停用或重载），重试层当场抛出
- * 上一次的错误。chatStream 交出内容后不再重发，因为调用方可能已处理它。只报思考起止的 hiddenReasoning 和只报用量的块不算内容。
- * 服务商用 `provide(llm, metered(retrying(model, events, lifecycle.use.signal), events), { entryId })` 登记模型，实际重发时才丢弃上一次的用量。
+ * 模型抛出 {@link TransientError} 时，重试层依次等 2、4、8 秒各重发一次，耗尽后抛出最后一次的错误。其他错误原样抛出。等的时候
+ * request.signal 中止，以它的中止原因结束；stopped 是服务商这次激活的中止信号，它中止时（服务商停用或重载）当场抛出上一次的错误。
+ * chatStream 交出内容后不再重发，因为调用方可能已处理它。只报思考起止的 hiddenReasoning 和只报用量的块不算内容。
+ * 服务商用 `provide(llm, retrying(metered(model, events), events, lifecycle.use.signal), { entryId })` 登记模型：每次尝试各记各的用量。
  * 请求带会话 id 时每次重发报一步 `session:step`（kind 为 llm-retry）：开始等时开始，这一次拿到应答或交出第一块时以 done 结束，
  * 又失败或等的时候中止时以 error 结束
  */
@@ -428,92 +414,53 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?
         report('done', t('retryRecovered'));
         stepId = undefined;
       },
-      async waitForRetry(attempt: number, err: unknown) {
+      /** 第 attempt 次（从 0 数）没成：能重发的等到该重发时返回，别的抛出 */
+      async failed(attempt: number, err: unknown) {
         if (stepId) report('error', t('retryFailed', { n: attempt }));
         const delay = RETRY_DELAYS_MS[attempt];
         if (delay === undefined || !isTransient(err)) throw err;
         stepId = crypto.randomUUID();
         report('start', t('retryWaiting', { seconds: delay / 1000, n: attempt + 1 }));
         await backOff(delay, signal, stopped);
-      },
-      // 定时器到点与调用方恢复执行之间也可能中止。检查之后同步重发，才可丢弃上次用量。
-      resume(err: unknown) {
         if (!signal?.aborted && !stopped?.aborted) return;
         report('error', t('retryStopped'));
-        // 整段调用由外层记完这次用量，再抛调用方的中止原因。服务商停用的抛这次的错误
-        throw signal?.aborted && !(err instanceof ChatFailureWithUsage) ? signal.reason : err;
+        throw signal?.aborted ? signal.reason : err;
       },
     };
   }
-  /** 重发的请求：等的时候模型的档位表可能换了（如换了账号），原来那一档已经没有的不带，按模型现在的默认档 */
-  const again = (request: ChatModelRequest): ChatModelRequest =>
-    model.thinking?.levels.some(({ id }) => id === request.think) ? request : { ...request, think: undefined };
   const { chatStream } = model;
-  async function* stream(request: ChatModelRequest, current: Pick<ChatStreamChunk, 'usage'>) {
-    const { done, waitForRetry, resume } = retries(request);
-    for (let attempt = 0, asked = request; ; attempt++, asked = again(request)) {
-      current.usage = undefined;
-      let yielded = false;
-      let pending: ChatStreamChunk | undefined;
-      try {
-        for await (const chunk of chatStream!.call(model, asked)) {
-          if (chunk.usage) current.usage = chunk.usage;
-          request.signal?.throwIfAborted();
-          yielded ||= deliversReply(chunk);
-          // 用量是累计值。首次交付前只暂存本次的最新用量，重发时随本次尝试一起丢弃。
-          if (!yielded && chunk.usage) {
-            pending = chunk;
-            continue;
-          }
-          done();
-          if (yielded && pending) {
-            yield pending;
-            request.signal?.throwIfAborted();
-            pending = undefined;
-          }
-          yield chunk;
-          request.signal?.throwIfAborted();
-        }
-        done();
-        if (pending && !request.signal?.aborted) yield pending;
-        request.signal?.throwIfAborted();
-        return;
-      } catch (err) {
-        if (yielded) {
-          request.signal?.throwIfAborted();
-          throw err;
-        }
-        try {
-          await waitForRetry(attempt, err);
-          resume(err);
-        } catch (failure) {
-          if (pending && !request.signal?.aborted) yield pending;
-          request.signal?.throwIfAborted();
-          throw failure;
-        }
-      }
-    }
-  }
   return withCalls(model, {
     async chat(request) {
-      const { done, waitForRetry, resume } = retries(request);
-      for (let attempt = 0, asked = request; ; attempt++, asked = again(request)) {
+      const { done, failed } = retries(request);
+      for (let attempt = 0; ; attempt++) {
         try {
-          const response = await model.chat(asked);
+          const response = await model.chat(request);
           done();
           return response;
         } catch (err) {
-          await waitForRetry(attempt, err);
-          resume(err);
+          await failed(attempt, err);
         }
       }
     },
     chatStream:
       chatStream &&
-      (request => {
-        const retryUsage: Pick<ChatStreamChunk, 'usage'> = {};
-        return Object.assign(stream(request, retryUsage), { retryUsage });
-      }),
+      async function* (request) {
+        const { done, failed } = retries(request);
+        for (let attempt = 0; ; attempt++) {
+          let yielded = false;
+          try {
+            for await (const chunk of chatStream.call(model, request)) {
+              yielded ||= deliversReply(chunk);
+              if (yielded || chunk.hiddenReasoning) done();
+              yield chunk;
+            }
+            return done();
+          } catch (err) {
+            if (yielded) throw err;
+            await failed(attempt, err);
+          }
+        }
+      },
   });
 }
 

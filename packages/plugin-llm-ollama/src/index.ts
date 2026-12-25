@@ -991,7 +991,7 @@ async function start({
       levels,
       refresh,
     );
-    const withdraw = provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {
+    const withdraw = provide.use(llm, retrying(metered(handle, events.use), events.use, lifecycle.use.signal), {
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });
