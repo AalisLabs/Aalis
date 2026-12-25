@@ -10,6 +10,7 @@ export const summaryConfig: ForwardConfig = {
   summarize: true,
   summaryMaxChars: 600,
   summaryInputLimit: 0,
+  attachmentMaxBytes: 1024,
 };
 
 export const textNode = (nickname: string, text: string) => ({

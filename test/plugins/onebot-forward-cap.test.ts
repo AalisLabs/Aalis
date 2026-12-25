@@ -25,6 +25,7 @@ const CFG: ForwardConfig = {
   summarize: false,
   summaryMaxChars: 500,
   summaryInputLimit: 0,
+  attachmentMaxBytes: 1024 * 1024,
 };
 
 /** fetch 是实现端对 get_forward_msg 的回应（缺省回 null，即获取失败），cfg 并进展开配置 */
@@ -40,8 +41,7 @@ function setup(fetch: (params: Record<string, unknown>) => Promise<unknown> = as
     storage: ref<StorageService>().use,
     processService: ref(),
     network: noNetwork,
-    forwardCfg: { ...CFG, ...cfg },
-    attachmentMaxBytes: 1024 * 1024,
+    readConfig: () => ({ ...CFG, ...cfg }),
     signal: new AbortController().signal,
     fileUrl: async () => '',
     sendAction: async (_state, _action, sent) => {

@@ -22,7 +22,7 @@ import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import toolSession from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
-import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
+import { liveConfigReader, parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -276,7 +276,12 @@ describe('没有意义的 0 与负数由配置校验报出', () => {
     });
     const read = (value: number) => {
       const warnings: string[] = [];
-      const parsed = parseConfig(schema, configOf(value), { warn: message => warnings.push(message) });
+      const logger = { warn: (message: string) => warnings.push(message) };
+      // 改了当场生效的条目由插件用时现读，规则相同
+      const parsed = {
+        ...parseConfig(schema, configOf(value), logger),
+        ...liveConfigReader(schema)(configOf(value), logger),
+      };
       return { warnings, value: keys.reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], parsed) };
     };
     for (const value of [0, -1, min - 1]) {

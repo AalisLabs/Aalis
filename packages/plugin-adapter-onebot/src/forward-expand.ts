@@ -73,6 +73,8 @@ export interface ForwardConfig {
    * 传入非空字符串则完全覆盖默认 prompt。
    */
   summaryPrompt?: string;
+  /** 单附件落盘字节上限（与入站附件缓存同源，取自 attachmentCache） */
+  attachmentMaxBytes: number;
 }
 
 /**
@@ -97,9 +99,8 @@ interface ForwardExpanderDeps<TState> {
   processService: ServiceSelection<ProcessService>;
   /** 转发里媒体的网址来自外来消息：经它当不可信网址取 */
   network: Pick<Network, 'fetchUntrusted'>;
-  forwardCfg: ForwardConfig;
-  /** 单附件落盘字节上限（与入站附件缓存同源） */
-  attachmentMaxBytes: number;
+  /** 读此刻的配置：每次展开在开头读一次，这一次都用它 */
+  readConfig: () => ForwardConfig;
   /** 本插件这次激活的中止信号：停用、停机时转发内媒体的下载、转码、识别与摘要的模型调用随之停下 */
   signal: AbortSignal;
   /** 没有网址的文件与图片按文件号换下载地址，文件用收件会话换 */
@@ -195,20 +196,7 @@ function pendingForward(id: string): ForwardedChat {
  *   3) 展开随 inbound:message 的 forwards 交出，存档拼回正文里占位的位置，随历史归档进入向量库，被语义召回。
  */
 export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>): ForwardExpander<TState> {
-  const {
-    logger,
-    memory,
-    media,
-    llm,
-    i18n,
-    storage,
-    processService,
-    network,
-    sendAction,
-    forwardCfg,
-    attachmentMaxBytes,
-    signal,
-  } = deps;
+  const { logger, memory, media, llm, i18n, storage, processService, network, sendAction, readConfig, signal } = deps;
   /** 清空过几次：清空之前开始展开的不再记下 */
   let clears = 0;
   /** 上次回收过期条目的时刻。0 = 本次启动还没扫过 */
@@ -256,11 +244,12 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 同一读者（host）。这个会话先前收到它时写过的（written）直接用，不再叫模型
    */
   async function summarizeForward(
+    config: ForwardConfig,
     sessionId: string,
     expanded: ExpandedForward,
     written: string | null | undefined,
   ): Promise<string | null> {
-    if (!forwardCfg.summarize) return null;
+    if (!config.summarize) return null;
     if (written) {
       logger.debug(`转发摘要命中缓存 id=${expanded.id} | session=${sessionId}`);
       return written;
@@ -270,18 +259,18 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     if (!entry) return null;
     const model = entry.use;
 
-    const inputLimit = forwardCfg.summaryInputLimit;
+    const inputLimit = config.summaryInputLimit;
     const trimmedInput =
       inputLimit > 0 ? truncateCodePoints(expanded.fullText, inputLimit, '\n…（原文已截断）') : expanded.fullText;
 
-    const userPrompt = `合并转发包含 ${expanded.count} 条消息，主要参与人：${participantsForModel(expanded) || '未知'}。\n目标字数：≤${forwardCfg.summaryMaxChars} 个字符（可超出 10% 以完整保留互动结构）。\n\n原文：\n${trimmedInput}`;
+    const userPrompt = `合并转发包含 ${expanded.count} 条消息，主要参与人：${participantsForModel(expanded) || '未知'}。\n目标字数：≤${config.summaryMaxChars} 个字符（可超出 10% 以完整保留互动结构）。\n\n原文：\n${trimmedInput}`;
 
     try {
       // 摘要 prompt：用户可通过 forward.summaryPrompt 覆盖默认值，默认 prompt
       // 明确要求保留多人互动结构，避免压成一句的退化摘要。
       const sys =
-        forwardCfg.summaryPrompt && forwardCfg.summaryPrompt.trim().length > 0
-          ? forwardCfg.summaryPrompt
+        config.summaryPrompt && config.summaryPrompt.trim().length > 0
+          ? config.summaryPrompt
           : defaultForwardSummaryPrompt(outputLanguageFor(i18n, { host: true }, 'zh-CN'));
       const resp = await model.chat({
         messages: [
@@ -296,7 +285,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       });
       const out = (resp.content ?? '').trim();
       if (!out) {
-        logger.debug(`forward 摘要返回空内容: model=${entry.id}, chars=${forwardCfg.summaryMaxChars}`);
+        logger.debug(`forward 摘要返回空内容: model=${entry.id}, chars=${config.summaryMaxChars}`);
         return null;
       }
       const note = CUT_SHORT.get(resp.finishReason);
@@ -334,6 +323,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 单条转发识别数量受 recognitionMaxItems 截断，超出项保持占位符。
    */
   function createMediaResolver(
+    config: ForwardConfig,
     state: TState,
     store: StoreAttachment,
     sessionId: string,
@@ -354,7 +344,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           src,
           task.name,
           store,
-          attachmentMaxBytes,
+          config.attachmentMaxBytes,
           stop,
           warnNotStored(logger, task.kind),
         );
@@ -394,13 +384,13 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           }
         }
       },
-      forwardCfg.imageRecognitionConcurrency,
+      config.imageRecognitionConcurrency,
     );
     /** 同一张图发了几次的只识别一次：存下的地址按内容取，同一份内容是同一个 */
     const recognized = new Map<string, ReturnType<typeof recognize>>();
 
     return tasks => {
-      const cap = forwardCfg.recognitionMaxItems;
+      const cap = config.recognitionMaxItems;
       let count = 0;
       const results = tasks.map(async (task): Promise<ResolvedForwardMedia> => {
         if (task.kind !== 'file' && ++count > cap && cap > 0) return {};
@@ -421,12 +411,12 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
   /** 取原文，连同里面的媒体与嵌套的转发展开；取不到原文、停下时抛错 */
   async function expand(
+    { maxDepth, maxNodesPerLevel }: ForwardConfig,
     state: TState,
     id: string,
     nodes: unknown[] | null,
     resolveMedia: ReturnType<typeof createMediaResolver>,
     stop: AbortSignal,
-    maxNodesPerLevel = forwardCfg.maxNodesPerLevel,
   ): Promise<ExpandedForward> {
     stop.throwIfAborted();
     let failure: unknown;
@@ -439,7 +429,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           return null;
         }),
       resolveMedia,
-      maxDepth: forwardCfg.maxDepth,
+      maxDepth,
       maxNodesPerLevel,
     });
     stop.throwIfAborted();
@@ -462,6 +452,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     const forwards = collectForwardSegments(segments);
     const inline = new Map(forwards.map(f => [f.id, f.inlineNodes]));
     if (inline.size === 0) return [];
+    const config = readConfig();
     const receive = (id: string) =>
       remember({ id, sessionId, ...(inline.has(id) && messageId !== undefined && { messageId }) }, started);
     await Promise.all(Array.from(inline.keys(), receive));
@@ -471,7 +462,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           .filter(id => !inline.has(id))
           .map(receive),
       );
-    if (!store || !forwardCfg.enabled) {
+    if (!store || !config.enabled) {
       // 即使 id 相同，也要遍历每份节点里的内层转发
       const ids = new Set<string>();
       collectInlineIds(
@@ -482,7 +473,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       return store ? Array.from(inline.keys(), pendingForward) : [];
     }
 
-    const resolveMedia = createMediaResolver(state, store, sessionId, signal);
+    const resolveMedia = createMediaResolver(config, state, store, sessionId, signal);
     // 各条转发并行取源、落盘，共享识别并发上限，后面的下载不等前面的识别。
     return Promise.all(
       Array.from(inline, async ([id, nodes]): Promise<ForwardedChat> => {
@@ -492,13 +483,13 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           expansion: { startedAt, endedAt: Date.now(), ...(reused && { reused }) },
         });
         try {
-          const expanded = await expand(state, id, nodes ?? null, resolveMedia, signal);
+          const expanded = await expand(config, state, id, nodes ?? null, resolveMedia, signal);
           await inner(expanded.nested);
           if (expanded.count === 0) return timed({ id, content: forwardedChat(expanded, null).content });
           const key = recordKey(id, sessionId);
           const turn = Promise.resolve(summarizing.get(key)).then(async () => {
             const written = (await recordOf(id, sessionId).catch(() => undefined))?.expansion?.summary;
-            const summary = await summarizeForward(sessionId, expanded, written);
+            const summary = await summarizeForward(config, sessionId, expanded, written);
             signal.throwIfAborted();
             await remember({ id, sessionId, expansion: { ...expanded, summary } }, started);
             return timed(forwardedChat(expanded, summary), summary !== null && summary === written);
@@ -533,10 +524,11 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       const known = await recordOf(id, sessionId);
       if (known?.expansion) return known.expansion;
       const started = clears;
+      const auto = readConfig();
       // 工具一次最多要 100 条：条数上限设得更小的是给自动展开的
-      const nodes = Math.max(forwardCfg.maxNodesPerLevel, 100);
-      const resolveMedia = createMediaResolver(state, store, sessionId, stop);
-      const expanded = await expand(state, id, null, resolveMedia, stop, nodes);
+      const config = { ...auto, maxNodesPerLevel: Math.max(auto.maxNodesPerLevel, 100) };
+      const resolveMedia = createMediaResolver(config, state, store, sessionId, stop);
+      const expanded = await expand(config, state, id, null, resolveMedia, stop);
       const expansion = { ...expanded, summary: null };
       await Promise.all(expanded.nested.map(child => remember({ id: child, sessionId }, started)));
       if (expanded.count) await remember({ id, sessionId, expansion }, started);

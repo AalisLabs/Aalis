@@ -41,6 +41,7 @@ const CFG: ForwardConfig = {
   summarize: false,
   summaryMaxChars: 500,
   summaryInputLimit: 0,
+  attachmentMaxBytes: 1024,
 };
 
 const apps: App[] = [];
@@ -95,8 +96,7 @@ function expanderOn(
     storage: {} as StorageService,
     processService: fixedRef<ProcessService>(undefined),
     network: noNetwork,
-    forwardCfg,
-    attachmentMaxBytes: 1024,
+    readConfig: () => forwardCfg,
     signal: new AbortController().signal,
     fileUrl: async () => '',
     sendAction: fetch,

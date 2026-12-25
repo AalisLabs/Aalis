@@ -335,6 +335,7 @@ function makeHarness(
     summaryMaxChars: 600,
     summaryInputLimit: 8000,
     summaryPrompt: '',
+    attachmentMaxBytes: 20 * 1024 * 1024,
     ...overrides,
   };
 
@@ -359,8 +360,7 @@ function makeHarness(
     storage: files,
     processService: fixedRef(opts.brokenDownload ? undefined : (proc as unknown as ProcessService)),
     network: noNetwork,
-    forwardCfg,
-    attachmentMaxBytes: 20 * 1024 * 1024,
+    readConfig: () => forwardCfg,
     signal: new AbortController().signal,
     fileUrl: async (_state, _session, id) => opts.fileUrls?.[id] ?? '',
     sendAction: async (_state, action) => {

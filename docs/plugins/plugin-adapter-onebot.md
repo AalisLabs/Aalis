@@ -25,6 +25,7 @@ export default definePlugin({
     logger,
     lifecycle,
     config,
+    document: optional(ownHostConfig), // 现读改了当场生效的三组配置（forward、reply、attachmentCache）
     contributions,
     provide,
     llm: optional(llm),
@@ -50,7 +51,7 @@ export default definePlugin({
 | `splitMessage.delayPerChar` | number | `50` | 每字延迟 (ms)：按下一条消息的字数计算延迟，单位毫秒/字 |
 | `splitMessage.maxDelay` | number | `3000` | 最大延迟 (ms)：分条消息之间的最大延迟上限（毫秒） |
 | `splitMessage.patterns` | multiselect | `["。","！","？",".","!","?","\\n"]` | 切割模式：在匹配到这些字符串的位置之后切分。多字符的项（如 ". "）要整段匹配到才切。支持转义：\n 换行，\t 制表符，\r 回车，\\ 反斜杠。 |
-| `forward` | object | — | 合并转发处理：收到 &lt;forward&gt; 消息时如何展开、是否调用模型生成摘要。里面的图、语音与视频存成这个会话的附件，图按多模态媒体识别的看图设置在后台识别 |
+| `forward` | object | — | 合并转发处理：收到 &lt;forward&gt; 消息时如何展开、是否调用模型生成摘要。里面的图、语音与视频存成这个会话的附件，图按多模态媒体识别的看图设置在后台识别。整组改了当场生效，见表下 |
 | `forward.enabled` | boolean | `true` | 启用自动展开：关闭后保留原始占位符，由模型自行决定是否调工具读取。 |
 | `forward.maxDepth` | number | `3` | 嵌套深度上限：递归展开嵌套合并转发的最大层数（顶层=1）。 |
 | `forward.maxNodesPerLevel` | number | `30` | 单层节点上限：每层最多展开多少条节点。超过部分会被截断。 |
@@ -60,11 +61,13 @@ export default definePlugin({
 | `forward.summaryMaxChars` | number | `600` | 摘要最大字符数：摘要的目标长度上限，写进给摘要模型的提示里，允许超出 10%。 |
 | `forward.summaryInputLimit` | number | `8000` | 摘要原文输入上限（字符）：交给摘要模型的原文输入上限；原文超过时保留开头、截掉后面。设为 0 表示不截断（注意超长文本会增加摘要成本）。 |
 | `forward.summaryPrompt` | textarea | `''` | 摘要 system prompt：留空使用内置 prompt，填写后完全替换它。内置 prompt 如下（&lt;输出语言&gt; 取全局层（plugin-i18n 的配置）语言列表的第一项），可作参考： 你是聊天记录摘要助手。给定一段合并转发的原始内容，用 &lt;输出语言&gt;输出一段含多人互动细节的摘要： - 按时间顺序串联主线，使用「某人：……」或「某人对某人说……」这种紧凑句式保留发言人轮次与互动关系，但不要逐条复述每句寒暄； - 明确点出每位主要参与人的关键发言 / 立场 / 情绪变化，以及他们互相同意、反驳、调侃、追问的点； - 原文里出现的请求 / 指令 / 待执行事项 / 希望机器人代发或转告的内容，必须原文输出并保留具体目标对象 / 群聊 / 要表达的观点； - 图片识别结果、链接、文件名等视觉 / 附件信息也要写进来； - 不要寒暄、不要解释自己、不要使用 markdown 列表或标题；输出单段落纯文本； - 控制在目标字数以内，优先保留互动细节与可引用发言，寒暄/重复信息略去。 |
-| `reply` | object | — | 引用消息处理：收到引用回复时如何展开被引用消息链 |
+| `reply` | object | — | 引用消息处理：收到引用回复时如何展开被引用消息链。整组改了当场生效，见表下 |
 | `reply.maxDepth` | number | `5` | 引用链深度上限：递归获取被引用消息的最大层数。1 = 只读取直接引用；2 = 继续读取直接引用所引用的消息，依此类推。 |
-| `attachmentCache` | object | — | 附件本地缓存：收发的图片、语音、视频与文件存进这个会话的附件目录 attachments:/{会话目录}/，便于归档与工具复用；清理与保留期归会话附件管 |
+| `attachmentCache` | object | — | 附件本地缓存：收发的图片、语音、视频与文件存进这个会话的附件目录 attachments:/{会话目录}/，便于归档与工具复用；清理与保留期归会话附件管。整组改了当场生效，见表下 |
 | `attachmentCache.maxBytes` | number | `10485760` | 自动保存的单文件上限，单位为字节，默认 10 MiB，不小于 1。附件到达时超过上限就不自动保存，保留原网址。 |
 | `attachmentCache.fetchMaxBytes` | number | `104857600` | 她主动取回消息附件或群文件时的单文件上限，单位为字节，默认 100 MiB，不小于 1。到达时自动保存用上面的 `maxBytes`。 |
+
+`forward`、`reply` 与 `attachmentCache` 三组改了当场生效：QQ 连接不断，之后收到的消息、发出与取回的附件按新值，正在展开的转发、正在往下查的引用与正在取的附件照旧做完。`connections` 与 `splitMessage` 改了要重载适配器，连接断开重连。
 
 `forward.imageRecognitionConcurrency` 建议本地模型设 1-2，是因为转发批量识别是后台工作，低并发能减少对实时入站识别的挤占；这是统计性缓解，不是优先级调度：多条消息各有各的并发额度，模型侧也无插队机制。超出 `forward.recognitionMaxItems` 的媒体不送识别，不再消耗模型算力。
 

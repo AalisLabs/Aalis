@@ -145,6 +145,7 @@ describe('QQ 转发摘要', () => {
     summarize: true,
     summaryMaxChars: 600,
     summaryInputLimit: 0,
+    attachmentMaxBytes: 1024,
   };
   const node = (text: string) => ({
     type: 'node',
@@ -185,8 +186,7 @@ describe('QQ 转发摘要', () => {
       storage: {} as StorageService,
       processService: fixedRef<ProcessService>(undefined),
       network: noNetwork,
-      forwardCfg: CFG,
-      attachmentMaxBytes: 1024,
+      readConfig: () => CFG,
       signal: new AbortController().signal,
       fileUrl: async () => '',
       sendAction: async () => ({ messages: [node('hello')] }),

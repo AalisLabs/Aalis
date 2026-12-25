@@ -42,6 +42,7 @@ const CFG: ForwardConfig = {
   summarize: false,
   summaryMaxChars: 500,
   summaryInputLimit: 0,
+  attachmentMaxBytes: 1024 * 1024,
 };
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
@@ -92,8 +93,7 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
       // data URI 源的落盘不经 process，只需在场
       processService: fixedRef({} as ProcessService),
       network: noNetwork,
-      forwardCfg: CFG,
-      attachmentMaxBytes: 1024 * 1024,
+      readConfig: () => CFG,
       signal: new AbortController().signal,
       fileUrl: async () => '',
       sendAction: async () => ({

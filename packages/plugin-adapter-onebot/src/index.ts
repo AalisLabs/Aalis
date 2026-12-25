@@ -31,8 +31,18 @@ import { processService } from '@aalis/api-process';
 import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { isWebUrl, storage, withoutLocations } from '@aalis/api-storage';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
+import { configError, defineConfig, type LiveConfigOf, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import {
   ATTACHMENT_REF_KINDS,
@@ -110,10 +120,8 @@ import {
 } from './types.js';
 import { OneBotV11 } from './v11.js';
 
-/**
- * 从原始配置对象中解析出 forward 子配置。
- */
-function parseForwardConfig(fwdRaw: ConfigOf<typeof configSchema>['forward']): ForwardConfig {
+/** 合并转发展开用的配置：forward 一组取整、夹上下限，另带自动存附件的单文件上限 */
+function forwardConfigOf({ forward: fwdRaw, attachmentCache }: LiveConfigOf<typeof configSchema>): ForwardConfig {
   return {
     enabled: fwdRaw.enabled,
     maxDepth: Math.max(1, Math.floor(fwdRaw.maxDepth)),
@@ -124,6 +132,7 @@ function parseForwardConfig(fwdRaw: ConfigOf<typeof configSchema>['forward']): F
     summaryMaxChars: Math.max(80, Math.floor(fwdRaw.summaryMaxChars)),
     summaryInputLimit: Math.floor(fwdRaw.summaryInputLimit),
     summaryPrompt: fwdRaw.summaryPrompt,
+    attachmentMaxBytes: attachmentCache.maxBytes,
   };
 }
 
@@ -213,6 +222,7 @@ const configSchema = defineConfig({
     },
   },
   forward: {
+    live: true,
     label: t('forwardLabel'),
     description: t('forwardDescription'),
     fields: {
@@ -273,6 +283,7 @@ const configSchema = defineConfig({
     },
   },
   reply: {
+    live: true,
     label: t('replyLabel'),
     description: t('replyDescription'),
     fields: {
@@ -285,6 +296,7 @@ const configSchema = defineConfig({
     },
   },
   attachmentCache: {
+    live: true,
     label: t('cacheLabel'),
     description: t('cacheDescription'),
     fields: {
@@ -740,6 +752,7 @@ const uses = {
   logger,
   lifecycle,
   config,
+  document: optional(ownHostConfig),
   contributions,
   provide,
   llm: optional(llm),
@@ -783,14 +796,8 @@ function runAdapter(caps: Caps): void {
   const splitMaxDelay = Math.max(0, cfg.splitMessage.maxDelay);
   const splitPatterns = resolveSplitPatterns(cfg.splitMessage.patterns);
 
-  // 合并转发处理配置。
-  const forwardCfg = parseForwardConfig(cfg.forward);
-
-  // 引用消息最多回查几层
-  const maxReplyDepth = Math.max(1, Math.floor(cfg.reply.maxDepth));
-
-  // 收发时自动存与按需取回各有一个单文件上限
-  const { maxBytes: attachmentMaxBytes, fetchMaxBytes } = cfg.attachmentCache;
+  // 合并转发处理、引用消息回查几层与附件大小上限（收发时自动存与按需取回各一个）：改了当场生效，每次操作在开头读一次
+  const live = liveConfig(configSchema, caps);
 
   if (connections.length === 0) {
     logger.use.info('OneBot 适配器未配置任何连接');
@@ -1154,7 +1161,7 @@ function runAdapter(caps: Caps): void {
    * - 图片：按段查描述缓存，命中时写成 `[图片: 描述]`，未命中保留 `[图片]` 占位符
    *   （主消息流的图片识别会自动写缓存，因此先发图、后被引用的常见路径能复用）
    * get_msg 交回的明确属于别的聊天窗口（见 {@link elsewhere}）时不用它，同取不到。嵌套的引用逐层往下查（引用段按收件连接的
-   * 协议版本 version 取消息 id，见 replyIdOf），seen 是查过的各层
+   * 协议版本 version 取消息 id，见 replyIdOf），seen 是查过的各层；maxDepth 是最多查几层，最外层读一次、逐层传下去
    */
   async function fetchReplyMessage(
     on: ReceivedOn,
@@ -1164,12 +1171,13 @@ function runAdapter(caps: Caps): void {
     sessionId: string,
     store: StoreAttachment,
     seen = new Set<string>(),
+    maxDepth = Math.max(1, Math.floor(live().reply.maxDepth)),
   ): Promise<{
     content?: string;
     userId?: string;
     nickname?: string;
   } | null> {
-    if (seen.size >= maxReplyDepth || seen.has(messageId)) return null;
+    if (seen.size >= maxDepth || seen.has(messageId)) return null;
     seen.add(messageId);
 
     // 0. 优先查我们自己的归档：命中即可拿到已烘焙了图片描述、forward 摘要等的"富文本"原文，
@@ -1191,7 +1199,7 @@ function runAdapter(caps: Caps): void {
           // 归档正文带发送者前缀，引用渲染层会再加发送者标签：按存档记下的标签去掉这一层，避免重复
           let body = stripSenderPrefix(archived.content ?? '', typeof label === 'string' ? label : undefined);
           // 存档已把更早的引用拼在正文后面。只保留剩余层数和本条自己的附件行。
-          const remaining = maxReplyDepth - seen.size;
+          const remaining = maxDepth - seen.size;
           const replies = /\n\[(?:引用|该引用消息又引用) [^\n]*? 的消息: /g;
           // 原话中的转发占位在存档里已展开，用每段的结束标签和紧跟的原话对齐。
           const said = typeof spoken === 'string' ? spoken : body;
@@ -1288,7 +1296,7 @@ function runAdapter(caps: Caps): void {
 
       const nestedReplyId = replyIdOf(segments, version);
       if (nestedReplyId) {
-        const nested = await fetchReplyMessage(on, version, event, nestedReplyId, sessionId, store, seen);
+        const nested = await fetchReplyMessage(on, version, event, nestedReplyId, sessionId, store, seen, maxDepth);
         if (nested?.content) {
           const nestedLabel = getSenderLabel(nested.nickname, nested.userId) ?? '?';
           content += `\n[该引用消息又引用 ${nestedLabel} 的消息: ${nested.content}]`;
@@ -1315,8 +1323,7 @@ function runAdapter(caps: Caps): void {
     storage,
     processService: caps.processService,
     network: net,
-    forwardCfg,
-    attachmentMaxBytes,
+    readConfig: () => forwardConfigOf(live()),
     signal: lifecycle.use.signal,
     sendAction: ask,
     fileUrl: (on, sessionId, id, kind) => {
@@ -1541,14 +1548,15 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 按需取回消息附件、群文件或闪传里的文件。下载不另设时限，停只认这次调用的中止信号与本插件停用。换出地址后、写入前都检查中止，
-   * 内联来源和迟到的下载结果也不能在停下后写入
+   * 按需取回消息附件、群文件或闪传里的文件，单文件不超过 maxBytes。下载不另设时限，停只认这次调用的中止信号与本插件停用。换出
+   * 地址后、写入前都检查中止，内联来源和迟到的下载结果也不能在停下后写入
    */
   async function storeFetched(
     sessionId: string,
     kind: MessageAttachment['kind'],
     name: string | undefined,
     { url, error }: { url: string; error?: Error },
+    maxBytes: number,
     signal?: AbortSignal,
   ): Promise<string> {
     const stop = signal ? AbortSignal.any([lifecycle.use.signal, signal]) : lifecycle.use.signal;
@@ -1565,7 +1573,7 @@ function runAdapter(caps: Caps): void {
         stop.throwIfAborted();
         return sessionFiles.write(sessionId, input, { from: PLATFORM });
       },
-      fetchMaxBytes,
+      maxBytes,
       stop,
       reason => {
         error ??= new TextError(reason);
@@ -1721,6 +1729,7 @@ function runAdapter(caps: Caps): void {
       index: number,
       signal?: AbortSignal,
     ) {
+      const { fetchMaxBytes } = live().attachmentCache;
       const state = connectionAs(selfId);
       const event = state.protocol.parseMessageEvent(message, selfId);
       const own = event?.attachments?.length ?? 0;
@@ -1733,14 +1742,21 @@ function runAdapter(caps: Caps): void {
         const { id, name, size } = file;
         if (!id) throw new TextError(t('flashNotGiven', { name: quoted(escapeMarkup(name)) }));
         if (size > fetchMaxBytes) throw new TextError(t('attachmentTooLarge', { max: fetchMaxBytes }));
-        const ref = await storeFetched(sessionId, 'file', name, { url: await flashUrl(call, id) }, signal);
+        const ref = await storeFetched(
+          sessionId,
+          'file',
+          name,
+          { url: await flashUrl(call, id) },
+          fetchMaxBytes,
+          signal,
+        );
         return { ref, kind: 'file' as const, name };
       }
       if (!event?.attachments) throw new TextError(t('noMessageAttachments'));
       const att = event.attachments[index];
       if (!att) throw new TextError(t('attachmentOutOfRange', { count: event.attachments.length }));
       const source = await attachmentSource({ state }, event, att);
-      const ref = await storeFetched(sessionId, att.kind, att.name, source, signal);
+      const ref = await storeFetched(sessionId, att.kind, att.name, source, fetchMaxBytes, signal);
       return { ref, kind: att.kind, name: att.name ?? att.kind };
     },
 
@@ -1770,8 +1786,9 @@ function runAdapter(caps: Caps): void {
       file: { groupId: string; fileId: string; busid?: number; name: string },
       signal?: AbortSignal,
     ): Promise<string> {
+      const { fetchMaxBytes } = live().attachmentCache;
       const url = await fileUrl(connectionAs(selfId), file);
-      return storeFetched(sessionId, 'file', file.name, { url }, signal);
+      return storeFetched(sessionId, 'file', file.name, { url }, fetchMaxBytes, signal);
     },
 
     /** 处理账号 selfId 收到的好友请求：approve=true 同意，remark 为备注（同意时有效）。没有这条申请、连接不可用时抛错 */
@@ -2315,6 +2332,7 @@ function runAdapter(caps: Caps): void {
     store: StoreAttachment,
   ): Promise<Pick<IncomingMessage, 'content' | 'attachments'>> {
     const atts = event.attachments ?? [];
+    const { maxBytes } = live().attachmentCache;
     const listing = flashListing(on, event);
     const localPaths: (string | null)[] = await Promise.all(
       atts.map(async att => {
@@ -2329,7 +2347,7 @@ function runAdapter(caps: Caps): void {
             source,
             att.name,
             store,
-            attachmentMaxBytes,
+            maxBytes,
             lifecycle.use.signal,
             warnNotStored(logger.use, att.kind),
           );
@@ -2917,7 +2935,7 @@ function runAdapter(caps: Caps): void {
                 url,
                 name,
                 upload.store,
-                attachmentMaxBytes,
+                live().attachmentCache.maxBytes,
                 lifecycle.use.signal,
                 warnNotStored(logger.use, 'file'),
               ).catch(err => {
@@ -3216,7 +3234,7 @@ function runAdapter(caps: Caps): void {
         att.name,
         file => sessionFiles.write(sessionId, file, { from: PLATFORM }),
         // 不超过内联上限：更大的存储文件经分块上传按字节区间读，不为了存一份整个读进内存
-        Math.min(attachmentMaxBytes, MAX_INLINE_BYTES),
+        Math.min(live().attachmentCache.maxBytes, MAX_INLINE_BYTES),
         signal,
         reason => logger.use.debug(`OneBot 出站附件没有缓存 [${att.kind}]: ${toSource(reason)}`),
       );

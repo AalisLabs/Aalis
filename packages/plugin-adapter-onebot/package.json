@@ -82,6 +82,7 @@
       "optional": [
         "flow-control",
         "hooks",
+        "host-config",
         "i18n",
         "llm",
         "media",

@@ -86,7 +86,7 @@ function harness(
     storage: {} as StorageService,
     processService: fixedRef<ProcessService>(undefined),
     network: noNetwork,
-    forwardCfg: {
+    readConfig: () => ({
       enabled: true,
       maxDepth: 3,
       maxNodesPerLevel: 30,
@@ -95,9 +95,9 @@ function harness(
       summarize: false,
       summaryMaxChars: 600,
       summaryInputLimit: 0,
+      attachmentMaxBytes: 1024,
       ...cfg,
-    },
-    attachmentMaxBytes: 1024,
+    }),
     signal: controller.signal,
     fileUrl: async () => '',
     sendAction: async () => (replies.fetch ? replies.fetch(controller.signal) : { messages: nodes }),
