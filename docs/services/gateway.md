@@ -59,7 +59,7 @@ export interface GatewayService {
 ```ts
 // packages/api-gateway/src/index.ts
 export const INBOUND_PHASE = {
-  COMMAND:  'inbound:command',  // 指令解析与执行，以及指令意图确认的回复（plugin-commands）
+  COMMAND:  'inbound:command',  // 中间件先拦（封禁、审批的应答），默认动作问指令服务：指令与意图确认的回复当场执行
   TRIGGER:  'inbound:trigger',  // 要不要开口：禁言关键词/点名识别/判定（生效的触发插件，如 plugin-trigger-policy）
   FLOW:     'inbound:flow',     // 节流硬闸：禁言/冷却/限速（plugin-flow-control）
   DISPATCH: 'inbound:dispatch', // 默认派发到 agent.handleMessage（plugin-gateway 提供默认动作）
@@ -82,12 +82,12 @@ export interface InboundPhaseData {
   readonly agent: AgentService | undefined;
   /** 这条入站所在的聊天窗口；带 source 的内部注入没有 */
   chat?: ChatScope;
-  /** 不往下走而这句话要留在历史里的一方在返回之前调，只登记：由网关经消息存档记下，与清空、删会话、存档重载错开 */
-  keep(): void;
+  /** 不往下走而这句话要留在历史里的一方在返回之前调、等它兑现：经消息存档记下，与清空、删会话、存档重载错开 */
+  keep(): Promise<void>;
 }
 ```
 
-网关过了指令相位把这条交给 agent 的 `arrive`，群里（有聊天窗口的会话）不带来源的话在这里记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）；IM 房间以外的会话里的话、带来源的注入与 agent 不在时没有；agent 在派发时才回来的，先补交一次 `arrive` 再交。之后的相位判定时，这一条与之后到的话已在聊天记录里：读聊天记录当判定上下文的一方按 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`，plugin-trigger-laya 这样做）。网关在等收录之前排队，未收录的消息在收尾时交出位置。同一个会话交给 agent 的先后照到达顺序：`arrive` 等前面的消息都定了位置（记进了聊天记录；没记的到交给 agent 为止；在指令相位里处理掉的到它调 `preceding` 或这次入站处理结束为止），`inbound:dispatch` 等排在它前面的都判完（被相位挡下、处理出错、放掉，或调了 `handleMessage`），别的会话不等。排队的指令在指令相位里经 `preceding` 等前面的都处理完再执行（[api-gateway](../api/api-gateway.md)）。读历史的一方据此只按位置截：一轮第一条输入之前到的话在它交给 agent 时都已判完（schema-message 的 `placeOf`、`afterCut`）。处理到此为止时（被相位挡下、放掉、交给 agent 的那一轮结束）还没标交接完的，网关在消息上标交接完的时刻（`handedOver`），交给 agent 的在它进通道时已标上。
+网关过了指令相位把这条交给 agent 的 `arrive`，群里（有聊天窗口的会话）不带来源的话在这里记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）；IM 房间以外的会话里的话、带来源的注入与 agent 不在时没有；agent 在派发时才回来的，先补交一次 `arrive` 再交。之后的相位判定时，这一条与之后到的话已在聊天记录里：读聊天记录当判定上下文的一方按 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`，plugin-trigger-laya 这样做）。网关在等收录之前排队，未收录的消息在收尾时交出位置。同一个会话交给 agent 的先后照到达顺序：`arrive` 等前面的消息都定了位置（记进了聊天记录；没记的到交给 agent 为止；在指令相位里处理掉的，排队的指令到它开始等前面的为止，别的到这次入站处理结束为止），`inbound:dispatch` 等排在它前面的都判完（被相位挡下、处理出错、放掉，或调了 `handleMessage`），别的会话不等。指令怎么认、怎么等见 [api-gateway 的「指令相位」](../api/api-gateway.md#指令相位)。读历史的一方据此只按位置截：一轮第一条输入之前到的话在它交给 agent 时都已判完（schema-message 的 `placeOf`、`afterCut`）。处理到此为止时（被相位挡下、放掉、交给 agent 的那一轮结束）还没标交接完的，网关在消息上标交接完的时刻（`handedOver`），交给 agent 的在它进通道时已标上。
 
 相位 hook 与出站 hook 经 declaration merging 注入 `@aalis/api-hooks` 的 `HookContextMap`（`packages/api-gateway/src/index.ts`）：四个 `inbound:*` 相位载荷均为 `InboundPhaseData`；`outbound:dispatch` 载荷为 `{ message: OutgoingMessage; metadata: Record<string, unknown> }`。
 
@@ -97,7 +97,7 @@ export interface InboundPhaseData {
 // packages/api-gateway/src/index.ts —— 注入 EventMap
 'gateway:phase:done': [data: {
   phase: string;
-  reachedEnd: boolean;   // true=链走到底（未被 swallow）；false=某 handler 未调用 next() 终止了链
+  reachedEnd: boolean;   // true=往下走；false=某 handler 未调用 next() 终止了链，或当指令执行掉了
   durationMs: number;
   sessionId: string;
   platform: string;
@@ -119,10 +119,10 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 - **直接调服务（`gateway.use`）** —— 主要是 agent 自己回话，外加主动注入消息的系统侧触发器：
   - `packages/plugin-agent/src/index.ts`：**主出站流** —— agent 生成回复后先看 `gateway.present`，再 `gateway.use.dispatchOutbound(message)` 把出站消息交给 gateway 运行出站钩子链（缺失时回退 `events.use.emit('outbound:message', message)`，中间件链被跳过）。
   - `packages/plugin-trigger-policy/src/idle-scheduler.ts`：idle 触发，`gateway.use.ingressMessage(msg)`（gateway 是 trigger-policy 的必需依赖，缺席的瞬间放弃这次注入）。
-  - `packages/plugin-commands/src/index.ts`：指令结果与意图确认的提示经 `gateway.use.dispatchOutbound` 回到会话；清消息历史的 `/clear` 把整条清理交给 `gateway.use.clearing`。
+  - `packages/plugin-commands/src/index.ts`：指令结果与意图确认的提示经 `gateway.use.dispatchOutbound` 回到会话（反过来，网关经 `commands` 服务认与执行指令，可选）；清消息历史的 `/clear` 把整条清理交给 `gateway.use.clearing`。
   - `packages/plugin-session-server/src/background.ts`（全部停止）、`packages/plugin-subagent/src/subagents.ts`（`subagent_stop`）、`packages/plugin-flow-control/src/index.ts`（禁言）：叫停一个会话时，agent 的 `abort` 之外再调 `gateway.use.abort(sessionId)`，放掉还没交给 agent 的。
 - **注册到相位 hook（不经服务接口；hook 键后期绑定，注册与 gateway 的加载先后无关）** —— 各中间件占据一个语义相位：
-  - `plugin-authority`（吞掉被封禁的人的话）、`plugin-chat-approval`（回审批的消息）与 `plugin-commands` → `INBOUND_PHASE.COMMAND`
+  - `plugin-authority`（吞掉被封禁的人的话）、`plugin-chat-approval`（回审批的消息）→ `INBOUND_PHASE.COMMAND`
   - 触发插件（`plugin-trigger-policy` 等，只有 `trigger` 服务选中的那一家判定）→ `INBOUND_PHASE.TRIGGER`
   - `plugin-flow-control` → `INBOUND_PHASE.FLOW`
   - `plugin-session-server`（叫到她的别的话把在等的审批卡按拒绝结算，不截下）→ `INBOUND_PHASE.COMMAND` 与 `INBOUND_PHASE.FLOW`
@@ -133,13 +133,13 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 通常你不需要重写 gateway；默认实现已覆盖四个入站相位、结构性放行与出站钩子链。仅当你要替换整套编排策略时才自己 provide `gateway`。
 
-**最小必须实现**：`ingressMessage`、`dispatchOutbound`、`clearing`、`abort` 与 `placed` 五个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`，收下时在消息上写 `arrival` 与 `receivedAt`，在指令相位里处理掉的写 `takenAsCommand`（schema-message）：平台适配器据它们认出哪些收到过，不写的话漏收的消息补错。随清空放掉的写 `cleared`：不写的话，已经交给消息存档、还排着没写的一句会写回刚清空的历史。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则现有 `plugin-commands` / `plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住；她发进房间的消息没有适配器接手时记一条投递失败（schema-message 的 `OutboundDeliveryFailed`），否则刷新之后会话服务的历史与她下一轮都以为这条发出去了。
+**最小必须实现**：`ingressMessage`、`dispatchOutbound`、`clearing`、`abort` 与 `placed` 五个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`，收下时在消息上写 `arrival` 与 `receivedAt`，在指令相位里处理掉的写 `takenAsCommand`（schema-message）：平台适配器据它们认出哪些收到过，不写的话漏收的消息补错。随清空放掉的写 `cleared`：不写的话，已经交给消息存档、还排着没写的一句会写回刚清空的历史。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则 `plugin-authority`、`plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住；她发进房间的消息没有适配器接手时记一条投递失败（schema-message 的 `OutboundDeliveryFailed`），否则刷新之后会话服务的历史与她下一轮都以为这条发出去了。
 
-会话管理在场时，网关收到消息就按 [api-session-manager](../api/api-session-manager.md) 的 `generationOf` 记下会话代号，再等 `recordInbound` 收录。收录会等新房间建档落定，交回 `false` 时网关放掉这条消息。网关在每个前置相位之前、交给 agent 的 `arrive` 和 `handleMessage` 之前都按记下的代号判收到之后会话删没删过（契约的 `deletedSince`），删过就停止处理，不回兜底提示；判的时候会话管理不在（如它重载的空档）的照常往下走，`preceding` 也交回真。这样，收录期间开始删除的会话不会再因这条消息建立判定状态或排定时器。按固定 id 建档的会话从开始删除那一步起就换了代号，删除期间才到的消息带着新代号，等删除完成后照常处理。
+会话管理在场时，网关收到消息就按 [api-session-manager](../api/api-session-manager.md) 的 `generationOf` 记下会话代号，再等 `recordInbound` 收录。收录会等新房间建档落定，交回 `false` 时网关放掉这条消息。网关在每个前置相位之前、交给 agent 的 `arrive` 和 `handleMessage` 之前都按记下的代号判收到之后会话删没删过（契约的 `deletedSince`），删过就停止处理，不回兜底提示；判的时候会话管理不在（如它重载的空档）的照常往下走，排队的指令也照常执行。这样，收录期间开始删除的会话不会再因这条消息建立判定状态或排定时器。按固定 id 建档的会话从开始删除那一步起就换了代号，删除期间才到的消息带着新代号，等删除完成后照常处理。
 
-交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，会话没删过的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。相位数据带上 `preceding()`（契约里是必填项）：排队的指令在指令相位里经它定下自己的位置、等前面的都处理完再执行；排在指令相位之后的话，指令会越过前面还在判定、还在跑的话先执行，相位插件调 `preceding` 也会抛错。指令相位走完看 `unknownCommand`：agent 登记的指令随它停下撤回，不等它回来、再走一遍指令相位的话，它重载时敲的 `/stop`、`/model` 当普通的话交给她。`keep()`（也是必填项）替判定的各方记进历史：不等在清的清完就记的话，清空途中说的那句随后被一起清掉；不管清空放掉没有的话，清掉的又写回来。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。`clearing` 要包着会话管理的 `clearing`（[api-session-manager](../api/api-session-manager.md)，它在时）：不包的话，平台适配器补写漏收的消息、agent 停下时的收尾与清空不再互相等，清掉之前的又写回刚清空的历史。清完之前，这些会话里过了指令相位的都等着，不交给 `arrive`、不进触发判定：先记下的话随后被一起清掉，历史里就少了清空之后说的那句。清成了的，比发起清空的那条早到的话都放掉（指令照样执行）：不放的话，排在一条没做完的指令后面的一句，指令做完又开一轮、又写回刚清空的历史。看到没有在清的与交给 agent 要在同一拍：隔一拍的话，这中间开始的清空不知道有这一条。agent 不在时、会话正在清消息历史时带 `source` 的注入要留着，之后再交、同一个会话里按到达的先后，清成了的同样放掉早到的，`handleMessage` 返回 `'returned'` 的（人说的话也会）也一样：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。`abort` 要够得到这些留着的、等着的与还在判定的话，放掉的记进历史：做成空方法的话，agent 重载时按「全部停止」、设禁言，它回来照样把排着的一件件做下去。
+交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，会话没删过的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。指令相位走到底之后认与执行指令（[api-gateway 的「指令相位」](../api/api-gateway.md#指令相位)）：没有这一步，指令都当普通的话交给她；排队的不等前面的，指令会越过前面还在判定、还在跑的话先执行；认不出的不等登记方回来，agent 重载时敲的 `/stop`、`/model` 当普通的话交给她；等过之后不重新问、问与执行隔了等待，执行时登记可能已经撤回。`keep()`（也是必填项）替判定的各方记进历史：不等在清的清完就记的话，清空途中说的那句随后被一起清掉；不管清空放掉没有的话，清掉的又写回来。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。`clearing` 要包着会话管理的 `clearing`（[api-session-manager](../api/api-session-manager.md)，它在时）：不包的话，平台适配器补写漏收的消息、agent 停下时的收尾与清空不再互相等，清掉之前的又写回刚清空的历史。清完之前，这些会话里过了指令相位的都等着，不交给 `arrive`、不进触发判定：先记下的话随后被一起清掉，历史里就少了清空之后说的那句。清成了的，比发起清空的那条早到的话都放掉（指令照样执行）：不放的话，排在一条没做完的指令后面的一句，指令做完又开一轮、又写回刚清空的历史。看到没有在清的与交给 agent 要在同一拍：隔一拍的话，这中间开始的清空不知道有这一条。agent 不在时、会话正在清消息历史时带 `source` 的注入要留着，之后再交、同一个会话里按到达的先后，清成了的同样放掉早到的，`handleMessage` 返回 `'returned'` 的（人说的话也会）也一样：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。`abort` 要够得到这些留着的、等着的与还在判定的话，放掉的记进历史：做成空方法的话，agent 重载时按「全部停止」、设禁言，它回来照样把排着的一件件做下去。
 
-`package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务**双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'commands', 'i18n', 'message-archive', 'platform', 'session-manager']`；另必需 `services`，按宿主记各会话的队与留着的注入，`plugins`，等 agent、指令的登记方与消息存档时看宿主动过没有、还有没有插件在关或在起，与 `lifecycle`，认出自己随重载停下过）：
+`package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务**双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'commands', 'i18n', 'message-archive', 'platform', 'session-manager']`；另必需 `services`，按宿主记各会话的队与留着的注入，与 `plugins`，等 agent、指令的登记方与消息存档时看宿主动过没有、还有没有插件在关或在起）：
 
 ```jsonc
 // package.json（与下方骨架的 uses 对应）
@@ -149,18 +149,19 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
     "service": {
       "provides": ["gateway"],
       "required": ["events", "hooks", "provide"],
-      "optional": ["agent", "message-archive", "session-manager"]
+      "optional": ["agent", "commands", "message-archive", "session-manager"]
     }
   }
 }
 ```
 
-骨架用到的描述符来自 `@aalis/api-agent`、`@aalis/api-gateway`、`@aalis/api-hooks`、`@aalis/api-message-archive` 与 `@aalis/api-session-manager`，五者都须写进 `dependencies`。
+骨架用到的描述符来自 `@aalis/api-agent`、`@aalis/api-commands`、`@aalis/api-gateway`、`@aalis/api-hooks`、`@aalis/api-message-archive` 与 `@aalis/api-session-manager`，六者都须写进 `dependencies`。
 
 可编译最小骨架（与默认实现同构，仅留主干）：
 
 ```ts
 import { agent } from '@aalis/api-agent';
+import { commands } from '@aalis/api-commands';
 import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE, INBOUND_PHASE_ORDER } from '@aalis/api-gateway';
 import type { GatewayService, InboundPhaseData } from '@aalis/api-gateway';
@@ -177,11 +178,12 @@ export default definePlugin({
     events,
     hooks,
     agent: optional(agent),
+    commands: optional(commands),
     messageArchive: optional(messageArchive),
     sessionManager: optional(sessionManager),
   },
-  apply({ provide, events, hooks, agent, messageArchive, sessionManager }) {
-    // 各会话的队尾：placed 在它和前面的都定了位置（记进了聊天记录；没记的交给了 agent、在指令相位里经 preceding 处理掉，或这次入站处理
+  apply({ provide, events, hooks, agent, commands, messageArchive, sessionManager }) {
+    // 各会话的队尾：placed 在它和前面的都定了位置（记进了聊天记录；没记的交给了 agent、是排队的指令、开始等前面的，或这次入站处理
     // 结束）时落定，handed 在它与排在它前面的都判完时落定：被挡下的一条自己不等前一条，后到的等它时一并等到更前面的（参考实现
     // 另按宿主记，网关重载时在途的旧处理与新到的排在同一条队里）
     const lines = new Map<string, { placed: Promise<void>; handed: Promise<void> }>();
@@ -227,25 +229,37 @@ export default definePlugin({
           get agent() {
             return agent.present ? agent.use : undefined;
           },
-          // 指令相位里处理掉这一条的一方调它：定下位置，等前面的都判完、agent 那里这个会话空闲
-          preceding: async () => {
+          // 不往下走而要留在历史里的一方调它，只登记，没走到底才记
+          keep: () => {
+            keep = true;
+          },
+        };
+        let keep = false;
+        // 指令相位的默认动作：指令与意图确认的回复当场执行。真实实现里认不出的、指令服务不在的，宿主还没落定时等它动一下再问
+        const command = async () => {
+          const ask = () => (commands.present ? commands.use.recognize(message) : 'unknown');
+          if (ask() === 'queued') {
+            // 排队的：定下位置，等前面的都判完、agent 那里这个会话空闲，会话没删过才执行；等过了要重新问
             place();
             await before?.handed;
             await data.agent?.idle(message.sessionId);
-            return !superseded();
-          },
-          // 不往下走而要留在历史里的一方调它。真实实现里等在清的清完、存档回来，随清空放掉的不记，写不进只告警
-          keep: async () => {
-            if (messageArchive.present) await messageArchive.use.archiveIncoming(message);
-          },
+            if (superseded()) return;
+          }
+          const kind = ask();
+          if (kind !== 'talk' && kind !== 'unknown' && (await commands.use.execute(message))) message.takenAsCommand = true;
         };
         for (const phase of INBOUND_PHASE_ORDER.filter(p => p !== INBOUND_PHASE.DISPATCH)) {
           if (superseded()) return;
-          // 真实实现里走完指令相位还看 data.unknownCommand：agent 在重载的，等它回来、前面的话都交给它，再走一遍
-          const reachedEnd = await hooks.use.run(phase, data);
-          if (!reachedEnd) return;
+          const isCommand = phase === INBOUND_PHASE.COMMAND;
+          const reachedEnd = await hooks.use.run(phase, data, isCommand ? command : undefined);
+          if (!reachedEnd || message.takenAsCommand) {
+            if (isCommand) message.takenAsCommand = true;
+            // 真实实现里先等前面的都定了位置、在清的清完、存档回来，随清空放掉的不记，写不进只告警
+            if (!reachedEnd && keep && messageArchive.present) await messageArchive.use.archiveIncoming(message);
+            return;
+          }
           // 过了指令相位：等前面的消息都定了位置再交给 agent 记下这一条（群里的话一到就记），记完再判要不要回
-          if (phase === INBOUND_PHASE.COMMAND) {
+          if (isCommand) {
             await before?.placed;
             if (superseded()) return;
             await data.agent?.arrive(data.message);
@@ -331,13 +345,13 @@ export default definePlugin({
 
 - **业务句柄是活的**：`gateway.use` 的选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
 - **gateway 视为可选依赖时给出回退**：plugin-agent 把 gateway 声明为 `optional`，出站时 `gateway.present ? gateway.use.dispatchOutbound(msg) : events.use.emit('outbound:message', msg)`，缺席时记一条 warn 后走事件总线（`packages/plugin-agent/src/index.ts`）。若插件**必须**调用 gateway 才有意义，则写成 `uses required: ['gateway']`（如 plugin-commands 靠它回送指令结果与确认提示，`packages/plugin-commands/src/index.ts`），gateway 缺席时插件停在 pending、不激活。只注册相位 hook 不需要依赖 gateway。
-- **注册相位 = 用 `hooks.use.middleware(INBOUND_PHASE.X, (data, next) => ...)`**：洋葱模型，`await next()` 放行进入后续相位；**不调用 `next()`** 即「我已处理」，整条入站管道立即停止、不交给 `agent.handleMessage`（`packages/plugin-commands/src/index.ts`）。相位内多个 handler 按登记方的位次执行（插件按实例 id，同一插件按登记先后），无需优先级数字。`hooks.use.middleware` 签名见 `packages/api-hooks/src/index.ts`（`Hooks`）。
+- **注册相位 = 用 `hooks.use.middleware(INBOUND_PHASE.X, (data, next) => ...)`**：洋葱模型，`await next()` 放行进入后续相位；**不调用 `next()`** 即「我已处理」，整条入站管道立即停止、不交给 `agent.handleMessage`（`packages/plugin-chat-approval/src/index.ts`）。每条消息只调一次；指令相位里要分清这一条是不是指令的，等 `next()` 返回之后看 `message.takenAsCommand`。相位内多个 handler 按登记方的位次执行（插件按实例 id，同一插件按登记先后），无需优先级数字。`hooks.use.middleware` 签名见 `packages/api-hooks/src/index.ts`（`Hooks`）。
 - **错误边界**：默认实现把 `processInbound` / `dispatchOutbound` 整体 try/catch 并降级为 `logger.use.warn`（`packages/plugin-gateway/src/index.ts`）—— 单条消息出错不拖垮总线。你的相位 handler 也应自行兜底，别让异常冒泡出相位链。
 
 ## 7. 能力 / 风险 → 影响
 
 - **出站的约定**：发出方经 `dispatchOutbound()` 发出站消息，走 `outbound:dispatch` 钩子链（脱敏、限速、审计等中间件挂在这里），默认动作 emit `outbound:message`；平台适配器监听 `outbound:message` 接收最终发送指令（它是链尾）。以网关为可选依赖的发出方在网关不在时直接 emit `outbound:message`（见 §6 的回退），这条路不经钩子链（`packages/api-gateway/src/index.ts`）。
-- **COMMAND 相位与在跑的一轮**：`inbound:command` 排在最前。指令意图确认的回复（发出者本人在同一会话的下一条消息）在这里命中即被吞掉、不进入后续相位，**不会**被当成输入插进这个会话在跑的一轮（`packages/plugin-commands/src/index.ts`）。若你新增相位插在 COMMAND 之前并 swallow 消息，会破坏这一语义。人在回路确认机制本身见 `concepts/security-model.md` 与 `plugins/plugin-authority.md`。
+- **COMMAND 相位与在跑的一轮**：`inbound:command` 排在最前。指令意图确认的回复（发出者本人在同一会话的下一条消息）在这里当场结算、不进入后续相位，**不会**被当成输入插进这个会话在跑的一轮（`packages/plugin-commands/src/index.ts`）。若你新增相位插在 COMMAND 之前并 swallow 消息，会破坏这一语义。人在回路确认机制本身见 `concepts/security-model.md` 与 `plugins/plugin-authority.md`。
 - **代谁执行用 `people` 而非 `userId`**：系统侧触发器（scheduler / 工作流等）投递的 `IncomingMessage` 应填 `people: [{ platform, userId }, …]`，表示「AI 代谁执行」，没有人的写 `[]`；agent 拼工具调用上下文的这一轮的人时优先用 `people`，权限服务按名单里各人此刻的等级裁决，避免提权（`packages/schema-message/src/index.ts`）。`people` 不能由 LLM 在工具入参里自由指定。
 - **`source` 标识系统侧注入**：闲置触发、定时任务、工作流等触发器投递的消息必须设置 `IncomingMessage.source`；平台适配器投递真人消息**不得**设置。带 `source` 的消息被视为内部注入：不经触发策略（不计数、不改写 `triggerType`），不过回复后冷却，不过指令解析（声明了 `ownerApproved` 的除外，见 [注入的文字不执行指令](../concepts/security-model.md#注入的文字不执行指令)），禁言与限速照常生效；受众只有 owner 的会话除外，它们跳过整个流控相位（plugin-gateway 的[结构性放行](../plugins/plugin-gateway.md#结构性放行)）。带 `source` 的输入在 agent 里各自成一轮，不与别的输入叠加，注入方的来源应当标识发送方（`packages/schema-message/src/index.ts`）。
 - **到达序号**：每条入站在所有相位之前打一个这次运行内递增的到达序号（`IncomingMessage.arrival`，网关重载过也接着数），被指令相位吞掉的也有。网关据它认哪些比一次清空早到，此外只用于日志关联：触发插件的判定行、流控与网关的吞噬行、网关排进会话的队与判完了等前面的话两行、media 识图结束与识别失败的告警行、agent 每条输入的去向与回合结束行都带 `#序号`。网关的两行是 debug：等收录之前排进会话的队时一行（`排进会话的队 #序号: session=…`，不带相位）；判完之后前面还有没判完的、真的要等时一行（`[inbound:dispatch] 判完了，等前面的话 #序号: session=…`），不用等的不记。不落库、不进模型。

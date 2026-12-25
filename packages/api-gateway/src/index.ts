@@ -3,8 +3,8 @@
 // Gateway 是 Aalis 的运行时编排中枢：
 //   - 入站：监听 `inbound:message`，按 INBOUND_PHASE_ORDER 顺序运行
 //           inbound:command → inbound:trigger → inbound:flow → inbound:dispatch
-//           四个命名相位，dispatch 的默认动作是调用 agent.handleMessage。
-//           dispatch 之前任一相位被 swallow（handler 不调用 next）即停止后续调度。
+//           四个命名相位，每条消息每个相位只走一遍。command 的默认动作是问指令服务、执行指令，dispatch 的是调用 agent.handleMessage。
+//           dispatch 之前任一相位被 swallow（handler 不调用 next）、或当指令执行掉了，即停止后续调度。
 //   - 出站：提供 `dispatchOutbound()` 接口，运行 `outbound:dispatch` 钩子链，
 //           默认动作是向 `outbound:message` 事件总线广播，平台插件接收并发送。
 //
@@ -38,21 +38,6 @@ export interface InboundPhaseData {
    * 按没声明类型算；带 source 的内部注入没有。回复策略据它的多方标记判生效范围
    */
   chat?: ChatScope;
-  /**
-   * 在这个会话的入站先后里等前面的都处理完：排在这一条前面的都判完（交给了 agent，或被相位挡下、放掉），其中人说的都落定（所在的
-   * 一轮结束；agent 停下时还没进一轮、交了回来的，等到它回来再交、答完，或回了没有 agent 服务的那句），再等 agent 那里这个会话空闲
-   * （AgentService 的 idle）。交回这时会话是不是还是这一条到时的那一代（会话管理契约的 deletedSince；删除开始了为假，这时会话管理
-   * 不在的为真）。只给在指令相位里处理掉这一条（不往下走）的一方用：调用即定下它的位置，它不记进聊天记录，后到的
-   * 不再等它记；后到的照常记、照常判，到这一条的入站处理结束之后才交给 agent
-   */
-  preceding(): Promise<boolean>;
-  /**
-   * 指令相位里认得出这是指令的写法、登记里却没有它的一方写上，照常往下走（next）：agent 登记的指令随它停下撤回。agent 不在、宿主里还有
-   * 插件在关或在起（它在重载，或宿主刚启动）时，网关等它回来、排在这一条前面的话都交给了它，去掉这一项、把指令相位从头再走一遍，由那时
-   * 登记着的认。相位里谁处理掉了的、它一直在的、都落定了还没有它的、等满时限的（派发时等它也算在同一个时限里）不再走，当普通的话。
-   * 清空消息历史只放掉话（见 GatewayService 的 clearing），等着的指令照样认
-   */
-  unknownCommand?: boolean;
   /**
    * 不往下走（不调 next）而这句话要留在历史里的一方在返回之前调：判下来她不回的，说话的人被封禁的。只登记；这个相位没走到底的，由网关
    * 在这条入站处理结束之前经消息存档的 archiveIncoming 记（哪些不落档由它定），走到底了的不算。记之前等同会话里更早到的都定了位置（见
@@ -170,8 +155,12 @@ export interface GatewayService {
  * 同一相位内部的多个 handler 按 **登记方的位次** 执行洋葱模型 (next 语义)，
  * 跨相位则由 gateway 的提供者顺序调度，无需任何优先级数字。
  *
- *   COMMAND  → 指令解析与执行（由指令服务的提供者占据）。指令的意图确认也在这里：发出者对确认提示的回复
- *              命中即吞掉、不进入后续相位，不会被当成插进在跑的一轮的输入
+ *   COMMAND  → 中间件只管拦截（说话的人被封禁、审批的应答），走到底之后由网关问指令服务这一条是什么（api-commands 的 recognize，
+ *              没有后果），指令与对意图确认的回复当场执行（execute），标上 takenAsCommand、不进入后续相位：中间件等 next 返回之后
+ *              看得到。排队的指令先等这个会话里排在它前面的都判完、其中人说的都落定（所在的一轮结束）、agent 那里空闲（AgentService 的
+ *              idle），等过重新问。认不出的（带指令前缀而没有登记）与指令服务不在的，登记方可能正随重载停着：宿主里还有插件在关或
+ *              在起时，每动一下再问，认出了等排在前面的话都交给了 agent 再执行；从头一次要等起至多 30 秒（派发时等 agent 也算在里面），
+ *              都落定了还认不出的当普通的话
  *   TRIGGER  → 要不要开口：禁言关键词、点名识别与判定，结果写入 message.triggerType（由生效的触发插件
  *              占据，即 trigger 服务胜者）。预设了 immediate 的真人消息是已定为点名她的（只有指令服务的接着走
  *              会这样预设，平台适配器仍不设）：不再判要不要开口，禁言期与禁言关键词照查

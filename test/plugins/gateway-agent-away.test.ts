@@ -1,17 +1,27 @@
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
+import { commands as commandsService } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { App, definePlugin, lifecycle, pluginsService, provide, services } from '../../packages/core/src/index.js';
+import {
+  App,
+  definePlugin,
+  lifecycle,
+  optional,
+  pluginsService,
+  provide,
+  services,
+} from '../../packages/core/src/index.js';
 import eventsPlugin from '../../packages/plugin-events/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { fakeCommands } from '../fixtures/inbound-commands.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
@@ -21,7 +31,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 宿主注入的话（带 source）没有谁会再说一遍：派发时 agent 不在的、它停下时还没进一轮交回来的，网关留着，agent 回来时按到达的先后
 // 再交，网关自己停下过的也一样；期间会话删过的、清了消息历史的不交。留着的不挡后到的。
 // 人说的话：宿主里有插件正在关或在起时等 agent 回来，至多 30 秒，后到的排在它后面；都落定了还没有 agent 的，回一句「没有 agent 服务」。
-// 它停下时还没进一轮、交回来的一样。指令相位里认不出的指令（unknownCommand）：等它回来、前面的话都交给了它，指令相位从头再走一遍。
+// 它停下时还没进一轮、交回来的一样。指令服务认不出的、指令服务不在的：宿主还没落定时，每动一下再问一次，认出了等前面的话都交给了 agent
+// 再执行；拦截的几方每条只走一遍。
 // 网关自己随重载停下时，还没走完相位的话接着走，等拦截的几方都回来了再判。
 // ════════════════════════════════════════════════════════════
 
@@ -37,8 +48,8 @@ afterEach(async () => {
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-async function setup({ commands = true, logger = silentLogger() } = {}) {
-  const app = new App({ logger });
+async function setup({ commands = true } = {}) {
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, gateway });
@@ -49,6 +60,8 @@ async function setup({ commands = true, logger = silentLogger() } = {}) {
     generationOf: () => generation,
   } as never);
   await app.plugins.register(gatewayPlugin);
+  const registry = fakeCommands();
+  if (commands) host.provide.use(commandsService, registry.service);
   /** 各家 agent 收到的，按先后；写成「名字:正文」 */
   const calls: string[] = [];
   /** 让一家 agent 上线，返回它的下线。take 是它怎么了结一条，不给时当场落定 */
@@ -76,6 +89,7 @@ async function setup({ commands = true, logger = silentLogger() } = {}) {
   return {
     app,
     host,
+    registry,
     calls,
     replies,
     agentUp,
@@ -420,17 +434,23 @@ describe('人说的话到时 agent 不在', () => {
   });
 });
 
-describe('认不出的指令（unknownCommand）等 agent 回来再认', () => {
-  /** 斜杠开头的是指令，除了 /不是指令 都由 agent 登记：它在时当场执行，记进 calls；认不出的写上，往下走 */
+/** agent 登记的指令：它在时才认得出，当场执行，记进 calls */
+const withAgent = (
+  { app, registry, calls }: Awaited<ReturnType<typeof setup>>,
+  matches: (content: string) => boolean,
+) => {
+  const { her } = app.bind({ her: optional(agent) });
+  registry.on(
+    content => her.present && matches(content),
+    ({ content }) => void calls.push(`执行:${content}`),
+  );
+};
+
+describe('认不出的指令：宿主还没落定时等着，每动一下再问', () => {
+  /** 斜杠开头的是指令，除了 /不是指令 都由 agent 登记 */
   const typing = async () => {
     const s = await setup();
-    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
-      const { content } = data.message;
-      if (!content.startsWith('/')) return next();
-      if (data.agent && content !== '/不是指令') return void s.calls.push(`执行:${content}`);
-      data.unknownCommand = true;
-      await next();
-    });
+    withAgent(s, content => content.startsWith('/') && content !== '/不是指令');
     return s;
   };
 
@@ -455,11 +475,7 @@ describe('认不出的指令（unknownCommand）等 agent 回来再认', () => {
   it('不等前面排队的指令：它在等前面的那一轮做完，要停的正是那一轮', async () => {
     const s = await typing();
     await busyHost(s);
-    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
-      if (data.message.content !== '<排队的指令>') return next();
-      await data.preceding();
-      s.calls.push('执行:<排队的指令>');
-    });
+    s.registry.on('<排队的指令>', () => void s.calls.push('执行:<排队的指令>'), { queued: true });
     const said = ['<甲>', '<排队的指令>', '/停'].map(content => s.say(content));
     await tick();
     const turn = deferred();
@@ -498,38 +514,96 @@ describe('认不出的指令（unknownCommand）等 agent 回来再认', () => {
     expect(s.calls).toEqual(calls);
   });
 
-  it('都落定了还没有它的、它一直在的（宿主里有别的插件在起也一样）：指令相位只走一遍，照普通的话往下走', async () => {
+  it('宿主都落定着：问一次就算数，照普通的话往下走', async () => {
     const s = await typing();
-    await s.say('/停');
-    expect([s.calls, s.replies]).toEqual([[], NO_AGENT]);
-    s.agentUp();
-    await busyHost(s);
     let walked = 0;
     s.host.hooks.use.middleware('inbound:command', async (_data, next) => {
       walked++;
       await next();
     });
+    await s.say('/停');
+    expect([s.calls, s.replies, walked]).toEqual([[], NO_AGENT, 1]);
+    s.agentUp();
+    await tick();
     await s.say('/不是指令');
-    expect([s.calls, walked]).toEqual([['她:/不是指令'], 1]);
+    expect([s.calls, walked]).toEqual([['她:/不是指令'], 2]);
   });
 
-  it('认不出、当了普通的话之后它才停下：后面的判定不再走一遍', async () => {
+  it('agent 一直在，宿主里有插件在起：每动一下再问；登记它的来了当场执行，不等到都落定。拦截的几方只走一遍', async () => {
     const s = await typing();
-    const down = s.agentUp('停下的她');
-    await busyHost(s);
-    let judged = 0;
-    s.host.hooks.use.middleware('inbound:trigger', async (_data, next) => {
-      if (judged++ === 0) down();
+    s.agentUp();
+    const settle = await busyHost(s);
+    let [asked, walked] = [0, 0];
+    s.registry.on(
+      content => content === '/不是指令' && ++asked < 0,
+      () => {},
+    );
+    s.host.hooks.use.middleware('inbound:command', async (_data, next) => {
+      walked++;
       await next();
     });
     const said = s.say('/不是指令');
+    await tick();
+    expect(s.calls).toEqual([]);
+    // 宿主动了一下，还是没有
+    const before = asked;
+    await s.app.plugins.register(definePlugin({ name: 'zz-other', apply() {} }));
+    await tick();
+    expect(s.calls).toEqual([]);
+    expect(asked).toBeGreaterThan(before);
+    s.registry.on('/不是指令', () => void s.calls.push('执行:/不是指令'));
+    await s.app.plugins.register(definePlugin({ name: 'zz-registrar', apply() {} }));
+    await said;
+    expect([s.calls, walked]).toEqual([['执行:/不是指令'], 1]);
+    settle();
+  });
+
+  it('agent 一直在，宿主里的插件起完了还没有谁认：这时照普通的话往下走', async () => {
+    const s = await typing();
+    s.agentUp();
+    const settle = await busyHost(s);
+    const said = s.say('/不是指令');
+    await tick();
+    expect(s.calls).toEqual([]);
+    settle();
+    await said;
+    expect(s.calls).toEqual(['她:/不是指令']);
+  });
+
+  it('没有指令服务：宿主没落定时不当普通的话，落定了才往下走；落定着的不等', async () => {
+    const s = await setup({ commands: false });
+    s.agentUp();
+    const settle = await busyHost(s);
+    const said = s.say('<话>');
+    await tick();
+    expect(s.calls).toEqual([]);
+    settle();
+    await said;
+    await s.say('<之后的>');
+    expect(s.calls).toEqual(['她:<话>', '她:<之后的>']);
+  });
+
+  it('当了普通的话之后宿主才动：后面的判定不再走一遍', async () => {
+    const s = await typing();
+    const down = s.agentUp('停下的她');
+    await tick();
+    let judged = 0;
+    s.host.hooks.use.middleware('inbound:trigger', async (_data, next) => {
+      if (judged++ === 0) {
+        down();
+        await busyHost(s);
+      }
+      await next();
+    });
+    const said = s.say('/不是指令');
+    await tick();
     await tick();
     s.agentUp('重载后的她');
     await said;
     expect([s.calls, judged]).toEqual([['重载后的她:/不是指令'], 1]);
   });
 
-  it('认不出之后由别的中间件处理掉了（没往下走）：不等，也不再走一遍', async () => {
+  it('拦截的一方挡下的（没往下走）：不问指令服务，不等', async () => {
     const s = await typing();
     await busyHost(s);
     let walked = 0;
@@ -540,15 +614,17 @@ describe('认不出的指令（unknownCommand）等 agent 回来再认', () => {
     expect([s.calls, s.replies, walked]).toEqual([[], [], 1]);
   });
 
-  it('指令相位走着时它换过一个、走完时已经在了：照样再认一次', async () => {
+  it('指令相位走着时它换过一个、走完时已经在了：照样认得出', async () => {
     const s = await setup();
     const down = s.agentUp('停下的她');
     const waiting = deferred();
     let known = false;
-    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
-      if (known) return void s.calls.push(`执行:${data.message.content}`);
+    s.registry.on(
+      () => known,
+      ({ content }) => void s.calls.push(`执行:${content}`),
+    );
+    s.host.hooks.use.middleware('inbound:command', async (_data, next) => {
       await waiting.promise;
-      data.unknownCommand = true;
       await next();
     });
     const said = s.say('/停');
@@ -561,14 +637,17 @@ describe('认不出的指令（unknownCommand）等 agent 回来再认', () => {
     expect(s.calls).toEqual(['执行:/停']);
   });
 
-  it('一直等不到：一句话总共只等 30 秒，派发时不从头再等', async () => {
+  it('一直等不到：一句话总共只等 30 秒，其间宿主动过、到派发时都不从头再等', async () => {
     const s = await typing();
     await busyHost(s);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     try {
       const said = s.say('/停');
       await tick();
-      await vi.advanceTimersByTimeAsync(29_999);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await s.app.plugins.register(definePlugin({ name: 'zz-another', apply() {} }));
+      await tick();
+      await vi.advanceTimersByTimeAsync(9_999);
       expect(s.replies).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
       await said;
@@ -591,7 +670,7 @@ describe('认不出的指令（unknownCommand）等 agent 回来再认', () => {
       const said = s.say('/不是指令');
       await tick();
       const down = s.agentUp();
-      await tick();
+      await vi.advanceTimersByTimeAsync(30_000);
       down();
       await vi.advanceTimersByTimeAsync(40_000);
       judging.resolve();
@@ -632,11 +711,12 @@ describe('认不出的指令（unknownCommand）等 agent 回来再认', () => {
 
   it('等着时清成了消息历史，它回来了也认不出来的：当一句话放掉', async () => {
     const s = await typing();
-    await busyHost(s);
+    const settle = await busyHost(s);
     const said = s.say('/不是指令');
     await tick();
     await clear(s, ROOM);
     s.agentUp();
+    settle();
     await said;
     expect([s.calls, s.replies]).toEqual([[], []]);
   });
@@ -987,8 +1067,7 @@ describe('宿主注入的话到时 agent 不在', () => {
   it('别的会话里敲指令清全部，指令之后才到的：回来照样交', async () => {
     const s = await setup();
     const slow = deferred();
-    s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
-      if (message.content !== '/clear all') return next();
+    s.registry.on('/clear all', async () => {
       await slow.promise;
       await clear(s, undefined);
     });
@@ -1006,8 +1085,7 @@ describe('宿主注入的话到时 agent 不在', () => {
   it('处理一条入站时排的定时器，那条处理完之后才到点清空：到点之前到的都放掉', async () => {
     const s = await setup();
     let due: (() => Promise<void>) | undefined;
-    s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
-      if (message.content !== '<每晚清一次>') return next();
+    s.registry.on('<每晚清一次>', () => {
       due = AsyncResource.bind(() => clear(s, ROOM));
     });
     await s.say('<每晚清一次>');
@@ -1022,8 +1100,7 @@ describe('宿主注入的话到时 agent 不在', () => {
   it('别的会话里清全部的指令还等着执行时网关重载过：指令之后才到的照样留着', async () => {
     const s = await setup();
     const gate = deferred();
-    s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
-      if (message.content !== '/clear all') return next();
+    s.registry.on('/clear all', async () => {
       await gate.promise;
       await clear(s, undefined);
     });
@@ -1061,11 +1138,7 @@ describe('宿主注入的话到时 agent 不在', () => {
   it('正在清时 agent 回来，之后人说的话也等清完，跟在留着的注入后面；排在它后面的指令等它交出才轮到', async () => {
     const s = await setup();
     const order: string[] = [];
-    s.host.hooks.use.middleware('inbound:command', async ({ message, preceding }, next) => {
-      if (message.content !== '<指令>') return next();
-      await preceding();
-      order.push(...s.calls, '<指令>');
-    });
+    s.registry.on('<指令>', () => void order.push(...s.calls, '<指令>'), { queued: true });
     let later: Promise<unknown> | undefined;
     await clear(s, ROOM, {
       during: async () => {
@@ -1332,7 +1405,7 @@ describe('agent 停下时把还没进一轮的、人说的话交回来', () => {
     s.down();
     s.stopped.resolve();
     await tick();
-    s.host.hooks.use.middleware('inbound:command', async data => void (await data.preceding()));
+    s.registry.on('/指令', () => {}, { queued: true });
     await s.say('/指令', 'onebot:10000:group:20002');
     expect(kept(s.app).returned.size).toBe(1);
   });
@@ -1479,16 +1552,8 @@ describe('agent 停下时把还没进一轮的、人说的话交回来', () => {
   ])('指令相位里%s，等它们都再交了', async (_name, command) => {
     const s = await returning();
     await busyHost(s);
-    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
-      const { content } = data.message;
-      if (!content.startsWith('/')) return next();
-      if (content === '/清') await data.preceding();
-      else if (!data.agent) {
-        data.unknownCommand = true;
-        return next();
-      }
-      s.calls.push(`执行:${content}`);
-    });
+    withAgent(s, content => content === '/停');
+    s.registry.on('/清', () => void s.calls.push('执行:/清'), { queued: true });
     const said = ['<甲>', '<乙>', '<丙>'].map(content => s.say(content));
     await tick();
     s.down();
@@ -1505,12 +1570,7 @@ describe('agent 停下时把还没进一轮的、人说的话交回来', () => {
   it('交回来的一句还等着一次清空：它再交了才认指令', async () => {
     const s = await returning();
     await busyHost(s);
-    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
-      if (data.message.content !== '/停') return next();
-      if (data.agent) return void s.calls.push('执行:/停');
-      data.unknownCommand = true;
-      await next();
-    });
+    withAgent(s, content => content === '/停');
     const said = [s.say('<甲>')];
     await tick();
     s.down();
@@ -1532,7 +1592,7 @@ describe('agent 停下时把还没进一轮的、人说的话交回来', () => {
 /** 网关按宿主记的那份状态 */
 const kept = (app: App) =>
   (
-    Reflect.get(globalThis, Symbol.for('@aalis/plugin-gateway.inbound')) as WeakMap<
+    Reflect.get(globalThis, Symbol.for('@aalis/plugin-gateway.inflight')) as WeakMap<
       object,
       Record<'inflight' | 'waiting' | 'returned', { size: number }>
     >
@@ -1560,7 +1620,6 @@ it('换上的新代码接着用的那份状态长这样：哪一项的形状变�
     'inflight: Set',
     'clears: Set',
     'waiting: Set',
-    'returned: Set',
     'arrivals: Number',
     'processing: AsyncLocalStorage',
     'deliver: Function',
@@ -1800,6 +1859,9 @@ describe('她不回、照样留在历史里的一句（keep）', () => {
       await next();
     });
     await s.say('<话>');
+    // 当指令执行掉的不进历史
+    s.registry.on('/停', () => {});
+    await s.say('/停');
     // 之后的相位里挡下、没有登记的，也不算上一个相位登记过
     s.host.hooks.use.middleware('inbound:flow', async () => {});
     await s.say('<挡下的>');
@@ -1826,14 +1888,13 @@ describe('叫停（abort）', () => {
     return { ...s, settle, archiveUp, stop };
   }
   type World = Awaited<ReturnType<typeof stopping>>;
-  /** 指令相位停在 content 那一条上，交回放行它的函数 */
-  function commanding({ host, calls }: World, content: string, then: 'swallow' | 'next' = 'swallow') {
+  /** 正文是 content 的是当场执行的指令，做到交回的函数调了为止；then 是 'next' 的接着往下走 */
+  function commanding({ registry, calls }: World, content: string, then?: 'next') {
     const gate = deferred();
-    host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
-      if (message.content !== content) return next();
+    registry.on(content, async () => {
       await gate.promise;
       calls.push(`执行:${content}`);
-      if (then === 'next') await next();
+      return then;
     });
     return gate.resolve;
   }
@@ -1923,12 +1984,7 @@ describe('叫停（abort）', () => {
   it('等 agent 回来再认的指令不受影响：照旧等到它回来', async () => {
     const s = await stopping();
     s.archiveUp();
-    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
-      if (data.message.content !== '/停') return next();
-      if (data.agent) return void s.calls.push('执行:/停');
-      data.unknownCommand = true;
-      await next();
-    });
+    withAgent(s, content => content === '/停');
     void s.say('<话>');
     void s.say('/停');
     await tick();
@@ -2116,11 +2172,7 @@ describe('叫停（abort）', () => {
     const s = await stopping();
     s.archiveUp();
     const [running, judging] = [deferred(), deferred()];
-    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
-      if (data.message.content !== '/慢指令') return next();
-      await data.preceding();
-      await running.promise;
-    });
+    s.registry.on('/慢指令', () => running.promise, { queued: true });
     s.host.hooks.use.middleware('inbound:trigger', async ({ keep }) => {
       await judging.promise;
       keep();

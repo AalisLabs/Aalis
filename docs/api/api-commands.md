@@ -6,7 +6,7 @@
 
 ## 概述
 
-定义斜杠指令系统：链式 builder、点路径子指令、描述符 `commands` 与绑定接口 `BoundCommands`。所有插件登记的指令汇聚到 `CommandService`，由 `plugin-commands` 解析并派发。
+定义斜杠指令系统：链式 builder、点路径子指令、描述符 `commands` 与绑定接口 `BoundCommands`。所有插件登记的指令汇聚到 `CommandService`。入站消息是不是指令由网关问它（`recognize`），是的由它执行（`execute`）。
 
 ## 关键类型
 
@@ -65,7 +65,7 @@ interface CommandMeta {
 }
 ```
 
-`session.confirm` 向发出者本人当面问一句：`question` 之后由指令服务接上怎么回与时限，回 `y`、`yes` 或审批卡认的批准词（api-approval 的 `answerWordOf`）为确认（`true`），回别的、时限内不回为取消。只有人亲手敲的指令有它（plugin-commands 的入站相位给），注入的没有。声明了 `confirm` 的指令执行前的意图确认由执行守卫问；`session.confirm` 管的是处理函数执行到一半才知道要问的事，如碰本机的指令经判定要问的项。登记这条指令的插件停用、重载（这一层撤回登记）时，在等的这一问当即按取消交回 `false`，之后他的回复不算这一问的；撤回之后才问的不问，直接交回 `false`。
+`session.confirm` 向发出者本人当面问一句：`question` 之后由指令服务接上怎么回与时限，回 `y`、`yes` 或审批卡认的批准词（api-approval 的 `answerWordOf`）为确认（`true`），回别的、时限内不回为取消。只有人亲手敲的指令有它（指令服务执行入站的指令时给），注入的没有。声明了 `confirm` 的指令执行前的意图确认由执行守卫问；`session.confirm` 管的是处理函数执行到一半才知道要问的事，如碰本机的指令经判定要问的项。登记这条指令的插件停用、重载（这一层撤回登记）时，在等的这一问当即按取消交回 `false`，之后他的回复不算这一问的；撤回之后才问的不问，直接交回 `false`。
 
 `session.sessionType` 是平台给的类型名，从入站消息原样透传。类型名由平台自定，不能据它判会话是不是多人：要判，按会话 id 找到认领它的适配器（`resolvePlatformBySession`），用 api-platform 的 `sessionTypesOf` 与 `resolveSessionType` 按它声明的 `multiParty` 判，不看类型名是不是 `'private'`，见 [platform 服务](../services/platform.md)。
 
@@ -147,8 +147,12 @@ interface Command {
   isGroup: boolean;
 }
 
+type Recognition = 'talk' | 'immediate' | 'queued' | 'unknown';
+
 interface CommandService {
   prefix: string;
+  recognize(message: IncomingMessage): Recognition;     // 一条入站此刻是什么，没有后果
+  execute(message: IncomingMessage): Promise<boolean>;  // 执行刚认出的一条，交回处理掉了没有
   command(name: string, description?: string | TextRef, meta?: InternalCommandMeta): CommandBuilder;
   unregister(name: string, contextId: string): void;
   getAll(): Command[];                          // 按名字排的每个节点，各自之后跟着它被压住的层（alias 与上面的层相同的不另列）
@@ -160,6 +164,17 @@ interface CommandService {
 interface CommandCaller { sessionId: string; platform: string; people: TurnPeople }
 interface CommandListing { name: string; summary: string }
 ```
+
+`recognize` 与 `execute` 由网关在指令相位里调（见 [api-gateway 的「指令相位」](./api-gateway.md#指令相位)）。`recognize` 不执行、不回话，也不结算在等的意图确认，等的时候可以反复问：
+
+| 交回 | 是什么 |
+|---|---|
+| `talk` | 普通的话：没有指令前缀的、没有文字的，与不是人亲手写的注入（带 `source` 而没有声明 `ownerApproved`） |
+| `immediate` | 认得，不排队：声明了 `immediate` 的指令，与发出者对意图确认的回复 |
+| `queued` | 认得，等这个会话里排在它前面的都处理完再执行（见上文「先后」） |
+| `unknown` | 带指令前缀而此刻没有登记。登记方随重载撤回登记，此刻没有不等于没有这条指令 |
+
+`execute` 只对在同一拍里认出是 `immediate` 或 `queued` 的调：排不排队由调用方先等好，中间隔了等待的要重新问。回话由指令服务发进这个会话，出错的它自己告警、算处理掉了。处理函数交回接着走的，`message` 就地换成那段话与预设的触发类型，交回 `false`，由调用方当普通的话接着往下走；排队的交回它不生效，记一条错误，算处理掉了。
 
 指令按这一行的原文（含前缀）拆出参数：引号没闭合按它判，`raw` 类型的位置参数从它里面取。
 
@@ -198,5 +213,5 @@ export default definePlugin({
 
 - `ExecutionGuard` 见 [api-authority](./api-authority.md)
 - 守卫上下文的 `skipConfirm` 用于没人可问的受信来源（scheduler 触发的指令）免确认，只对这一轮的人都是 owner 的账号的执行生效；硬禁、封禁与门槛照判
-- 守卫上下文的 `confirmIntent` 由 plugin-commands 的入站相位在能当面问到发出者时提供，执行守卫用它做意图确认
+- 守卫上下文的 `confirmIntent` 由 plugin-commands 执行入站的指令、能当面问到发出者时提供，执行守卫用它做意图确认
 - 守卫上下文的 `signal` 是跑的那一层撤回登记的信号（登记它的插件停用、重载时断开）：守卫等发出者确认期间断开的，在等的确认作废；守卫放行了、处理函数还没调到时撤回的不再调

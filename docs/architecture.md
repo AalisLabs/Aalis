@@ -92,7 +92,7 @@ Platform 适配器接收 → 发出 inbound:message 事件
   │
   ▼
 plugin-gateway 入站相位链（任一相位吞掉即终止，消息不交给 Agent.handleMessage）
-  │     inbound:command   先吞掉被封禁的人的话，再是指令解析与执行，以及指令意图确认的回复
+  │     inbound:command   先吞掉被封禁的人的话、认审批的应答，再由网关问指令服务：指令与意图确认的回复当场执行
   │                       （过了这一相位先交给 Agent.arrive：群里不带来源的话一到就记进聊天记录）
   │     inbound:trigger   要不要开口：由生效的触发插件判定（默认规则：禁言关键词、点名、计数与评分）
   │     inbound:flow      节流硬闸：禁言、回复后冷却、限速
@@ -339,7 +339,7 @@ defaultAction()        ← 所有 handler 通过后执行
 
 | 相位 | 数据载荷 | 占据者 | 默认动作 |
 |---|---|---|---|
-| `inbound:command` | `InboundPhaseData` | plugin-authority（吞掉被封禁的人的话）、plugin-chat-approval（回审批的消息）、plugin-commands、plugin-session-server（叫到她的别的话把在等的审批卡按拒绝结算） | （无）|
+| `inbound:command` | `InboundPhaseData` | plugin-authority（吞掉被封禁的人的话）、plugin-chat-approval（回审批的消息）、plugin-session-server（叫到她的别的话把在等的审批卡按拒绝结算） | 问指令服务（plugin-commands）这一条是什么，指令与意图确认的回复当场执行 |
 | `inbound:trigger` | `InboundPhaseData` | 生效的触发插件（如 plugin-trigger-policy） | （无）|
 | `inbound:flow` | `InboundPhaseData` | plugin-flow-control、plugin-session-server（同上，群里没 @ 她的） | （无）|
 | `inbound:dispatch` | `InboundPhaseData` | — | `agent.handleMessage(message)` |

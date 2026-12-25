@@ -11,6 +11,7 @@
 import type { ExecutionGuard, OperationPolicy, TurnPeople } from '@aalis/api-authority';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
+import type { IncomingMessage } from '@aalis/schema-message';
 
 // ===== handler 接口 =====
 
@@ -213,8 +214,27 @@ export interface InternalCommandMeta extends CommandMeta {
   seat?: string;
 }
 
+/**
+ * 一条入站是什么（见 {@link CommandService.recognize}）：
+ * - `talk`：普通的话。没有指令前缀的、没有文字的，与不过指令解析的注入（见 schema-message 的 IncomingMessage.source）；
+ * - `immediate`：认得，不排队、当场执行。声明了 immediate 的指令，与发出者对意图确认的回复；
+ * - `queued`：认得，等这个会话里排在它前面的都处理完再执行；
+ * - `unknown`：带指令前缀而此刻没有登记。登记方随重载撤回登记，此刻没有不等于没有这条指令
+ */
+export type Recognition = 'talk' | 'immediate' | 'queued' | 'unknown';
+
 export interface CommandService {
   prefix: string;
+
+  /** 一条入站此刻是什么。没有后果，等的时候可以反复问：不执行、不回话，也不结算在等的意图确认 */
+  recognize(message: IncomingMessage): Recognition;
+
+  /**
+   * 执行刚认出的一条，交回处理掉了没有。只对在同一拍里认出是 immediate 或 queued 的调。排不排队由调用方先等好，回话由指令服务发进这个
+   * 会话；出错的它自己告警，算处理掉了，不拒绝。处理函数交回 {@link CommandContinuation} 的，message 就地换成那段话与预设的触发类型，
+   * 交回假，由调用方当普通的话接着往下走；queued 的交回它不生效，记一条错误，算处理掉了
+   */
+  execute(message: IncomingMessage): Promise<boolean>;
 
   /**
    * 启动 builder 注册一个指令。

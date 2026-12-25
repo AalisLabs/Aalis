@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
+import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import {
   gateway,
@@ -15,6 +16,7 @@ import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { fakeCommands } from '../fixtures/inbound-commands.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -24,9 +26,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 网关按先后：同一个会话的入站等收录之前就排进一条队。记进聊天记录（agent 的 arrive）等前面的都定了位置（记下了；没记的到交给
-// agent、或在指令相位里处理掉为止），交给 agent 等它前面的都判完（被挡下、出错、放掉，或已交给 agent）。指令相位里处理掉、又要等
-// 前面的先处理的一条（排队的指令）经 preceding 等前面的都判完、agent 那里这个会话空了；它处理完之前后到的不交给 agent。别的会话
-// 不等；网关重载时在途的旧一条与新到的照样排在同一条队里。
+// agent、或在指令相位里处理掉为止），交给 agent 等它前面的都判完（被挡下、出错、放掉，或已交给 agent）。排队的指令等前面的都判完、
+// agent 那里这个会话空了才执行；它处理完之前后到的不交给 agent。别的会话不等；网关重载时在途的旧一条与新到的照样排在同一条队里。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';
@@ -86,12 +87,10 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
   };
   const send = (content: string, extra: Partial<IncomingMessage> = {}) =>
     host.gateway.use.ingressMessage({ sessionId: ROOM, platform: 'onebot', userId: '1', content, ...extra });
-  /** 指令相位里处理掉正文是 content 的那条：经 preceding 等，记下它交回的 */
-  const consume = (content: string) =>
-    host.hooks.use.middleware('inbound:command', async (data, next) => {
-      if (data.message.content !== content) return next();
-      calls.push(`指令:${await data.preceding()}`);
-    });
+  const registry = fakeCommands();
+  host.provide.use(commands, registry.service);
+  /** 正文是 content 的那条是排队的指令：执行时记下 */
+  const consume = (content: string) => registry.on(content, () => void calls.push('指令'), { queued: true });
   return {
     app,
     host,
@@ -100,6 +99,7 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
     withdraw,
     holdAt,
     send,
+    registry,
     consume,
     holdIdle(gate: Promise<void>) {
       idleGate = gate;
@@ -221,7 +221,7 @@ describe('网关按先后', () => {
     expect(s.calls.slice(2).filter(call => call !== 'arrive:后到')).toEqual([
       ...(accept ? ['arrive:先到', 'handle:先到'] : []),
       'idle',
-      '指令:true',
+      '指令',
       'handle:后到',
     ]);
     expect(s.calls.filter(call => call.startsWith('arrive:'))).toEqual([
@@ -290,7 +290,7 @@ describe('网关按先后', () => {
     expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<指令>', 'handle:<乙>']);
   });
 
-  it('preceding：指令相位里处理掉的一条等前面的判完、agent 那里空了才往下做；后到的照样记，等它做完才交给 agent', async () => {
+  it('排队的指令等前面的判完、agent 那里空了才执行；后到的照样记，等它做完才交给 agent', async () => {
     const s = await setup();
     const idle = deferred();
     s.holdIdle(idle.promise);
@@ -307,21 +307,41 @@ describe('网关按先后', () => {
     expect(s.calls).toEqual(['arrive:<甲>', 'arrive:<乙>', 'handle:<甲>', 'idle']);
     idle.resolve();
     await Promise.all([first, command, later]);
-    expect(s.calls).toEqual(['arrive:<甲>', 'arrive:<乙>', 'handle:<甲>', 'idle', '指令:true', 'handle:<乙>']);
+    expect(s.calls).toEqual(['arrive:<甲>', 'arrive:<乙>', 'handle:<甲>', 'idle', '指令', 'handle:<乙>']);
   });
 
-  it('preceding 交回会话是不是还是这一条到时的那一代：等的期间会话开始删了，交回假', async () => {
+  it('排队的指令前面有一条注入还在判：等它判完、agent 那里空了才执行', async () => {
+    const s = await setup();
+    const held = s.holdAt('inbound:trigger', '<提醒>');
+    const idle = deferred();
+    s.holdIdle(idle.promise);
+    s.consume('<指令>');
+    const said = [s.send('<提醒>', { source: 'scheduler' }), s.send('<指令>')];
+    await held.reached;
+    await tick();
+    expect(s.calls).toEqual(['arrive:<提醒>']);
+    held.release();
+    await tick();
+    expect(s.calls).toEqual(['arrive:<提醒>', 'handle:<提醒>', 'idle']);
+    idle.resolve();
+    await Promise.all(said);
+    expect(s.calls).toEqual(['arrive:<提醒>', 'handle:<提醒>', 'idle', '指令']);
+  });
+
+  it('排队的指令等的期间会话开始删了：不执行，也不往下走', async () => {
     const s = await setup();
     const idle = deferred();
     s.holdIdle(idle.promise);
     s.consume('<指令>');
+    const phases: unknown[] = [];
+    s.host.events.use.on('gateway:phase:done', ({ phase }) => void phases.push(phase));
     const command = s.send('<指令>');
     await tick();
     expect(s.calls).toEqual(['idle']);
     s.retire();
     idle.resolve();
     await command;
-    expect(s.calls).toEqual(['idle', '指令:false']);
+    expect([s.calls, phases]).toEqual([['idle'], ['inbound:command']]);
   });
 
   it('处理途中会话管理与 agent 一起下线（重载的空档）：会话没删，不按代号放掉，照常回服务不可用', async () => {
@@ -351,7 +371,7 @@ describe('网关按先后', () => {
     expect(s.calls).toEqual(['arrive:<乙>', 'handle:<乙>']);
   });
 
-  it('preceding 等的期间会话管理下线：会话没删，交回真', async () => {
+  it('排队的指令等的期间会话管理下线：会话没删，照常执行', async () => {
     const s = await setup();
     const idle = deferred();
     s.holdIdle(idle.promise);
@@ -362,7 +382,7 @@ describe('网关按先后', () => {
     s.smGone();
     idle.resolve();
     await command;
-    expect(s.calls).toEqual(['idle', '指令:true']);
+    expect(s.calls).toEqual(['idle', '指令']);
   });
 
   it('前一条判定出错、派发相位不往下走：后一条照常交给 agent', async () => {
@@ -430,16 +450,17 @@ describe('网关按先后', () => {
     const seen: IncomingMessage[] = [];
     host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
       seen.push(message);
-      await next();
+      if (message.content !== '同意') await next();
     });
     host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
       if (message.content !== '不回') await next();
     });
     consume('/指令');
     const before = Date.now();
-    for (const content of ['/指令', '不回', '甲']) await send(content);
+    for (const content of ['/指令', '同意', '不回', '甲']) await send(content);
     expect(seen.map(({ content, takenAsCommand }) => [content, takenAsCommand])).toEqual([
       ['/指令', true],
+      ['同意', true],
       ['不回', undefined],
       ['甲', undefined],
     ]);
@@ -520,10 +541,7 @@ describe('网关按先后', () => {
     });
     const judged: string[] = [];
     const running = deferred();
-    s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
-      if (message.content !== '<指令>') return next();
-      await running.promise;
-    });
+    s.registry.on('<指令>', () => running.promise);
     void s.send('<指令>');
     const said = s.send('<甲>');
     await tick();
@@ -546,7 +564,7 @@ describe('网关按先后', () => {
     await clearing(s)();
     recorded.resolve();
     await Promise.all(said);
-    expect(s.calls).toEqual(['idle', '指令:true']);
+    expect(s.calls).toEqual(['idle', '指令']);
   });
 
   it('等消息历史清完的途中会话开始删了：不记、不交', async () => {

@@ -4,7 +4,7 @@ import { authority, peopleOf } from '@aalis/api-authority';
 import { type CommandArgv, commands as commandsService } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
-import { gateway, INBOUND_PHASE, type InboundPhaseData } from '@aalis/api-gateway';
+import { gateway } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { type ClearTypeContribution, copyMemory, historyCleared, memory } from '@aalis/api-memory';
@@ -24,11 +24,9 @@ import {
 } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { AT_SELF_PATTERN, awaitDelivery, type OutgoingMessage } from '@aalis/schema-message';
+import { AT_SELF_PATTERN, awaitDelivery, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
 import { CommandRegistry, continues } from './commands.js';
 import { t } from './texts.js';
-
-type IncomingMessage = InboundPhaseData['message'];
 
 const configSchema = defineConfig({
   commandPrefix: {
@@ -157,14 +155,7 @@ function registerCommands({
   // 配置指令系统
   registry.prefix = cfg.commandPrefix;
 
-  // 注册服务
-  provide.use(commandsService, registry);
-
-  // ===== inbound:command 相位：指令命中则执行并中断后续相位 =====
-  //
-  // 指令拦截只在 inbound:command 命名相位做，适配器不内联拦截，
-  // 所有平台共享同一套指令解析路径。
-  // plugin-gateway 的 INBOUND_PHASE_ORDER 把本相位放在 trigger / flow 之前。
+  // ===== 入站里的指令：网关在指令相位走到底之后问 recognize，认得出的经 execute 执行 =====
   //
   // 只有人亲手写的文字才执行指令。真人入站（平台适配器、WebUI、终端）不带 source，照常解析；带 source 的注入不论
   // source 叫什么，都不过指令解析、当普通消息往下走，只有声明了 ownerApproved 的照常解析：文字算作建立它的人亲手写的。
@@ -251,42 +242,39 @@ function registerCommands({
       });
   }
 
-  // 停用（含重载）、停机时等待中的确认按取消结算：新实例不认得它们，留到时限只会在关完之后才回「已取消」。结算时本插件登记的
-  // 中间件已撤，正在等确认的那几次调用照常往下走；等它们与先前已按取消结算、还没发完回复的调用把回复发完才算关完，网关（必需，
+  // 停用（含重载）、停机时等待中的确认按取消结算：新实例不认得它们，留到时限只会在关完之后才回「已取消」。结算时本插件的指令服务
+  // 已撤，正在等确认的那几次调用照常往下走；等它们与先前已按取消结算、还没发完回复的调用把回复发完才算关完，网关（必需，
   // 等本插件关完才关）这时还在，回复照样过出站链。只等这几次：别的在跑的指令（如触发这次停机的 /shutdown、确认过的）不等
   lifecycle.use.onDispose(async () => {
     for (const { settle } of [...intents.values()]) settle(false);
     await Promise.all(cancelled);
   }, '取消等待中的意图确认，等按取消结算的调用发完回复');
 
-  hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
-    const { message } = data;
-    const injected = message.source !== undefined;
-    // 意图确认的回复与指令同用去掉两端对她的 @ 的这一份
-    const { content } = message;
-    const text = withoutEdgeMentions(content);
-    const pending = injected ? undefined : intents.get(intentKey(message));
+  /** 这一条是在回哪一个等着的意图确认 */
+  const answered = (message: IncomingMessage) =>
+    message.source === undefined ? intents.get(intentKey(message)) : undefined;
+  /** 这一条里的指令。带 source 又没声明 ownerApproved 的注入不是人亲手写的，与没有文字的消息一样不参与指令解析 */
+  const parse = ({ content, source, ownerApproved }: IncomingMessage) =>
+    content && (source === undefined || ownerApproved) ? registry.parseCommand(withoutEdgeMentions(content)) : null;
+
+  registry.recognize = message => {
+    if (answered(message)) return 'immediate';
+    const parsed = parse(message);
+    if (!parsed) return 'talk';
+    if (!registry.hasMatch(parsed.name)) return 'unknown';
+    return registry.immediate(parsed.name, parsed.args) ? 'immediate' : 'queued';
+  };
+
+  registry.execute = async message => {
+    const pending = answered(message);
     if (pending) {
+      const text = withoutEdgeMentions(message.content);
       pending.settle(YES.test(text) || answerWordOf(text) !== undefined);
-      return;
+      return true;
     }
-    // 带 source 又没声明 ownerApproved 的注入不是人亲手写的，与没有文字的消息一样不参与指令解析
-    if (!content || (injected && !message.ownerApproved)) return next();
-
-    const parsed = registry.parseCommand(text);
-    if (!parsed) return next();
-
-    // 排队的指令等这个会话里排在前面的都处理完再执行（执行完之前后到的不交给 agent）；等的期间会话删了的不执行、不回话
-    const known = () => registry.hasMatch(parsed.name);
-    const queued = known() && !registry.immediate(parsed.name, parsed.args);
-    if (queued && !(await data.preceding())) return;
-    // 解析到 "<prefix>foo" 但没有任何插件注册过该指令 → 当作普通消息处理
-    // （归档、trigger、agent 等下游相位继续工作），避免对错字/打字噪音回显"未知指令"。
-    // agent 登记的（如 /stop）随它停下撤回：写上认不出，它在重载的由网关等它回来再认一次
-    if (!known()) {
-      data.unknownCommand = true;
-      return next();
-    }
+    const parsed = parse(message)!;
+    const queued = !registry.immediate(parsed.name, parsed.args);
+    const injected = message.source !== undefined;
     // 人亲手输入的消息才问得到发出者；这次调用发完回复（或出错）时兑现 done
     let finish = () => {};
     const done = new Promise<void>(resolve => {
@@ -325,24 +313,25 @@ function registerCommands({
       }
     } catch (err) {
       logger.use.warn(`指令执行失败: ${err}`);
-      return;
+      return true;
     } finally {
       finish();
     }
-    // 指令命中：不调用 next() —— 整个入站管道立即停止（不再进入 trigger/flow/dispatch）
-    if (!continues(result)) return;
-    // 排队的这一条已经经 preceding 在会话的先后里定了位置、不记进聊天记录：再往下走，它之后到的话会先于它记下
+    if (!continues(result)) return true;
+    // 排队的这一条等前面的时已经在会话的先后里定了位置、不记进聊天记录：再往下走，它之后到的话会先于它记下
     if (queued) {
       logger.use.error(`指令 ${parsed.raw} 排队执行，交回的接着走不生效：要接着走的指令须声明 immediate`);
-      return;
+      return true;
     }
     // 接着走：同一条消息换成交回的那段话往下走，人、发言者、来源与平台不变，之后记下、交给她的都是这段话。真人敲的预设为
     // 点名她：触发插件不再判要不要开口，流控不查冷却与限速；注入的保持注入方自带的触发类型
     message.said = saidAfterCommand(message.said, parsed.raw, result.continueWith);
     message.content = result.continueWith;
     if (!injected) message.triggerType = 'immediate';
-    return next();
-  });
+    return false;
+  };
+
+  provide.use(commandsService, registry);
 
   // ===== 内置指令 =====
 

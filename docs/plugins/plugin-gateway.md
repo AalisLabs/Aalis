@@ -20,6 +20,7 @@ export default definePlugin({
     services,
     plugins: pluginsService,
     agent: optional(agent),
+    commands: optional(commands),
     sessionManager: optional(sessionManager),
     authority: optional(authority),
     i18n: optional(i18n),
@@ -44,20 +45,20 @@ export default definePlugin({
 
 | 相位（钩子键） | 数据 | 占据者 | 默认动作 |
 |---|---|---|---|
-| `inbound:command` | `InboundPhaseData` | plugin-authority（吞掉被封禁的人的话）；plugin-chat-approval（回审批的消息）；plugin-commands；plugin-session-server（叫到她的别的话把在等的审批卡按拒绝结算） | （无）|
+| `inbound:command` | `InboundPhaseData` | plugin-authority（吞掉被封禁的人的话）；plugin-chat-approval（回审批的消息）；plugin-session-server（叫到她的别的话把在等的审批卡按拒绝结算） | 问指令服务这一条是什么（[api-commands](../api/api-commands.md) 的 `recognize`），指令与意图确认的回复当场执行（`execute`），不进入后续相位；认不出的见下文「指令的登记方不在时」 |
 | `inbound:trigger` | `InboundPhaseData` | 生效的触发插件（如 plugin-trigger-policy） | （无）|
 | `inbound:flow` | `InboundPhaseData` | plugin-flow-control；plugin-session-server（同上，群里没 @ 她的） | （无）|
 | `inbound:dispatch` | `InboundPhaseData` | — | `agent.handleMessage(message)`；agent 不在时人说的话先等它回来、等不到回「没有 agent 服务」的提示，带 `source` 的注入留到它回来（见下文「agent 不在时」）；会话删除之前的一代放掉 |
 
-`inbound:command` 排在最前：指令意图确认的回复（发出者本人对确认提示的下一条消息）在这里命中后被吞掉，不进入后续相位，也就不会被当成输入插进 agent 在跑的一轮。
+`inbound:command` 排在最前：指令意图确认的回复（发出者本人对确认提示的下一条消息）在这里当场结算，不进入后续相位，也就不会被当成输入插进 agent 在跑的一轮。每条消息每个相位只走一遍，中间件对同一条只调一次；指令相位的中间件排在认指令之前，看得到指令，要分清的等 `next` 返回之后看消息上的 `takenAsCommand`。
 
-网关收下一条入站时打上到达序号与收到的时刻（`arrival`、`receivedAt`，见 [schema-message](../api/schema-message.md)）：等过前面的指令、等过清空才记进聊天记录的，存档也按收到的时刻记。网关在等收录之前就把每条入站排进所属会话的队，未收录的在收尾时交出位置。交给 agent 的先后就是排进队的先后，与它们在聊天记录里的先后一致：交给 `arrive` 之前等前面的消息都定了位置（记进了聊天记录；没记的，如 IM 房间以外的会话里的话与带来源的注入，到交给 agent 为止；在指令相位里处理掉的，到它调 `preceding` 或这次入站处理结束为止），进 `inbound:dispatch` 之前等排在它前面的都判完（被相位挡下、处理出错、放掉，或调了 agent 的 `handleMessage`：agent 按调用的先后交进通道，不等它返回）。前一条在判定相位里等识别、等判定时，后到的照样记下、照样判，判完了也等它，它被挡下或交给 agent 之后才往下交，中间夹着被挡下的也一样，后到的不越过更前面还没判完的；判定要回时它先交给 agent，后到的排在它后面。排队的指令在 `inbound:command` 相位经 `InboundPhaseData.preceding` 等排在它前面的都判完、其中人说的都落定、agent 那里这个会话空闲（`AgentService.idle`）再执行，交回会话是不是还是它到时的那一代（删除开始了为假，指令不执行；它到时或等完时会话管理不在的不比，为真）；它执行完、这次入站处理结束之前，后到的照常记、照常判，但不交给 agent。指令相位里等着的一条（如等意图确认）同样挡着后到的交给 agent。别的会话不等。队按宿主记：网关重载时在途的旧处理与重载之后到的排在同一条队里。
+网关收下一条入站时打上到达序号与收到的时刻（`arrival`、`receivedAt`，见 [schema-message](../api/schema-message.md)）：等过前面的指令、等过清空才记进聊天记录的，存档也按收到的时刻记。网关在等收录之前就把每条入站排进所属会话的队，未收录的在收尾时交出位置。交给 agent 的先后就是排进队的先后，与它们在聊天记录里的先后一致：交给 `arrive` 之前等前面的消息都定了位置（记进了聊天记录；没记的，如 IM 房间以外的会话里的话与带来源的注入，到交给 agent 为止；在指令相位里处理掉的，排队的指令到它开始等前面的为止，别的到这次入站处理结束为止），进 `inbound:dispatch` 之前等排在它前面的都判完（被相位挡下、处理出错、放掉，或调了 agent 的 `handleMessage`：agent 按调用的先后交进通道，不等它返回）。前一条在判定相位里等识别、等判定时，后到的照样记下、照样判，判完了也等它，它被挡下或交给 agent 之后才往下交，中间夹着被挡下的也一样，后到的不越过更前面还没判完的；判定要回时它先交给 agent，后到的排在它后面。排队的指令在 `inbound:command` 相位等排在它前面的都判完、其中人说的都落定、agent 那里这个会话空闲（`AgentService.idle`），重新问一次再执行；期间会话删过的不执行、不回话（它到时或等完时会话管理不在的不比，照常执行）；它执行完、这次入站处理结束之前，后到的照常记、照常判，但不交给 agent。指令相位里等着的一条（如等意图确认）同样挡着后到的交给 agent。别的会话不等。队按宿主记：网关重载时在途的旧处理与重载之后到的排在同一条队里。
 
-过了 `inbound:command`、进 `inbound:trigger` 之前，会话没删过的把这条交给 agent 的 `arrive`、等它返回：群里（有聊天窗口的会话）不带来源的话在这里一到就记进聊天记录，记完才判要不要回，聊天记录因此按到的先后排；记下的时间戳写在消息的 `recordedAt` 上（schema-message），之后读聊天记录当判定上下文的相位按它截到这一条之前。被指令相位吞掉的不记，网关在消息上标 `takenAsCommand`。agent 不在时不记；进 `inbound:dispatch` 要交给它时它回来了的，先补交一次 `arrive` 再交，后到的才排在它后面。
+过了 `inbound:command`、进 `inbound:trigger` 之前，会话没删过的把这条交给 agent 的 `arrive`、等它返回：群里（有聊天窗口的会话）不带来源的话在这里一到就记进聊天记录，记完才判要不要回，聊天记录因此按到的先后排；记下的时间戳写在消息的 `recordedAt` 上（schema-message），之后读聊天记录当判定上下文的相位按它截到这一条之前。在指令相位里处理掉的（被中间件吞掉、当指令执行掉了）不记，网关在消息上标 `takenAsCommand`。agent 不在时不记；进 `inbound:dispatch` 要交给它时它回来了的，先补交一次 `arrive` 再交，后到的才排在它后面。
 
 一条入站在这里的处理到此为止（被相位挡下、放掉、交给 agent 的那一轮结束）时，还没标交接完的，网关在消息上标交接完的时刻（`handedOver`）；交给 agent 的在它进 agent 的通道时就已标上。会话附件据此判附件还在不在路上（见 api-media 会话附件服务的 `receive`）。
 
-`InboundPhaseData = { message: IncomingMessage; metadata: Record<string, unknown>; readonly agent: AgentService | undefined; chat?: ChatScope; preceding(): Promise<boolean>; plainTalk?: boolean; keep(): void }`
+`InboundPhaseData = { message: IncomingMessage; metadata: Record<string, unknown>; readonly agent: AgentService | undefined; chat?: ChatScope; keep(): void }`
 
 各相位读取 `agent` 时取当前服务。等待期间服务换人，网关把消息交给派发时的提供者。
 
@@ -69,8 +70,6 @@ agent 停用、重载或随它依赖的服务（如它用的唯一一家模型�
 - 带 `source` 的内部注入（到点的提醒、后台任务与子代理的结束通知、别的会话传来的话、好友与入群申请）：网关留着，不往会话里说话，agent 回来时交给它，同一个会话里按到达的先后。已经交给 agent、它停下或清消息历史时还没进一轮的同样留着再交，清空清成了的按下面的规则放掉。
 
 人说的话等不等只看宿主落没落定，不认是谁在重载：改了模型插件的配置、agent 自己重载、它靠的别的服务重载、宿主刚启动时来的话都照这一条；有一个插件一直起不完时，要等满 30 秒才回那一句。等着的挡着同一个会话里后来的话，它们接在后面、按到达的先后处理；别的会话不等。等的期间会话删过的放掉，不回那一句；开始清消息历史的，等清完，清成了的放掉（见下文「清消息历史时」），没清成的再交或再回；叫停了的放掉（见下文「叫停时」）；本插件重载过的接着等，停用着的到时限再看。
-
-agent 登记的指令（`/stop`、`/bg`、`/model`、`/persona`）随它停下撤回，这时敲的由指令服务在相位数据上写 `unknownCommand`，网关等 agent 回来、把指令相位从头再走一遍，由那时登记着的认（见 [api-gateway](../api/api-gateway.md#关键类型)）：宿主里还有插件在关或在起就等，它回来、排在前面的话都交给它之后执行，`/stop` 因此停得下前面那句开的一轮。等不到的不执行，当普通的话往下走，与派发时的等待合用一个 30 秒。没有谁登记过的带前缀的字这时也等；宿主都落定了的（如没装 agent）不等。
 
 留着的注入算已经判完，不挡这个会话后来的话。`ingressMessage` 到它落定才返回，留着的期间不返回。留着的注入与 agent 交回来的话，下面三种放掉、不再交，`ingressMessage` 随之返回：
 
@@ -84,6 +83,11 @@ agent 登记的指令（`/stop`、`/bg`、`/model`、`/persona`）随它停下�
 
 本插件靠的钩子、事件服务重载时，本插件与封禁、触发判定、流控这几方都随它重启。这时还没走完相位的话接着走，不丢：走下一个相位之前，等宿主里的插件都落定、判定的几方都登记回来，至多 30 秒，之后派发时等 agent 也算在这 30 秒里。只重载本插件的一样。钩子插件停用了、回不来的，这一条走不下去，告警后放掉。
 
+### 指令的登记方不在时
+登记指令的插件与指令插件停用、重载时，指令随之撤回，如 agent 登记的 `/stop`、`/bg`、`/model`、`/persona`。这时敲的一条，指令服务认不出（`recognize` 交回 `unknown`），或指令服务自己不在。宿主里还有插件在关或在起的，网关在指令相位里等着，宿主每动一下再问一次，认出了等排在它前面的话都交给了 agent，再问一次、当场执行，`/stop` 因此停得下前面那句开的一轮。不等到都落定，所以别的插件要起很久也不耽误它。都落定了还认不出的，或从头一次认不出起满 30 秒的，当普通的话往下走；之后派发时等 agent 也算在这 30 秒里。排着等前面的一轮时登记方重载了的，轮到时重新问，同样这样等。
+由此，宿主没落定时：
+- 打错的指令、恰好以指令前缀开头的话，也等这一阵才交给 agent；
+- 指令插件没装、停用着时没有谁分得出哪些是普通的话，每一句都等这一阵。
 ### 清消息历史时
 
 发起清空的一方经网关的 `clearing` 包着整条清理（见 [api-gateway](../api/api-gateway.md#服务接口)）。从发起到清完，这个会话（`/clear all` 是每个会话）里还没交给 agent 的话都等着：先不记进聊天记录、不判要不要回，agent 停着、清到一半才回来的一样，兜底的那句「没有 agent 服务」也等清完才回；发起时已经在判的，判完也等清完，判下来不回、要留在历史里的一样。清完再看清成了没有：

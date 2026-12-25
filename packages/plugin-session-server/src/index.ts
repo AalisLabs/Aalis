@@ -412,8 +412,8 @@ async function run(caps: Caps): Promise<void> {
     }
     await next();
   });
-  // 卡在等时这个会话里来了真人发的、叫到她的别的话：在等的卡按拒绝结算，话照常往下走。应答词不算别的话：认得出回哪一张的已在指令
-  // 相位截下。每条只算一次，一认出是叫她的就算：私聊与 owner 自己的会话里的、群里 @ 她的、引用她的话的，过了指令相位就认得出，不等前面排着的，
+  // 卡在等时这个会话里来了真人发的、叫到她的别的话：在等的卡按拒绝结算，话照常往下走。指令不算，应答词也不算：认得出回哪一张的已在
+  // 指令相位截下。每条只算一次，一认出是叫她的就算：私聊与 owner 自己的会话里的、群里 @ 她的、引用她的话的，过了指令相位就认得出，不等前面排着的，
   // 叫得太勤、禁言期里判下来不让她回的也作数；群里别的（叫她名字的、戳她的），过了触发判定与流控才知道，频率挑中的不算叫她。判定要
   // 一会儿，期间新出的卡不是这句话说的：只拒它到的时候在等的，与它们同一批、之后才要批的（见 approvals.ts）
   const waiting = new WeakMap<IncomingMessage, ReturnType<typeof approval.waiting>>();
@@ -427,9 +427,11 @@ async function run(caps: Caps): Promise<void> {
   };
   hooks.use.middleware(INBOUND_PHASE.COMMAND, async ({ message, chat }, next) => {
     const cards = approval.waiting(message.sessionId);
-    if (!chat?.multiParty || saidToSelf(message)) supersede(message, cards);
-    else waiting.set(message, cards);
+    waiting.set(message, cards);
+    // 是不是指令，走到底之后网关才认得出：登记它的一方在重载时要等一阵，在等的卡按这句话到的时候算。等的期间本插件停下了的，卡已随它结了
     await next();
+    if (signal.aborted || message.takenAsCommand) return;
+    if (!chat?.multiParty || saidToSelf(message)) supersede(message, cards);
   });
   hooks.use.middleware(INBOUND_PHASE.FLOW, async ({ message }, next) => {
     const cards = waiting.get(message);

@@ -1,7 +1,7 @@
 import { App, services } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { type CommandArgv, commands as commandsDescriptor } from '../../packages/api-commands/src/index.js';
-import { events } from '../../packages/api-events/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
 import type { CommandRegistry, ExecutionInput } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -32,7 +32,7 @@ async function runInbound(message: Record<string, unknown>): Promise<Captured> {
   await app.plugins.register(gatewayPlugin);
   await app.plugins.register(commandsPlugin);
 
-  const host = app.bind({ events, services });
+  const host = app.bind({ gateway, services });
   const captured: Captured = {};
   const commands = host.services.use.get(commandsDescriptor) as CommandRegistry | undefined;
   if (!commands) throw new Error('commands 服务未注册');
@@ -47,7 +47,7 @@ async function runInbound(message: Record<string, unknown>): Promise<Captured> {
     return orig(name, input);
   };
 
-  await host.events.use.emit('inbound:message', message as never);
+  await host.gateway.use.ingressMessage(message as never);
   await app.stop();
   return captured;
 }

@@ -19,7 +19,7 @@
 
 ## 2. 谁提供 / 谁消费
 
-**唯一参考实现**：`@aalis/plugin-commands`。`uses` 含 `gateway` required，`provide.use(commands, registry)`。入站分发发生在 `INBOUND_PHASE.COMMAND`，只解析不带 `source` 的真人入站与声明了 `ownerApproved` 的注入（判据见 [security-model](../concepts/security-model.md#注入的文字不执行指令)），替换指令引擎的实现要照此判。
+**唯一参考实现**：`@aalis/plugin-commands`。`uses` 含 `gateway` required，`provide.use(commands, registry)`。入站由网关在 `INBOUND_PHASE.COMMAND` 的默认动作里问 `recognize`、调 `execute`，只有不带 `source` 的真人入站与声明了 `ownerApproved` 的注入当指令解析（判据见 [security-model](../concepts/security-model.md#注入的文字不执行指令)），替换指令引擎的实现要照此判。
 
 **典型消费点**：`plugin-authority`、`plugin-agent`、`plugin-doctor`、`plugin-tool-system`、`plugin-user-profile`、`plugin-user-relation`、`plugin-maimai` 等。`commands` 几乎总是 optional。`plugin-authority` 用 `commands.follow(svc => { svc.setExecutionGuard(guard); ... })` 注入守卫，follow 返回的清理调 `setExecutionGuard(undefined)` 摘掉。
 
@@ -30,9 +30,8 @@
 **最小必须实现**：`CommandService` 全部方法（列在 [api-commands](../api/api-commands.md) 的「服务接口」，含给输入框指令菜单的 `listFor`）。
 
 - `command()` 返回可用的 builder，`unregister(name, contextId)` 只摘这一个 `contextId` 那一层。记下 builder 调用、提供者在场时同步转发、换人时重放到新提供者的是绑定门面（经资源口的 `registrar`），provider 不必自己记录；provider 拒收登记时抛错，提供者在场时这个错误原样交给调用方（规则见 [api-commands](../api/api-commands.md)）。
-- 入站相位执行指令时，调用 handler 之前必须先执行已注入的 `ExecutionGuard`。
-- 入站相位里 handler 交回接着走的，照 [plugin-commands 的「接着走」](../plugins/plugin-commands.md#接着走) 换正文、接着走后面的相位。
-- 入站相位要分清「带前缀但没人登记」与「命中了指令」：没人登记的放行给后面的相位，当普通消息走。
+- `recognize(message)` 不能有后果：网关等的时候反复问。要分清带前缀但没人登记的（`unknown`，网关在宿主还没落定时等登记方回来）与普通的话（`talk`，不等）；要排队的交 `queued`，由网关先等前面的处理完。
+- `execute(message)` 调用 handler 之前必须先执行已注入的 `ExecutionGuard`；handler 交回接着走的，照 [plugin-commands 的「接着走」](../plugins/plugin-commands.md#接着走) 就地换正文，交回 `false`。
 
 ```ts
 import { commands, type CommandService } from '@aalis/api-commands';
@@ -144,7 +143,7 @@ handler 内对外抓取须走网络服务的 `fetchUntrusted`；文件读写走 
 4. **位置参数都是 `unknown`**。
 5. **`text` 类型贪婪**，必须放在最后。
 6. **纯关键词模式（prefix=''）需命中首段**。
-7. **指令命中即终止入站管道**；带前缀却无人注册会放行到下游，带 `source` 又没声明 `ownerApproved` 的注入不解析、同样放行。
+7. **指令命中即终止入站管道**；带前缀却无人注册的在宿主都落定后放行到下游，带 `source` 又没声明 `ownerApproved` 的注入不解析、同样放行。
 
 ---
 

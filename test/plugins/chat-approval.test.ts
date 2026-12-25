@@ -11,6 +11,7 @@ import {
   approvals,
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
+import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -24,6 +25,7 @@ import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import chatApprovalPlugin from '../../packages/plugin-chat-approval/src/index.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -39,9 +41,11 @@ import {
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { fakeCommands } from '../fixtures/inbound-commands.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { roomAddress, seedRooms } from '../fixtures/rooms.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -1344,19 +1348,9 @@ describe('1 级以上的人能批的审批（群里）', () => {
   it('私聊里前面排着一条还没处理完的指令：之后说的「不要了」一到就把卡按拒绝结算，不等指令', async () => {
     const s = await setup();
     let ran = () => {};
-    // 指令插件的替身：/status 等前面的都处理完再执行
-    const queued = definePlugin({
-      name: '@aalis/plugin-commands',
-      uses: { hooks },
-      apply: ({ hooks }) => {
-        hooks.use.middleware(INBOUND_PHASE.COMMAND, async ({ message, preceding }, next) => {
-          if (message.content !== '/status') return next();
-          await preceding();
-          await new Promise<void>(resolve => (ran = resolve));
-        });
-      },
-    });
-    await s.app.plugins.register(queued);
+    const registry = fakeCommands();
+    registry.on('/status', () => new Promise<void>(resolve => (ran = resolve)), { queued: true });
+    s.host.provide.use(commands, registry.service);
     const r = s.call();
     await s.requested();
     await s.say('/status');
@@ -1367,6 +1361,67 @@ describe('1 级以上的人能批的审批（群里）', () => {
     ran();
     await settle();
     expect(s.received.map(m => m.messageId)).toEqual([said.messageId]);
+  });
+
+  it('没有指令服务、宿主里有插件在起：说「同意」时还没有卡，等着的期间才推出的那张不算它批的', async () => {
+    const s = await setup();
+    const up = deferred();
+    void s.app.plugins.register(definePlugin({ name: 'zz-busy', apply: () => up.promise }));
+    await settle();
+    void s.say('同意');
+    await settle();
+    const r = s.ask(OWNER_DM);
+    await s.posted(1, OWNER_DM);
+    up.resolve();
+    await settle();
+    expect(s.received.map(m => m.content)).toEqual(['同意']);
+    expect(r.outcome).toBeUndefined();
+  });
+
+  it('说的话还在等着认是不是指令时会话服务随会话管理停下了：认出来不是，照样交给她', async () => {
+    const s = await setup();
+    const up = deferred();
+    void s.app.plugins.register(definePlugin({ name: 'zz-busy', apply: () => up.promise }));
+    await settle();
+    void s.say('在吗');
+    await settle();
+    await s.app.plugins.disable(sessionManagerPlugin.name);
+    s.host.provide.use(commands, fakeCommands().service);
+    up.resolve();
+    await settle();
+    expect(s.received.map(m => m.content)).toEqual(['在吗']);
+  });
+
+  it.each([
+    ['都在', false],
+    ['登记它的插件正在重载', true],
+  ])('私聊里敲一条指令，%s：执行一次，在等的卡照旧等着', async (_name, reloading) => {
+    const s = await setup();
+    await s.app.plugins.register(commandsPlugin, {});
+    let [up, ran] = [Promise.resolve(), 0];
+    await s.app.plugins.register(
+      definePlugin({
+        name: 'zz-registrar',
+        uses: { commands },
+        async apply(caps) {
+          await up;
+          caps.commands.use.command('go', 'go', { policy: { level: 0, confirm: false } }).action(() => void ran++);
+        },
+      }),
+    );
+    const r = s.ask(OWNER_DM);
+    await s.posted(1, OWNER_DM);
+    const back = deferred();
+    if (reloading) {
+      up = back.promise;
+      void s.app.plugins.reload('zz-registrar');
+      await settle();
+    }
+    await s.say('/go');
+    back.resolve();
+    await settle();
+    expect([ran, s.received]).toEqual([1, []]);
+    expect(r.outcome).toBeUndefined();
   });
 
   it('两张卡排着，接连两句「@她 同意」：第一句批了第一张，第二句到时下一张还没送达，不当成别的话拒掉它', async () => {

@@ -138,6 +138,10 @@ export class CommandRegistry implements CommandService {
 
   prefix = '/';
 
+  /** 入站的两样由 index.ts 接上：问发出者、回话都经网关，登记表不管 */
+  recognize!: CommandService['recognize'];
+  execute!: CommandService['execute'];
+
   constructor(
     logger: Logger,
     authority: Pick<ServiceSelection<AuthorityService>, 'present' | 'use'>,
@@ -369,9 +373,8 @@ export class CommandRegistry implements CommandService {
   }
 
   /**
-   * 首段 head 是不是已登记的指令节点（原名或 alias）：后面的词只决定往下走几级，不影响命中。
-   * 用于 inbound middleware 区分"未匹配指令"和"已命中"。
-   * 未匹配时调用方可决定走普通消息管道，而不是回显"未知指令"。
+   * 首段 head 是不是已登记的指令节点（原名或 alias）：后面的词只决定往下走几级，不影响命中。没有的当普通消息往下走，不回显「未知
+   * 指令」：那多半是错字与打字的噪音
    */
   hasMatch(head: string): boolean {
     return this.find(head) !== undefined;

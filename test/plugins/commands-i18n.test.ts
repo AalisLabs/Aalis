@@ -6,7 +6,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { gateway, INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -30,7 +30,6 @@ import { hostedApp } from '../fixtures/app.js';
 import { idleGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { phaseData } from '../fixtures/inbound-phase.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
@@ -92,8 +91,8 @@ afterEach(async () => {
 });
 
 /**
- * withI18n 为假时没有 i18n 服务，i18nService 给了就用这个替身代替 plugin-i18n；stubGateway 为真时网关是替身：入站只跑指令
- * 相位，出站原样发出、不渲染（与 plugin-commands 在网关缺席时直接发出的是同一条消息）；defaults 是全局层的语言
+ * withI18n 为假时没有 i18n 服务，i18nService 给了就用这个替身代替 plugin-i18n；stubGateway 为真时网关是替身：入站只执行指令，
+ * 出站原样发出、不渲染（与 plugin-commands 在网关缺席时直接发出的是同一条消息）；defaults 是全局层的语言
  */
 async function setup({
   withI18n = true,
@@ -135,7 +134,7 @@ async function setup({
     host.provide.use(gateway, {
       ...idleGateway,
       ingressMessage: async message => {
-        await host.hooks.use.run(INBOUND_PHASE.COMMAND, phaseData(message));
+        await host.commands.use.execute(message);
       },
       dispatchOutbound: async message => {
         await host.events.use.emit('outbound:message', message);

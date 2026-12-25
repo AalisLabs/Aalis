@@ -12,7 +12,7 @@ Gateway 是 Aalis 的运行时编排中枢，负责：
   ```
   inbound:command → inbound:trigger → inbound:flow → inbound:dispatch
   ```
-  任一相位 handler 不调用 `next()` 即「吞掉」消息，后续相位不再触发。过了 `inbound:command`，网关先把这条交给 `agent.arrive`、等它返回（群里不带来源的话在这里一到就记进聊天记录），再进 `inbound:trigger`。`inbound:trigger` 判定要不要开口并写 `triggerType`（预设了 `immediate` 的真人消息是已定为点名她的，只有指令服务的接着走会这样预设，平台适配器仍不设：不再判要不要开口，禁言期与禁言关键词照查），`inbound:flow` 按禁言、冷却、限速把关（`immediate` 穿透冷却与限速）。`inbound:dispatch` 默认动作是调用 `agent.handleMessage(message)`；agent 不在时带 `source` 的注入留到它回来再交，人说的话在宿主里还有插件在关或在起时等它一阵；`handleMessage` 交回 `'returned'` 的（agent 停下时还没进一轮），等它回来再交同一条。默认实现 plugin-gateway 对房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 `inbound:trigger` 与 `inbound:flow`（插件页「结构性放行」）。
+  每条消息每个相位只走一遍。任一相位 handler 不调用 `next()` 即「吞掉」消息，后续相位不再触发；当指令执行掉了的（见下文「指令相位」）同样到此为止。过了 `inbound:command`，网关先把这条交给 `agent.arrive`、等它返回（群里不带来源的话在这里一到就记进聊天记录），再进 `inbound:trigger`。`inbound:trigger` 判定要不要开口并写 `triggerType`（预设了 `immediate` 的真人消息是已定为点名她的，只有指令服务的接着走会这样预设，平台适配器仍不设：不再判要不要开口，禁言期与禁言关键词照查），`inbound:flow` 按禁言、冷却、限速把关（`immediate` 穿透冷却与限速）。`inbound:dispatch` 默认动作是调用 `agent.handleMessage(message)`；agent 不在时带 `source` 的注入留到它回来再交，人说的话在宿主里还有插件在关或在起时等它一阵；`handleMessage` 交回 `'returned'` 的（agent 停下时还没进一轮），等它回来再交同一条。默认实现 plugin-gateway 对房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 `inbound:trigger` 与 `inbound:flow`（插件页「结构性放行」）。
 - **出站**：提供 `dispatchOutbound()` 接口，运行 `outbound:dispatch` 钩子链；默认动作是 emit `outbound:message` 给平台 adapter。
 
 ## 关键类型
@@ -23,19 +23,26 @@ interface InboundPhaseData {
   metadata: Record<string, unknown>;
   readonly agent: AgentService | undefined;   // 每次读取时取当前的 agent 服务，不在时为 undefined
   chat?: ChatScope;   // 这条入站所在的聊天窗口；带 source 的内部注入没有
-  preceding(): Promise<boolean>;
-  unknownCommand?: boolean;
   keep(): void;
 }
 ```
 
 四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。中间件就地改消息，不换成别的对象：交给 agent 的 `arrive` 与 `handleMessage` 的都是它（一到就记下的时间戳 `recordedAt` 写在它上面，见 [message-archive](../services/message-archive.md)）；网关在指令相位里处理掉的上面标 `takenAsCommand`，处理完时还没标交接完的标上 `handedOver`（[schema-message](./schema-message.md)）。
 
-`keep` 由不往下走（不调 `next`）而这句话要留在历史里的一方在返回之前调：判下来她不回的，说话的人被封禁的。它只登记，调它的一方不写历史、也不等；这个相位没走到底的，由网关在这条入站处理结束之前经消息存档的 `archiveIncoming` 记（哪些不落档由它定，见 [message-archive](../services/message-archive.md)），走到底了的不算。记之前等同会话里更早到的都定了位置（见下文 `placed`），历史里照到达的先后：正在清消息历史的等清完，随清空放掉的与会话删过的不记；存档、会话管理在重载的等它们回来，至多 30 秒，等不到存档的不记。写不进时网关告警。判定的一方因此不用自己依赖消息存档，也不用管清空与删会话。
+`keep` 由不往下走（不调 `next`）而这句话要留在历史里的一方在返回之前调、等它兑现：判下来她不回的，说话的人被封禁的。网关经消息存档的 `archiveIncoming` 记（哪些不落档由它定，见 [message-archive](../services/message-archive.md)）：正在清消息历史的等清完，随清空放掉的与会话删过的不记；存档在重载的等它回来，至多 30 秒，落定了还没有的不记。写不进时网关告警，不拒绝。判定的一方因此不用自己依赖消息存档，也不用管清空与删会话。
 
 `chat` 由网关对没有 `source` 的入站按这个平台适配器的类型声明算一次（`chatScopeOf`），平台服务缺席时按没声明类型算（`private` 与不带类型名的按一对一，其余按多方）；带 `source` 的内部注入没有。回复策略按它的多方标记判生效范围。
 
 网关过了 `inbound:command` 把这条交给 agent 的 `arrive`：群里（有聊天窗口的会话）不带来源的话一到就记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）。之后的相位判定时，这一条与之后到的话已在聊天记录里，读聊天记录当上下文的相位按它截到这一条之前（api-memory 的 `recentBefore`）；IM 房间以外的会话里的话、带来源的注入与没记成的没有 `recordedAt`，读到的照用。这时 agent 不在、派发时它回来了的，先补交一次 `arrive` 再交。
+
+## 指令相位
+
+挂在 `inbound:command` 上的中间件只管拦截：说话的人被封禁、审批的应答，不调 `next`。走到底之后，网关问指令服务这一条是什么（[api-commands](./api-commands.md) 的 `recognize`，没有后果，可以反复问），指令与对意图确认的回复当场执行（`execute`），标上 `takenAsCommand`、不进入后续相位。中间件要分清是不是指令的，等 `next` 返回之后看 `takenAsCommand`。
+
+- **不排队的**（声明了 `immediate` 的指令、对意图确认的回复）：当场执行，不等前面的。
+- **排队的**：先等这个会话里排在它前面的都判完（交给了 agent，或被相位挡下、放掉），其中人说的都落定（所在的一轮结束；agent 停下时还没进一轮、交了回来的，等到它回来再交、答完，或回了没有 agent 服务的那句），再等 agent 那里这个会话空闲（[api-agent](./api-agent.md) 的 `idle`），之后重新问一次，在同一拍执行。期间会话删了的（[api-session-manager](./api-session-manager.md) 的 `deletedSince`；这时会话管理不在的不算）不执行。一开始等就定下它的位置：它不记进聊天记录，后到的不再等它记；后到的照常记、照常判，到它的入站处理结束之后才交给 agent。
+- **认不出的**（带指令前缀而此刻没有登记）与指令服务不在的：指令服务与指令的登记方随重载撤回登记，此刻认不出不等于没有。宿主里还有插件在关或在起（在重载，或宿主刚启动）时，每动一下再问，认出了等排在它前面的话都交给了 agent 再执行，`/stop` 因此停得下前面那句开的一轮。从头一次要等起至多 30 秒，派发时等 agent 也算在里面；都落定了还认不出的当普通的话。清空消息历史只放掉话（见下文 `clearing`），等着的指令照样执行。
+- **普通的话**：不等，当场往下走。指令执行完要接着走的（`CommandContinuation`），换成那段话往下走。
 
 ## 按会话保序交出
 
