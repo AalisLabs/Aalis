@@ -77,7 +77,7 @@ export interface MediaService {
    * - 交给它的是识图模型写的描述：wait 为真时描述还没写回这条消息，带 turn 的 processMessage 等它；关了生成描述时不等（她看到的是
    *   引用，要看用看图工具）；
    * - 看不了（看图方式不识别、识图模型用不了、看图方式是主模型而这一轮的主模型看不了）：note 是写给主模型的一行原因，写明怎么改、
-   *   去哪改，调用方接在这条输入后面交给模型、记一条 error。
+   *   去哪改，调用方随这条输入交给模型、写明是哪一条的，记一条 error；不接在它的正文后面：正文要与存进历史的相同。
    * 没有图的都不给
    */
   turnImages(msg: IncomingMessage, acceptsImages: boolean): TurnImages;

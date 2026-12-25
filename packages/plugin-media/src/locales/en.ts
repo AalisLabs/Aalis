@@ -17,7 +17,7 @@ export default defineLocale<Source>()({
   visionModeOff:
     'Off: images in this session are never recognized (not on arrival either); only references are kept, and the image-viewing tool cannot look at them',
   visionModeDescription:
-    'Who looks at the images a turn brings and the ones the image-viewing tool is asked about. Whether a model can see images depends only on the vision capability registered with the model service (reported by the endpoint or overridden per model). When the images cannot be seen, the turn still replies, the text handed to her says why and how to fix it, and the log gets an error. Can be set per session',
+    'Who looks at the images a turn brings and the ones the image-viewing tool is asked about. Whether a model can see images depends only on the vision capability registered with the model service (reported by the endpoint or overridden per model). When the images cannot be seen, the turn still replies, a separate line tells her why and how to fix it, and the log gets an error. Can be set per session',
   visionModelLabel: 'Vision model',
   visionModelDescription:
     'The model that writes descriptions when a turn she is answering or the image-viewing tool needs them. Only models registered with the model service as able to see images count; when none is chosen, the model is gone, or it is not registered as able to see images, images that need a description cannot be seen, and a failed recognition does not switch to another model. Can be set per session',

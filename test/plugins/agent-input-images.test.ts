@@ -36,7 +36,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 她这一轮的输入自己带的图：这一轮的图交原图给主模型时（看图方式自动且主模型能看图，或看图方式是主模型），进这一轮之前不等这张
 // 图的描述，原图照常交给主模型，描述识别落定后由存档补进这条聊天记录；要识图模型的描述时（主模型不能看图的自动，或看图方式是
-// 识图模型）等描述写进正文再交给她。看不了时不等，交给她的正文后面写明原因、记一条 error。语音、视频照旧等。
+// 识图模型）等描述写进正文再交给她。看不了时不等，原因另成一块系统消息、记一条 error。语音、视频照旧等。
 //
 // 真实的 agent、存档（内存记忆）与 MediaServiceImpl（识图模型与听语音的换成可卡住的替身），media 挂在输入阶段的中间件由测试宿主
 // 登记；主模型是能卡住某一次调用的替身，按用例给它看图的能力。会话是本机会话（不一到就记），各用例用不同的图片地址，避开描述缓存。
@@ -75,6 +75,10 @@ const input = (content: string, attachments: MessageAttachment[]): IncomingMessa
   content,
   attachments,
 });
+
+/** 交给主模型的、写着看不了哪几张图的那一块 */
+const unseenBlock = (request: ChatModelRequest | undefined) =>
+  request?.messages.find(m => m.role === 'system' && m.content?.startsWith('这一轮的图里有没交给你的'))?.content ?? '';
 
 /** 交给主模型的这一条输入（带 content 的那条 user 消息） */
 const userTurn = (request: ChatModelRequest | undefined, content: string) =>
@@ -258,14 +262,15 @@ describe('等描述写进正文再交给她', () => {
   });
 });
 
-describe('看不了：不等，交给她的正文写明原因，记一条 error', () => {
-  it('识图模型没选、主模型不能看图：不识别、不等，正文后面写明去哪选', async () => {
+describe('看不了：不等，另成一块写明是哪一条带的与原因，记一条 error', () => {
+  it('识图模型没选、主模型不能看图：不识别、不等，写明去哪选', async () => {
     const errors: string[] = [];
     const s = await boot({ sees: false, settings: { visionModel: undefined }, errors });
     void s.send(input('看看这个', [image('unset-1')]));
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
-    const given = userTurn(s.model.requests[0], '看看这个')?.content ?? '';
-    expect(given.split('\n').at(-1)).toMatch(/^\[附了 1 张图，看不了：没选识图模型：/);
+    const time = userTurn(s.model.requests[0], '看看这个')?.content?.match(/^\(.+?\)/)?.[0];
+    expect(unseenBlock(s.model.requests[0]).split('\n')[1]).toMatch(/\[附了 1 张图，看不了：没选识图模型：.+\]$/);
+    expect(unseenBlock(s.model.requests[0]), '与正文前面标的时间对得上').toContain(`- ${time} owner：[附了`);
     expect(s.recognition.images).toBe(0);
     expect(errors.some(e => e.includes('没选识图模型'))).toBe(true);
     // 原因只交给这一次，不进聊天记录
@@ -276,29 +281,74 @@ describe('看不了：不等，交给她的正文写明原因，记一条 error'
     const s = await boot({ sees: false, settings: { visionMode: 'main' } });
     void s.send(input('看看这个', [image('main-blind-1')]));
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
-    expect(userTurn(s.model.requests[0], '看看这个')?.content).toContain('看图方式是「主模型」');
+    expect(unseenBlock(s.model.requests[0])).toContain('看图方式是「主模型」');
   });
 
-  it('没装 media、主模型不能看图：正文写明原因，记一条 error', async () => {
+  it('没装 media、主模型不能看图：写明原因，记一条 error', async () => {
     const errors: string[] = [];
     const s = await boot({ sees: false, withMedia: false, errors });
     void s.send(input('看看这个', [image('no-media-1')]));
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
-    const given = userTurn(s.model.requests[0], '看看这个');
-    expect(given?.content).toContain(
+    expect(unseenBlock(s.model.requests[0])).toContain(
       '[附了 1 张图，看不了：这一轮的主模型没有登记看图能力，也没装识图插件；它能看图的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 vision；不能、或那里没有这一栏，就装上「多模态媒体识别」并选一个识图模型]',
     );
-    expect(given?.images).toBeUndefined();
+    expect(userTurn(s.model.requests[0], '看看这个')?.images).toBeUndefined();
     expect(errors).toHaveLength(1);
   });
 
-  it('没装 media、主模型能看图、存储里读不出这张图：不交，正文写明读不出', async () => {
+  it('没装 media、主模型能看图、存储里读不出这张图：不交，写明读不出', async () => {
     const s = await boot({ sees: true, withMedia: false });
     void s.send(input('看看这个', [image('no-media-2')]));
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
-    const given = userTurn(s.model.requests[0], '看看这个');
-    expect(given?.content).toContain('[有 1 张图读不出来，没交给你]');
-    expect(given?.images).toBeUndefined();
+    expect(unseenBlock(s.model.requests[0])).toContain('[有 1 张图读不出来，没交给你]');
+    expect(userTurn(s.model.requests[0], '看看这个')?.images).toBeUndefined();
+  });
+
+  it('一轮里几条带着看不了的图：合成一块、逐条写；途中插进来的另成一块，先前的那一块不动', async () => {
+    const s = await boot({
+      sees: false,
+      settings: { visionModel: undefined },
+      decide: (_request, n) => (n === 2 ? callTool('no_such_tool', {}, 'call-1') : { content: `回${n}` }),
+    });
+    const [first, second] = [s.model.hold(1), s.model.hold(2)];
+    void s.send(input('先说一句', []));
+    await first.entered;
+    void s.send(input('看看这个', [image('several-1')]));
+    void s.send(input('还有这两张', [image('several-2'), image('several-3')]));
+    await new Promise(r => setTimeout(r, 50));
+    first.release();
+    await second.entered;
+    void s.send(input('再看这张', [image('several-4')]));
+    await new Promise(r => setTimeout(r, 50));
+    second.release();
+    expect(await eventually(() => s.model.requests.length === 3)).toBe(true);
+
+    const blocks = (request: ChatModelRequest) =>
+      request.messages
+        .filter(m => m.role === 'system' && m.content?.startsWith('这一轮的图里有没交给你的'))
+        .map(m => [...m.content!.matchAll(/附了 (\d) 张图/g)].map(([, count]) => count).join());
+    expect(s.model.requests.map(blocks)).toEqual([[], ['1,2'], ['1,2', '1']]);
+  });
+});
+
+// 挂在这一条上的图不比：交描述与看不了时由 media 在出口剥掉，这里没有登记那个中间件
+describe('这一轮的输入发出去的那一条，与下一轮它在历史里的那一条相同（内容、角色、发送者标识）', () => {
+  it.each<[string, Parameters<typeof boot>[0]]>([
+    ['带识图模型写的描述', { sees: false }],
+    ['看不了', { sees: false, settings: { visionModel: undefined } }],
+    ['没装 media、主模型不能看图', { sees: false, withMedia: false }],
+    ['没装 media、图读不出来', { sees: true, withMedia: false }],
+  ])('%s', async (name, opts) => {
+    const s = await boot(opts);
+    s.recognition.vision.resolve();
+    await s.send(input('看看这个', [image(`same-${name}`)]));
+    await s.send(input('嗯', []));
+
+    const [now, later] = s.model.requests.map(request => {
+      const { role, content, name } = userTurn(request, '看看这个')!;
+      return { role, content, name };
+    });
+    expect(later).toEqual(now);
   });
 });
 

@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/plugin-agent、@aalis/plugin-media、@aalis/api-media：看不了、读不出的图，原因写进单独一块系统消息，每行前面写是哪一条输入带的（时间与账号），不再接在那条输入的正文后面。原先接了原因的那一条与存进历史的不一样，服务商的前缀缓存到这一条就断开；现在两份逐字相同，不在这里断。`turnImages` 交回的 `note` 按同一条写法用：随输入交给模型、写明是哪一条的，不接在正文后面。
 - @aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic、@aalis/schema-message：Ollama 上，历史之后的 system 消息（每轮的材料、代发任务、宿主通知）写成 user 的一段，首尾各一行「[系统提示]」「[系统提示结束]」，与 Claude 同一个写法。原先照 system 发：Ollama 自带的模板把它们挪到最前面，llama3.1、mistral 这几种在一轮以 system 结尾时（派出的子代理、后台任务的通知）模板不写出「轮到助手」，模型不知道轮到它回复。Claude 上这一段原先只有开头一行标签，看不出到哪里为止；没有历史的指令轮（如子代理的第一轮）里任务原先并进顶层的 system、对话里只剩一句「更早的对话不在上下文里」，现在写在对话里。群友手打的「[系统提示结束]」与「[系统提示]」一样换掉起始的字。schema-message 加 `laterSystemAsUser` 与 `isDirectiveBlock`。
 - @aalis/schema-message、@aalis/plugin-media、@aalis/plugin-adapter-onebot、@aalis/plugin-message-archive、@aalis/api-message-archive：收到的图片、语音、视频，识别的起止时刻记在存档的附件清单上（`recognition`）；合并转发从开始展开到摘要写好的起止时刻记在存档的转发上（`expansion`）。失败的、超时的也记；用了存下的描述或展开的照样记这一次的时刻，转发另标 `reused`。只进元数据，她看到的正文、消息的时间戳与界面都不变；以前的消息没有这两项。
 - @aalis/plugin-adapter-onebot：合并转发的摘要请求带会话 id 与用途「转发摘要」：用量账本里分得出是哪个会话的，会话的 token 数算上它。原先账本里只有模型与 token。

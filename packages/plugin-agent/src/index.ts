@@ -118,6 +118,7 @@ import {
   readHistory,
   stoppedNote,
   tokenPrefixLength,
+  unseenImagesNote,
 } from './helpers.js';
 import { AIM_INJECTOR, assemblePromptContributions, VOLATILE_INJECTOR } from './prompt-assembly.js';
 import { SessionQueues, type StopOptions, type Turn } from './session-queue.js';
@@ -1442,7 +1443,9 @@ class DefaultAgent implements AgentService {
             this.logRoute(message, '插入', turnId);
           }
           inputs.push(...joined);
+          const given = await this.inputMessages(joined, acceptsImages);
           const added = [joinedNote()];
+          if (given.unseen) added.push(given.unseen);
           const aims = multiParty ? this.aimsOf(joined) : null;
           if (aims) added.push(aims);
           // 读上文时已经记下的已计入这一轮开头的历史条数
@@ -1452,7 +1455,7 @@ class DefaultAgent implements AgentService {
           // 读上文时已定稿的都交给过了，因条数上限没发的也算
           const known = recordedStamps(inputs);
           const unheard = (at: number) => !known.has(at) && (at > built.readThrough || built.unsettled.has(at));
-          for (const input of joined) {
+          for (const [i, input] of joined.entries()) {
             const { recordedAt } = input.message;
             // 一到就记的会话里才有夹在中间的话。它们算上文：裁剪时随历史丢，不当作这一轮的输入
             if (recordedAt !== undefined) {
@@ -1463,7 +1466,7 @@ class DefaultAgent implements AgentService {
               }
               heardThrough = recordedAt;
             }
-            added.push(await this.inputMessage(input, acceptsImages));
+            added.push(given.messages[i]);
             count(recordedAt ?? input.archived?.timestamp);
           }
           // 贴着输入的提示按插进来的这几条另给一份，先前的不动
@@ -2263,22 +2266,40 @@ class DefaultAgent implements AgentService {
     // 由排着的真人消息开、上一轮也跑了的一轮：说明它们是那一轮进行期间到的
     if (turn.queued && turn.human) messages.push(queuedNote());
 
+    const said = await this.inputMessages(inputs, acceptsImages);
+    if (said.unseen) messages.push(said.unseen);
+
     // 多方房间里，紧贴在这一轮的输入之前逐条写明对谁说的
     const aims = multiParty ? this.aimsOf(inputs) : null;
     if (aims) messages.push(aims);
 
-    for (const input of inputs) messages.push(await this.inputMessage(input, acceptsImages));
+    messages.push(...said.messages);
 
     return { messages, historyMessages, history, readThrough, unsettled, readReply };
+  }
+
+  /** 这几条输入发给模型的写法，与说明其中哪几张图没交给它的那一块 */
+  private async inputMessages(inputs: readonly TurnInput[], acceptsImages: boolean) {
+    const messages: Message[] = [];
+    const unseen: Array<{ who: string; note: string }> = [];
+    for (const input of inputs) {
+      const { message, note } = await this.inputMessage(input, acceptsImages);
+      messages.push(message);
+      if (note) unseen.push({ who: this.labelOf(input), note });
+    }
+    return { messages, unseen: unseenImagesNote(unseen) };
   }
 
   /**
    * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；没有归档的
    * （空闲开话题的提示不落档、归档失败）按同一份拼法自己拼（api-message-archive 的 incomingContent）。时间戳取会话历史里记着这条的那一条的（收到它的时刻）：归档交回的那一条，归档出错时一到就
-   * 记下的那一条；两样都没有的不带（followUp 的 history 只收出自存档的），时间标注取此刻。跨年后标注带上年份。带图的挂上它自己的图。空闲
-   * 开话题的提示以 system 交出
+   * 记下的那一条；两样都没有的不带（followUp 的 history 只收出自存档的），时间标注取此刻。跨年后标注带上年份。带图的挂上它自己的图，
+   * 没交给模型的图由 note 写明原因。空闲开话题的提示以 system 交出
    */
-  private async inputMessage({ message, archived }: TurnInput, acceptsImages: boolean): Promise<Message> {
+  private async inputMessage(
+    { message, archived }: TurnInput,
+    acceptsImages: boolean,
+  ): Promise<{ message: Message; note?: string }> {
     const body = archived?.content ?? incomingContent(message, this.speakerDeps());
     const at = archived?.timestamp ?? message.recordedAt;
     const content = modelContent(
@@ -2287,7 +2308,7 @@ class DefaultAgent implements AgentService {
     );
     // 空闲提示是宿主写给模型的指令，不是谁的发言：标成本轮的指令块，锚位与裁剪都按它认
     if (message.triggerType === 'idle') {
-      return { role: 'system', content, metadata: { injector: WellKnownKinds.IdlePrompt } };
+      return { message: { role: 'system', content, metadata: { injector: WellKnownKinds.IdlePrompt } } };
     }
     const userMessage: Message = {
       role: 'user',
@@ -2296,8 +2317,8 @@ class DefaultAgent implements AgentService {
       timestamp: at,
     };
 
-    // 多模态：把 attachments 中的 image 项传递给 LLM（视觉模型多模态字段）。这一轮看不了的图，原因接在正文后面另起一行、记一条
-    // error（只交给这一次，不进归档）
+    // 多模态：把 attachments 中的 image 项传递给 LLM（视觉模型多模态字段）。这一轮看不了的图，原因只交给这一次、不进归档，记一条
+    // error
     const imageAtts = message.attachments?.filter(a => a.kind === 'image') ?? [];
     let note: string | undefined;
     if (imageAtts.length > 0) {
@@ -2324,11 +2345,8 @@ class DefaultAgent implements AgentService {
         note = toSource(t('imagesUnviewable', { count: imageAtts.length }));
       }
     }
-    if (note) {
-      this.logger.error(`这一轮的图看不了${arrivalTag(message)} session=${message.sessionId}：${note}`);
-      userMessage.content = `${content}\n${note}`;
-    }
-    return userMessage;
+    if (note) this.logger.error(`这一轮的图看不了${arrivalTag(message)} session=${message.sessionId}：${note}`);
+    return { message: userMessage, note };
   }
 
   /** 一条输入的说话人：与存档的发送者前缀同一条规则（api-message-archive 的 speakerOf） */
@@ -2349,19 +2367,25 @@ class DefaultAgent implements AgentService {
     return getSenderLabel(speaker?.nickname, speaker?.userId);
   }
 
+  /** 说明里指一条输入的写法：正文前面标的时间与发送者账号（见 inputMessage） */
+  private labelOf({ message, archived }: TurnInput): string {
+    const now = Date.now();
+    const time = `(${formatTimeLabel(archived?.timestamp ?? message.recordedAt ?? now, now)})`;
+    const account = this.speakerOf(message)?.userId;
+    return account ? `${time} ${account}` : time;
+  }
+
   /**
-   * 几条输入各是对谁说的（见 aimOf）：按正文前面标的时间与发送者账号（见 inputMessage）逐条列出，群友自己设的名字不进系统消息。
+   * 几条输入各是对谁说的（见 aimOf）：按 labelOf 的写法逐条列出，群友自己设的名字不进系统消息。
    * 从别的平台发进房间的（owner 从 WebUI 往群里发）群里的人看不到，是对她说的；带来源的注入不是谁说的话，不列
    */
   private aimsOf(inputs: readonly TurnInput[]): Message | null {
-    const now = Date.now();
     return aimGuidance(
-      inputs.flatMap(({ message, archived }) => {
+      inputs.flatMap(input => {
+        const { message } = input;
         if (message.source) return [];
-        const time = `(${formatTimeLabel(archived?.timestamp ?? message.recordedAt ?? now, now)})`;
-        const account = this.speakerOf(message)?.userId;
         return {
-          who: account ? `${time} ${account}` : time,
+          who: this.labelOf(input),
           aim: fromElsewhere(message, this.caps.sessionManager) ? 'you' : aimOf(message),
         };
       }),

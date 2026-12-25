@@ -126,6 +126,22 @@ export function joinedNote(): Message {
 }
 
 /**
+ * 这几条输入带的图里没交给模型的（看不了、读不出），逐条写明是哪一条带的、原因。不接在那一条的正文后面：它要与存进历史的那一条
+ * 相同，下一轮发给模型的开头才接得上这一轮的。没有要写的为 null
+ */
+export function unseenImagesNote(inputs: readonly { who: string; note: string }[]): Message | null {
+  if (inputs.length === 0) return null;
+  return {
+    role: 'system',
+    content: [
+      '这一轮的图里有没交给你的（按时间与发送者标注认是哪一条带的）：',
+      ...inputs.map(({ who, note }) => `- ${who}：${note}`),
+    ].join('\n'),
+    metadata: { injector: 'system-other' },
+  };
+}
+
+/**
  * 停下标记（schema-message 的 TurnStopped）：落进会话历史，让下一轮的模型知道上面这一轮没答完就停了。who 是停下的人的称呼，
  * 没有具体的人时不给。末句不叫她接着做，接不接看之后的消息
  */

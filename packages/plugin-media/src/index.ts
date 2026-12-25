@@ -381,7 +381,7 @@ function run(caps: Caps): void {
 
   // 出口形态变换：agent 组装完成后、发出之前，按这个会话的看图方式决定带图的 user 消息的 images[]
   // 交给主模型什么——这一轮交原图时规范化形态并把动图抽帧（见 service.transformModelImages），别的清空（交描述的结果已在
-  // 正文文字里，看不了的原因由 agent 接在正文后面）。看图方式按 agent 交来的 data.acceptsImages（这一轮的主模型能不能看图）
+  // 正文文字里，看不了的原因由 agent 另成一块写明）。看图方式按 agent 交来的 data.acceptsImages（这一轮的主模型能不能看图）
   // 定。放中间件而非改 api-media 契约或 plugin-agent——形态知识整体留在本插件内。带图的 user 消息只有这一轮的
   // 输入（agent 只给这一轮的输入挂图，历史消息不带图），每条都变换（插进来的输入各带各的图），
   // 不触碰前缀缓存；dryRun 估算轮跳过（抽帧昂贵且该轮不真正发请求）。

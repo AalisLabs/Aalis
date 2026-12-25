@@ -43,7 +43,7 @@ export interface MediaService {
 - **识图模型**：前台用。前台是她要回、交给她之前要等描述的那一轮：带 `options.turn` 的 `processMessage`、看图工具、不带 `background` 的 `describeImage`。
 - **后台识图模型**（留空跟随识图模型）：后台用。后台是一到就开始的识别、判定与归档等它的那一次、她发出的图补描述、转发里的图与视频的画面：不带 `options.turn` 的 `processMessage`、带 `background` 的 `describeImage`、`describeVideo`。提供者另有后台识图的开关（默认开），关着时后台的图只落盘写引用。
 - **能不能看图只看能力标记**：模型服务里登记了看图能力（端点报告，或单模型能力覆盖 `modelCapabilities` 里写了 `vision`）的才算能看，不按模型名猜。识图模型没选、不在模型服务里、没登记看图能力都算用不了；用不了不按优先级另挑，识别运行失败也不换别的模型。
-- **看不了时**（看图方式是不识别；看图方式是主模型而这一轮的主模型没登记看图能力；要识图模型描述而识图模型用不了）：这一轮照常回话。`turnImages` 交回写给主模型的一行原因（`[附了 N 张图，看不了：<原因>]`，原因写明怎么改、去哪改），agent 把它另起一行接在这条输入后面交给模型、记一条 error，不进聊天记录；前台识别失败的图描述位写「获取或识别失败（<原因>），内容未知」，提供者记一条 error。后台的模型用不了只记一条告警（同一原因记一次），图只落盘写引用；后台尝试识别后失败或超时，描述位写入[失败说明](#_7-边界与注意事项)，提供者记一条告警。
+- **看不了时**（看图方式是不识别；看图方式是主模型而这一轮的主模型没登记看图能力；要识图模型描述而识图模型用不了）：这一轮照常回话。`turnImages` 交回写给主模型的一行原因（`[附了 N 张图，看不了：<原因>]`，原因写明怎么改、去哪改），agent 把这一轮的几行合成一块系统消息交给模型，每行前面写是哪一条输入带的（时间与账号），记一条 error，不进聊天记录；这条输入的正文不动，与存进历史的相同；前台识别失败的图描述位写「获取或识别失败（<原因>），内容未知」，提供者记一条 error。后台的模型用不了只记一条告警（同一原因记一次），图只落盘写引用；后台尝试识别后失败或超时，描述位写入[失败说明](#_7-边界与注意事项)，提供者记一条告警。
 - **关了生成描述**（`vision.recognizeOnArrival`）：不生成也不存描述，图只落盘写引用。交原图的照样交原图；要识图模型描述的那一轮不等（`turnImages` 不给 `wait`），她看到的是引用，要看用看图工具。
 - **后台识图、语音和视频**共用 `recognitionTimeoutMs`（默认 60 秒），从 `processMessage` 开始处理消息时算起。当前回合需要识图时，前台复用同一模型的后台识图。若模型不同或后台未识图，前台从开始识图时单独计时。前台把描述写回当前回合的消息，后台随后写回时不会覆盖它。服务按模型分别缓存描述。
 
@@ -200,7 +200,7 @@ interface AttachmentScopeDeps {
 | `plugin-image-sender` | `media.use.describeImage(url, { detailLevel: 'casual' })` | 给候选图打描述以挑图 |
 | `plugin-adapter-onebot` | `media.use.lookupDescription(url, sessionId)`、`describeImage(ref, { background: true, sessionId })`、`describeVideo(ref, { sessionId })`、`transcribe`、`recognitionTimeoutMs` | 引用消息里的图只复用缓存、不触发识别；合并转发里的媒体先存成这个会话的附件，再按后台识别，渲染时带引用；转发里的媒体识别一次展开共用 `recognitionTimeoutMs`，到时没识别完的按识别失败处理 |
 | `plugin-message-archive` | `media.present` → `media.use` | 一到就记下一条入站之后开始识别它的附件（不等）；归档入站时对同一条消息（同一个对象或它的展开拷贝）调 `processMessage`（命中一到就开始的那一次，没开始的从这里开始），不等它，落定之后补上描述；补记漏掉的入站写进历史之后，在后台对带附件的逐条调 `processMessage`（不论哪个会话，一条落定了才开始下一条），落定之后补上描述；她发出的网址图片与视频记进历史之后，在后台调 `describeImage`（带 `background` 与会话）/ `describeVideo`（带会话）补描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）；`uses optional:['media']` |
-| `plugin-agent` | `media.present` → `media.use.turnImages(msg, acceptsImages)`、`processMessage(msg, options?)` | 探测 media 是否在场：在场时当轮图片原样透传（交不交、什么形态由 media 的 `agent:llm:before` 中间件按看图方式定），缺席时自行兜底；开轮这一批里 `turnImages` 说要等的，归档之前带 `options.turn`（这一轮的回合 id 与主模型能不能看图）等描述写回；插进这一轮的只取不用等的，不在插入点等；看不了的把 `note` 接在交给模型的正文后面、记一条 error。这一轮要等的识别由 media 报成这一轮里的一步 |
+| `plugin-agent` | `media.present` → `media.use.turnImages(msg, acceptsImages)`、`processMessage(msg, options?)` | 探测 media 是否在场：在场时当轮图片原样透传（交不交、什么形态由 media 的 `agent:llm:before` 中间件按看图方式定），缺席时自行兜底；开轮这一批里 `turnImages` 说要等的，归档之前带 `options.turn`（这一轮的回合 id 与主模型能不能看图）等描述写回；插进这一轮的只取不用等的，不在插入点等；看不了的把 `note` 写进另一块系统消息交给模型、记一条 error。这一轮要等的识别由 media 报成这一轮里的一步 |
 
 ---
 
