@@ -217,14 +217,7 @@ async function setup({
     );
   };
 
-  const recreate = async (gate: ReturnType<typeof holdStep>, id: string, status: 'waiting' | 'archived') => {
-    await sm.deleteSession(id);
-    const fresh = await sm.ensureSession(id, { status });
-    gate.release();
-    return fresh;
-  };
-
-  return { app, host, store, sm, files, disk, warns, turn, recreate, server: () => host.sessionProtocol.use };
+  return { app, host, store, sm, files, disk, warns, turn, server: () => host.sessionProtocol.use };
 }
 
 describe('握手', () => {
@@ -1195,99 +1188,6 @@ describe('建、改名、归档、删除与批量', () => {
       const err = await c.fail(method, { sessionId: root.id, title: 'x' });
       expect(err.data?.code, method).toBe('not-found');
     }
-  });
-
-  it('单个和批量归档与恢复按受理顺序执行完一整棵树，父子状态一致', async () => {
-    const { server, sm } = await setup();
-    const root = await sm.createSession({ status: 'completed' });
-    const child = await sm.createChildSession(root.id, { status: 'error' });
-    const c = client(server());
-    await c.init();
-    const params = { sessionId: root.id };
-    const archive = () => c.call('session/archive', params);
-    const restore = () => c.call('session/unarchive', params);
-    const batch = () => c.call('session/batch', { op: 'archive', ids: [root.id] });
-    const statuses = () => [root, child].map(s => sm.getSession(s.id)?.status);
-    await Promise.all([archive(), restore()]);
-    expect(statuses()).toEqual(['completed', 'completed']);
-    const missing = c.fail('session/archive', { sessionId: 'missing' });
-    await Promise.all([batch(), restore()]);
-    expect((await missing).data?.code).toBe('not-found');
-    expect(statuses()).toEqual(['completed', 'completed']);
-    await archive();
-    await Promise.all([restore(), archive()]);
-    expect(statuses()).toEqual(['archived', 'archived']);
-  });
-
-  it.each(['delete', 'archive'] as const)('批量 %s 跳过等待期间按同一 ID 补建的会话', async op => {
-    const { server, sm, host, recreate } = await setup();
-    const first = await sm.createSession();
-    const { id } = await sm.ensureSession('fixed');
-    const c = client(server());
-    await c.init();
-    const gate = holdStep();
-    host.events.use.on('session:deleted', key => (key === first.id ? gate.wait() : undefined));
-    host.events.use.on('session:updated', info => (info === first ? gate.wait() : undefined));
-    const batch = c.call('session/batch', { op, ids: [first.id, id] });
-    await gate.entered;
-    const fresh = await recreate(gate, id, 'waiting');
-    expect((await batch).failed).toEqual([]);
-    expect(sm.getSession(id)).toBe(fresh);
-    expect(fresh.status).toBe('waiting');
-  });
-
-  it('排队的归档和恢复在目标补建后都回 not-found，不改新记录', async () => {
-    const { server, sm, host, recreate } = await setup();
-    const first = await sm.createSession();
-    const { id: sessionId } = await sm.ensureSession('fixed');
-    const c = client(server());
-    await c.init();
-    const gate = holdStep();
-    host.events.use.on('session:updated', info => (info === first ? gate.wait() : undefined));
-    const busy = c.call('session/archive', { sessionId: first.id });
-    await gate.entered;
-    const archive = c.fail('session/archive', { sessionId });
-    const restore = c.fail('session/unarchive', { sessionId });
-    const fresh = await recreate(gate, sessionId, 'waiting');
-    await busy;
-    expect((await Promise.all([archive, restore])).map(err => err.data?.code)).toEqual(['not-found', 'not-found']);
-    expect(fresh.status).toBe('waiting');
-  });
-
-  it('归档等子会话更新时父会话被补建，不归档新父会话', async () => {
-    const { server, sm, host, recreate } = await setup();
-    const { id: sessionId } = await sm.ensureSession('fixed');
-    const child = await sm.createChildSession(sessionId);
-    const c = client(server());
-    await c.init();
-    const gate = holdStep();
-    host.events.use.on('session:updated', info => (info === child ? gate.wait() : undefined));
-    const pending = c.fail('session/archive', { sessionId });
-    await gate.entered;
-    const fresh = await recreate(gate, sessionId, 'waiting');
-    expect((await pending).data?.code).toBe('not-found');
-    expect(fresh.status).toBe('waiting');
-  });
-
-  it.each(['archive', 'unarchive'] as const)('%s 等第一个子会话更新时，跳过同 ID 补建的下一条', async op => {
-    const status = op === 'archive' ? 'waiting' : 'archived';
-    const fields = { status, children: [], createdAt: 1, updatedAt: 1 };
-    const { server, host, recreate } = await setup({
-      stored: {
-        root: { ...fields, id: 'root', children: ['first', 'second'] },
-        first: { ...fields, id: 'first', parentId: 'root' },
-        second: { ...fields, id: 'second', parentId: 'root' },
-      },
-    });
-    const c = client(server());
-    await c.init();
-    const gate = holdStep();
-    host.events.use.on('session:updated', info => (info.id === 'first' ? gate.wait() : undefined));
-    const pending = c.call(`session/${op}`, { sessionId: 'root' });
-    await gate.entered;
-    const fresh = await recreate(gate, 'second', status);
-    await pending;
-    expect(fresh.status).toBe(status);
   });
 
   it('批量归档一百个会话，全部进入归档状态且没有失败项', async () => {

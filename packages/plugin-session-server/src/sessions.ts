@@ -439,32 +439,21 @@ export function createSessions(deps: SessionDeps) {
     };
   }
 
-  /** 单个和批量的归档、恢复共用队尾，整次请求做完才轮到下一次。错误由各自的请求交回。 */
-  let archiving = Promise.resolve();
-  function inArchiveOrder(run: () => Promise<void>) {
-    const result = archiving.then(run);
-    archiving = result.catch(() => {});
-    return result;
+  /** 归档、恢复会话连同子会话：归档先子后父，恢复（回到最后一轮收尾后的状态）先父后子 */
+  async function setArchived(id: string, archived: boolean): Promise<void> {
+    const session = sm.getSession(id);
+    if (!session) return;
+    if (!archived && session.status === 'archived') await sm.updateSession(id, { status: 'completed' });
+    for (const child of [...session.children]) await setArchived(child, archived);
+    if (archived && session.status !== 'archived') await sm.updateSession(id, { status: 'archived' });
   }
 
-  /** 归档先子后父，恢复先父后子。等一条更新时其他记录可能被删掉或补建。 */
-  async function setArchived(session: SessionInfo, archived: boolean): Promise<void> {
-    const children = session.children.map(id => sm.getSession(id));
-    if (!archived && session.status === 'archived') await sm.updateSession(session.id, { status: 'completed' });
-    for (const child of children) {
-      if (child && sm.getSession(child.id) === child) await setArchived(child, archived);
-    }
-    if (archived && requireSession(session.id, session).status !== 'archived')
-      await sm.updateSession(session.id, { status: 'archived' });
-  }
-
-  function archiveHandler(archived: boolean): MethodHandlers['session/archive'] {
-    return async ({ sessionId }) => {
-      const session = requireSession(sessionId);
-      await inArchiveOrder(() => setArchived(requireSession(sessionId, session), archived));
+  const archiveHandler =
+    (archived: boolean): MethodHandlers['session/archive'] =>
+    async ({ sessionId }) => {
+      await setArchived(requireSession(sessionId).id, archived);
       return {};
     };
-  }
 
   /**
    * 会话按哪个入口平台选平台档（只对没有出生平台的会话起作用）：子会话按根会话取，接管根会话 id 的平台适配器，没有时取这条
@@ -600,25 +589,16 @@ export function createSessions(deps: SessionDeps) {
     },
     'session/batch': async ({ op, ids }) => {
       const failed: SessionMethodResult<'session/batch'>['failed'] = [];
-      const present: SessionInfo[] = [];
-      for (const id of ids) {
-        const session = sm.getSession(id);
-        if (session) present.push(session);
-        else failed.push({ sessionId: id, message: t('noSession', { id }) });
-      }
-      const run = async () => {
-        for (const session of present) {
-          const { id } = session;
-          // 受理后消失的记录（含随父会话删除的）跳过，同 ID 补建的也不动。
-          if (sm.getSession(id) !== session) continue;
-          try {
-            await (op === 'archive' ? setArchived(session, true) : sm.deleteSession(id));
-          } catch (err) {
-            failed.push({ sessionId: id, message: textOf(err) });
-          }
+      // 只有开始前就不存在的算失败：删父会话时一并删掉的子会话不算
+      const present = ids.filter(id => sm.getSession(id) !== undefined);
+      for (const id of ids) if (!present.includes(id)) failed.push({ sessionId: id, message: t('noSession', { id }) });
+      for (const id of present) {
+        try {
+          await (op === 'archive' ? setArchived(id, true) : sm.deleteSession(id));
+        } catch (err) {
+          failed.push({ sessionId: id, message: textOf(err) });
         }
-      };
-      await (op === 'archive' ? inArchiveOrder(run) : run());
+      }
       return { failed };
     },
     'sessions/holdings': params => {
