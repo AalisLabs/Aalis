@@ -68,7 +68,7 @@ interface Decl {
   seat: string;
   /** 只指这一层的写法：名字加按声明者算的 hash（见 Command.alias） */
   alias: string;
-  /** 撤回登记时 abort：交给执行守卫的 signal，在等的确认随之作废，守卫放行了的也不再调这一层的处理函数 */
+  /** 撤回登记时 abort：交给执行守卫的 signal，之后回的确认不算，守卫放行了的也不再调这一层的处理函数 */
   withdrawn: AbortController;
 }
 
@@ -112,7 +112,7 @@ export interface ExecutionInput {
   skipConfirm?: boolean;
   /**
    * 向发出者本人核对意图：调用方能在同一会话里当面问到发出者（人亲手输入的消息）时提供，resolve true 为确认。
-   * 原样交给执行守卫（ExecutionGuardContext.confirmIntent，守卫交来的 signal 断开时在等的确认作废）；需要确认的指令没有它就按拒绝处理
+   * 原样交给执行守卫（ExecutionGuardContext.confirmIntent，守卫交来的 signal 断开之后回的不算确认）；需要确认的指令没有它就按拒绝处理
    */
   confirmIntent?: (signal?: AbortSignal) => Promise<boolean>;
 }
@@ -395,7 +395,7 @@ export class CommandRegistry implements CommandService {
   /**
    * 执行一条指令，回复不渲染：文字对象原样交出，入站相位把它交给网关按会话的语言渲染；帮助（裸敲分组、-h）是按调用者所在
    * 会话的语言渲染好的字符串。confirm 交给处理函数（argv.session.confirm），能当面问到发出者的调用方才给；处理函数问时，注册表把跑的
-   * 这一层的撤回登记作为 signal 一并交给它，约定同 confirmIntent 的 signal：断开时在等的那一问作废、按取消，交来时已断开的不问
+   * 这一层的撤回登记作为 signal 一并交给它，约定同 confirmIntent 的 signal：断开之后回的不算确认
    */
   async run(
     name: string,
@@ -431,8 +431,8 @@ export class CommandRegistry implements CommandService {
     const parsed = this.parseArgs(cmd, words, from === undefined ? undefined : line.slice(from), input);
     if (typeof parsed === 'string' || isTextRef(parsed)) return parsed;
 
-    // signal 是跑的这一层的撤回登记（登记它的插件停用、重载）：守卫收到它，等发出者确认期间撤回的，在等的确认随之作废；守卫放行之后
-    // 才撤回的同样不调处理函数，它是已关闭那次激活的闭包，同名的新登记也不接手。处理函数执行到一半问发出者的那一问同样随它作废
+    // signal 是跑的这一层的撤回登记（登记它的插件停用、重载）：守卫收到它，等发出者确认期间撤回的，回了确认也不算；守卫放行之后
+    // 才撤回的同样不调处理函数，它是已关闭那次激活的闭包，同名的新登记也不接手。处理函数执行到一半问发出者的那一问同样
     const { signal } = layer.withdrawn;
     if (this._guard) {
       const verdict = await this._guard({

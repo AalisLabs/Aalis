@@ -194,62 +194,39 @@ function registerCommands({
   // 时限内不回也取消。问的是「确定要这么做吗」，不是 owner 审批：非 owner 的发出者本人确认即可。
   const INTENT_TIMEOUT_MS = 30_000;
   const YES = /^\s*(?:y|yes)\s*$/i;
-  /** 等回复的意图确认：键是会话与发出者；settle 结算，done 在问它的那次调用把回复发出之后兑现，askedAt 是问出的时刻 */
-  const intents = new Map<string, { settle: (confirmed: boolean) => void; done: Promise<void>; askedAt: number }>();
-  /**
-   * 问过的一问按取消结算了、还没把回复发完的调用（兑现 done 时移出）：关闭时等它们。取消可以先于本插件关闭，这时它已不在
-   * intents 里：停机时先关的权限插件、撤回登记的那一层交来的信号断开，在等的这一问先一步作废
-   */
-  const cancelled = new Set<Promise<void>>();
+  /** 等回复的意图确认：键是会话与发出者；settle 结算，askedAt 是问出的时刻 */
+  const intents = new Map<string, { settle: (confirmed: boolean) => void; askedAt: number }>();
   const intentKey = (m: IncomingMessage) => `${m.sessionId}\n${m.platform}\n${m.userId}`;
 
   /**
-   * 向这条消息的发出者问 question，之后接上怎么回与时限；done 是问它的那次调用发完回复。同一个人在同一会话里前一问还在等（几条
-   * 不排队的指令接连在问）时，前一问先按取消结算，与时限到了一样：他的下一条回复只算最后问的这一问，表里也只留它。给了 signal
-   * 的（执行守卫交来的），它断开时同样按取消结算，交来时已断开的不问
+   * 向这条消息的发出者问 question，之后接上怎么回与时限。同一个人在同一会话里前一问还在等（几条不排队的指令接连在问）时，前一问先按
+   * 取消结算，与时限到了一样：他的下一条回复只算最后问的这一问，表里也只留它。给了 signal 的（执行守卫交来的），问到之后它已断开就
+   * 不算确认
    */
-  function askIntent(
-    message: IncomingMessage,
-    done: Promise<void>,
-  ): (question: string | TextRef, signal?: AbortSignal) => Promise<boolean> {
+  function askIntent(message: IncomingMessage): (question: string | TextRef, signal?: AbortSignal) => Promise<boolean> {
     return (question, signal) =>
       new Promise<boolean>(resolve => {
-        if (signal?.aborted) {
-          resolve(false);
-          return;
-        }
         const key = intentKey(message);
         intents.get(key)?.settle(false);
         const entry = {
           settle: (confirmed: boolean) => {
             clearTimeout(timer);
-            signal?.removeEventListener('abort', cancel);
             if (intents.get(key) === entry) intents.delete(key);
-            if (!confirmed) {
-              cancelled.add(done);
-              void done.then(() => cancelled.delete(done));
-            }
-            resolve(confirmed);
+            resolve(confirmed && !signal?.aborted);
           },
-          done,
           askedAt: Date.now(),
         };
-        const cancel = () => entry.settle(false);
-        const timer = setTimeout(cancel, INTENT_TIMEOUT_MS);
+        const timer = setTimeout(() => entry.settle(false), INTENT_TIMEOUT_MS);
         timer.unref?.();
-        signal?.addEventListener('abort', cancel, { once: true });
         intents.set(key, entry);
         void reply(message, t('confirmIntent', { question, seconds: INTENT_TIMEOUT_MS / 1000 }));
       });
   }
 
-  // 停用（含重载）、停机时等待中的确认按取消结算：新实例不认得它们，留到时限只会在关完之后才回「已取消」。结算时本插件的指令服务
-  // 已撤，正在等确认的那几次调用照常往下走；等它们与先前已按取消结算、还没发完回复的调用把回复发完才算关完，网关（必需，
-  // 等本插件关完才关）这时还在，回复照样过出站链。只等这几次：别的在跑的指令（如触发这次停机的 /shutdown、确认过的）不等
-  lifecycle.use.onDispose(async () => {
+  // 停用（含重载）、停机时等待中的确认按取消结算：新实例不认得它们，留到时限只会在关完之后才回「已取消」
+  lifecycle.use.onDispose(() => {
     for (const { settle } of [...intents.values()]) settle(false);
-    await Promise.all(cancelled);
-  }, '取消等待中的意图确认，等按取消结算的调用发完回复');
+  }, '取消等待中的意图确认');
 
   /** 这一条是在回哪一个等着的意图确认：问出之前收到的不算 */
   const answered = (message: IncomingMessage) => {
@@ -277,12 +254,8 @@ function registerCommands({
     const parsed = parse(message)!;
     const queued = !registry.immediate(parsed.name, parsed.args);
     const injected = message.source !== undefined;
-    // 人亲手输入的消息才问得到发出者；这次调用发完回复（或出错）时兑现 done
-    let finish = () => {};
-    const done = new Promise<void>(resolve => {
-      finish = resolve;
-    });
-    const confirm = !injected && message.userId !== undefined ? askIntent(message, done) : undefined;
+    // 人亲手输入的消息才问得到发出者
+    const confirm = !injected && message.userId !== undefined ? askIntent(message) : undefined;
 
     let result: Awaited<ReturnType<CommandRegistry['run']>>;
     try {
@@ -316,8 +289,6 @@ function registerCommands({
     } catch (err) {
       logger.use.warn(`指令执行失败: ${err}`);
       return true;
-    } finally {
-      finish();
     }
     if (!continues(result)) return true;
     // 排队的这一条等前面的时已经在会话的先后里定了位置、不记进聊天记录：再往下走，它之后到的话会先于它记下

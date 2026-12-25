@@ -122,12 +122,12 @@ export interface ExecutionGuardContext {
   inbound?: InboundTurn;
   /**
    * 向发出者本人核对意图（指令用）：调用方能在同一会话里当面问到发出者时提供，resolve true 为发出者确认。
-   * 需要确认的指令没有它（定时任务、工作流注入的指令）就无从确认，按拒绝处理。守卫交来的 signal 断开时，在等的确认作废、resolve
-   * false，之后发出者的回复不算这一问的；交来时已断开的不问，当即 resolve false
+   * 需要确认的指令没有它（定时任务、工作流注入的指令）就无从确认，按拒绝处理。守卫交来的 signal 断开之后，发出者回了
+   * 确认也 resolve false
    */
   confirmIntent?: (signal?: AbortSignal) => Promise<boolean>;
   /**
-   * 调用方的中止信号（回合中止、工具与指令撤回登记等）：守卫等审批期间断开，审批即撤销；等发出者确认期间断开，在等的确认作废
+   * 调用方的中止信号（回合中止、工具与指令撤回登记等）：守卫等审批期间断开，审批即撤销；等发出者确认期间断开，回了确认也不算
    *（交给 confirmIntent 的 signal 随它断开）
    */
   signal?: AbortSignal;
