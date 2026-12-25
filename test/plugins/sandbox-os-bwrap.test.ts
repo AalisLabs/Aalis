@@ -20,7 +20,7 @@ import {
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExecResult, SpawnHandle } from '../../packages/api-process/src/index.js';
 import { REACH_CREDENTIAL, type ReachCredential, type SandboxPolicy } from '../../packages/api-reach/src/index.js';
 import type { SandboxCommand, SandboxService } from '../../packages/api-sandbox/src/index.js';
@@ -29,7 +29,7 @@ import type { LifecycleCap, Provide } from '../../packages/core/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import sandboxOs from '../../packages/plugin-sandbox-os/src/index.js';
 import { trial } from '../../packages/plugin-sandbox-os/src/linux.js';
-import type { Named } from '../../packages/plugin-sandbox-os/src/scan.js';
+import { type Named, namedIn } from '../../packages/plugin-sandbox-os/src/scan.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { deepTree } from '../helpers/deep-tree.js';
 import { bwrapRuns } from '../helpers/os-sandbox.js';
@@ -44,7 +44,8 @@ import { alive } from '../helpers/processes.js';
 // - 命令留在后台的进程随命令结束停下；网络一律隔开，联网时只经转发连得上公网代理的端口。
 // ════════════════════════════════════════════════════════════
 
-// 每条用例都新起一个插件。命令的 PATH 带出来的 /usr 找一遍要两秒，里面没有用例要找的，只找一次
+// 每条用例都新起一个插件。命令的 PATH 带出来的 /usr 找一遍要两秒，里面没有用例要找的，只在最前面找一次：/usr 里有几百万项的机器上要一分钟，
+// 不算在哪一条用例的时限里
 let usr: Promise<Named[]> | undefined;
 vi.mock('../../packages/plugin-sandbox-os/src/scan.js', async original => {
   const scan = await original<typeof import('../../packages/plugin-sandbox-os/src/scan.js')>();
@@ -55,6 +56,9 @@ vi.mock('../../packages/plugin-sandbox-os/src/scan.js', async original => {
   };
   return { ...scan, namedIn };
 });
+beforeAll(async () => {
+  if (bwrapRuns) await namedIn('/usr', () => false);
+}, 180_000);
 
 const NODE = process.execPath;
 /** 沙箱自己的 /dev 里有的设备 */

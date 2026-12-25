@@ -59,12 +59,14 @@ jobs:
         run: pnpm exec puppeteer browsers install chrome
 
       # 绘图测试要 ffmpeg；页面布局测试要页面字体表里的 Noto Sans CJK；
-      # 沙箱测试要 bubblewrap，起不来就报错，不跳过；Ubuntu 23.10 起 AppArmor 不许非特权用户命名空间，它与 Chrome 的沙箱都起不来
+      # 沙箱测试要 bubblewrap，起不来就报错，不跳过；Ubuntu 23.10 起 AppArmor 不许非特权用户命名空间，它与 Chrome 的沙箱都起不来。
+      # 26.04 另给 bubblewrap 带了一份规则，沙箱里的命令一律拿不到特权：有用例要在沙箱里再开命名空间、试着拆掉盖住的，撤掉它才试得到
       - name: System dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-cjk bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
 
       - name: Build (produce dist for runtime imports)
         run: pnpm -r build
