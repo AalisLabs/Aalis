@@ -886,8 +886,8 @@ function runAdapter(caps: Caps): void {
     state.selfTinyId = undefined;
   }
   const accountGroupKey = (selfId: string, groupId: string) => `${selfId}:${groupId}`;
-  /** 正在对好友显示「正在输入」的私聊窗口 → 停下它的开关（见「私聊里生成回复期间显示正在输入」） */
-  const typingSessions = new Map<string, AbortController>();
+  /** 正在对好友显示「正在输入」的私聊窗口 → 在显示的那一轮；去掉就停（见「私聊里生成回复期间显示正在输入」） */
+  const typingIn = new Map<string, symbol>();
   /**
    * 机器人自身近期发出消息记录，支撑 adapter.getSentMessages() / 撤回自己发的消息。按账号与聊天窗口（roomKey）记、不按会话：那里的
    * 会话删掉、另建之后照样撤得回删除之前发的
@@ -1445,7 +1445,7 @@ function runAdapter(caps: Caps): void {
   }
 
   function startSending(address: RoomAddress) {
-    if (address.type === 'private') typingSessions.get(roomKey(address))?.abort();
+    typingIn.delete(roomKey(address));
     return connectionAs(address.selfId);
   }
 
@@ -3113,47 +3113,33 @@ function runAdapter(caps: Caps): void {
 
   // 这一轮的会话是本实例账号的私聊时，这一轮里（agent:turn:before 的 next 就是这一轮的全部）对那位好友显示「正在输入」
   // （set_input_status，event_type 1 是正在输入）：实现端显示一次只亮约 2 秒，回执到了隔 TYPING_INTERVAL 再发一次。不等它，
-  // 这一轮照常往下走。停在四处：这一轮结束；同一窗口另一轮开始显示（一个窗口同时只亮一份：前一轮还没收尾时会话删了、对方再发
-  // 消息开了新一轮，前一轮的就此停下）；给这个窗口发出消息（startSending）；实现端回失败或没回执（只记 debug，下一轮照样发），
-  // 回「不支持」的这条连接之后不再发。群聊不显示，这一轮开始时连接不能以这个账号做动作（见 connectionAs）的也不显示
+  // 这一轮照常往下走。停在三处：这一轮结束；给这个窗口发出消息（startSending）；实现端回失败、没回执或换了号（只记 debug，
+  // 下一轮照样发），回「不支持」的这条连接之后不再发。一个窗口只由最后开始的一轮显示。群聊不显示，这一轮开始时连接不能以这个
+  // 账号做动作的也不显示
   caps.hooks.use.middleware('agent:turn:before', async (data, next) => {
     const address = addressOf(data.sessionId);
-    if (address?.type !== 'private') return next();
-    let state: ConnectionState;
-    try {
-      state = connectionAs(address.selfId);
-    } catch {
-      return next();
-    }
-    if (state.unsupported.has('set_input_status')) return next();
-    const check = accountGuard(state);
-    const typing = new AbortController();
+    const state = address?.type === 'private' ? findStateBySelfId(address.selfId) : undefined;
+    if (!address || !isReady(state) || state.unsupported.has('set_input_status')) return next();
     const key = roomKey(address);
-    typingSessions.get(key)?.abort();
-    typingSessions.set(key, typing);
-    const params = { user_id: Number(address.targetId) || address.targetId, event_type: 1 };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    typing.signal.addEventListener('abort', () => clearTimeout(timer));
-    const show = () => {
-      try {
-        check();
-      } catch {
-        return;
+    const turn = Symbol();
+    typingIn.set(key, turn);
+    const epoch = state.accountEpoch;
+    const show = async () => {
+      while (typingIn.get(key) === turn) {
+        await sendOptional(
+          state,
+          'set_input_status',
+          { user_id: Number(address.targetId) || address.targetId, event_type: 1 },
+          epoch,
+        );
+        await new Promise(resolve => setTimeout(resolve, TYPING_INTERVAL));
       }
-      void sendOptional(state, 'set_input_status', params).then(
-        () => {
-          if (!typing.signal.aborted) timer = setTimeout(show, TYPING_INTERVAL);
-        },
-        err => logger.use.debug(`OneBot 正在输入没显示出来: ${err}`),
-      );
     };
-    show();
+    show().catch(err => logger.use.debug(`OneBot 正在输入没显示出来: ${err}`));
     try {
       await next();
     } finally {
-      typing.abort();
-      // 同一窗口后开始的一轮（会话删了、对方再发消息开的）换上的是它自己的，留给它
-      if (typingSessions.get(key) === typing) typingSessions.delete(key);
+      if (typingIn.get(key) === turn) typingIn.delete(key);
     }
   });
 

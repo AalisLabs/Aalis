@@ -1734,6 +1734,23 @@ it.each([
   ]);
 });
 
+it('私聊的一轮里这条连接换了账号：不再用新账号显示正在输入', async () => {
+  await start();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const sessionId = 'onebot:10000:private:30001';
+  const message = { sessionId, platform: 'onebot', content: '在吗' };
+  await app
+    .bind({ hooks })
+    .hooks.use.run('agent:turn:before', { turnId: 't1', sessionId, inputs: [{ message }] }, async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+      const before = sent('set_input_status').length;
+      expect(before).toBe(2);
+      push({ ...frame(1), self_id: 10001 });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sent('set_input_status')).toHaveLength(before);
+    });
+});
+
 it.each([
   ['image', PNG_DATA_URL, 'image'],
   ['audio', `data:audio/wav;base64,${WAV.toString('base64')}`, 'record'],
