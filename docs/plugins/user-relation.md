@@ -153,7 +153,7 @@ $$
 
 触发：
 - 自动：每次提取完成后，若 `evictionEnabled` 开启、至少配置了一项配额，且 `isOverQuota` 判定已达到淘汰触发阈值（即下一次 `evictByQuota` 会实际删除节点或边），`RelationExtractor` 先运行一次 consolidate，再执行 `evictByQuota`（consolidate 这一步受 `consolidateAfterEviction` 开关控制；trigger = `'eviction'`）。几个会话的提取先后完成时只跑一份：前一份没跑完，后完成的不再起，留给下一次提取
-- 手动：`/relation consolidate`、`/relation maintain` 指令（trigger = `'manual'`）；其它代码直接调用 `service.consolidate()` 时 trigger 默认为 `'api'`。上次运行的触发来源可用 `getLastConsolidateInfo()` 查询
+- 手动：`/relation consolidate`、`/relation maintain` 指令（trigger = `'manual'`）；其它代码直接调用 `service.consolidate()` 时 trigger 默认为 `'api'`。上次运行的触发来源可用 `getLastConsolidateInfo()` 查询。自动的、手动的整理与 `/relation event-duplicates` 查重一份接一份跑，后来的等前一份跑完：同一对不会各问一遍模型
 
 **没有定时调度**。无 setInterval / cron / scheduler 注册。
 

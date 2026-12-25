@@ -257,12 +257,14 @@ const SOURCE = {
   busy: '上一次 {prefix}relation {command} 还在跑（已累计 {seconds}s），请稍后再试…',
   ackConsolidate: '正在整理关系图（autoLink={autoLink}，模型={llm}），请稍候…',
   consolidated: '关系图整理完成：',
-  consolidatedAliases: '- 别名候选：{candidates, number} 对（auto-link={autoLink}），合并 {merged, number} 个实体',
-  consolidatedEventEdges: '- 边整理：{groups, number} 组（同一人对同一事件或实体的角色、同一事件对同一实体的关系）',
-  consolidatedHierarchy: '- 实体层级候选：{candidates, number} 对，新增 {edges, number} 条 entity-entity[part-of] 边',
+  consolidatedAliases:
+    '- 别名候选：{aliasCandidates, number} 对（auto-link={autoLink}），合并 {entitiesMerged, number} 个实体',
+  consolidatedEventEdges: '- 边整理：{eventEdges, number} 组（同一人对同一事件或实体的角色、同一事件对同一实体的关系）',
+  consolidatedHierarchy:
+    '- 实体层级候选：{hierarchyCandidates, number} 对，新增 {hierarchyEdges, number} 条 entity-entity[part-of] 边',
   consolidatedLateral:
-    '- 侧向父候选：{clusters, number} 簇，新建父实体 {parents, number} 个，新增 {edges, number} 条侧向 part-of 边',
-  consolidatedDuplicates: '- 重复事件候选：{candidates, number} 对，合并 {merged, number} 个事件',
+    '- 侧向父候选：{lateralCandidates, number} 簇，新建父实体 {lateralParents, number} 个，新增 {lateralEdges, number} 条侧向 part-of 边',
+  consolidatedDuplicates: '- 重复事件候选：{duplicateCandidates, number} 对，合并 {duplicatesMerged, number} 个事件',
   consolidatedLlm: '- 模型核验：通过 {verified, number}，否决 {rejected, number}；摘要重写 {rewritten, number} 条',
   aliasCandidatesHead: '别名候选（前 10 条）：',
   decayOff: 'weight 衰减未启用（halfLifeDays={halfLifeDays}），无需回写。',
@@ -309,7 +311,7 @@ const SOURCE = {
   // 整理的计数（consolidation-status 的摘要；LLM 一句与体检的整理一行共用）；条件片段各成一句，以「，」相连
   consolidateCounts:
     '别名候选 {aliasCandidates, number}，合并实体 {entitiesMerged, number}，边整理 {eventEdges, number}，实体层级候选 {hierarchyCandidates, number}，层级边 {hierarchyEdges, number}，侧向父候选 {lateralCandidates, number}，新建父 {lateralParents, number}，侧向边 {lateralEdges, number}',
-  consolidateDuplicates: '重复事件候选 {candidates, number}（合并 {merged, number}）',
+  consolidateDuplicates: '重复事件候选 {duplicateCandidates, number}（合并 {duplicatesMerged, number}）',
   consolidateLlm: '模型通过 {verified, number} 否决 {rejected, number} 摘要重写 {rewritten, number}',
   consolidateLlmCached:
     '模型通过 {verified, number} 否决 {rejected, number}（缓存命中 {cacheHits, number}） 摘要重写 {rewritten, number}',

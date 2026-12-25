@@ -391,6 +391,27 @@ function quotaTrigger(hysteresisPct = 0.2) {
   return (cap: number) => Math.ceil(cap * factor);
 }
 
+/** {@link RelationService.consolidate} 的选项 */
+export interface ConsolidateOptions {
+  autoLink?: boolean;
+  /** 可选：传入后 consolidate 末尾会调用 LLM 做别名核验与摘要重写 */
+  llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef };
+  /** 调用来源标识，仅用于 getLastConsolidateInfo() 报告。默认 api。 */
+  triggerSource?: 'manual' | 'eviction' | 'api';
+  /**
+   * 宽召回默认跳过双方综合分均低于阈值的候选，阈值默认 0.2，设为 0 则不跳过。
+   */
+  skipLowScorePairs?: boolean;
+  lowScoreThreshold?: number;
+}
+
+type ConsolidateResult = Omit<ConsolidateCounts, 'aliasCandidates' | 'llm'> & {
+  aliasCandidates: AliasCandidate[];
+  llmVerified?: number;
+  llmRejected?: number;
+  summariesRewritten?: number;
+};
+
 export class RelationService {
   /** 最近一次 consolidate()；本次运行以来没跑过为 undefined */
   private _lastConsolidate?: LastConsolidate;
@@ -1322,27 +1343,19 @@ export class RelationService {
   // 注：不做「自动 part-of」步骤（实体名是事件标题子串时自动建边）：标题里有这个名字，事件可能围绕它（part-of），也可能只是
   //   顺带提到（about），要看对话内容，由提取阶段的模型定。
   // ────────────────────────────────────────────────────────────────
-  async consolidate(
-    opts: {
-      autoLink?: boolean;
-      /** 可选：传入后 consolidate 末尾会调用 LLM 做别名核验与摘要重写 */
-      llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef };
-      /** 调用来源标识，仅用于 getLastConsolidateInfo() 报告。默认 api。 */
-      triggerSource?: 'manual' | 'eviction' | 'api';
-      /**
-       * 宽召回默认跳过双方综合分均低于阈值的候选，阈值默认 0.2，设为 0 则不跳过。
-       */
-      skipLowScorePairs?: boolean;
-      lowScoreThreshold?: number;
-    } = {},
-  ): Promise<
-    Omit<ConsolidateCounts, 'aliasCandidates' | 'llm'> & {
-      aliasCandidates: AliasCandidate[];
-      llmVerified?: number;
-      llmRejected?: number;
-      summariesRewritten?: number;
-    }
-  > {
+  /** 整理一遍。整理与查重一份接一份跑：并着跑会为同一对各问一遍模型 */
+  consolidate(opts: ConsolidateOptions = {}): Promise<ConsolidateResult> {
+    return this.inTurn(() => this.runConsolidate(opts));
+  }
+
+  private lastTurn: Promise<unknown> = Promise.resolve();
+  private inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const turn = this.lastTurn.then(run, run);
+    this.lastTurn = turn;
+    return turn;
+  }
+
+  private async runConsolidate(opts: ConsolidateOptions): Promise<ConsolidateResult> {
     const snapshot = await this.store.loadAll();
     const aliasCandidates: AliasCandidate[] = [];
     let eventEdgesNormalized = 0;
@@ -1948,7 +1961,7 @@ export class RelationService {
    * 查找重复事件时，候选范围、评分和模型核验与整理一致。
    * 查重不合并节点，可能更新向量、节点哈希和否决缓存。
    */
-  async findEventDuplicates(opts: { llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef } } = {}): Promise<{
+  async findEventDuplicates(opts: Pick<ConsolidateOptions, 'llm'> = {}): Promise<{
     candidates: EventDuplicateCandidate[];
     llmVerified: number;
     llmRejected: number;
@@ -1960,7 +1973,7 @@ export class RelationService {
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
     // 钉住此刻选中的那一家，理由同整理
     const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
-    const r = await this.findDuplicateEvents(llmModel, embedding, true);
+    const r = await this.inTurn(() => this.findDuplicateEvents(llmModel, embedding, true));
     return {
       candidates: r.candidates,
       llmVerified: r.counts?.verified ?? 0,
@@ -2043,20 +2056,14 @@ export class RelationService {
     if (!reason) throw new Error('correctEdge: reason 必填，请说明修正理由');
 
     const by = opts.by ?? 'llm';
+    if (opts.action === 'remove') {
+      const { id, weight } = await this.removeEdge(opts.edgeId, 0.5, `by=${by} reason="${reason}"`);
+      return { action: 'removed', edgeId: id, from: weight, to: 0 };
+    }
     const result = await this.store.update(graph => {
       const edge = graph.edge.get(opts.edgeId);
       if (!edge) throw new Error(`correctEdge: edge ${opts.edgeId} 不存在`);
       const from = edge.weight;
-      if (opts.action === 'remove') {
-        this.assertEdgeEvidence(edge);
-        if (from >= 0.5) {
-          throw new Error(
-            `correctEdge: edge.weight=${from.toFixed(2)} ≥ 0.5，禁止直接 remove。请先用 weaken 把权重降到 < 0.5（建议反复 weaken 直至 < 0.3 再 remove）。`,
-          );
-        }
-        graph.delete('edge', [edge.id]);
-        return { action: 'removed', edgeId: edge.id, from, to: 0 } as const;
-      }
       const weaken = opts.action === 'weaken';
       const m = opts.multiplier ?? (weaken ? 0.5 : 1.5);
       if (weaken && (m <= 0 || m >= 1)) {
@@ -2069,11 +2076,9 @@ export class RelationService {
       const updated = graph.put('edge', { ...edge, weight: to, ...restartDecay() });
       return { action: weaken ? 'weakened' : 'strengthened', edgeId: edge.id, from, to, edge: updated } as const;
     });
-    if (result.action !== 'removed') {
-      this.logger.warn(
-        `[user-relation][AUDIT] correctEdge ${opts.action} id=${opts.edgeId} weight=${result.from}→${result.to} by=${by} reason="${reason}"`,
-      );
-    }
+    this.logger.warn(
+      `[user-relation][AUDIT] correctEdge ${opts.action} id=${opts.edgeId} weight=${result.from}→${result.to} by=${by} reason="${reason}"`,
+    );
     return result;
   }
 
@@ -2124,14 +2129,29 @@ export class RelationService {
     }
   }
 
-  private assertEdgeEvidence(edge: RelationEdge) {
-    const count = countEvidence(edge.evidence);
-    if (count >= 5) throw new Error(`边 evidence ${count} ≥ 5（强边保护）。证据充足的边不允许直接删除。`);
+  /** 物理删除一条边，记审计。权重到了 limit 的先弱化再删；证据达到 5 条的不许删，弱化不减少证据 */
+  private async removeEdge(edgeId: string, limit: number, audit: string): Promise<RelationEdge> {
+    const edge = await this.store.update(graph => {
+      const edge = graph.edge.get(edgeId);
+      if (!edge) throw new Error(`边 ${edgeId} 不存在`);
+      if (edge.weight >= limit) {
+        throw new Error(
+          `边权重 ${edge.weight.toFixed(2)} ≥ ${limit}（强边保护）。请先用 weaken 把权重降到 ${limit} 以下，再删。`,
+        );
+      }
+      const count = countEvidence(edge.evidence);
+      if (count >= 5) throw new Error(`边 evidence ${count} ≥ 5（强边保护）。证据充足的边不允许直接删除。`);
+      graph.delete('edge', [edgeId]);
+      return edge;
+    });
+    const rt = 'relationType' in edge ? edge.relationType : '';
+    this.logger.warn(
+      `[user-relation][AUDIT] deleteEdge id=${edgeId} kind=${edge.kind} relationType=${rt} weight=${edge.weight} ${audit}`,
+    );
+    return edge;
   }
 
-  /**
-   * 物理删除一条边（带保护门，供 agent 调用）。权重达到 0.8 时须先弱化。证据达到 5 条时禁止直接删除，弱化不减少证据。
-   */
+  /** 供她删边：权重到了 0.8 的须先弱化（见 {@link removeEdge}） */
   async deleteEdgeWithGuard(opts: {
     edgeId: string;
     reason: string;
@@ -2139,21 +2159,8 @@ export class RelationService {
   }): Promise<{ edgeId: string; kind: string; relationType: string; weight: number }> {
     const reason = opts.reason.trim().slice(0, 120);
     if (!reason) throw new Error('deleteEdgeWithGuard: reason 必填');
-    const by = opts.by ?? 'manual';
-    const edge = await this.store.update(graph => {
-      const edge = graph.edge.get(opts.edgeId);
-      if (!edge) throw new Error(`deleteEdgeWithGuard: edge ${opts.edgeId} 不存在`);
-      if (edge.weight >= 0.8) {
-        throw new Error(`边权重 ${edge.weight.toFixed(2)} ≥ 0.8（强边保护）。请先用 correctEdge weaken 衰减。`);
-      }
-      this.assertEdgeEvidence(edge);
-      graph.delete('edge', [edge.id]);
-      return edge;
-    });
+    const edge = await this.removeEdge(opts.edgeId, 0.8, `by=${opts.by ?? 'manual'} reason="${reason}"`);
     const rt = 'relationType' in edge ? edge.relationType : '';
-    this.logger.warn(
-      `[user-relation][AUDIT] deleteEdge id=${opts.edgeId} kind=${edge.kind} relationType=${rt} weight=${edge.weight} by=${by} reason="${reason}"`,
-    );
     return { edgeId: opts.edgeId, kind: edge.kind, relationType: rt, weight: edge.weight };
   }
 

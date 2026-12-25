@@ -24,7 +24,7 @@ import type { LLMModel, ModelRef } from '@aalis/api-llm';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { identityKey, onePerson, parseIdentityKey } from '@aalis/schema-message';
-import type { RelationService } from './service.js';
+import type { ConsolidateOptions, RelationService } from './service.js';
 import { t } from './texts.js';
 import type {
   ConsolidateCounts,
@@ -66,28 +66,26 @@ const TRIGGER_NAMES: Record<LastConsolidate['trigger'], TextRef> = {
   api: t('triggerApi'),
 };
 
-/**
- * 整理的各项计数：条件片段（event 重复、LLM 增强与其中的缓存命中）各成一句，以「，」相连。event 重复有候选或合并了的才写：
- * 会话事件并进同名的全局事件只计合并、不计候选
- */
+/** 整理的各项计数，几处回执共用 */
+function countParams(counts: Omit<ConsolidateCounts, 'aliasCandidates' | 'llm'>) {
+  return {
+    entitiesMerged: counts.entitiesMerged,
+    eventEdges: counts.eventEdgesNormalized,
+    hierarchyCandidates: counts.entityHierarchyCandidates,
+    hierarchyEdges: counts.entityHierarchyEdgesCreated,
+    lateralCandidates: counts.lateralParentCandidates,
+    lateralParents: counts.lateralParentsCreated,
+    lateralEdges: counts.lateralEdgesCreated,
+    duplicateCandidates: counts.eventDuplicateCandidates,
+    duplicatesMerged: counts.eventDuplicatesMerged,
+  };
+}
+
+/** 查整理状态的一段：重复事件有候选或合并了的、模型核验过的才各接一句，以「，」相连 */
 function consolidateSummary(counts: ConsolidateCounts): TextRef {
-  const parts = [
-    t('consolidateCounts', {
-      aliasCandidates: counts.aliasCandidates,
-      entitiesMerged: counts.entitiesMerged,
-      eventEdges: counts.eventEdgesNormalized,
-      hierarchyCandidates: counts.entityHierarchyCandidates,
-      hierarchyEdges: counts.entityHierarchyEdgesCreated,
-      lateralCandidates: counts.lateralParentCandidates,
-      lateralParents: counts.lateralParentsCreated,
-      lateralEdges: counts.lateralEdgesCreated,
-    }),
-  ];
-  if (counts.eventDuplicateCandidates > 0 || counts.eventDuplicatesMerged > 0) {
-    parts.push(
-      t('consolidateDuplicates', { candidates: counts.eventDuplicateCandidates, merged: counts.eventDuplicatesMerged }),
-    );
-  }
+  const params = { aliasCandidates: counts.aliasCandidates, ...countParams(counts) };
+  const parts = [t('consolidateCounts', params)];
+  if (params.duplicateCandidates > 0 || params.duplicatesMerged > 0) parts.push(t('consolidateDuplicates', params));
   if (counts.llm) {
     const { verified, rejected, cacheHits, summariesRewritten: rewritten } = counts.llm;
     parts.push(
@@ -266,32 +264,30 @@ export function registerRelationCommands(
       .catch(err => logger.debug(`[user-relation] 立即反馈推送失败（可忽略）：${(err as Error).message}`));
   }
 
-  /**
-   * 进程内 per-command mutex：避免用户连按两次 /relation maintain 等长任务指令时
-   * 后台叠加两份相同写流程（PageRank / consolidate LLM 都很贵且会改图，并发跑会
-   * 互相覆盖统计、白白浪费 token）。第二次调用立即返回 ack 文本，不阻塞 commands
-   * 路由。锁的粒度是**指令名**，跨指令仍可并发。
-   */
-  const runningCommands = new Map<string, number>(); // commandName → startedAt epoch ms
-  function tryAcquireCommand(name: string): { ok: true } | { ok: false; elapsedSec: number } {
-    const startedAt = runningCommands.get(name);
-    if (startedAt !== undefined) {
-      return { ok: false, elapsedSec: Math.max(1, Math.round((Date.now() - startedAt) / 1000)) };
-    }
-    runningCommands.set(name, Date.now());
-    return { ok: true };
+  /** 在跑的长任务各从什么时候起。同一条指令在跑时再来的不另起一份：又花钱又改图，回「还在跑」 */
+  const running = new Map<string, number>();
+  function exclusive(command: string, run: (argv: CommandArgv) => Promise<TextRef>) {
+    return async (argv: CommandArgv) => {
+      const startedAt = running.get(command);
+      if (startedAt !== undefined) {
+        const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        return t('busy', { prefix: cmds.prefix, command, seconds });
+      }
+      running.set(command, Date.now());
+      try {
+        return await run(argv);
+      } finally {
+        running.delete(command);
+      }
+    };
   }
-  function releaseCommand(name: string): void {
-    runningCommands.delete(name);
-  }
-  const busy = (command: string, seconds: number) => t('busy', { prefix: cmds.prefix, command, seconds });
 
   const modelOptions = options.consolidateLLM
     ? { llm: { models: llm, modelRef: options.consolidateLLM.modelRef } }
     : {};
 
   /** consolidate / maintain 共用的 consolidate 选项 */
-  function buildConsolidateOpts(autoLink: boolean, useLlm: boolean): Parameters<RelationService['consolidate']>[0] {
+  function buildConsolidateOpts(autoLink: boolean, useLlm: boolean): ConsolidateOptions {
     return {
       autoLink,
       triggerSource: 'manual',
@@ -308,10 +304,8 @@ export function registerRelationCommands(
     })
     .option('auto-link', '--auto-link', { description: t('autoLinkOption') })
     .option('no-llm', '--no-llm', { description: t('noLlmOption') })
-    .action(async argv => {
-      const gate = tryAcquireCommand('relation.consolidate');
-      if (!gate.ok) return busy('consolidate', gate.elapsedSec);
-      try {
+    .action(
+      exclusive('consolidate', async argv => {
         const autoLink = argv.options['auto-link'] === true;
         const useLlm = argv.options['no-llm'] !== true && !!modelOptions.llm;
         ackBackground(
@@ -319,21 +313,18 @@ export function registerRelationCommands(
           t('ackConsolidate', { autoLink: autoLink ? 'on' : 'off', llm: useLlm ? 'on' : 'off' }),
         );
         const r = await service.consolidate(buildConsolidateOpts(autoLink, useLlm));
+        const counts = countParams(r);
         const lines: Array<string | TextRef> = [
           t('consolidated'),
           t('consolidatedAliases', {
-            candidates: r.aliasCandidates.length,
+            ...counts,
+            aliasCandidates: r.aliasCandidates.length,
             autoLink: autoLink ? 'on' : 'off',
-            merged: r.entitiesMerged,
           }),
-          t('consolidatedEventEdges', { groups: r.eventEdgesNormalized }),
-          t('consolidatedHierarchy', { candidates: r.entityHierarchyCandidates, edges: r.entityHierarchyEdgesCreated }),
-          t('consolidatedLateral', {
-            clusters: r.lateralParentCandidates,
-            parents: r.lateralParentsCreated,
-            edges: r.lateralEdgesCreated,
-          }),
-          t('consolidatedDuplicates', { candidates: r.eventDuplicateCandidates, merged: r.eventDuplicatesMerged }),
+          t('consolidatedEventEdges', counts),
+          t('consolidatedHierarchy', counts),
+          t('consolidatedLateral', counts),
+          t('consolidatedDuplicates', counts),
           ...(r.eventDuplicatesPartial ? [t('duplicatesPartial')] : []),
         ];
         if (useLlm) {
@@ -352,18 +343,14 @@ export function registerRelationCommands(
           }
         }
         return textLines(lines);
-      } finally {
-        releaseCommand('relation.consolidate');
-      }
-    });
+      }),
+    );
 
   // ---- rewrite-weights（手动触发 eager 时间衰减回写） ----
   cmds
     .command('relation.rewrite-weights', t('rewriteWeightsDescription'), { policy: { level: 'owner', confirm: false } })
-    .action(async argv => {
-      const gate = tryAcquireCommand('relation.rewrite-weights');
-      if (!gate.ok) return busy('rewrite-weights', gate.elapsedSec);
-      try {
+    .action(
+      exclusive('rewrite-weights', async argv => {
         const { weightDecayHalfLifeDays: halfLifeDays, weightDecayFloor: floor } = options.eviction;
         if (halfLifeDays <= 0) {
           return t('decayOff', { halfLifeDays });
@@ -377,20 +364,16 @@ export function registerRelationCommands(
           t('rewrittenEdges', { count: r.edges }),
           t('rewrittenParameters', { halfLifeDays, floor }),
         ]);
-      } finally {
-        releaseCommand('relation.rewrite-weights');
-      }
-    });
+      }),
+    );
 
   // ---- event-duplicates（dry-run：列出 event 重复合并候选，不实际合并） ----
   cmds
     .command('relation.event-duplicates', t('eventDuplicatesDescription'), {
       policy: { level: 'owner', confirm: false },
     })
-    .action(async argv => {
-      const gate = tryAcquireCommand('relation.event-duplicates');
-      if (!gate.ok) return busy('event-duplicates', gate.elapsedSec);
-      try {
+    .action(
+      exclusive('event-duplicates', async argv => {
         ackBackground(argv.session, t('ackDuplicates'));
         const r = await service.findEventDuplicates(modelOptions);
         const lines: TextRef[] = [
@@ -430,20 +413,16 @@ export function registerRelationCommands(
           }
         }
         return textLines(lines);
-      } finally {
-        releaseCommand('relation.event-duplicates');
-      }
-    });
+      }),
+    );
 
   // ---- compress（仅跳出一次容量淘汰 + 伤亡报告） ----
   cmds
     .command('relation.compress', t('compressDescription'), {
       policy: { level: 'owner', confirm: false },
     })
-    .action(async argv => {
-      const gate = tryAcquireCommand('relation.compress');
-      if (!gate.ok) return busy('compress', gate.elapsedSec);
-      try {
+    .action(
+      exclusive('compress', async argv => {
         const ev = options.eviction;
         ackBackground(argv.session, t('ackCompress'));
         const before = await service.loadAll();
@@ -479,20 +458,16 @@ export function registerRelationCommands(
             max: ev.maxEdges,
           }),
         ]);
-      } finally {
-        releaseCommand('relation.compress');
-      }
-    });
+      }),
+    );
 
   // ---- maintain（整理 + 压缩 一步完成） ----
   cmds
     .command('relation.maintain', t('maintainDescription'), { policy: { level: 'owner', confirm: false } })
     .option('no-llm', '--no-llm', { description: t('maintainNoLlmOption') })
     .option('no-auto-link', '--no-auto-link', { description: t('maintainNoAutoLinkOption') })
-    .action(async argv => {
-      const gate = tryAcquireCommand('relation.maintain');
-      if (!gate.ok) return busy('maintain', gate.elapsedSec);
-      try {
+    .action(
+      exclusive('maintain', async argv => {
         const ev = options.eviction;
         const useLlm = argv.options['no-llm'] !== true && !!modelOptions.llm;
         const autoLink = argv.options['no-auto-link'] !== true && options.consolidateAutoLink;
@@ -531,15 +506,7 @@ export function registerRelationCommands(
           edges0: s0.edges.length,
           edges1: s1.edges.length,
           aliasCandidates: cr.aliasCandidates.length,
-          entitiesMerged: cr.entitiesMerged,
-          eventEdges: cr.eventEdgesNormalized,
-          hierarchyCandidates: cr.entityHierarchyCandidates,
-          hierarchyEdges: cr.entityHierarchyEdgesCreated,
-          lateralCandidates: cr.lateralParentCandidates,
-          lateralParents: cr.lateralParentsCreated,
-          lateralEdges: cr.lateralEdgesCreated,
-          duplicateCandidates: cr.eventDuplicateCandidates,
-          duplicatesMerged: cr.eventDuplicatesMerged,
+          ...countParams(cr),
         });
         const consolidateLine = useLlm
           ? t('andThen', {
@@ -568,10 +535,8 @@ export function registerRelationCommands(
           ...(cr.eventDuplicatesPartial ? [t('duplicatesPartial')] : []),
           compressLine,
         ]);
-      } finally {
-        releaseCommand('relation.maintain');
-      }
-    });
+      }),
+    );
 
   // ---- consolidation-status（查询最近一次 consolidate 运行情况） ----
   cmds

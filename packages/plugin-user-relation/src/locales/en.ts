@@ -271,14 +271,15 @@ export default defineLocale<Source>()({
   ackConsolidate: 'Consolidating the relation graph (autoLink={autoLink}, model={llm}), please wait…',
   consolidated: 'Relation graph consolidated:',
   consolidatedAliases:
-    '- Alias candidate pairs: {candidates, number} (auto-link={autoLink}), entities merged: {merged, number}',
+    '- Alias candidate pairs: {aliasCandidates, number} (auto-link={autoLink}), entities merged: {entitiesMerged, number}',
   consolidatedEventEdges:
-    "- Edges tidied: {groups, number} groups (one person's roles on one event or entity, one event's relations to one entity)",
+    "- Edges tidied: {eventEdges, number} groups (one person's roles on one event or entity, one event's relations to one entity)",
   consolidatedHierarchy:
-    '- Entity hierarchy candidate pairs: {candidates, number}, new entity-entity[part-of] edges: {edges, number}',
+    '- Entity hierarchy candidate pairs: {hierarchyCandidates, number}, new entity-entity[part-of] edges: {hierarchyEdges, number}',
   consolidatedLateral:
-    '- Lateral parent candidate clusters: {clusters, number}, new parent entities: {parents, number}, new lateral part-of edges: {edges, number}',
-  consolidatedDuplicates: '- Duplicate event candidate pairs: {candidates, number}, events merged: {merged, number}',
+    '- Lateral parent candidate clusters: {lateralCandidates, number}, new parent entities: {lateralParents, number}, new lateral part-of edges: {lateralEdges, number}',
+  consolidatedDuplicates:
+    '- Duplicate event candidate pairs: {duplicateCandidates, number}, events merged: {duplicatesMerged, number}',
   consolidatedLlm:
     '- Model verification: {verified, number} passed, {rejected, number} rejected; summaries rewritten: {rewritten, number}',
   aliasCandidatesHead: 'Alias candidates (first 10):',
@@ -326,7 +327,7 @@ export default defineLocale<Source>()({
   triggerApi: 'API call',
   consolidateCounts:
     'Alias candidates {aliasCandidates, number}, entities merged {entitiesMerged, number}, edges tidied {eventEdges, number}, entity hierarchy candidates {hierarchyCandidates, number}, hierarchy edges {hierarchyEdges, number}, lateral parent candidates {lateralCandidates, number}, parents created {lateralParents, number}, lateral edges {lateralEdges, number}',
-  consolidateDuplicates: 'duplicate event candidates {candidates, number} (merged {merged, number})',
+  consolidateDuplicates: 'duplicate event candidates {duplicateCandidates, number} (merged {duplicatesMerged, number})',
   consolidateLlm:
     'model passed {verified, number}, rejected {rejected, number}, summaries rewritten {rewritten, number}',
   consolidateLlmCached:

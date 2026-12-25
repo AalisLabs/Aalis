@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import {
@@ -202,4 +202,26 @@ it('别名核验判过「不是」的，这一轮的层级推断不再问一遍�
   await reinforceEntity(service, 'e0', { evidence: [ev({ messageIds: ['m2'] })] });
   await service.consolidate({ ...options, autoLink: false });
   expect(asked).toEqual(['别名', '层级']);
+});
+
+it.each([
+  ['实体', 'entity'],
+  ['事件', 'event'],
+] as const)('%s：一份整理没跑完时又整理、又查重，同一对只问一遍；前一份出错的，后一份照跑', async (_, kind) => {
+  const { service, add } = await world(kind);
+  for (const [i, name] of ['星图', '星图计划', '星图计划书'].entries()) await add(`n${i}`, name);
+  const no = {
+    '星图|星图计划': 'different',
+    '星图|星图计划书': 'different',
+    '星图计划|星图计划书': 'different',
+  } as const;
+  const { asked, options } = judging(no);
+  const broken = new Error('<占位存储错误>');
+  vi.spyOn(service.store, 'loadAll').mockRejectedValueOnce(broken);
+  const failed = service.consolidate(options);
+  const later = [service.findEventDuplicates(options), service.consolidate(options), service.consolidate(options)];
+  await expect(failed).rejects.toBe(broken);
+  await Promise.all(later);
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked).toEqual([...new Set(asked)]);
 });
