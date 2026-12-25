@@ -1275,7 +1275,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-e2e-heading-')));
     const name = 'zz-a-workspace-with-a-name-long-enough-to-need-cutting-in-the-left-column';
     const roots = [
-      join(base, 'zz-a', name),
+      join(base, 'zz-ab', name),
       join(base, 'zz-a-parent-folder-with-a-name-long-enough-to-need-cutting-too', name),
     ];
     for (const root of roots) mkdirSync(root, { recursive: true });
@@ -4522,6 +4522,15 @@ describe('文档与主题', () => {
       await page.goto(`${stack.origin}/settings/appearance`);
       await page.locator(aria('移除壁纸', 'button')).click();
       await page.waitForSelector(text('对话里的字这样显示'), { hidden: true });
+      // 界面先撤下，存着的随后删掉：删完才离开这一页
+      await page.waitForFunction(async () => {
+        const opening = indexedDB.open('aalis');
+        await new Promise(resolve => opening.addEventListener('success', resolve));
+        const records = opening.result.transaction('records').objectStore('records').count('wallpaper');
+        await new Promise(resolve => records.addEventListener('success', resolve));
+        opening.result.close();
+        return records.result === 0;
+      });
       await page.goto(session);
       await page.waitForSelector(text('好的。'));
       await expectColumns('light', 0);
