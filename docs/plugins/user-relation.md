@@ -328,7 +328,7 @@ $$
 - `weightDecayHalfLifeDays` 与 `weightDecayFloor` 控制半衰期和下限。插件取 `decayBase`，缺省时取 `weight` 作为基准，按 `基准权重 × max(0.5^(距 lastReinforcedAt 的天数 / 半衰期), 下限因子)` 计算。首次回写保留衰减前的权重，重复回写不改变同一时刻的结果。强化或调整重新计时，以当时的权重为基准。
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。分页的工具一页连同翻页说明放不进单条工具结果的上限（见 [api-tools](../api/api-tools.md) 的 `resultMaxTokens`）时少给几条，至少给一条，照 `pagination.nextOffset` 接着取。读图的工具声明 `touches: ['session:read']`，普通门槛只有 owner、范围内门槛 0、不确认：取之前把点名的会话的判定交给守卫，不点名时 0 级起调得了，拿到范围内的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
-- `/relation forget-me`、`/relation compress` 与 `/relation maintain` 从头到尾用开头选中的记忆服务，中途换了记忆服务也不会改到另一份图。
+- `/relation forget-me`、`/relation compress`、`/relation maintain` 与工具 `user_relation_rename_node` 从头到尾用开头选中的记忆服务，中途换了记忆服务也不会改到另一份图。
 - `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。名称、实体的类别或证据内容变化后会重新核验。`cleanup` 的五条（`person`、`event`、`entity`、`orphans`、`all`）删掉的找不回来，执行前要你[当面确认](./plugin-commands.md#意图确认)，别的几条不问；`person`、`event`、`entity` 给的 id 不在图里或种类不对时回未找到。
 - 无论是否开启 `strictSelfAssertion`，插件都先核对双方身份，在写入关系前补齐人物节点。
 

@@ -1109,17 +1109,19 @@ export function registerRelationTools(
           error: 'Person.name = platform displayName，禁止改名。',
         });
       }
-      // 先按 event 试，再按 entity 试
-      let kind: 'event' | 'entity' | null = null;
-      if (await service.getEvent(id)) kind = 'event';
-      else if (await service.getEntity(id)) kind = 'entity';
-      if (!kind) return JSON.stringify({ error: `node_id ${id} 不存在（event/entity 均未命中）` });
-      try {
-        const result = await service.renameNode({ kind, id, newName, reason: why, by: 'llm' });
-        return JSON.stringify({ ok: true, kind, ...result }, null, 2);
-      } catch (err) {
-        return JSON.stringify({ error: (err as Error).message });
-      }
+      // 先按 event 试，再按 entity 试；与改名在一次图操作里，中途换了记忆服务也改查到的那一份
+      return service.withGraph(async () => {
+        let kind: 'event' | 'entity' | null = null;
+        if (await service.getEvent(id)) kind = 'event';
+        else if (await service.getEntity(id)) kind = 'entity';
+        if (!kind) return JSON.stringify({ error: `node_id ${id} 不存在（event/entity 均未命中）` });
+        try {
+          const result = await service.renameNode({ kind, id, newName, reason: why, by: 'llm' });
+          return JSON.stringify({ ok: true, kind, ...result }, null, 2);
+        } catch (err) {
+          return JSON.stringify({ error: (err as Error).message });
+        }
+      });
     },
   });
 
