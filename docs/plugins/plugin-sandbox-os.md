@@ -37,7 +37,7 @@ definePlugin({
 ### Linux 上装好
 
 1. 装 bubblewrap（0.5 或更新）：Debian 与 Ubuntu 上是 `sudo apt install bubblewrap`，Fedora 上是 `sudo dnf install bubblewrap`。
-2. 系统要许普通用户建隔离环境（非特权用户命名空间）。Ubuntu 24.04 起默认限制，装了也报 `setting up uid map: Permission denied` 这类错，要管理员给 `bwrap` 加一条 AppArmor 放行：把下面这段存成 `/etc/apparmor.d/bwrap`，执行 `sudo systemctl reload apparmor`。
+2. 系统要许普通用户建隔离环境（非特权用户命名空间）。Ubuntu 24.04 起默认限制，装了也报 `loopback: Failed RTM_NEWADDR: Operation not permitted` 这类错，要管理员给 `bwrap` 加一条 AppArmor 放行：把下面这段存成 `/etc/apparmor.d/bwrap`，执行 `sudo systemctl reload apparmor`。
 
    ```
    abi <abi/4.0>,

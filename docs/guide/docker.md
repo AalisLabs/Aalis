@@ -56,7 +56,7 @@ docker compose exec aalis cat data/state/webui/access.txt
 
 代价是容器里的程序碰得到的内核功能多了一些。容器没有任何特权、不以 root 运行，这几个调用只能在它自己新建的命名空间里起作用，`/proc`、`/sys` 里要特权的仍读写不了。
 
-日志里有「沙箱不能用」的，是这台机器还不许建命名空间，之后只读、隔离、工作区三档里她跑的每条命令都要你批准，批之前看清楚它做什么。Ubuntu 24.04 起的宿主缺省就不许，照[Linux 上装好](../plugins/plugin-sandbox-os.md#linux-上装好)的第 2 步在宿主上加一条放行；有的 NAS 或托管平台不让改这三项，去掉它们 Aalis 照样能用。
+日志里有「沙箱不能用」的，是这台机器还不许建命名空间，之后只读、隔离、工作区三档里她跑的每条命令都要你批准，批之前看清楚它做什么。Ubuntu 24.04 起的宿主缺省就不许，照[Linux 上装好](../plugins/plugin-sandbox-os.md#linux-上装好)的第 2 步在宿主上加一条放行，再运行 `docker compose restart`；有的 NAS 或托管平台不让改这三项，去掉它们 Aalis 照样能用。
 
 不要用 `privileged: true`，那等于把整台机器交给容器。
 
