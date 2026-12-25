@@ -6,8 +6,8 @@ import { settledFlag } from '../helpers/settling.js';
 // ════════════════════════════════════════════════════════════
 // 浏览器持有者：单飞启动、判活、停用后拒起、换代与清理。
 // - 单飞：并发的取用共用同一次启动；手上的这一代连着就交出它，不再启动。
-// - 判活：浏览器自己断开（断开事件）时当场换代、记一条告警，在等的一方经 lost 得知（停用时关掉的，报的是停用）；手上的已断开而
-//   断开事件没到的，取用时照换代收掉，再启动新的一代。
+// - 判活：浏览器自己断开（断开事件）时当场换代、记一条告警；手上的已断开而断开事件没到的，
+//   取用时照换代收掉，再启动新的一代。
 // - 停用信号断开之后取用报停用，手上连着的也不交出、不启动；启动途中停用的，启动失败时报停用（不报启动的原话），
 //   启动完成的关掉、不交出。
 // - 换代：换下当前这一代时清表（调用方的 onRetire）、照 closeChromium 关它；新的一代开始启动之前同样清表；换下的不是当前
@@ -51,7 +51,6 @@ function setup() {
     launch,
     signal: stop.signal,
     stoppedMessage: 'zz-已停用',
-    lostMessage: 'zz-已断开',
     onRetire,
     logger: { warn },
   });
@@ -85,28 +84,6 @@ describe('单飞与判活', () => {
     expect(holder.current).toBeNull();
     expect(await holder.get()).toBe(asBrowser(browsers[1]));
     expect(launch).toHaveBeenCalledTimes(2);
-  });
-
-  it('lost 是手上这一代的断开：它断开时断开，之后换成新一代的，换下的旧一代迟到的断开不碰它', async () => {
-    const { holder, browsers } = setup();
-    holder.retire(await holder.get());
-    await holder.get();
-    const { lost } = holder;
-    browsers[0].disconnect();
-    expect(lost.aborted).toBe(false);
-    browsers[1].disconnect();
-    expect(lost.reason).toEqual(new Error('zz-已断开'));
-    await holder.get();
-    expect(holder.lost.aborted).toBe(false);
-  });
-
-  it('停用时关掉的：在等的一方报停用，不报断开', async () => {
-    const { holder, stop, browsers } = setup();
-    await holder.get();
-    stop.abort();
-    await holder.dispose();
-    browsers[0].disconnect();
-    expect(holder.lost.reason).toEqual(new Error('zz-已停用'));
   });
 
   it('手上的已断开、断开事件没到：取用时照换代收掉（清表、关它），再启动新的一代', async () => {

@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OfflineRenderer, type RenderRequest } from '../../packages/util-chromium/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 离线渲染的换代：
 // - 启动完成时已经 dispose：这一代关掉、不交给渲染，在等的渲染报「离线渲染已停用」；
-// - 浏览器自己断开（进程崩溃、被杀）：当场换下这一代、照 closeChromium 关它，不等下一次渲染；下一次渲染启动新的一代；在途的
-//   渲染当场报断开，不占着并发槽。
+// - 浏览器自己断开（进程崩溃、被杀）：当场换下这一代、照 closeChromium 关它，不等下一次渲染；下一次渲染启动新的一代。
 // 浏览器是替身（换掉启动），启动等用例放行。
 // ════════════════════════════════════════════════════════════
 
@@ -16,10 +14,6 @@ const fake = vi.hoisted(() => ({
   browsers: [] as Array<{ connected: boolean; disconnect(): void; closes: number; contexts: number }>,
   /** 不为空时启动等它放行 */
   launching: null as Promise<void> | null,
-  /** 开页等不到新页报上来 */
-  pageHangs: false,
-  /** 加载入口时跑它 */
-  onGoto: undefined as (() => void) | undefined,
 }));
 vi.mock('../../packages/util-chromium/src/launch.js', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -31,7 +25,7 @@ vi.mock('../../packages/util-chromium/src/launch.js', async importOriginal => ({
       setRequestInterception: async () => {},
       on: () => {},
       setViewport: async () => {},
-      goto: async () => fake.onGoto?.(),
+      goto: async () => {},
       evaluate: async () => true,
       screenshot: async () => new Uint8Array([1]),
     };
@@ -54,7 +48,7 @@ vi.mock('../../packages/util-chromium/src/launch.js', async importOriginal => ({
       },
       createBrowserContext: async () => {
         state.contexts++;
-        return { newPage: async () => (fake.pageHangs ? new Promise(() => {}) : page), close: async () => {} };
+        return { newPage: async () => page, close: async () => {} };
       },
       close: async () => {
         state.closes++;
@@ -75,8 +69,6 @@ const logger = { debug() {}, info() {}, warn() {} };
 afterEach(() => {
   fake.browsers.length = 0;
   fake.launching = null;
-  fake.pageHangs = false;
-  fake.onGoto = undefined;
 });
 
 describe('离线渲染的换代', () => {
@@ -106,32 +98,6 @@ describe('离线渲染的换代', () => {
     await vi.waitFor(() => expect(fake.browsers[0].closes).toBe(1));
     await renderer.renderPng(request);
     expect(fake.browsers).toHaveLength(2);
-    await renderer.dispose();
-  });
-
-  it('正在开页时浏览器断开：这次渲染当场失败，腾出并发槽', async () => {
-    const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, maxConcurrency: 1, logger });
-    fake.pageHangs = true;
-    const rendering = renderer.renderPng(request);
-    await vi.waitFor(() => expect(fake.browsers[0]?.contexts).toBe(1));
-    fake.browsers[0].disconnect();
-    await expect(within(rendering, 500)).rejects.toThrow('浏览器已断开，下次渲染时重新启动');
-    fake.pageHangs = false;
-    await renderer.renderPng(request);
-    await renderer.dispose();
-  });
-
-  it('加载时浏览器断开：报断开，不报 puppeteer 的原话；没断开的照报原话', async () => {
-    const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
-    fake.onGoto = () => {
-      throw new Error('zz-加载失败');
-    };
-    await expect(renderer.renderPng(request)).rejects.toThrow('zz-加载失败');
-    fake.onGoto = () => {
-      fake.browsers[0].disconnect();
-      throw new Error('Navigating frame was detached');
-    };
-    await expect(renderer.renderPng(request)).rejects.toThrow('浏览器已断开，下次渲染时重新启动');
     await renderer.dispose();
   });
 });

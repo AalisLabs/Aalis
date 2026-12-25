@@ -12,14 +12,13 @@ import { recordTools } from '../fixtures/bound-tools.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolContext } from '../fixtures/tool-call.js';
-import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 要靠 puppeteer 自己的行为才守得住的几件事：
 // - 网页开出的新窗口，连同新窗口再开的，都随即关掉，宿主自己开的页面一个都不误关：哪一层的窗口 puppeteer 会报、什么时候报、
 //   开页返回与报上来谁先谁后，由它自己定；
-// - 点击之后只等这一次引出的请求：哪些请求报、回音怎么报由它定；浏览器断开时在等的调用当场报错：它有的等待不听断开；
+// - 点击之后只等这一次引出的请求：哪些请求报、回音怎么报由它定；
 // - 标题、正文与链接在网页的隔离环境里截断之后才交回宿主：宿主从连接上收到多长，网页改写 String、Array 等内建影响不到。
 // 不开浏览器：真的 puppeteer 接一条 CDP 连接的替身，插件照常开页、导航。替身按收到的顺序作答，交来求值的函数在 node:vm 里
 // 真的执行，网页自己的环境与隔离环境各是一个 vm 上下文，共用一个 document。
@@ -498,78 +497,6 @@ describe('点击之后等网络空闲', () => {
     });
     expect(await click()).toBeLessThan(3000);
     expect(answered).toBe(true);
-  });
-});
-
-/** 收到这条命令后浏览器没了：给了 answer 的先答一声，跟着的事件（窗口报上来、页面脱离）都不报 */
-function dieAt(chrome: FakeChrome, method: string, answer?: object) {
-  const send = chrome.send.bind(chrome);
-  chrome.send = raw => {
-    const message = JSON.parse(raw);
-    if (message.method !== method) return send(raw);
-    if (answer) setImmediate(() => chrome.onmessage?.(JSON.stringify({ id: message.id, result: answer })));
-    setTimeout(() => chrome.exit(), 100);
-  };
-}
-
-describe('浏览器崩溃、被杀时，在等的调用当场报错', () => {
-  const lost = { error: '浏览器已断开，全部页面随之关闭、登录态清空；需重新 browser_navigate 打开页面' };
-
-  it('点击之后在等请求的应答', async () => {
-    const { call, pageId } = await clicking(chrome => {
-      chrome.request('T1', 'new');
-      setTimeout(() => chrome.exit(), 100);
-    });
-    const from = Date.now();
-    expect(await call('browser_click', { pageId, selector: '#a' })).toEqual(lost);
-    expect(Date.now() - from).toBeLessThan(1000);
-  }, 15_000);
-
-  it.each([
-    ['还没答', undefined],
-    ['答了、页面还没报脱离', { success: true }],
-  ])('关页：浏览器%s', async (_label, answer) => {
-    const { chrome, call, pageId } = await setup();
-    dieAt(chrome, 'Target.closeTarget', answer);
-    expect(await within(call('browser_close_page', { pageId }), 1000)).toEqual(lost);
-  });
-
-  it('开新页、先关最早的一页：报断开并写明关了哪一页，不占着页数，接着重开就成', async () => {
-    const { chrome, navigate, pageId } = await setup({ maxPages: 1 });
-    dieAt(chrome, 'Target.closeTarget', { success: true });
-    expect(await within(navigate(), 1000)).toEqual({ ...lost, closedPageId: pageId });
-    expect(await navigate()).toHaveProperty('pageId');
-  });
-
-  it('给新会话建上下文', async () => {
-    const { chrome, navigate } = await setup();
-    dieAt(chrome, 'Target.createBrowserContext');
-    expect(await within(navigate('other'), 1000)).toEqual(lost);
-  });
-
-  it.each([
-    ['页面还没开好', 'Target.createTarget', { targetId: 'T9' }],
-    ['迟到的页面开好了、正在关', 'Target.closeTarget', { success: true }],
-  ])('开页时停下的，浏览器没了之后不占着页数：%s', async (_label, method, answer) => {
-    const { chrome, call, navigate, pageId } = await setup({ maxPages: 1 });
-    expect(await call('browser_close_page', { pageId })).toEqual({ ok: true });
-    dieAt(chrome, method, answer);
-    const stop = new AbortController();
-    const late = navigate('s', stop.signal);
-    await new Promise(resolve => setImmediate(resolve));
-    stop.abort(new Error('停下'));
-    expect(await late).toEqual({ error: '停下' });
-    await new Promise(resolve => setTimeout(resolve, 200));
-    expect(await navigate()).toHaveProperty('pageId');
-  });
-
-  it('开新页时浏览器答了、窗口还没报上来：不占着页数，接着重开就成', async () => {
-    const { chrome, chromes, call, navigate, pageId } = await setup({ maxPages: 1 });
-    expect(await call('browser_close_page', { pageId })).toEqual({ ok: true });
-    dieAt(chrome, 'Target.createTarget', { targetId: 'T9' });
-    expect(await within(navigate(), 1000)).toEqual(lost);
-    expect(await navigate()).toHaveProperty('pageId');
-    expect(chromes).toHaveLength(2);
   });
 });
 
