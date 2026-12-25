@@ -23,9 +23,10 @@ import { Buffer } from 'node:buffer';
 // biome-ignore lint/style/noRestrictedImports: 分块上传的附件的 sha256 要按块算：Web Crypto 的 digest 只收整块数据，大文件不能整份读进内存
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { describeError } from '@aalis/api-llm';
 import { inlineBase64 } from '@aalis/api-media';
 import type { Network } from '@aalis/api-network';
-import { type BoundStorage, isStorageUri } from '@aalis/api-storage';
+import { type BoundStorage, isStorageUri, withoutLocations } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import type { MessageAttachment } from '@aalis/schema-message';
@@ -135,6 +136,12 @@ interface OneBotFile {
   uploadExt?: string;
 }
 
+/** 附件 data 没发出的原因：进告警、投递结果与存档，不写签名与本机的目录 */
+function notSent(err: unknown, data: string): Error {
+  const reason = withoutLocations(describeError(err), data);
+  return typeof reason === 'string' ? new Error(reason) : new TextError(reason);
+}
+
 /** 网址附件在缓存和发送前只取一次，体积上限由发送规则决定。 */
 export async function downloadForInline(
   data: string,
@@ -142,19 +149,23 @@ export async function downloadForInline(
   signal: AbortSignal,
   logger: Logger,
 ) {
-  // 网址里有签名，日志与交回的原因里只写主机名
   const host = URL.parse(data)?.hostname;
   logger.debug(`OneBot 下载远程附件: ${host}`);
-  // 与入站缓存同一上限：慢源不能把发送这条消息的回合阻塞几分钟。
-  const res = await network.fetchUntrusted(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
-  if (!res.ok) {
-    await res.body?.cancel().catch(() => {});
-    throw new Error(`download failed (${res.status}): ${host}`);
+  try {
+    // 与入站缓存同一上限：慢源不能把发送这条消息的回合阻塞几分钟。
+    const res = await network.fetchUntrusted(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`download failed (${res.status}): ${host}`);
+    }
+    // 流式限额读取：不先全量 arrayBuffer 再判大小（避免无 Content-Length 时耗尽内存，与入站对称）。
+    const capped = await readBodyCapped(res, MAX_INLINE_BYTES);
+    if (!capped) throw new TextError(t('tooLargeToInline'));
+    return capped;
+  } catch (err) {
+    signal.throwIfAborted();
+    throw notSent(err, data);
   }
-  // 流式限额读取：不先全量 arrayBuffer 再判大小（避免无 Content-Length 时耗尽内存，与入站对称）。
-  const capped = await readBodyCapped(res, MAX_INLINE_BYTES);
-  if (!capped) throw new TextError(t('tooLargeToInline'));
-  return capped;
 }
 
 function fromBytes(kind: MessageAttachment['kind'], buf: Buffer): OneBotFile {
@@ -270,8 +281,9 @@ export async function materializeAttachments(
       const name = (att.name ?? '').replace(/[/\\]/g, '');
       uploads.push({ file, name: name || (uploadExt ? `${att.kind}.${uploadExt}` : 'file'), attachment: att });
     } catch (err) {
-      logger.warn(`OneBot ${ATTACHMENT_LABELS[att.kind]}附件未发出: ${err instanceof Error ? err.message : err}`);
-      errors.push({ kind: att.kind, name: att.name, error: err });
+      const error = notSent(err, att.data);
+      logger.warn(`OneBot ${ATTACHMENT_LABELS[att.kind]}附件未发出: ${error.message}`);
+      errors.push({ kind: att.kind, name: att.name, error });
     }
   }
   return { segments, inlineAttachments, uploads, errors };

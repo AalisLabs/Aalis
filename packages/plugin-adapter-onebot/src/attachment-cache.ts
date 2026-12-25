@@ -18,10 +18,10 @@ import { Buffer } from 'node:buffer';
 import { describeError } from '@aalis/api-llm';
 import { type AttachmentInput, inlineBase64 } from '@aalis/api-media';
 import { type Network, readCapped } from '@aalis/api-network';
-import type { ProcessService } from '@aalis/api-process';
+import type { ExecResult, ProcessService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService, withoutLocations } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
-import { type TextRef, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, toSource } from '@aalis/schema-i18n';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { t } from './texts.js';
 import { ATTACHMENT_LABELS } from './types.js';
@@ -89,8 +89,9 @@ async function loadAttachmentBuffer(
 }
 
 /**
- * 下载单个附件，必要时转码，经 store 落盘并返回存储地址。name 是可选的原文件名。取不到内容、格式不支持、超过 maxBytes 或转码
- * 失败时返回 null，原因经 failed 交出一次。中止、临时目录创建或清理失败、store 写入异常向调用方传播。
+ * 下载单个附件，必要时转码，经 store 落盘并返回存储地址。name 是可选的原文件名。取不到内容、格式不支持、超过 maxBytes、给了 size 而
+ * 取到的字节数与它不同，或转码失败时返回 null。临时目录创建或清理失败、store 写入异常抛给调用方。两种的原因都经 failed 交出一次，里面
+ * 不写签名与本机的目录（见 withoutLocations）。中止时抛中止原因，不经 failed。
  * - audio：先 ffmpeg → 16kHz mono WAV，再入库（用户期望转码后存储，方便后续 LLM 反复分析；同时避免下游每次重转码）。
  * - 其他 kind：原样落盘，扩展名由会话附件按内容判出。
  * downloading 是下载认的中止信号，缺省在 signal 之外另限 30 秒：收到的消息要等附件存下才交出，同一会话后到的都排在它后面。没有人在
@@ -108,6 +109,7 @@ export async function cacheOneAttachment(
   signal: AbortSignal,
   failed: (reason: TextRef) => void,
   downloading: AbortSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+  size?: number,
 ): Promise<string | null> {
   const fail = (reason: TextRef) => {
     failed(reason);
@@ -125,22 +127,32 @@ export async function cacheOneAttachment(
     return fail(t('attachmentNotFetched', { error: withoutLocations(describeError(err), String(source)) }));
   }
   if (!buf || buf.byteLength > maxBytes) return fail(t('attachmentTooLarge', { max: maxBytes }));
-  if (kind === 'audio') {
-    // SILK（QQ 语音原生格式）ffmpeg 无解码器，转码必败——就地短路，省一次注定失败的
-    // 子进程+临时目录。入站路径正常经 get_record 先转 mp3 不会走到这；走到这的是
-    // get_record 失败或转发内语音。转发节点的语音只取段里的网址，没有网址只写「[语音]」。
-    if (detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES))?.format === 'SILK') return fail(t('silkUnsupported'));
-    const wav = await transcodeAudioBufferToWav(proc, storage, buf, signal);
-    if (!wav) return fail(t('audioTranscodeFailed'));
-    if (wav.byteLength > maxBytes) return fail(t('attachmentTooLarge', { max: maxBytes }));
-    return store({ kind: 'audio', bytes: wav, name });
+  const got = buf.byteLength;
+  if (size !== undefined && got !== size) return fail(t('flashSizeMismatch', { got, size }));
+  try {
+    if (kind === 'audio') {
+      // SILK（QQ 语音原生格式）ffmpeg 无解码器，转码必败——就地短路，省一次注定失败的
+      // 子进程+临时目录。入站路径正常经 get_record 先转 mp3 不会走到这；走到这的是
+      // get_record 失败或转发内语音。转发节点的语音只取段里的网址，没有网址只写「[语音]」。
+      if (detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES))?.format === 'SILK') return fail(t('silkUnsupported'));
+      buf = await transcodeAudioBufferToWav(proc, storage, buf, signal, fail);
+      if (!buf) return null;
+      if (buf.byteLength > maxBytes) return fail(t('attachmentTooLarge', { max: maxBytes }));
+    }
+    return await store({ kind, bytes: buf, name });
+  } catch (err) {
+    signal.throwIfAborted();
+    const reason = t('attachmentNotSaved', { error: withoutLocations(describeError(err)) });
+    failed(reason);
+    throw new TextError(reason);
   }
-  return store({ kind, bytes: buf, name });
 }
+
+const TRANSCODE_TIMEOUT_MS = 60_000;
 
 /**
  * 用 ffmpeg 把任意可解码音频 Buffer 转为 16kHz mono PCM WAV。
- * 失败（典型：SILK，ffmpeg 不含 silk 解码器）返回 null；中止时由 process 服务停掉 ffmpeg，抛中止原因。
+ * 失败（典型：SILK，ffmpeg 不含 silk 解码器）时把原因交给 fail，返回 null；中止时由 process 服务停掉 ffmpeg，抛中止原因。
  * 输入的临时文件一律叫 in.bin：ffmpeg 按内容探测格式，扩展名不参与。
  */
 async function transcodeAudioBufferToWav(
@@ -148,26 +160,34 @@ async function transcodeAudioBufferToWav(
   storage: StorageService,
   input: Buffer<ArrayBuffer>,
   signal: AbortSignal,
+  fail: (reason: TextRef) => null,
 ): Promise<Buffer<ArrayBuffer> | null> {
   const tmp = await proc.makeTempDir('onebot-audio');
+  let timeout: AbortSignal | undefined;
   try {
     const inUri = `${tmp.uri}/in.bin`;
     const outUri = `${tmp.uri}/out.wav`;
     const inPath = `${tmp.path}/in.bin`;
     const outPath = `${tmp.path}/out.wav`;
     await storage.writeFile(inUri, input);
+    // 进程服务不说子进程是不是因为超时被停的：用同样的时长另计一份
+    timeout = AbortSignal.timeout(TRANSCODE_TIMEOUT_MS);
     await proc.execFile(
       'ffmpeg',
       ['-i', inPath, '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1', '-y', outPath],
-      { timeout: 60000, signal },
+      { timeout: TRANSCODE_TIMEOUT_MS, signal },
     );
     const raw = (await storage.readFile(outUri)) as Uint8Array;
     const out = Buffer.from(raw);
-    return out.byteLength >= 256 ? out : null;
-  } catch {
+    if (out.byteLength < 256) throw new Error('转出来的音频是空的');
+    return out;
+  } catch (err) {
     // 中止不是转不了：抛中止原因，不按转码失败告警
     signal.throwIfAborted();
-    return null;
+    if (timeout?.aborted) return fail(t('audioTranscodeTimedOut', { seconds: TRANSCODE_TIMEOUT_MS / 1000 }));
+    // ffmpeg 最后说的 200 字，没有的（起不来、临时文件写不进盘）写报错。先去掉目录再截，截在路径中间的认不出是绝对路径
+    const said = (err as { result?: ExecResult }).result?.stderr.trim() || describeError(err);
+    return fail(t('audioTranscodeFailed', { error: toSource(withoutLocations(said, tmp.path)).slice(-200) }));
   } finally {
     await tmp.cleanup();
   }

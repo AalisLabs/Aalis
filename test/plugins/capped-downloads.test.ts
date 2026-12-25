@@ -258,6 +258,27 @@ it('发出的网址附件取不到：日志与原因里只写主机名，不留�
   const failed = downloadForInline('https://h.invalid/a.png?sig=zz-secret', { fetchUntrusted }, signal, logger);
   await expect(failed).rejects.toThrow('download failed (403): h.invalid');
   expect(lines).toEqual(['OneBot 下载远程附件: h.invalid']);
+  // 网络服务拒绝的，它的原话里带着整个网址
+  const refused = async (url: string) => {
+    throw new Error(`${url} 不是网址。`);
+  };
+  const broken = downloadForInline(
+    'https://bad host.invalid/a.png?sig=zz-secret',
+    { fetchUntrusted: refused },
+    signal,
+    logger,
+  );
+  await expect(broken).rejects.toThrow(new Error('… 不是网址。'));
+});
+
+it('发出的网址附件下到一半停用：抛中止原因', async () => {
+  const stop = new AbortController();
+  const fetchUntrusted = async () => {
+    stop.abort(new Error('zz-停用'));
+    throw new Error('断了');
+  };
+  const failed = downloadForInline('https://h.invalid/a.png', { fetchUntrusted }, stop.signal, silentLogger());
+  await expect(failed).rejects.toThrow('zz-停用');
 });
 
 describe.each(PLACES)('$name', place => {

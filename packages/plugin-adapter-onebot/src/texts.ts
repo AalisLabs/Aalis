@@ -160,8 +160,10 @@ const SOURCE = {
   attachmentOutOfRange: '附件序号超出范围，这条消息有 {count, number} 个附件',
   noAttachmentUrl: '实现端没有给出附件的下载地址，附件可能已经过期',
   silkUnsupported: '不支持 SILK 语音转码',
-  audioTranscodeFailed: '语音转码失败',
+  audioTranscodeFailed: '语音转码失败：{error}',
+  audioTranscodeTimedOut: '语音转码超过 {seconds} 秒没做完，已停下',
   attachmentNotFetched: '附件下载失败：{error}',
+  attachmentNotSaved: '附件保存失败：{error}',
   attachmentTooLarge: '附件超过单文件上限 {max, number} 字节',
   // 闪传里的文件列不出、取不回的原因
   flashUnsupported: '这个 OneBot 实现端还不支持闪传，看不到里面的文件，也取不下来',

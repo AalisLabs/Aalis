@@ -205,14 +205,15 @@ describe('有识图模型', () => {
 // 图片落盘失败（磁盘满、没有写权限）不能悄悄丢掉：记进这张图的条目并告警。无法识别时正文按「获取或识别失败」写，
 // 还能识别时照常识别、描述只是不带引用
 describe('图片落盘失败', () => {
-  const FAILED = '图片落盘失败：ENOSPC: no space left on device';
+  /** 写在本机哪个目录不写 */
+  const FAILED = "图片落盘失败：ENOSPC: no space left on device, open 'abc.tmp'";
 
   function failingStorage(): void {
     setMediaRuntime({
       proc: {} as never,
       storage: {
         writeFile: async () => {
-          throw new Error('ENOSPC: no space left on device');
+          throw new Error("ENOSPC: no space left on device, open '/srv/zz-someone/abc.tmp'");
         },
       } as never,
       network: {} as never,

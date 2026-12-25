@@ -18,9 +18,9 @@ import type {
 } from '@aalis/api-media';
 import { inlineBase64, settleBy } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
-import { isStorageUri, isWebUrl } from '@aalis/api-storage';
+import { isStorageUri, isWebUrl, withoutLocations } from '@aalis/api-storage';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
-import { asText, type TextRef, toSource } from '@aalis/schema-i18n';
+import { asText, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import type { IncomingMessage, MessageAttachment, SessionStepMessage } from '@aalis/schema-message';
 import {
   ATTACHMENT_REF_KINDS,
@@ -499,7 +499,7 @@ export class MediaServiceImpl implements MediaService {
     try {
       ref = await this.caps.attachments.use.write(msg.sessionId, file, { from: msg.platform, sender: msg.userId });
     } catch (err) {
-      throw new Error(`图片落盘失败：${err instanceof Error ? err.message : String(err)}`, { cause: err });
+      throw new Error(`图片落盘失败：${toSource(withoutLocations(textOf(err)))}`, { cause: err });
     }
     // 落盘时登记一次别名：原始来源串（这条整段 base64 data URI）此后经别名落到
     // ref 的内容哈希键上——同一张图从别的来源再进来只识别一次，描述也进得了快照。

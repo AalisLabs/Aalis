@@ -41,7 +41,7 @@ import {
   type SessionInfo,
   sessionManager,
 } from '@aalis/api-session-manager';
-import { isWebUrl, storage } from '@aalis/api-storage';
+import { isWebUrl, storage, withoutLocations } from '@aalis/api-storage';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import {
   type BoundOf,
@@ -1785,8 +1785,6 @@ function runAdapter(caps: Caps): void {
       name,
       input => {
         stop.throwIfAborted();
-        const got = input.bytes.byteLength;
-        if (size !== undefined && got !== size) throw new TextError(t('flashSizeMismatch', { got, size }));
         return sessionFiles.write(sessionId, input, { from: PLATFORM });
       },
       fetchMaxBytes,
@@ -1795,6 +1793,7 @@ function runAdapter(caps: Caps): void {
         error ??= new TextError(reason);
       },
       stop,
+      size,
     );
     if (!ref) throw error;
     return ref;
@@ -2165,7 +2164,9 @@ function runAdapter(caps: Caps): void {
             } else if ((status === 'ok' && retcode === 0) || (status === 'async' && retcode === 1)) {
               pending.resolve(resp.data);
             } else if (status === 'failed' && typeof retcode === 'number' && retcode !== 0) {
-              const detail = nameOf(resp.message, resp.wording);
+              // 实现端的原话里可能带着交给它的文件在本机哪里、带签名的网址；报错进日志、存档，也回给模型
+              const said = nameOf(resp.message, resp.wording);
+              const detail = said && toSource(withoutLocations(said));
               const unsupported = retcode === state.protocol?.unsupportedRetcode;
               pending.reject(
                 retcode === RETCODE_UNCERTAIN

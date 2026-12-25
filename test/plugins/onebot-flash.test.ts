@@ -586,7 +586,9 @@ describe('取回闪传里的文件：存成当前会话的附件', () => {
     ['报错页', '<html>链接已过期</html>', 28],
   ])('下到的内容与列出的大小对不上（%s）：算失败，不存', async (_, body, got) => {
     const { fetch, stored } = await start([card()], { [LIST]: page([file(1)]) }, { body: () => new Response(body) });
-    await expect(fetch(1)).rejects.toThrow(`下到 ${got} 字节，闪传里列的是 3 字节`);
+    await expect(fetch(1)).rejects.toThrow(
+      new Error(`下到 ${got} 字节，闪传里列的是 3 字节，没有存：没下全，或链接过期、给回的是报错页`),
+    );
     expect([...stored.keys()]).toEqual([]);
   });
 

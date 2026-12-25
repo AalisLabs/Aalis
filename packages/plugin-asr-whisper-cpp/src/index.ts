@@ -18,7 +18,7 @@ import { isStorageUri, isWebUrl, storage as storageService, withoutLocations } f
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError, toSource } from '@aalis/schema-i18n';
+import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -191,10 +191,17 @@ function buildAsrService(
   return {
     async transcribe(input: TranscribeInput): Promise<TranscribeResult> {
       const signal = input.signal ? AbortSignal.any([input.signal, activation]) : activation;
+      const { data } = input.attachment;
+      /** 音频没备好的原因同样进日志、回给模型，不写在本机哪个目录 */
+      const unready = (err: unknown): never => {
+        signal.throwIfAborted();
+        const reason = withoutLocations(textOf(err), data);
+        throw typeof reason === 'string' ? new Error(reason) : new TextError(reason);
+      };
       // 解码与下载到的音频、ffmpeg 与 whisper-cli 的产物都落在这一个临时目录，不污染输入所在的数据目录，成没成都一起清
-      const work = await proc.makeTempDir('whisper');
+      const work = await proc.makeTempDir('whisper').catch(unready);
       try {
-        const source = await materializeAudio(work, storage, network, input.attachment.data, signal);
+        const source = await materializeAudio(work, storage, network, data, signal).catch(unready);
         // 转码给一半预算，识别拿完整预算：两段子进程都卡住时上界是 1.5 × timeoutMs（远程下载另有 15 秒上限）
         const wavLocal = await toWav16k(proc, source, work, Math.max(0, Math.floor(cfg.timeoutMs / 2)), signal);
         const lang = input.language ?? cfg.language;

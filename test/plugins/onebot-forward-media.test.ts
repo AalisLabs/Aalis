@@ -620,6 +620,16 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     expect(h.describeCalls).toEqual(['https://example.invalid/a.jpg']);
   });
 
+  it('媒体写不进盘：记一条 warn 写明原因、不写在本机哪个目录，照样识别', async () => {
+    const h = makeHarness({}, { nodes: [node('甲', '1', [img('data:image/png;base64,YQ==')])] });
+    h.releaseDescribe();
+    await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, async () => {
+      throw new Error("EACCES: permission denied, open '/srv/zz-someone/abc.tmp'");
+    });
+    expect(h.warnLogs).toEqual(["OneBot 收到的图片没有存下: 附件保存失败：EACCES: permission denied, open 'abc.tmp'"]);
+    expect(h.describeCalls).toEqual(['data:image/png;base64,YQ==']);
+  });
+
   it('落盘不可用（storage/process 缺席）→ 回退原始 src 识别，不阻塞展开', async () => {
     const h = makeHarness({}, { brokenDownload: true });
     const pending = h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);

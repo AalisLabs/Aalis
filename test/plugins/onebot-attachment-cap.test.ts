@@ -144,6 +144,35 @@ describe('cacheOneAttachment 语音转码', () => {
     expect(written[0]).toBe('tmp:/t/in.bin');
     expect(inputs).toEqual(['/zz-tmp/t/in.bin']);
   });
+
+  it.each([
+    ['到了时限被停掉的写超时，不拿 ffmpeg 的进度当原因', true, '语音转码超过 60 秒没做完，已停下'],
+    ['没到时限的写 ffmpeg 最后说的', false, '语音转码失败：size= 12288KiB time=00:06:33.21'],
+  ])('转码没成：%s', async (_label, late, reason) => {
+    const limit = new AbortController();
+    const clock = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    reasons.length = 0;
+    const out = await cache(
+      { writeFile: async () => {} } as never,
+      {
+        makeTempDir: async () => ({ uri: 'tmp:/t', path: '/zz-tmp/t', cleanup: async () => {} }),
+        execFile: async (_cmd: string, _args: string[], { timeout }: { timeout: number }) => {
+          expect(clock).toHaveBeenLastCalledWith(timeout);
+          if (late) limit.abort();
+          throw Object.assign(new Error('ffmpeg 退出码 null (signal SIGKILL)'), {
+            result: { code: null, signal: 'SIGKILL', stdout: '', stderr: 'size= 12288KiB time=00:06:33.21\n' },
+          });
+        },
+      } as never,
+      'audio',
+      `data:audio/amr;base64,${Buffer.alloc(10).toString('base64')}`,
+      1024 * 1024,
+      new AbortController().signal,
+    );
+    clock.mockRestore();
+    expect(out).toBeNull();
+    expect(reasons).toEqual([reason]);
+  });
 });
 
 // ── 大小闸必须覆盖全部来源：此前只有 http 分支真限额 ──
@@ -348,13 +377,91 @@ describe('cacheOneAttachment 没存下时交出原因', () => {
     expect(reasons).toEqual(Array(4).fill('附件超过单文件上限 1,000 字节'));
   });
 
-  it('语音转不了：写转码失败', async () => {
-    const proc = {
-      makeTempDir: async () => ({ uri: 'tmp:/t', path: '/virtual', cleanup: async () => {} }),
-      execFile: () => Promise.reject(new Error('zz-ffmpeg 不在')),
+  it.each([
+    ['没装 ffmpeg', { execFile: () => Promise.reject(new Error('spawn ffmpeg ENOENT')) }, 'spawn ffmpeg ENOENT'],
+    [
+      '临时音频写不进盘',
+      { writeFile: () => Promise.reject(new Error("ENOSPC: no space left on device, open '/zz-a/App Data/in.bin'")) },
+      "ENOSPC: no space left on device, open 'in.bin'",
+    ],
+    [
+      'ffmpeg 读不了',
+      {
+        execFile: (_cmd: string, args: string[]) => {
+          const stderr = `ffmpeg version 7.1\nError opening input file ${args[1]}: ${'x'.repeat(180)}\n`;
+          return Promise.reject(Object.assign(new Error('execFile ffmpeg 退出码 183'), { result: { stderr } }));
+        },
+      },
+      ` input file in.bin: ${'x'.repeat(180)}`,
+    ],
+    ['转出来是空的', { readFile: async () => Buffer.alloc(255) }, '转出来的音频是空的'],
+  ])('语音转不了（%s）：写明为什么，不写在本机哪个目录', async (_what, broken, why) => {
+    const path = '/zz-a/App Data/t';
+    const both = {
+      makeTempDir: async () => ({ uri: 'tmp:/t', path, cleanup: async () => {} }),
+      execFile: async () => {},
+      writeFile: async () => {},
+      readFile: async () => Buffer.alloc(256),
+      ...broken,
     };
-    expect(await cache({ writeFile: async () => {} }, proc, 'audio', dataUrl(10), 1000, never)).toBeNull();
-    expect(reasons).toEqual(['语音转码失败']);
+    expect(await cache(both, both, 'audio', dataUrl(10), 1000, never)).toBeNull();
+    expect(reasons).toEqual([`语音转码失败：${why}`]);
+  });
+
+  it.each([
+    [
+      '附件写不进盘',
+      () =>
+        cacheOneAttachment(
+          {} as never,
+          {} as never,
+          noNetwork,
+          'image',
+          dataUrl(10),
+          undefined,
+          async () => {
+            throw new Error("EACCES: permission denied, open '/srv/zz-someone/abc.tmp'");
+          },
+          1000,
+          never,
+          reason => void reasons.push(toSource(reason)),
+        ),
+      "附件保存失败：EACCES: permission denied, open 'abc.tmp'",
+    ],
+    [
+      '转码的临时目录建不出',
+      () => {
+        const makeTempDir = () =>
+          Promise.reject(new Error("ENOSPC: no space left on device, mkdir '/srv/zz-someone/t'"));
+        return cache({}, { makeTempDir }, 'audio', dataUrl(10), 1000, never);
+      },
+      "附件保存失败：ENOSPC: no space left on device, mkdir 't'",
+    ],
+  ])('%s：原因交出一次，再抛给调用方，都不写在本机哪个目录', async (_what, run, reason) => {
+    await expect(run()).rejects.toThrow(new Error(reason));
+    expect(reasons).toEqual([reason]);
+  });
+
+  it('存的途中中止：抛中止原因，不交原因', async () => {
+    const ac = new AbortController();
+    const store = async () => {
+      ac.abort(new Error('zz-停用'));
+      throw new Error('写到一半断了');
+    };
+    const pending = cacheOneAttachment(
+      {} as never,
+      {} as never,
+      noNetwork,
+      'image',
+      dataUrl(10),
+      undefined,
+      store,
+      1000,
+      ac.signal,
+      reason => void reasons.push(toSource(reason)),
+    );
+    await expect(pending).rejects.toThrow('zz-停用');
+    expect(reasons).toEqual([]);
   });
 
   it('存下了：不交原因', async () => {

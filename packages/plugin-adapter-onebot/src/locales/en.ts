@@ -163,8 +163,10 @@ export default defineLocale<Source>()({
   attachmentOutOfRange: 'Attachment index out of range. The total number of attachments is {count, number}.',
   noAttachmentUrl: 'The OneBot implementation gave no download URL. The attachment may have expired.',
   silkUnsupported: 'SILK audio transcoding is not supported',
-  audioTranscodeFailed: 'Audio transcoding failed',
+  audioTranscodeFailed: 'Audio transcoding failed: {error}',
+  audioTranscodeTimedOut: 'Audio transcoding did not finish within {seconds} s and was stopped',
   attachmentNotFetched: 'The attachment could not be downloaded: {error}',
+  attachmentNotSaved: 'The attachment could not be saved: {error}',
   attachmentTooLarge: 'The attachment exceeds the limit of {max, number} bytes per file',
   flashUnsupported:
     'This OneBot implementation does not support Flash Transfer yet, so the files in it can be neither listed nor fetched',

@@ -22,6 +22,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { drain, type Frame, ok, push, wire } from '../fixtures/onebot-wire.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
+import { PNG_BYTES } from '../fixtures/service-ref.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
@@ -172,6 +173,51 @@ async function recorder(sessionId = room, context: Partial<ToolCallContext> = {}
   return (name: string, args: Frame = {}) =>
     handlers.get(name)!(args, { ...toolContext({ sessionId, platform: 'onebot' }), ...context });
 }
+
+describe('实现端回失败，原话里带着本机的目录与签名', () => {
+  const said =
+    "读不到 file:///srv/zz-secret/a.bin 与 '/srv/zz-secret/My Data/b.amr'，https://a.invalid/x?rkey=zz-secret";
+  const shown = "读不到 a.bin 与 'b.amr'，a.invalid";
+
+  it.each([
+    ['群文件上传', 'upload_group_file', { kind: 'file', name: 'a.txt', data: 'data:/a' }, 1200],
+    ['图片的消息段', 'send_group_msg', { kind: 'image', name: 'a.png', data: 'data:/a' }, 1200],
+    ['说不准发没发出的', 'send_group_msg', { kind: 'image', name: 'a.png', data: 'data:/a' }, 1504],
+  ] as const)('发附件（%s）：告警、投递结果与存档里都去掉', async (_what, action, att, retcode) => {
+    const t = await start(undefined, a => (a === action ? { status: 'failed', retcode, message: said } : undefined));
+    t.files.set('data:/a', PNG_BYTES);
+    const m: OutgoingMessage = {
+      platform: 'onebot',
+      sessionId: room,
+      content: '',
+      source: 'agent',
+      attachments: [att],
+    };
+    await t.host.events.use.emit('outbound:message', m);
+    const result = await m.delivery;
+    await drain();
+    const record = (await t.rows()).find(row => row.kind === WellKnownKinds.OutboundDeliveryFailed);
+    expect(result).toMatchObject({ ok: false });
+    expect(record).toBeDefined();
+    expect(t.warnings).toEqual([expect.stringContaining(shown)]);
+    expect(JSON.stringify([result, record, t.warnings, t.debugs])).not.toContain('zz-secret');
+  });
+
+  it('按需取回语音时换地址：工具的报错里去掉', async () => {
+    const record = { type: 'record', data: { file: 'v.amr' } };
+    await start(undefined, a =>
+      a === 'get_msg'
+        ? ok(incoming(42, { message: [record], sender: { user_id: 30001 } }))
+        : a === 'get_record'
+          ? { status: 'failed', retcode: 1200, wording: said }
+          : undefined,
+    );
+    const call = await recorder();
+    await expect(call('onebot_download_attachment', { message_id: '42' })).rejects.toThrow(
+      new Error(`OneBot action get_record 失败（retcode=1200）：${shown}`),
+    );
+  });
+});
 
 describe('中途断线与换号分开说', () => {
   /** 正在给的这一次应答收下之后，当即断开或换号 */
@@ -651,6 +697,33 @@ describe('发送与动作', () => {
     expect([...files.keys()].filter(k => k.startsWith('attachments:/'))).toEqual([]);
   });
 
+  it.each([
+    ['网址附件被网络服务拒绝', 'https://img.invalid:99999/x.jpg?rkey=zz-secret', '… 不是网址。'],
+    ['存储里的附件读不出', 'data:/images/a.png', "EACCES: permission denied, stat 'a.png'"],
+  ])('%s：告警、投递结果与存档里都不写签名与本机的目录', async (_what, data, reason) => {
+    const { host, rows, warnings, debugs, store, fetchUntrusted } = await start();
+    fetchUntrusted.mockImplementation(async (_caller, address) => {
+      throw new Error(`${address} 不是网址。`);
+    });
+    store.stat = async () => {
+      throw new Error("EACCES: permission denied, stat '/srv/zz-secret/a.png'");
+    };
+    const m: OutgoingMessage = {
+      platform: 'onebot',
+      sessionId: room,
+      content: '',
+      source: 'agent',
+      attachments: [{ kind: 'image', data }],
+    };
+    await host.events.use.emit('outbound:message', m);
+    const result = await m.delivery;
+    await drain();
+    expect(result).toMatchObject({ ok: false });
+    const failure = (await rows()).find(row => row.kind === WellKnownKinds.OutboundDeliveryFailed);
+    for (const said of [result, failure?.metadata, warnings]) expect(JSON.stringify(said)).toContain(reason);
+    expect(JSON.stringify([result, failure, warnings, debugs])).not.toContain('zz-secret');
+  });
+
   it('送达快照与存档不记被去掉的媒体标记', async () => {
     const { send, delivered, rows } = await start();
     const result = await send('发出的文字<image url="data:image/png;base64,AA=="/>', true);
@@ -1026,6 +1099,38 @@ describe('按需取回 QQ 附件', () => {
       await expect(result).rejects.toMatchObject({ message: '附件下载失败：zz-出口策略写错' });
     }
     expect(warnings, '按需取回的原因已经写进报错，不另记').toHaveLength(2);
+  });
+
+  it('附件写不进盘：自动保存的各记一条 warn、来源照留，按需取回报错，原因都不写在本机哪个目录', async () => {
+    const msg = incoming(42, { message: [{ type: 'image', data: { url } }] });
+    const { store, inbox, warnings, debugs } = await start(undefined, a =>
+      a === 'get_msg' ? ok(msg) : a === 'get_group_file_url' ? ok({ url }) : undefined,
+    );
+    const write = store.writeFile.bind(store);
+    store.writeFile = async (uri, bytes) => {
+      if (uri.startsWith('attachments:/')) throw new Error("EACCES: permission denied, open '/srv/zz-someone/abc.tmp'");
+      return write(uri, bytes);
+    };
+    push(msg);
+    push({
+      post_type: 'notice',
+      notice_type: 'group_upload',
+      self_id: 10000,
+      group_id: 20001,
+      user_id: 30001,
+      file: { id: 'f', name: '清单.txt' },
+    });
+    await vi.waitFor(() => expect(inbox.map(m => m.attachments?.[0].data)).toEqual([url, url]));
+    const reason = "附件保存失败：EACCES: permission denied, open 'abc.tmp'";
+    // 图片与文件各下各的，告警的先后不定
+    expect([...warnings].sort()).toEqual([
+      `OneBot 收到的图片没有存下: ${reason}`,
+      `OneBot 收到的文件没有存下: ${reason}`,
+    ]);
+    const call = await recorder();
+    await expect(call(tool, args)).rejects.toThrow(new Error(reason));
+    await expect(call('onebot_download_group_file', groupFile)).rejects.toThrow(new Error(reason));
+    expect(debugs.join('\n')).not.toContain('zz-someone');
   });
 
   it('读响应体时断流，收件保留原网址，按需取回报下载失败和断流的报错', async () => {
