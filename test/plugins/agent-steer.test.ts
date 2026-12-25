@@ -1933,6 +1933,27 @@ describe('新消息进来的方式', () => {
     ]);
   });
 
+  it('打断的那句排到了先排着的宿主通知之前，这时连排着的一起停：等候的列表与历史里照样按到的先后', async () => {
+    const s = await boot({ whileBusy: 'interrupt', decide: () => callTool(PROBE) });
+    const waits: string[][] = [];
+    s.host.events.use.on('agent:queue', ({ waiting }) => void waits.push(waiting.map(message => message.content)));
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const a = s.say(WEBUI, '<甲>');
+    await tool.entered;
+    const x = s.notice(WEBUI.sessionId, '<通知>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    const b = s.say(WEBUI, '<乙>');
+    await s.untilWaiting(WEBUI.sessionId, 2);
+    expect(waits.at(-1)).toEqual(['<通知>', '<乙>']);
+    s.agent.abort(WEBUI.sessionId, { queued: true });
+    tool.release();
+    await Promise.all([a, x, b]);
+
+    expect(s.outcomes()).toEqual([['<甲>', 'aborted']]);
+    expect((await s.history(WEBUI.sessionId)).slice(-2).map(shape)).toEqual(['<通知>', '<乙>']);
+  });
+
   /** 这几句先到了 agent（arrive；还没交进通道，如在网关里排在前一句后面），交回各条，之后由用例逐条交进通道 */
   async function arrived(s: Booted, ...contents: string[]): Promise<IncomingMessage[]> {
     const messages = contents.map(content => ({ content, ...WEBUI }));

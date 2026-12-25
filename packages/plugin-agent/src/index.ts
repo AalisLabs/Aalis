@@ -1230,7 +1230,6 @@ class DefaultAgent implements AgentService {
     }
     // 清消息历史、删会话时作废了的不在这里归档，同逐条处理期间作废的
     if (!turn.discarded) {
-      turn.archiving = true;
       for (const input of inputs) {
         input.archived = await this.archiveIncomingMessage(input.message, { turnId, entry: 'opened' });
         this.queues.archived(input.message);
