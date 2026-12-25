@@ -541,9 +541,10 @@ export function idOf(value: unknown): string | undefined {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
 }
 
+/** 谁发的。频道的写在 sender.tiny_id；没有顶层 user_id 的（如 get_msg 的应答）写在 sender.user_id */
 export function senderId(raw: OneBotRawEvent, detailType: string): string | undefined {
   const sender = raw.sender as Record<string, unknown> | undefined;
-  return (detailType === 'channel' ? idOf(sender?.tiny_id) : undefined) ?? idOf(raw.user_id);
+  return (detailType === 'channel' ? idOf(sender?.tiny_id) : undefined) ?? idOf(raw.user_id) ?? idOf(sender?.user_id);
 }
 
 /**

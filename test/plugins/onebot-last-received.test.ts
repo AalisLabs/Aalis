@@ -3453,6 +3453,15 @@ describe('平台的钟比本机慢几秒', () => {
   });
 });
 
+it('平台历史里她自己说的，发送者只写在 sender 里：不当成别人说的补进来', async () => {
+  await boot();
+  await say('早');
+  const own = post('她说的', { user: account });
+  own.user_id = undefined;
+  await relogin();
+  expect(await heard(await roomId())).toEqual(['早']);
+});
+
 it('缺口里说的一句在平台上撤回了：漏收的仍排在它前面', async () => {
   const first = await boot();
   await say('早');
