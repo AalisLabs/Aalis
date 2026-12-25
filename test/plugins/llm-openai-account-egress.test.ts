@@ -97,7 +97,7 @@ it('生成请求与消息里网址形式的图片经它的出口', async () => {
   });
   const network = await networkFor(app, account.name);
   const signedIn = {
-    token: async () => ({ token: 'at', clientId: 'c' }),
+    token: async () => 'at',
     signal: new AbortController().signal,
   } as unknown as Account;
   const client = new ResponsesClient(signedIn, network, silentLogger(), new AbortController().signal, 5000);

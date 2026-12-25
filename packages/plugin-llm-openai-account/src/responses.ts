@@ -20,16 +20,13 @@ import type { Logger } from '@aalis/core';
 import { TextError, type TextRef, textClauses } from '@aalis/schema-i18n';
 import { type Message, originalFunctionNames, prepareLLMMessages, wireFunctionName } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { type Account, type Grant, jsonOf, logged, RESOURCE, record } from './account.js';
+import { type Account, jsonOf, logged, RESOURCE, record } from './account.js';
 import { t } from './texts.js';
 
 // ===== 线上的约定（Responses API，订阅额度下的限制） =====
 
-/**
- * 本插件写进 replay 的 format：data 是这次回复的输出条目（推理、回答、函数调用），原样带回下一次请求。带上产生它的登记的 client id：
- * 推理的加密内容只有原来的账号认得，换了账号的按正文与工具调用写
- */
-const replayFormat = (clientId: string) => `openai-responses:${clientId}`;
+/** 本插件写进 replay 的 format：data 是这次回复的输出条目（推理、回答、函数调用），原样带回下一次请求 */
+const REPLAY_FORMAT = 'openai-responses';
 
 /** 一个输入或输出条目：形状归 OpenAI，本插件只认 type 与用到的几个字段 */
 type Item = Record<string, unknown>;
@@ -97,16 +94,16 @@ export async function httpError(res: Response, token: string): Promise<Error> {
 export async function sendAs(
   account: Account,
   signal: AbortSignal,
-  send: (grant: Grant) => Promise<Response>,
-): Promise<{ res: Response; grant: Grant }> {
-  let grant = await account.token(signal);
-  let res = await send(grant);
+  send: (token: string) => Promise<Response>,
+): Promise<{ res: Response; token: string }> {
+  let token = await account.token(signal);
+  let res = await send(token);
   if (res.status === 401) {
     await res.body?.cancel().catch(() => {});
-    grant = await account.token(signal, grant.token);
-    res = await send(grant);
+    token = await account.token(signal, token);
+    res = await send(token);
   }
-  return { res, grant };
+  return { res, token };
 }
 
 /** 应答正文按 SSE 读成一个个事件：data 行拼起来按 JSON 解析，解析不了的报认不出；流在一段中间结束的，这段不算（SSE 的规定） */
@@ -140,15 +137,15 @@ const toolOf = (tool: ToolDefinition): Item => ({
 });
 
 /**
- * 一条消息（prepareLLMMessages 之后只有四种角色）写成的输入条目：assistant 带着这个登记（clientId）的 replay 时原样放回它的输出
+ * 一条消息（prepareLLMMessages 之后只有四种角色）写成的输入条目：assistant 带着本插件的 replay 时原样放回它的输出
  * 条目，否则写正文与函数调用；tool 写成 function_call_output；user 写正文与图（images 是取好的）；system 写成 developer
  * （system 角色的条目不收）
  */
-function itemsOf(m: Message, images: Item[], clientId: string): Item[] {
+function itemsOf(m: Message, images: Item[]): Item[] {
   const content = m.content?.trim() ? m.content : '';
   switch (m.role) {
     case 'assistant':
-      if (m.replay?.format === replayFormat(clientId)) return m.replay.data as Item[];
+      if (m.replay?.format === REPLAY_FORMAT) return m.replay.data as Item[];
       return [
         ...(content ? [{ role: 'assistant', content }] : []),
         ...(m.toolCalls ?? []).map(call => ({
@@ -182,9 +179,9 @@ const replayable = (item: Item): Item =>
 
 /**
  * 结局写成 done 那一段：工具调用（original 把名字换回原名）、结束原因、用量与 replay（输出条目见 replayable，为空时不带，调用方按正文
- * 带回；clientId 是这次请求所用登记的，见 replayFormat）
+ * 带回）
  */
-function doneOf({ status, response }: Outcome, clientId: string, original: (wire: string) => string): ChatStreamChunk {
+function doneOf({ status, response }: Outcome, original: (wire: string) => string): ChatStreamChunk {
   const output = Array.isArray(response.output) ? (response.output as unknown[]).map(record) : [];
   const calls = output.filter(item => item.type === 'function_call');
   const reason = record(response.incomplete_details).reason;
@@ -221,16 +218,13 @@ function doneOf({ status, response }: Outcome, clientId: string, original: (wire
             ? 'content_filter'
             : 'other',
     usage: tokens,
-    replay: output.length ? { format: replayFormat(clientId), data: output.map(replayable) } : undefined,
+    replay: output.length ? { format: REPLAY_FORMAT, data: output.map(replayable) } : undefined,
   };
 }
 
 // ===== 客户端（各模型共用） =====
 
 export class ResponsesClient {
-  /** 现有的模型列表是用哪个登记（client id）取的，档位只对它写（见 body） */
-  listedFor?: string;
-
   constructor(
     private readonly account: Account,
     private readonly network: Network,
@@ -272,7 +266,7 @@ export class ResponsesClient {
       NAME_LIMIT,
       clash => new TextError(t('toolNameClash', { limit: NAME_LIMIT, ...clash })),
     );
-    const bodyFor = await this.body(model, request, level);
+    const body = JSON.stringify(await this.body(model, request, level));
     this.logger.debug(
       `流式请求 OpenAI 账号${level ? ` (推理 ${level})` : ''}: ${model}, ${request.messages.length} 条消息`,
     );
@@ -281,7 +275,7 @@ export class ResponsesClient {
     const timer = idleTimeout(this.timeout, requestSignal(request, AbortSignal.any([this.activation, untilSignOut])));
     let received = false;
     try {
-      const { res, grant } = await sendAs(this.account, timer.signal, async ({ token, clientId }) =>
+      const { res, token } = await sendAs(this.account, timer.signal, async token =>
         this.network.fetchFixed(`${RESOURCE}/responses`, {
           method: 'POST',
           headers: {
@@ -290,14 +284,14 @@ export class ResponsesClient {
             // 服务端按它认同一段对话：不带时前缀缓存很少命中
             ...(request.sessionId ? { 'session-id': await this.account.conversationId(request.sessionId) } : {}),
           },
-          body: JSON.stringify(bodyFor(clientId)),
+          body,
           signal: timer.signal,
         }),
       );
       received = true;
-      if (!res.ok) throw await httpError(res, grant.token);
+      if (!res.ok) throw await httpError(res, token);
       if (!res.body) throw new TransientError(t('streamInterrupted'));
-      for await (const chunk of this.read(res.body, timer, grant, original)) {
+      for await (const chunk of this.read(res.body, timer, token, original)) {
         timer.pause();
         yield chunk;
         timer.resume();
@@ -317,7 +311,7 @@ export class ResponsesClient {
   private async *read(
     body: ReadableStream<Uint8Array>,
     timer: ReturnType<typeof idleTimeout>,
-    { token, clientId }: Grant,
+    token: string,
     original: (wire: string) => string,
   ): AsyncIterable<ChatStreamChunk> {
     /** 正在生成的函数调用：按输出序号找，值是原名与已收到的参数；序号在交出的工具调用里的位置是加进来的先后 */
@@ -384,7 +378,7 @@ export class ResponsesClient {
     }
     timer.signal.throwIfAborted();
     if (!outcome) throw new TransientError(t('streamInterrupted'));
-    yield doneOf(outcome, clientId, original);
+    yield doneOf(outcome, original);
   }
 
   /** 经同一条流式请求、收齐了交回（订阅额度下只收流式请求） */
@@ -405,34 +399,31 @@ export class ResponsesClient {
   }
 
   /**
-   * 交回按登记写请求体的函数：历史里的 replay 只带给产生它的登记（见 itemsOf），用哪个登记发要到取得令牌、或回 401 换了令牌才知道，
-   * 图在这之前取好。系统消息都写成输入条目，不用 instructions：从 GPT-6.2 起它不进前缀缓存。requireImages 时整个请求一张图都没
-   * 留下就抛。不发采样参数与输出上限（订阅额度下不收），能推理的模型写档位，推理的加密内容要回来（store: false 下带回下一轮靠它）。
-   * 档位来自发起时的模型列表，发出时已经换了账号的不写（那个账号的列表里可能没有这一档），由服务端定
+   * 请求体。系统消息都写成输入条目，不用 instructions：从 GPT-6.2 起它不进前缀缓存。requireImages 时整个请求一张图都没留下就抛。
+   * 不发采样参数与输出上限（订阅额度下不收），能推理的模型写档位，推理的加密内容要回来（store: false 下带回下一次靠它）
    */
   private async body(
     model: string,
     request: ChatModelRequest,
     level: string | undefined,
-  ): Promise<(clientId: string) => Record<string, unknown>> {
-    const { listedFor } = this;
+  ): Promise<Record<string, unknown>> {
     const prepared = prepareLLMMessages(request.messages);
     const images = await Promise.all(
       prepared.map(m => (m.role === 'user' && m.images?.length ? this.images(m.images, request) : [])),
     );
     if (request.requireImages && images.every(kept => kept.length === 0))
       throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
-    return clientId => ({
+    return {
       model,
-      input: prepared.flatMap((m, i) => itemsOf(m, images[i], clientId)),
+      input: prepared.flatMap((m, i) => itemsOf(m, images[i])),
       ...(request.tools?.length
         ? { tools: request.tools.map(toolOf), ...(request.toolChoice && { tool_choice: request.toolChoice }) }
         : {}),
-      ...(level !== undefined && clientId === listedFor ? { reasoning: { effort: level } } : {}),
+      ...(level !== undefined ? { reasoning: { effort: level } } : {}),
       include: ['reasoning.encrypted_content'],
       store: false,
       stream: true,
-    });
+    };
   }
 
   /**

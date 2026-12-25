@@ -55,12 +55,6 @@ interface Credentials {
   session?: Session;
 }
 
-/** 交给请求的 access token 与它所属的登记：client id 和登录的账号绑在一起，换了账号就是另一个 */
-export interface Grant {
-  token: string;
-  clientId: string;
-}
-
 /** 外来的值按对象读：不是对象时当空对象 */
 export const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
@@ -210,7 +204,7 @@ export class Account {
   /** 改登录状态的操作排成的队尾 */
   private queue: Promise<unknown> = Promise.resolve();
   /** 排着或在途的续期，按它要换掉的 access token 记：同时要换同一枚的请求共用一次，落定时删掉 */
-  private readonly refreshing = new Map<string, Promise<Grant>>();
+  private readonly refreshing = new Map<string, Promise<string>>();
   /** 续期被拒、登录失效了；退出时清掉，登录着时不看它 */
   private expired = false;
   /**
@@ -305,14 +299,14 @@ export class Account {
    * 同时要换同一枚的几个请求共用排着或在途的那一次，成没成都交给每个等它的，它落定之前不另排；没登录（含点了退出登录、还没
    * 排到）、登录失效时抛给人看的错。signal 先结束时只是这个请求不再等，按它的原因抛出，续期照旧做完、存好
    */
-  async token(signal?: AbortSignal, rejected?: string): Promise<Grant> {
-    const { clientId, session } = this.creds ?? {};
-    if (!clientId || !session || this.untilSignOut.signal.aborted) {
+  async token(signal?: AbortSignal, rejected?: string): Promise<string> {
+    const session = this.creds?.session;
+    if (!session || this.untilSignOut.signal.aborted) {
       throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
     }
     const stale = session.accessToken;
     if (stale !== rejected && session.expiresAt - Date.now() > REFRESH_AHEAD_MS) {
-      return { token: stale, clientId };
+      return stale;
     }
     let refreshed = this.refreshing.get(stale);
     if (!refreshed) {
@@ -326,14 +320,14 @@ export class Account {
    * 续期换掉 stale 这一枚并存好；长期令牌用不了了（被拒、被判重用）就清掉登录、抛要重新登录，模型随后撤下。不等撤下：撤下要先
    * 取模型列表，取列表本身可能正等着这次续期
    */
-  private async refresh(stale: string): Promise<Grant> {
+  private async refresh(stale: string): Promise<string> {
     // 轮到时重读：重新登录了的（现在的已经不是 stale）直接用现在的。排在前面的续期换的是更早的那一枚，换成了或轮到时已被
     // 换掉，都不会把登录判失效
     const creds = this.creds;
     const session = creds?.session;
     if (!creds?.clientId || !session) throw new TextError(t('notSignedIn'));
     const { clientId } = creds;
-    if (session.accessToken !== stale) return { token: session.accessToken, clientId };
+    if (session.accessToken !== stale) return session.accessToken;
     // 停下之后不再发起
     this.deps.signal.throwIfAborted();
     let body: Record<string, unknown>;
@@ -358,7 +352,7 @@ export class Account {
     this.creds = { ...creds, session: next };
     this.deps.invalidatePage();
     await this.save(this.creds);
-    return { token: next.accessToken, clientId };
+    return next.accessToken;
   }
 
   /**

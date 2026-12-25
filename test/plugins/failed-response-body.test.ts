@@ -164,10 +164,10 @@ describe('请求失败时取消应答正文', () => {
 });
 
 it('账号线路的请求回 401：取消应答的正文，换一枚令牌重发', async () => {
-  const account = { token: async (_signal: AbortSignal, rejected?: string) => ({ token: rejected ? 'at-2' : 'at-1' }) };
+  const account = { token: async (_signal: AbortSignal, rejected?: string) => (rejected ? 'at-2' : 'at-1') };
   const sent: string[] = [];
   respond = failing(401);
-  const { res } = await sendAs(account as unknown as Account, new AbortController().signal, async ({ token }) => {
+  const { res } = await sendAs(account as unknown as Account, new AbortController().signal, async token => {
     sent.push(token);
     return token === 'at-1' ? answer() : new Response('好');
   });

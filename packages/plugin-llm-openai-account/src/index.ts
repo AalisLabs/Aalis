@@ -146,46 +146,44 @@ async function apply(caps: Caps): Promise<void> {
   /** 登记着的条目：模型 id → 句柄与撤回 */
   const registered = new Map<string, { handle: ModelHandle; withdraw: () => void }>();
 
-  /** 取一次账号的模型列表，交回应答正文与取它用的登记（client id）；没收全应答的（含读到一半断开）报可以再取的错 */
-  async function requestModels(): Promise<{ raw: string; clientId: string }> {
+  /** 取一次账号的模型列表，交回应答正文；没收全应答的（含读到一半断开）报可以再取的错 */
+  async function requestModels(): Promise<string> {
     try {
-      const { res, grant } = await sendAs(account, signal, ({ token }) =>
+      const { res, token } = await sendAs(account, signal, token =>
         caps.network.use.fetchFixed(`${RESOURCE}/models`, {
           headers: { authorization: `Bearer ${token}` },
           signal: AbortSignal.any([AbortSignal.timeout(30_000), signal]),
         }),
       );
-      if (!res.ok) throw await httpError(res, grant.token);
-      return { raw: await res.text(), clientId: grant.clientId };
+      if (!res.ok) throw await httpError(res, token);
+      return await res.text();
     } catch (err) {
       if (!networkFailure(err)) throw err;
       throw new TransientError(t('modelsInterrupted', { error: describeError(err) }));
     }
   }
 
-  /** 账号的模型列表与取它用的登记（client id）：没登录时列表为空；取不到、认不出时抛错 */
-  async function fetchModels(): Promise<{ models: ModelInfo[]; clientId?: string }> {
-    if (account.state !== 'signedIn') return { models: [] };
-    const { raw, clientId } = await requestModels();
-    const list = jsonOf(raw).models;
+  /** 账号的模型列表；没登录时没有，取不到、认不出时抛错 */
+  async function fetchModels(): Promise<ModelInfo[] | undefined> {
+    if (account.state !== 'signedIn') return undefined;
+    const list = jsonOf(await requestModels()).models;
     if (!Array.isArray(list)) throw new TextError(t('modelsMalformed'));
-    const models = list.flatMap(raw => {
+    return list.flatMap(raw => {
       const model = modelOf(raw);
       if (model === undefined) log.warn(`模型 ${String((raw as { slug?: unknown }).slug)} 的上下文长度认不出，不登记`);
       return typeof model === 'object' ? [model] : [];
     });
-    return { models, clientId };
   }
 
   /**
    * 按账号现在的模型列表增删条目（有增删时账号页重取），交回差异；还在列表里的不撤，上下文长度、能力与推理档位（换了账号就可能
-   * 不同）就地换成新的。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表失败时抛错、条目原样留着。没登录时列表为空，条目
+   * 不同）就地换成新的。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表失败时抛错、条目原样留着。没登录时条目
    * 全部撤下；登录着而列表里一个能用的都没有时同样撤下，再抛错写明
    */
   const syncModels: NonNullable<LLMModel['refresh']> = serialRefresh(async () => {
-    const { models: next, clientId } = await fetchModels();
+    const listed = await fetchModels();
     signal.throwIfAborted();
-    client.listedFor = clientId;
+    const next = listed ?? [];
     const removed: string[] = [];
     for (const [id, { withdraw }] of registered) {
       if (next.some(model => model.id === id)) continue;
@@ -221,7 +219,7 @@ async function apply(caps: Caps): Promise<void> {
       log.info(`OpenAI 账号的模型条目：+${added.length} / -${removed.length} / 现共 ${registered.size}`);
       page?.invalidate();
     }
-    if (clientId !== undefined && registered.size === 0) throw new TextError(t('modelsUnusable'));
+    if (listed && registered.size === 0) throw new TextError(t('modelsUnusable'));
     return { added, removed, total: registered.size };
   });
 

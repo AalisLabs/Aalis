@@ -862,7 +862,7 @@ describe('请求体', () => {
     await collect(first(handles()), {
       messages: [
         { role: 'user', content: '一' },
-        { role: 'assistant', content: '', replay: { format: 'openai-responses:oaiapp_saved', data: items } },
+        { role: 'assistant', content: '', replay: { format: 'openai-responses', data: items } },
         { role: 'tool', toolCallId: 'call_9', content: '晴' },
         {
           role: 'assistant',
@@ -957,7 +957,7 @@ describe('流式回复', () => {
         reasoningTokens: 2,
       },
       replay: {
-        format: 'openai-responses:oaiapp_saved',
+        format: 'openai-responses',
         data: [
           { type: 'reasoning', id: 'rs_1', encrypted_content: 'enc' },
           { type: 'message', id: 'msg_1', content: [{ type: 'output_text', text: '你好' }] },
@@ -1076,7 +1076,7 @@ describe('流式回复', () => {
     expect(reply).toMatchObject({
       content: '你好',
       finishReason: 'stop',
-      replay: { format: 'openai-responses:oaiapp_saved' },
+      replay: { format: 'openai-responses' },
     });
   });
 
@@ -1781,7 +1781,7 @@ describe('令牌', () => {
   const REPLAYED: ChatModelRequest = {
     messages: [
       ...ASK.messages,
-      { role: 'assistant', content: '好', replay: { format: 'openai-responses:oaiapp_saved', data: [kept] } },
+      { role: 'assistant', content: '好', replay: { format: 'openai-responses', data: [kept] } },
       ...ASK.messages,
     ],
   };
@@ -3115,47 +3115,6 @@ describe('账号页', () => {
     expect(await isListening(Number(new URL(q.redirect_uri).port))).toBe(false);
   });
 
-  /** 请求途中换好账号的几种时刻：第一次请求怎么答，答之前账号与模型列表换到了哪一步 */
-  const switched: Array<[string, number, boolean]> = [
-    ['第一次回 429，等着重发时账号与模型列表都换好了', 429, true],
-    ['第一次回 401，这时账号与模型列表都换好了', 401, true],
-    ['第一次回 429，这时账号换好了、模型列表还没取回来', 429, false],
-    ['第一次回 401，这时账号换好了、模型列表还没取回来', 401, false],
-  ];
-  it.each(switched)('请求途中换了账号（%s）：重发时不带新账号没有的档位', async (_when, status, listed) => {
-    const { app, pages, handles, sent, state } = await start({ credentials: signedIn() });
-    restore.push(skipRetryWaits(app));
-    const authorize = await signIn(pages, 'openaiSwitchAccount');
-    const q = Object.fromEntries(authorize.searchParams);
-    let deliver = () => {};
-    state.token = () => Response.json(otherAccount(q.nonce));
-    state.models = () => {
-      const models = Response.json({ models: [{ ...MODEL, supported_reasoning_levels: [{ effort: 'low' }] }] });
-      return listed ? models : new Promise(resolve => (deliver = () => resolve(models)));
-    };
-    let answered: Promise<Response> | undefined;
-    state.reply = async () => {
-      state.reply = () => sse(textReply(['好']));
-      answered = callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
-      if (listed) await answered;
-      else await vi.waitFor(() => expect(sent.filter(s => s.url.endsWith('/v1/models'))).toHaveLength(2));
-      return new Response('', { status });
-    };
-
-    await collect(first(handles()), { ...ASK, think: 'xhigh', sessionId: 's' });
-    deliver();
-    await answered;
-
-    // 列表换好之后整段重来的按新账号的默认档；其余的不写档位，由服务端定
-    const effort = status === 429 && listed ? { effort: 'low' } : undefined;
-    expect(responsesOf(sent).map(s => [s.headers.get('authorization'), s.json?.reasoning])).toEqual([
-      ['Bearer at-1', { effort: 'xhigh' }],
-      ['Bearer at-other', effort],
-    ]);
-    await collect(first(handles()), { ...ASK, think: 'low' });
-    expect(responsesOf(sent).at(-1)?.json?.reasoning).toEqual({ effort: 'low' });
-  });
-
   it('「OpenAI 账号」页上三个按钮依次是登录、换一个账号登录、退出登录', async () => {
     const { pages } = await start();
 
@@ -3346,55 +3305,6 @@ describe('账号页', () => {
     expect(first(before).thinking?.levels.map(level => level.id)).toEqual(['low', 'medium']);
     await collect(first(before), { ...ASK, think: 'low' });
     expect(responsesOf(sent)[0].headers.get('authorization')).toBe('Bearer at-other');
-  });
-
-  it('换了账号之后：原来账号的 replay 不带给新账号，那条回复写成文字与函数调用；回 401 时才换到新账号的，重发时同样', async () => {
-    const { handles, sent, state, pages } = await start({ credentials: signedIn() });
-    const call = { id: 'call_9', type: 'function' as const, function: { name: 'weather', arguments: '{}' } };
-    const reasoning = { type: 'reasoning', id: 'rs_9', encrypted_content: 'enc9' };
-    state.reply = () =>
-      sse([
-        {
-          type: 'response.completed',
-          response: {
-            output: [reasoning, { type: 'function_call', call_id: 'call_9', name: 'weather', arguments: '{}' }],
-          },
-        },
-      ]);
-    const done = doneOf(await collect(first(handles()), ASK));
-    const request: ChatModelRequest = {
-      messages: [
-        ...ASK.messages,
-        { role: 'assistant', content: '我查查', toolCalls: [call], replay: done?.replay },
-        { role: 'tool', toolCallId: 'call_9', content: '晴' },
-      ],
-    };
-    const authorize = await signIn(pages, 'openaiSwitchAccount');
-    const q = Object.fromEntries(authorize.searchParams);
-    state.token = () => Response.json(otherAccount(q.nonce));
-    // 带着原来账号的令牌发出之后才换好账号，服务端回 401
-    state.reply = async () => {
-      state.reply = () => sse(textReply(['好']));
-      await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
-      return new Response('', { status: 401 });
-    };
-
-    await collect(first(handles()), request);
-    await collect(first(handles()), request);
-
-    const rebuilt = [
-      { role: 'assistant', content: '我查查' },
-      { type: 'function_call', call_id: 'call_9', name: 'weather', arguments: '{}' },
-    ];
-    expect(
-      responsesOf(sent)
-        .slice(1)
-        .map(s => [s.headers.get('authorization'), (s.json?.input as unknown[]).slice(1, -1)]),
-    ).toEqual([
-      ['Bearer at-1', done?.replay?.data],
-      ['Bearer at-other', rebuilt],
-      ['Bearer at-other', rebuilt],
-    ]);
   });
 
   it('换账号之后那次取不到模型列表：原来的条目留着，经它的刷新拿新账号的令牌再取', async () => {
