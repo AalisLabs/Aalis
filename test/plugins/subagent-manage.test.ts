@@ -307,16 +307,16 @@ describe('subagent_stop', () => {
     expect(hub.notices).toHaveLength(1);
   });
 
-  it('agent 不在：有在跑的停不了，回错误', async () => {
+  it('agent 停下了、它的一轮还在收尾：等它收完，回已停止', async () => {
     const { hub, stop } = await setup({ withoutAgent: true });
     const { id } = await hub.sm.createChildSession(ROOM, { name: '<子代理>' });
-    let reply: { error?: string } | undefined;
-    await hub.turn(id, 'replied', {
+    let reply: Promise<unknown> | undefined;
+    await hub.turn(id, 'interrupted', {
       during: async () => {
-        reply = await stop(id);
+        reply = stop(id);
       },
     });
-    expect(reply?.error).toContain('agent');
+    expect(await reply).toMatchObject({ message: '已停止' });
   });
 });
 

@@ -2,7 +2,7 @@ import { agent } from '@aalis/api-agent';
 import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { type FlowControlService, flowControl } from '@aalis/api-flow-control';
-import { audienceIncludes, INBOUND_PHASE } from '@aalis/api-gateway';
+import { audienceIncludes, gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { messageArchive } from '@aalis/api-message-archive';
 import { fromElsewhere, sessionManager } from '@aalis/api-session-manager';
@@ -39,8 +39,10 @@ const uses = {
   sessionManager: optional(sessionManager),
   /** 按会话读生效范围与参数；缺席时取插件配置里的值 */
   sessionFields: optional(sessionFields),
-  /** 禁言时停下这个会话在跑的一轮、放掉排着的；缺席时禁言只挡之后的消息 */
+  /** 禁言时停下这个会话在跑的一轮、放掉排在它手里的；缺席时没有什么可停 */
   agent: optional(agent),
+  /** 禁言时放掉还没交给 agent 的（在等它回来的也算）；缺席时没有入站要挡 */
+  gateway: optional(gateway),
   /** 认 owner：他叫多少次都不算太勤；缺席时一样计 */
   authority: optional(authority),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
@@ -219,8 +221,9 @@ async function run(caps: Caps): Promise<void> {
       s.mutedUntil = Date.now() + durationSec * 1000;
       writes.request();
       logger.use.info(`[flow] 已设置自禁言: session=${sessionId}, ${durationSec}s`);
-      // 禁言真的停下在跑的一轮（不外发、不落库回复），排着的不再开轮（在那一轮落定之后归档）
+      // 禁言真的停下在跑的一轮（不外发、不落库回复），排着的不论在 agent 手里还是在网关里都不再开轮，记进历史
       if (caps.agent.present) caps.agent.use.abort(sessionId, { queued: true, reason: '禁言' });
+      if (caps.gateway.present) caps.gateway.use.abort(sessionId);
     },
     noteCall({ sessionId, platform = '', userId }, multiParty) {
       const { callLimitWindow, callLimitMaxCalls } = settingsOf(sessionId, platform);

@@ -70,6 +70,7 @@
         "session-settings",
         "host-config",
         "agent",
+        "gateway",
         "authority",
         "webui-server"
       ],

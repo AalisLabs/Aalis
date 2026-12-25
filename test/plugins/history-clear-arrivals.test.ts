@@ -136,6 +136,149 @@ describe('清空途中群里到的一句，不用她回的：清完还在历史�
   });
 });
 
+it('群里几句在判定里、别处清了全部，之后判下来都不回：清空之前说的不冒回来', async () => {
+  const s = await setup();
+  const judged = deferred();
+  s.judging.until = judged.promise;
+  const said = ['<一>', '<二>'].map(s.inRoom);
+  await quiet();
+  expect(await s.history(s.room)).toEqual(['[30001]: <一>', '[30001]: <二>']);
+  await s.send(s.other, '/clear all');
+  judged.resolve();
+  await Promise.all(said);
+  expect(await s.history(s.room)).toEqual([]);
+});
+
+it('agent 停着，群里一句在判定里、没有一到就记，别处清了全部，之后判下来不回：不写回历史', async () => {
+  const s = await setup();
+  await s.app.plugins.disable(agentPlugin.name);
+  const judged = deferred();
+  s.judging.until = judged.promise;
+  const said = [s.inRoom('<清空之前说的>')];
+  await quiet();
+  await s.send(s.other, '/clear all');
+  said.push(s.inRoom('<清空之后说的>'));
+  judged.resolve();
+  await Promise.all(said);
+  expect(await s.history(s.room)).toEqual(['[30001]: <清空之后说的>']);
+});
+
+it('清空等着第二步补写时 agent 重载，收尾落在清空之后：放掉的提醒不写回历史', async () => {
+  const s = await setup();
+  const [running, ending] = [s.model.hold(1), deferred()];
+  s.host.hooks.use.middleware('agent:turn:after', async (_data, next) => {
+    await ending.promise;
+    await next();
+  });
+  const said = [s.send(s.chat, '<开头>')];
+  await running.entered;
+  said.push(s.send(s.chat, '<提醒>', { source: 'scheduler' }));
+  await quiet();
+  const first = s.writing();
+  const clearing = s.send(s.other, '/clear all');
+  await quiet();
+  const second = s.writing();
+  first();
+  await quiet();
+  const reloading = s.app.plugins.reload(agentPlugin.name);
+  await quiet();
+  second();
+  await quiet();
+  ending.resolve();
+  await Promise.all([...said, clearing, reloading]);
+  expect(await s.history(s.chat)).toEqual([]);
+});
+
+it('消息历史清成了、别家随后清理出错：早到的提醒照样放掉，错误照样回给敲的人', async () => {
+  const s = await setup();
+  await s.app.plugins.disable(agentPlugin.name);
+  const kept = s.send(s.chat, '<提醒>', { source: 'scheduler' });
+  s.host.hooks.use.middleware('memory:clear', async (_data, next) => {
+    await next();
+    throw new Error('zz-没清完');
+  });
+  await s.send(s.other, '/clear all');
+  expect(s.said.join()).toContain('zz-没清完');
+  await kept;
+  await s.app.plugins.enable(agentPlugin.name);
+  await quiet();
+  expect([s.turns, await s.history(s.chat)]).toEqual([[], []]);
+});
+
+it('等着 agent 回来的一句随清空放掉：当场落定，不等满时限', async () => {
+  const s = await setup();
+  const gate = deferred();
+  stops.unshift(gate.resolve);
+  void s.app.plugins.register(definePlugin({ name: 'zz-starting', apply: () => gate.promise }));
+  await s.app.plugins.disable(agentPlugin.name);
+  const said = s.send(s.chat, '<话>');
+  await quiet();
+  await s.send(s.other, '/clear all');
+  await said;
+  expect(await s.history(s.chat)).toEqual([]);
+});
+
+it('一轮在跑时敲的、没有谁登记过的带前缀的字：当一句话交给她，不等这一轮做完', async () => {
+  const s = await setup();
+  const running = s.model.hold(1);
+  const heard: string[] = [];
+  s.host.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
+    heard.push(message.content);
+    await next();
+  });
+  void s.send(s.chat, '<开头>');
+  await running.entered;
+  void s.send(s.chat, '/没有这条');
+  await quiet();
+  expect(heard).toEqual(['<开头>', '/没有这条']);
+});
+
+describe('agent 登记的指令，敲的时候它正随模型插件重载', () => {
+  it('排着等前面的一轮、轮到时它换过了：等它回来照样执行', async () => {
+    const s = await setup();
+    const running = s.model.hold(1);
+    const said = [s.send(s.chat, '<开头>')];
+    await running.entered;
+    said.push(s.send(s.chat, '/model'));
+    await quiet();
+    await s.app.plugins.reload(s.model.providerId);
+    await Promise.all(said);
+    expect(s.said.join()).toContain(s.model.id);
+    expect(s.turns).not.toContain('/model replied');
+  });
+
+  it('等它回来时网关也重载了（连同指令服务）：照样执行，不当成一句话', async () => {
+    const s = await setup();
+    const gate = deferred();
+    stops.unshift(gate.resolve);
+    void s.app.plugins.register(definePlugin({ name: 'zz-starting', apply: () => gate.promise }));
+    await s.app.plugins.disable(agentPlugin.name);
+    const said = s.send(s.chat, '/stop');
+    await quiet();
+    await s.app.plugins.reload(gatewayPlugin.name);
+    await s.app.plugins.enable(agentPlugin.name);
+    await said;
+    expect([s.turns, s.said.length]).toEqual([[], 1]);
+  });
+});
+
+it('群里头一句到时 agent 停着、派发时它回来了，后一句到时它在：历史里头一句在前', async () => {
+  const s = await setup();
+  await s.app.plugins.disable(agentPlugin.name);
+  const judged = deferred();
+  Object.assign(s.judging, { until: judged.promise, answer: true });
+  const said = [s.inRoom('<一>')];
+  await quiet();
+  said.push(s.inRoom('<二>'));
+  await s.app.plugins.enable(agentPlugin.name);
+  judged.resolve();
+  await Promise.all(said);
+  expect((await s.history(s.room)).filter(line => line?.startsWith('[30001]'))).toEqual([
+    '[30001]: <一>',
+    '[30001]: <二>',
+  ]);
+});
+
 describe('清全部时已经交给 agent 的', () => {
   /** 逐条处理正文是 content 的那一条时停住，交回放开它的函数 */
   function slowInput(s: Setup, content: string) {
@@ -215,6 +358,47 @@ describe('清全部时已经交给 agent 的', () => {
       '[console]: <也排着的>',
       '[console]: <后到的>',
     ]);
+  });
+
+  /** 没清成、放掉的一句还在逐条处理，会话还按着：提醒与后到的一句都已交给 agent、在它那里等放开。交回放开它的函数 */
+  async function waitingInAgent(s: Setup) {
+    breakStore(s);
+    const release = slowInput(s, '<带图的>');
+    void s.send(s.chat, '<带图的>');
+    void s.send(s.chat, '<提醒>', { source: 'scheduler' });
+    await quiet();
+    await s.send(s.other, '/clear all');
+    void s.send(s.chat, '<后到的>');
+    await quiet();
+    return release;
+  }
+
+  it('没清成，放掉的一句还在逐条处理时叫停：等放开的也不开轮，各记一条；之后说的照常答，排在它们后面', async () => {
+    const s = await setup();
+    const release = await waitingInAgent(s);
+    s.host.agent.use.abort(s.chat, { queued: true });
+    s.host.gateway.use.abort(s.chat);
+    await s.host.agent.use.idle(s.chat);
+    void s.send(s.chat, '<之后的>');
+    await quiet();
+    release();
+    await quiet();
+    expect(s.turns).toEqual(['<之后的> replied']);
+    const history = await lines(s);
+    expect(history.slice(0, 3).sort()).toEqual(['<提醒>', '[console]: <后到的>', '[console]: <带图的>']);
+    expect(history.slice(3)).toEqual(['[console]: <之后的>', '<回复>']);
+  });
+
+  it.each([
+    ['只停在跑的一轮', {}],
+    ['指明的那一轮不在跑', { turnId: 'zz-none', queued: true }],
+  ])('没清成，放掉的一句还在逐条处理时叫停，%s：等放开的照常开轮', async (_name, options) => {
+    const s = await setup();
+    const release = await waitingInAgent(s);
+    s.host.agent.use.abort(s.chat, options);
+    release();
+    await quiet();
+    expect(s.turns).toEqual(['<提醒> replied', '<后到的> replied']);
   });
 
   it('没清成，几个会话里放掉的都还在逐条处理：没有放掉什么的会话不等，别的各等各的', async () => {

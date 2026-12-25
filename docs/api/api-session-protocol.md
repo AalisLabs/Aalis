@@ -362,7 +362,7 @@ interface ApprovalSettlement {
 | `background/output` | `{ taskId, after? }` | `{ text, end, truncated }`：`text` 是 `after` 之后的输出，`end` 是至今的输出总字数，下次带作 `after` 只取新增的；缓冲只留末尾，`after` 早于缓冲的开头时 `truncated` 为真。Aalis 重启之前的任务没有留下输出 |
 | `background/stop` | `{ taskId }` | `{}`；中止它并等它落定（最多几秒）才回，状态经 `background/changed` 推出（`stopped`）。被停止的不给她发结束通知 |
 | `background/move` | `{ sessionId, itemId }` | `{}`；把一张带 `canBackground` 的工具卡（`itemId`）上的调用当场转到后台，与等满让出时限转后台结果相同：卡片以转后台的那段收尾、带 `taskId`，任务经 `background/changed` 推出。在等审批的先记下，批准时才转，没批准的照常落成 denied。不是这个会话里在前台跑的可转后台调用回 `not-found`，什么都不改 |
-| `background/stopAll` | `{ sessionId }` | `{}`；停掉这个会话下面的全部后台工作：各级子会话在跑的回合与排着的输入，本会话与各级子会话在跑的后台任务，等它们停下来（最多等 3 秒）才回，之后在本会话里记一条通知：`topic` 是 `background-stopped`，`text` 列出停了哪些、哪些还没停下来，没有在跑的就没有这一条。本会话自己的回合不停（那是 `turn/abort`） |
+| `background/stopAll` | `{ sessionId }` | `{}`；停掉这个会话下面的全部后台工作：各级子会话在跑的回合与排着的输入，本会话与各级子会话在跑的后台任务，等它们停下来（最多等 3 秒）才回，之后在本会话里记一条通知：`topic` 是 `background-stopped`，`text` 列出停了哪些、哪些还没停下来，没有在跑、也没有放掉什么的就没有这一条。本会话自己的回合不停（那是 `turn/abort`） |
 
 ```ts
 interface BackgroundTask {
@@ -385,7 +385,7 @@ interface BackgroundTask {
 - **状态**：失败是结果带 `error` 或退出码不为 0；被停止是经 `background/stop`、`background/stopAll` 或模型自己停的；被打断是工具撤回登记、工具注册表停用或 Aalis 重启时还在跑的。界面只画推送来的状态：按了停止之后等推送，不先自行标成已停止。
 - **不下发的**：模型给的参数与工具的结果都不下发。`display` 按工具现在的声明从参数解析，工具已撤回登记时没有；退出码在 `exitCode`，取自后台任务登记（随登记落盘），不随工具在不在。
 - **推送的节拍**：开始、结束、停止与删除立即推；只有最后一行与最后输出时间变了的暂存起来，每秒至多推一次；状态变了时，暂存的那次并进这一次。删掉的（会话删除、超出保留）在 `removes` 里。`background/watch` 不依赖后台任务登记在不在，登记晚些上线时照样推。
-- **服务不在**：没有后台任务登记时，`background/list`、`background/output`、`background/stop`、`background/move` 回 `unsupported`；`background/stopAll` 照样停子会话的回合。子会话有回合在跑、对话服务却无法停止回合时，`background/stopAll` 回 `unsupported`，什么都不停。任务不认识回 `not-found`，会话不存在回 `not-found`。
+- **服务不在**：没有后台任务登记时，`background/list`、`background/output`、`background/stop`、`background/move` 回 `unsupported`；`background/stopAll` 照样停子会话的回合。没有对话服务时（如正在重载），`background/stopAll` 照样放掉子会话里排着的输入、停后台任务。任务不认识回 `not-found`，会话不存在回 `not-found`。
 
 ## 在场与审批
 

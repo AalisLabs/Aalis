@@ -635,7 +635,7 @@ describe('全部停止之后的汇总', () => {
     await deaf.done;
   });
 
-  it('agent 不在而子代理有回合在跑：回 unsupported，什么都不停', async () => {
+  it('agent 停下了、子代理的一轮还在收尾：后台任务照样停，没收完的写进还没停下来', async () => {
     const w = await setup();
     const { P, C } = await w.tree();
     const c = await connect(w.server());
@@ -643,9 +643,12 @@ describe('全部停止之后的汇总', () => {
     const task = await w.start(P);
     await macrotask();
     w.withdrawAgent();
-    expect((await c.fail('background/stopAll', { sessionId: P })).data?.code).toBe('unsupported');
-    expect(w.host.backgroundTasks.use.list().find(({ id }) => id === task)?.status).toBe('running');
-    await child.finish('replied');
+    await c.call('background/stopAll', { sessionId: P });
+    expect(w.host.backgroundTasks.use.list().find(({ id }) => id === task)?.status).toBe('stopped');
+    expect((await noticesIn(c, P)).map(([, text]) => text)).toEqual([
+      '已停止：后台工具 1 个（zz_bg：npm run dev）；还没停下来：子代理 1 个（子会话）',
+    ]);
+    await child.finish('interrupted');
   });
 
   it('名字占一行、过长的截断：命令是模型写的，子代理的名字是派它的一方起的', async () => {

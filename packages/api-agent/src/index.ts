@@ -50,7 +50,8 @@ export interface AgentService {
    * 自己停下（停机、重载、停用）时还没进一轮的交回 'returned'，人说的话与宿主注入（带 source）都是，由网关等 agent 回来再交同一条。
    * 交回之前照到的样子记进聊天记录（消息存档的 recordArrival，同一到就记的话；记过、还在的不另记），记失败的照样交回，再交时补那一条；
    * 没有再交的（停机）留在历史里。清消息历史（{@link clearing}）时已在通道里、还没进一轮的宿主注入也交回 'returned'、不记：清成了没有由网关判，
-   * 清成了的放掉，没清成的再交；人说的话这时不交回
+   * 清成了的放掉，没清成的再交；人说的话这时不交回。等按住的放开时连排着的一起叫停了（{@link abort} 的 queued）的，放开之后都交回
+   * 'returned'、不记：由网关放掉、记进历史，网关那里没叫停的再交
    */
   handleMessage(message: IncomingMessage): Promise<'returned' | undefined>;
   /**
@@ -65,9 +66,10 @@ export interface AgentService {
   arrive(message: IncomingMessage): Promise<void>;
   /**
    * 停下这个会话在跑的一轮。turnId 给了而对不上（那一轮已经结束或换成了新一轮）时什么也不停；queued 为真时连同排队与待插入、
-   * 还没进一轮的输入一起放掉（不开轮，在这个会话在跑的一轮收尾时归档，不带回合 id，归档完这一轮才落定），否则它们照常开下一轮；reason 只写进
-   * 回合结束那一行日志，不进界面与回合结局。by 是停下这一轮的那一个人（平台与账号）；不给即没有具体的人（停机、清历史、
-   * 删会话、禁言，或发出的不是恰好一个人等）。返回是否停下了在跑的一轮，调用方据此分辨「turnId 对不上」
+   * 还没进一轮的输入一起放掉（不开轮，在这个会话在跑的一轮收尾时归档，不带回合 id，归档完这一轮才落定），否则它们照常开下一轮；还没交给它的
+   * 由网关的 abort（api-gateway）放掉，等按住的放开、还没进自己通道的交回给网关，连排着的一起叫停的一方两样都调；reason 只写进回合结束
+   * 那一行日志，不进界面与回合结局。by 是停下这一轮的那一个人（平台与账号）；不给即没有具体的人（停机、清历史、删会话、禁言，或发出的
+   * 不是恰好一个人等）。返回是否停下了在跑的一轮，调用方据此分辨「turnId 对不上」
    */
   abort(
     sessionId: string,
@@ -84,7 +86,7 @@ export interface AgentService {
    */
   clearing(sessionIds: readonly string[] | undefined, clear: () => Promise<unknown>, reason?: string): Promise<void>;
   /**
-   * 这个会话某一刻空闲时落定：调用之前交来的输入都落定了，没有在跑的一轮、排着与待插入的，也没有按住期间交来、还没交进通道的。
+   * 这个会话某一刻空闲时落定：调用之前交来的输入都落定了，没有在跑的一轮、排着与待插入的，也没有按住期间交来、还没交进通道的（叫停放掉的不算）。
    * 网关让排队的指令等它
    */
   idle(sessionId: string): Promise<void>;

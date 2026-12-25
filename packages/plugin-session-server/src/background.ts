@@ -5,6 +5,7 @@
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
+import type { GatewayService } from '@aalis/api-gateway';
 import type { MessageArchiveService } from '@aalis/api-message-archive';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type { BackgroundTask, Identity, SessionNotificationParams } from '@aalis/api-session-protocol';
@@ -71,6 +72,7 @@ function settles(work: Promise<void>): Promise<boolean> {
 interface BackgroundDeps {
   tasks: ServiceSelection<BackgroundTaskService>;
   agent: ServiceSelection<AgentService>;
+  gateway: ServiceSelection<GatewayService>;
   /** 全部停止之后的汇总经它写进会话历史 */
   archive: ServiceSelection<MessageArchiveService>;
   logger: Pick<Logger, 'warn'>;
@@ -158,17 +160,16 @@ export function createBackground(deps: BackgroundDeps) {
   }
 
   /**
-   * 全部停止：先发 session:stopping、等监听器做完，停各级子会话在跑的回合并放掉它们排着的输入（经 agent 的 abort，只有排着的
-   * 追问、没有在跑一轮的子会话同样放掉；停下的人 by 是发起的连接身份），同时停本会话与各级子会话在跑的后台任务。等这些回合与任务落定，
-   * 最多等 3 秒，再往本会话里写一条汇总：停了哪些、哪些还没停下来；它只记进聊天记录，不开新的一轮。没有在跑的就不写。本会话自己的
-   * 回合不停。子会话有回合在跑、agent 却不在时回 unsupported，什么都不停
+   * 全部停止：先发 session:stopping、等监听器做完，停各级子会话在跑的回合并放掉它们排着的输入（在 agent 手里的经它的 abort，还没交给它
+   * 的经网关的 abort，只有排着的追问、没有在跑一轮的子会话同样放掉；停下的人 by 是发起的连接身份），同时停本会话与各级子会话在跑的后台
+   * 任务。等这些回合与任务落定，最多等 3 秒，再往本会话里写一条汇总：停了哪些、哪些还没停下来；它只记进聊天记录，不开新的一轮。没有在跑、
+   * 也没有放掉什么的就不写。本会话自己的回合不停
    */
   async function stopAll(sessionId: string, by: Identity): Promise<void> {
     const session = deps.requireSession(sessionId);
     const below = deps.descendantsOf(session);
     // 发事件之前取：监听器会先停下其中一些（如取消工作流的运行）
     const running = new Set(below.filter(info => deps.isRunning(info.id)));
-    if (!deps.agent.present && running.size > 0) throw failure('unsupported', t('noAgentForSubsessions'));
     await deps.stopping(
       sessionId,
       below.map(info => info.id),
@@ -187,22 +188,23 @@ export function createBackground(deps: BackgroundDeps) {
     }
   }
 
-  /** 停这些会话在跑的一轮、放掉它们排着的输入，等停下的各轮收尾；running 是点的那一刻在跑的 */
+  /** 停这些会话在跑的一轮、放掉它们排着的输入，等停下的各轮收尾（agent 不在时没得等：它停下时已停了它们）；running 是点的那一刻在跑的 */
   async function haltTurns(
     sessions: readonly SessionInfo[],
     running: ReadonlySet<SessionInfo>,
     by: Identity,
   ): Promise<Halted[]> {
-    if (!deps.agent.present) return [];
-    const service = deps.agent.use;
-    const halted = sessions.filter(
-      info => service.abort(info.id, { queued: true, reason: '全部停止', by }) || running.has(info),
-    );
+    const service = deps.agent.present ? deps.agent.use : undefined;
+    const halted = sessions.filter(info => {
+      const stopped = service?.abort(info.id, { queued: true, reason: '全部停止', by });
+      const dropped = deps.gateway.present && deps.gateway.use.abort(info.id);
+      return stopped || dropped || running.has(info);
+    });
     return Promise.all(
       halted.map(async info => {
         const title = deps.titleOf(info);
         const name = typeof title === 'string' ? brief(title) : title;
-        return { name, ended: await settles(service.idle(info.id)) };
+        return { name, ended: service ? await settles(service.idle(info.id)) : !deps.isRunning(info.id) };
       }),
     );
   }

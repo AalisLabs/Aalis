@@ -104,11 +104,14 @@ interface GatewayService {
   ingressMessage(message: IncomingMessage): Promise<void>;     // 主动注入入站，这条输入落定时返回；带 source 的在 agent 不在时留到它回来再交，gateway 在这期间停下过的等它也回来，期间都不返回。收下时打上到达序号 arrival 与收到的时刻 receivedAt
   dispatchOutbound(message: OutgoingMessage): Promise<void>;   // 出站派发
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;   // 清消息历史时，这期间到的输入等清完
+  abort(sessionId: string): boolean;                           // 叫停这个会话此刻还没落定的话：不再交给 agent，记进历史
   placed(sessionId: string): Promise<void>;                    // 此刻之前到这个会话的入站都定了位置时落定
 }
 ```
 
 `clearing` 由发起清理的一方在清消息历史时调（第一方是 plugin-commands 的 `/clear`），包着整条清理；`sessionId` 不给即全部会话，`clear` 交回消息历史清成了没有（[api-memory](./api-memory.md) 的 `historyCleared`），它抛的错照样交给调用方、算没清成。从调用到清完，这些会话里还没交给 agent 的输入都先不往历史里写、不交，agent 在不在都一样；调用时已经在判的，判完也等清完。清成了的，比发起清空的那条入站早到的放掉、标上 `cleared`（[schema-message](./schema-message.md)，消息存档据此不把它写回来），不再往下走，也不回没有 agent 服务的那句：人说的与带 `source` 的注入、走到哪一步的都一样，排在没做完的指令后面的、等 agent 回来的、agent 停下时交回来的都算。晚到的与没清成的照到达的先后记、判、交。指令不是历史里的话，早到的也照样执行；它交回来接着走的那段话算话。在处理入站时调的按那条入站认早晚，不在的（那条处理完之后才到点的定时器也算）把调用时已经到了的都算早到。清空途中网关重载过也一样。会话管理在时，整次清空包在它的 `clearing` 里（[api-session-manager](./api-session-manager.md)）：往历史里补写旧消息的一方、agent 停下时还在写的收尾（它的 `betweenClears`）据此与清空错开。在跑的一轮与已交给 agent 的由 agent 的 `clearing`（[api-agent](./api-agent.md)）停下、按住，两样都要调。删会话不用经它：删掉的会话按代号认。
+
+`abort` 由叫停一个会话、连排着的一起放掉的一方调（第一方是 plugin-session-server 的「全部停止」、plugin-subagent 的 `subagent_stop`、plugin-flow-control 的禁言）：调用时这个会话还没落定的话，人说的与带 `source` 的注入、走到哪一步的都一样，不再交给 agent，也不回没有 agent 服务的那句，经消息存档的 `archiveIncoming` 记进历史、不带回合 id。排在没做完的指令后面的、等 agent 回来的、agent 停下时交回来的都算。指令照样执行，它交回来接着走的那段话算话；调用之后到的照常。正在清消息历史的等清完，清成了的不记；消息存档也在重载的等它回来，从叫停起至多 30 秒；判下来不用回的由挡下它的一方照常记。在跑的一轮与已交给 agent 的由 agent 的 `abort`（[api-agent](./api-agent.md)）停下、放掉，两样都要调，agent 在不在都一样。返回这个会话里有没有这样的话，还没认出是不是指令的不算。
 
 `placed` 由往历史里补写旧消息的一方（第一方是 plugin-adapter-onebot 补漏收的消息）写之前调：此刻之前到这个会话的各条入站，记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在），才落定，先收到的才排得到补的前面。前面的指令跑多久、清空按住多久、等 agent 回来等多久，就等多久；不能在 `betweenClears` 的那一步里等：清空等那一步做完，按住的等清空。
 

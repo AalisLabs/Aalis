@@ -80,7 +80,7 @@ export interface MessageArchiveService {
 
 **典型消费点**（`plugin-agent` 与 `plugin-trigger-laya` 把它列为 `required`；其余调服务的都列为 `uses optional`，先看 `messageArchive.present` 再经 `messageArchive.use` 调用）：
 
-- `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言与全部停止放掉的在那一轮收尾时归档（不带回合 id；会话删除与清消息历史放掉的不归档，消息历史没清成的除外），停下时还没进一轮的经 `recordArrival` 照到的样子记下、由网关再交，并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
+- `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言与全部停止放掉的在那一轮收尾时归档（不带回合 id，还没交给它的由网关经 `archiveIncoming` 归档；会话删除与清消息历史放掉的不归档，消息历史没清成的除外），停下时还没进一轮的经 `recordArrival` 照到的样子记下、由网关再交，并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
 - `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文与被撤回的原文；`saveMessage` 入档投递失败提示（一处）；`backfillIncoming` 补记从实现端取回的、断开期间或收到了却没能记下的消息。
 - `plugin-gateway`：她发进房间的消息没有适配器接手时，`saveMessage` 入档投递失败提示。
 - `plugin-subagent`：停下的子代理不为自己后台任务的结束通知开轮，拦下的这一条经 `archiveIncoming` 入档。
@@ -296,7 +296,7 @@ await messageArchive.use.archiveIncoming(message);
 主链路分两种：
 
 - 群里（有聊天窗口的会话）不带来源的话由 agent 的 `arrive` 经 `recordArrival` 一到就记：网关过了指令相位就交来，记完才往下判，聊天记录按过指令相位的先后排，与触发判定等了多久、什么时候进一轮无关。之后它进了一轮、被吞掉或被放掉时只补那一条，位置不变；排着、还没进一轮的已在历史里。
-- IM 房间以外的会话（WebUI 与终端客户端的会话、子会话等）里的话与带来源的注入由 `plugin-agent` 的通道层在进入一轮时归档（`packages/plugin-agent/src/index.ts`）：每个会话同一时刻最多一轮，开轮的在 `agent:turn:before` 的默认动作里等这一批逐条处理完之后按入队先后逐条归档，插进来的在插入点逐条归档，禁言与全部停止放掉的在这个会话在跑的一轮收尾时按先后归档，归档完这一轮才落定（会话删除与清消息历史放掉的不归档）；agent 停下时还没进一轮的那时照到的样子记下（`recordArrival`），网关再交、进了一轮时补成最终的样子。agent 在一个会话里的写入（这些输入、工具调用组、回复）都在这一轮的流程里依次发生，不交错；这些输入的存档次序因此与当时发给模型的次序一致，排着、还没进一轮的不在历史里。
+- IM 房间以外的会话（WebUI 与终端客户端的会话、子会话等）里的话与带来源的注入由 `plugin-agent` 的通道层在进入一轮时归档（`packages/plugin-agent/src/index.ts`）：每个会话同一时刻最多一轮，开轮的在 `agent:turn:before` 的默认动作里等这一批逐条处理完之后按入队先后逐条归档，插进来的在插入点逐条归档，禁言与全部停止放掉的在这个会话在跑的一轮收尾时按先后归档，归档完这一轮才落定，还没交给它的由网关归档（会话删除与清消息历史放掉的不归档）；agent 停下时还没进一轮的那时照到的样子记下（`recordArrival`），网关再交、进了一轮时补成最终的样子。agent 在一个会话里的写入（这些输入、工具调用组、回复）都在这一轮的流程里依次发生，不交错；这些输入的存档次序因此与当时发给模型的次序一致，排着、还没进一轮的不在历史里。
 
 > ⚠️ **注意：工具执行当中的写入落在她的工具调用组中间。**
 > agent 发出调用时先写下带调用的那条回复，这一批工具都返回之后才写下结果。这期间写进存档的，即经工具发出的文件、群里一到就记的话，以及旁路的 shadow 归档另记的一条（`plugin-flow-control` 与触发插件都交给 message-archive 的 `archiveIncoming(message)`，见 `plugin-flow-control/src/index.ts`、`api-trigger/src/index.ts` 的 `archiveSwallowed`；一到就记过的只补那一条，不另记），时间戳落在调用与结果之间。

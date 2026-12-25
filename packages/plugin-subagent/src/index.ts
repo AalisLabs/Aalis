@@ -95,7 +95,7 @@ const uses = {
    * 模型。不在时不建子会话：子会话无法写下父会话此刻的设置
    */
   sessionSettings: optional(sessionSettings),
-  /** 任务与传话经它送达（落定时知道）；不在时发不出。结果与空闲通知也只有它收 */
+  /** 任务与传话经它送达（落定时知道）；不在时发不出。结果与空闲通知也只有它收。叫停时经它放掉还没交给 agent 的 */
   gateway: optional(gateway),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),

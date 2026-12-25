@@ -138,6 +138,15 @@ export interface GatewayService {
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;
 
   /**
+   * 叫停这个会话此刻还没落定的话：人说的与宿主注入（带 source），走到哪一步的都一样，agent 停下时交回来、等着再交的也算。它们不再交给
+   * agent，也不回没有 agent 服务的那句，经消息存档的 archiveIncoming 记进历史（不带回合；正在清消息历史的等清完，清成了的不记；判下来不用
+   * 回的由挡下它的一方记）；存档也在重载的等它回来，从叫停起至多 30 秒。指令照样执行，它交回来接着走的那段话算话；调用之后到的照常。在跑的一轮与已交给 agent 的由它自己停
+   * （AgentService 的 abort）：叫停连排着的一起放掉时两样都要调，agent 在不在都一样。返回这个会话里有没有这样的话，还没认出是不是指令的
+   * 不算
+   */
+  abort(sessionId: string): boolean;
+
+  /**
    * 此刻之前到这个会话的各条入站都定了位置时落定：记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在）。往历史里
    * 补写旧消息的一方写之前等它，先收到的才排得到补的前面。前面的指令跑多久、清空按住多久、等 agent 回来等多久，就等多久；不能在会话管理的
    * betweenClears 的那一步里等：清空等那一步做完，按住的等清空

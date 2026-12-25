@@ -4,6 +4,7 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, definePlugin, lifecycle, pluginsService, provide, services } from '../../packages/core/src/index.js';
 import eventsPlugin from '../../packages/plugin-events/src/index.js';
@@ -1623,5 +1624,286 @@ describe('agent 停下时把还没进一轮的注入交回来', () => {
     stopped.resolve();
     await vi.waitFor(() => expect(state.settled).toBe(true));
     expect(s.calls).toEqual(['她:<提醒>', '别家:<提醒>']);
+  });
+});
+
+describe('叫停（abort）', () => {
+  /** 宿主里有插件在起；记进历史的各条写进 calls，存档的上线与下线由用例管 */
+  async function stopping() {
+    const s = await setup();
+    const settle = await busyHost(s);
+    const archiveUp = (write: () => Promise<unknown> = async () => {}) =>
+      s.host.provide.use(messageArchive, {
+        async archiveIncoming({ content }: IncomingMessage) {
+          await write();
+          s.calls.push(`记:${content}`);
+        },
+      } as never);
+    const stop = (sessionId = ROOM) => s.host.gateway.use.abort(sessionId);
+    return { ...s, settle, archiveUp, stop };
+  }
+  type World = Awaited<ReturnType<typeof stopping>>;
+  /** 指令相位停在 content 那一条上，交回放行它的函数 */
+  function commanding({ host, calls }: World, content: string, then: 'swallow' | 'next' = 'swallow') {
+    const gate = deferred();
+    host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
+      if (message.content !== content) return next();
+      await gate.promise;
+      calls.push(`执行:${content}`);
+      if (then === 'next') await next();
+    });
+    return gate.resolve;
+  }
+
+  it.each<[string, (s: World) => (() => void) | undefined]>([
+    ['人说的，等着 agent', s => void s.say('<话>')],
+    ['注入，留着', s => void s.inject('<话>')],
+    [
+      '等着 agent，后面跟着没做完的指令',
+      s => {
+        const release = commanding(s, '/慢指令');
+        void s.say('<话>');
+        void s.say('/慢指令');
+        return release;
+      },
+    ],
+    [
+      'agent 停下时交回来、等着再交的',
+      s => {
+        const down = s.agentUp('停下的她', async () => 'returned');
+        s.host.hooks.use.middleware('inbound:dispatch', async (_data, next) => {
+          queueMicrotask(down);
+          await next();
+        });
+        void s.say('<话>');
+        return () => void s.calls.shift();
+      },
+    ],
+    [
+      'agent 在，排在没做完的指令后面的',
+      s => {
+        const release = commanding(s, '/慢指令');
+        s.agentUp();
+        void s.say('/慢指令');
+        void s.say('<话>');
+        return release;
+      },
+    ],
+  ])('%s：交回真；它回来也不交，不回「没有 agent 服务」，记进历史一次；之后到的照常', async (_name, start) => {
+    const s = await stopping();
+    s.archiveUp();
+    const then = start(s);
+    await tick();
+    expect(s.stop()).toBe(true);
+    void s.say('<之后的>');
+    then?.();
+    await tick();
+    s.agentUp();
+    await tick();
+    s.settle();
+    await tick();
+    expect(s.calls.filter(call => !call.startsWith('执行'))).toEqual(['记:<话>', '她:<之后的>']);
+    expect([s.replies, kept(s.app).inflight.size, kept(s.app).returned.size]).toEqual([[], 0, 0]);
+  });
+
+  it('agent 还停着，放掉的当场落定，几条照到达的先后记；别的会话的不动', async () => {
+    const s = await stopping();
+    s.archiveUp();
+    const OTHER = 'onebot:10000:group:20002';
+    const said = [s.say('<甲>'), s.say('<乙>')];
+    const note = s.inject('<通知>');
+    void s.say('<别处的>', OTHER);
+    await tick();
+    expect(s.stop('zz-none')).toBe(false);
+    s.stop();
+    await Promise.all(said);
+    await tick();
+    expect([s.calls, note.settled]).toEqual([['记:<甲>', '记:<乙>', '记:<通知>'], true]);
+    s.agentUp();
+    await tick();
+    expect(s.calls.slice(3)).toEqual(['她:<别处的>']);
+  });
+
+  it('指令照样执行，只有指令时交回假；它交回来接着走的那段话放掉', async () => {
+    const s = await stopping();
+    s.archiveUp();
+    const release = commanding(s, '/go 你好', 'next');
+    s.agentUp();
+    const said = s.say('/go 你好');
+    await tick();
+    expect(s.stop()).toBe(false);
+    release();
+    await said;
+    expect(s.calls).toEqual(['执行:/go 你好', '记:/go 你好']);
+  });
+
+  it('等 agent 回来再认的指令不受影响：照旧等到它回来', async () => {
+    const s = await stopping();
+    s.archiveUp();
+    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
+      if (data.message.content !== '/停') return next();
+      if (data.agent) return void s.calls.push('执行:/停');
+      data.unknownCommand = true;
+      await next();
+    });
+    void s.say('<话>');
+    void s.say('/停');
+    await tick();
+    s.stop();
+    await tick();
+    expect(s.calls).toEqual(['记:<话>']);
+    s.agentUp();
+    await tick();
+    expect(s.calls).toEqual(['记:<话>', '执行:/停']);
+  });
+
+  it('存档也不在：几句一起等它，从叫停起满 30 秒都不记了，不一句接一句各等 30 秒', async () => {
+    const s = await stopping();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const said = Promise.all(['<甲>', '<乙>', '<丙>'].map(content => s.say(content)));
+      await vi.advanceTimersByTimeAsync(10_000);
+      s.stop();
+      s.stop();
+      let done = false;
+      void said.then(() => {
+        done = true;
+      });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([done, s.calls]).toEqual([true, []]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('叫停时还在判要不要回，判下来不回的：由挡下它的一方记，这里不记', async () => {
+    const s = await stopping();
+    s.archiveUp();
+    const judging = deferred();
+    s.host.hooks.use.middleware('inbound:trigger', () => judging.promise);
+    const said = s.say('<闲聊>');
+    await tick();
+    expect(s.stop()).toBe(true);
+    judging.resolve();
+    await said;
+    expect(s.calls).toEqual([]);
+  });
+
+  it.each([
+    ['清成了：不记', true, []],
+    ['没清成：清完才记', false, ['记:<在判的>', '记:<话>', '记:<通知>']],
+  ])('叫停时正在清消息历史，%s，几样都不交', async (_name, success, calls) => {
+    const s = await stopping();
+    s.archiveUp();
+    const judging = deferred();
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      if (message.content === '<在判的>') await judging.promise;
+      await next();
+    });
+    void s.say('<在判的>');
+    void s.say('<话>');
+    s.inject('<通知>');
+    await tick();
+    await clear(s, ROOM, {
+      success,
+      during: async () => {
+        s.stop();
+        judging.resolve();
+        await tick();
+        expect(s.calls).toEqual([]);
+      },
+    });
+    s.agentUp();
+    await tick();
+    expect([s.calls, kept(s.app).inflight.size]).toEqual([calls, 0]);
+  });
+
+  it('存档也停着：等它回来就记，不等 agent；之后到的排在后面', async () => {
+    const s = await stopping();
+    void s.say('<话>');
+    s.inject('<通知>');
+    await tick();
+    s.stop();
+    void s.say('<之后的>');
+    await tick();
+    expect(s.calls).toEqual([]);
+    s.archiveUp();
+    await tick();
+    expect(s.calls).toEqual(['记:<话>', '记:<通知>']);
+    s.agentUp();
+    await tick();
+    expect(s.calls.slice(2)).toEqual(['她:<之后的>']);
+  });
+
+  it('存档停着时又清成了消息历史：不记', async () => {
+    const s = await stopping();
+    void s.say('<话>');
+    await tick();
+    s.stop();
+    await tick();
+    await clear(s, ROOM);
+    s.archiveUp();
+    s.settle();
+    await tick();
+    expect([s.calls, kept(s.app).inflight.size]).toEqual([[], 0]);
+  });
+
+  it('都落定了还没有存档、写不进：不留着，不挡后到的', async () => {
+    const s = await stopping();
+    void s.say('<话>');
+    await tick();
+    s.stop();
+    s.settle();
+    await tick();
+    expect([kept(s.app).inflight.size, kept(s.app).waiting.size]).toEqual([0, 0]);
+    s.archiveUp(() => Promise.reject(new Error('盘满了')));
+    s.inject('<通知>');
+    await tick();
+    s.stop();
+    await tick();
+    s.agentUp();
+    await s.say('<之后的>');
+    expect([s.calls, kept(s.app).inflight.size]).toEqual([['她:<之后的>'], 0]);
+  });
+
+  it('放掉之后会话删了：不记', async () => {
+    const s = await stopping();
+    void s.say('<话>');
+    await tick();
+    s.stop();
+    s.generation(1);
+    s.archiveUp();
+    s.settle();
+    await tick();
+    expect(s.calls).toEqual([]);
+  });
+
+  it('等着时网关重载过：接着的那次激活照样叫得停', async () => {
+    const s = await stopping();
+    s.archiveUp();
+    void s.say('<话>');
+    s.inject('<通知>');
+    await tick();
+    await s.app.plugins.reload(gatewayPlugin.name);
+    expect(s.stop()).toBe(true);
+    s.agentUp();
+    await tick();
+    expect(s.calls).toEqual(['记:<话>', '记:<通知>']);
+  });
+
+  it('在 agent 手里的由它自己了结；叫停之后它停下、交了回来的放掉', async () => {
+    const s = await stopping();
+    s.archiveUp();
+    const turns = new Map(['<答完的>', '<交回的>'].map(content => [content, deferred<'returned' | undefined>()]));
+    s.agentUp('她', content => turns.get(content)!.promise);
+    const said = ['<答完的>', '<交回的>'].map(content => s.say(content));
+    await tick();
+    s.stop();
+    turns.get('<答完的>')!.resolve(undefined);
+    turns.get('<交回的>')!.resolve('returned');
+    await Promise.all(said);
+    expect(s.calls).toEqual(['她:<答完的>', '她:<交回的>', '记:<交回的>']);
   });
 });

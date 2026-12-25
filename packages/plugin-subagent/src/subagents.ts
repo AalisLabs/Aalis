@@ -1319,12 +1319,10 @@ export function registerSubagents(
       const ids = [id, ...descendantsOf(sm, id).map(each => each.id)];
       const tasks = ids.flatMap(each => runningTasks(each));
       let active = ids.some(busy);
-      if (active && !agent.present) return failed('没有 agent 服务，停不了在跑的一轮，请启用 @aalis/plugin-agent');
       halt(callCtx.sessionId, ids);
-      if (agent.present) {
-        for (const each of ids) {
-          if (agent.use.abort(each, { queued: true, reason: '派它的会话叫停' })) active = true;
-        }
+      for (const each of ids) {
+        if (agent.present && agent.use.abort(each, { queued: true, reason: '派它的会话叫停' })) active = true;
+        if (gateway.present && gateway.use.abort(each)) active = true;
       }
       await Promise.all([
         ...tasks.map(task => backgroundTasks.use.stop(task.id)),

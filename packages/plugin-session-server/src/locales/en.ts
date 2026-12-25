@@ -32,7 +32,6 @@ export default defineLocale<Source>()({
   notHalted: 'Not stopped yet: {what, list}',
   badBase64: 'Invalid base64 attachment data',
   noGateway: 'No message gateway, so the message cannot be sent',
-  noAgentForSubsessions: "No agent service to stop turns, so the child sessions' turns cannot be stopped",
   noAgent: 'No agent service to stop the turn',
   noAgentToResume: 'No agent service, so the interrupted turn cannot be continued',
   turnNotRunning: 'This turn is not running: {turnId}',

@@ -393,8 +393,8 @@ class DefaultAgent implements AgentService {
   readonly queues: SessionQueues;
   /** 各会话正在写的「一到就记」（见 arrive）：清消息历史在清之前等它们写完 */
   private readonly arriving = new Map<string, Set<Promise<unknown>>>();
-  /** 各会话按住期间交来、还在等放开的输入（见 handleMessage）：idle 等它们交进通道 */
-  private readonly handing = new Map<string, Set<Promise<void>>>();
+  /** 各会话按住期间交来、还在等放开的输入，各带它等的那次放开（见 handleMessage）：idle 等它们交进通道，叫停把它们撤出 */
+  private readonly handing = new Map<string, Map<IncomingMessage, Promise<void>>>();
 
   /** 同一会话已开轮的截断点。队列空了也保留，存档给同毫秒的到达记录分配的位置可能晚于时钟。 */
   private readonly turnCuts = new Map<string, number>();
@@ -537,11 +537,13 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 停下这个会话在跑的一轮；queued 为真时连同排队与待插入的一起放掉，放掉的在那一轮收尾时归档（不带回合 id，归档完这一轮才落定）；by 是停下它的
-   * 人，写进停下标记。禁言、全部停止、停止键与 /stop 经这里
+   * 停下这个会话在跑的一轮；queued 为真时连同排队与待插入的一起放掉，放掉的在那一轮收尾时归档（不带回合 id，归档完这一轮才落定），等放开的
+   * 撤出 handing、交回给网关；by 是停下它的人，写进停下标记。禁言、全部停止、停止键与 /stop 经这里
    */
   abort(sessionId: string, options: StopOptions = {}): boolean {
-    return this.queues.stop(sessionId, options);
+    const stopped = this.queues.stop(sessionId, options);
+    if (options.queued && (stopped || options.turnId === undefined)) this.handing.delete(sessionId);
+    return stopped;
   }
 
   /**
@@ -618,7 +620,7 @@ class DefaultAgent implements AgentService {
   async idle(sessionId: string): Promise<void> {
     for (;;) {
       const handing = this.handing.get(sessionId);
-      const pending = handing ? Promise.all(handing) : this.queues.settled(sessionId);
+      const pending = handing ? Promise.all(handing.values()) : this.queues.settled(sessionId);
       if (!pending) return;
       await pending;
     }
@@ -1016,23 +1018,27 @@ class DefaultAgent implements AgentService {
   /**
    * 交给通道，等这条落定（所在的一轮结束，或它被放掉、被丢掉）才返回。停机时还没进一轮的照到的样子记下、交回 returned，由网关等
    * agent 回来再交：在通道里的由在跑的一轮收尾时记（见 playTurn），停机之后才到这里的在它落定之后记。清消息历史时还没进一轮的宿主注入
-   * （带 source）也交回、不记，没清成时网关再交
+   * （带 source）也交回、不记，没清成时网关再交。等放开时叫停了的同样交回、不记，由网关放掉
    */
   async handleMessage(incoming: IncomingMessage): Promise<'returned' | undefined> {
     const { sessionId } = incoming;
     // 清消息历史与删会话期间按住的会话等放开再交给通道；等的期间会话删过、历史清成了的放掉、不归档。等的期间记在 handing 里，放开之后
-    // 与交进通道同一拍移出：idle 看得到它，不会在它交进通道之前当作空闲
+    // 与交进通道同一拍移出：idle 看得到它，不会在它交进通道之前当作空闲。放开时已不在里面的是叫停撤出的（见 abort），不进通道
     let gone: (() => boolean) | undefined;
     for (let waiting = this.queues.held(sessionId); waiting; waiting = this.queues.held(sessionId)) {
       gone ??= this.watchGone(sessionId);
-      const set = this.handing.get(sessionId) ?? new Set();
-      this.handing.set(sessionId, set.add(waiting));
+      this.handing.set(sessionId, (this.handing.get(sessionId) ?? new Map()).set(incoming, waiting));
       await waiting;
-      set.delete(waiting);
-      if (set.size === 0) this.handing.delete(sessionId);
+      const handing = this.handing.get(sessionId);
+      const stopped = !handing?.delete(incoming);
+      if (handing?.size === 0) this.handing.delete(sessionId);
       if (gone()) {
         this.logRoute(incoming, '放掉');
         return;
+      }
+      if (stopped) {
+        this.logRoute(incoming, '交回');
+        return 'returned';
       }
     }
     // 一到就交给通道。新消息进来的方式在这条到的时候读，按它的入口平台（与开轮时读设置同一种读法）。逐条处理由通道开始：开轮的

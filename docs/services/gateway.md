@@ -41,6 +41,12 @@ export interface GatewayService {
    */
   clearing(sessionId: string | undefined, clear: () => Promise<boolean>): Promise<void>;
 
+  /**
+   * 叫停这个会话此刻还没落定的话与宿主注入：不再交给 agent，经消息存档记进历史（指令照样执行，之后到的照常）。已交给 agent 的由它的
+   * abort 停，两样都要调。返回有没有这样的话
+   */
+  abort(sessionId: string): boolean;
+
   /** 此刻之前到这个会话的各条入站都定了位置时落定：记进了聊天记录，或处理到此为止、不一到就记。往历史里补写旧消息的一方写之前等它 */
   placed(sessionId: string): Promise<void>;
 }
@@ -119,6 +125,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
   - `packages/plugin-agent/src/index.ts`：**主出站流** —— agent 生成回复后先看 `gateway.present`，再 `gateway.use.dispatchOutbound(message)` 把出站消息交给 gateway 运行出站钩子链（缺失时回退 `events.use.emit('outbound:message', message)`，中间件链被跳过）。
   - `packages/plugin-trigger-policy/src/idle-scheduler.ts`：idle 触发，`gateway.use.ingressMessage(msg)`（gateway 是 trigger-policy 的必需依赖，缺席的瞬间放弃这次注入）。
   - `packages/plugin-commands/src/index.ts`：指令结果与意图确认的提示经 `gateway.use.dispatchOutbound` 回到会话；清消息历史的 `/clear` 把整条清理交给 `gateway.use.clearing`。
+  - `packages/plugin-session-server/src/background.ts`（全部停止）、`packages/plugin-subagent/src/subagents.ts`（`subagent_stop`）、`packages/plugin-flow-control/src/index.ts`（禁言）：叫停一个会话时，agent 的 `abort` 之外再调 `gateway.use.abort(sessionId)`，放掉还没交给 agent 的。
 - **注册到相位 hook（不经服务接口；hook 键后期绑定，注册与 gateway 的加载先后无关）** —— 各中间件占据一个语义相位：
   - `plugin-authority`（吞掉被封禁的人的话）、`plugin-chat-approval`（回审批的消息）与 `plugin-commands` → `INBOUND_PHASE.COMMAND`
   - 触发插件（`plugin-trigger-policy` 等，只有 `trigger` 服务选中的那一家判定）→ `INBOUND_PHASE.TRIGGER`
@@ -135,7 +142,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 会话管理在场时，网关收到消息就按 [api-session-manager](../api/api-session-manager.md) 的 `generationOf` 记下会话代号，再等 `recordInbound` 收录。收录会等新房间建档落定，交回 `false` 时网关放掉这条消息。网关在每个前置相位之前、交给 agent 的 `arrive` 和 `handleMessage` 之前都按记下的代号判收到之后会话删没删过（契约的 `deletedSince`），删过就停止处理，不回兜底提示；判的时候会话管理不在（如它重载的空档）的照常往下走，`preceding` 也交回真。这样，收录期间开始删除的会话不会再因这条消息建立判定状态或排定时器。按固定 id 建档的会话从开始删除那一步起就换了代号，删除期间才到的消息带着新代号，等删除完成后照常处理。
 
-交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，会话没删过的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。相位数据带上 `preceding()`（契约里是必填项）：排队的指令在指令相位里经它定下自己的位置、等前面的都处理完再执行；排在指令相位之后的话，指令会越过前面还在判定、还在跑的话先执行，相位插件调 `preceding` 也会抛错。同样必填的 `agentBack()` 给指令服务用：agent 登记的指令随它停下撤回，不等它回来再认（总交回假）的话，它重载时敲的 `/stop`、`/model` 当普通的话交给她。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。`clearing` 要包着会话管理的 `clearing`（[api-session-manager](../api/api-session-manager.md)，它在时）：不包的话，平台适配器补写漏收的消息、agent 停下时的收尾与清空不再互相等，清掉之前的又写回刚清空的历史。清完之前，这些会话里过了指令相位的都等着，不交给 `arrive`、不进触发判定：先记下的话随后被一起清掉，历史里就少了清空之后说的那句，agent 不在时由影子归档记下的也一样。清成了的，比发起清空的那条早到的话都放掉（指令照样执行）：不放的话，排在一条没做完的指令后面的一句，指令做完又开一轮、又写回刚清空的历史。看到没有在清的与交给 agent 要在同一拍：隔一拍的话，这中间开始的清空不知道有这一条。agent 不在时、会话正在清消息历史时带 `source` 的注入要留着，之后再交、同一个会话里按到达的先后，清成了的同样放掉早到的，`handleMessage` 返回 `'returned'` 的（人说的话也会）也一样：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。
+交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，会话没删过的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。相位数据带上 `preceding()`（契约里是必填项）：排队的指令在指令相位里经它定下自己的位置、等前面的都处理完再执行；排在指令相位之后的话，指令会越过前面还在判定、还在跑的话先执行，相位插件调 `preceding` 也会抛错。指令相位走完看 `unknownCommand`：agent 登记的指令随它停下撤回，不等它回来、再走一遍指令相位的话，它重载时敲的 `/stop`、`/model` 当普通的话交给她。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。`clearing` 要包着会话管理的 `clearing`（[api-session-manager](../api/api-session-manager.md)，它在时）：不包的话，平台适配器补写漏收的消息、agent 停下时的收尾与清空不再互相等，清掉之前的又写回刚清空的历史。清完之前，这些会话里过了指令相位的都等着，不交给 `arrive`、不进触发判定：先记下的话随后被一起清掉，历史里就少了清空之后说的那句，agent 不在时由影子归档记下的也一样。清成了的，比发起清空的那条早到的话都放掉（指令照样执行）：不放的话，排在一条没做完的指令后面的一句，指令做完又开一轮、又写回刚清空的历史。看到没有在清的与交给 agent 要在同一拍：隔一拍的话，这中间开始的清空不知道有这一条。agent 不在时、会话正在清消息历史时带 `source` 的注入要留着，之后再交、同一个会话里按到达的先后，清成了的同样放掉早到的，`handleMessage` 返回 `'returned'` 的（人说的话也会）也一样：定时任务投递之前就记成执行过，后台任务结束只通知一次，丢掉的没有谁会再说一遍。`abort` 要够得到这些留着的、等着的与还在判定的话，放掉的记进历史：做成空方法的话，agent 重载时按「全部停止」、设禁言，它回来照样把排着的一件件做下去。
 
 `package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务**双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'commands', 'i18n', 'message-archive', 'platform', 'session-manager']`；另必需 `services`，按宿主记各会话的队与留着的注入，`plugins`，等 agent、指令的登记方与消息存档时看宿主动过没有、还有没有插件在关或在起，与 `lifecycle`，认出自己随重载停下过）：
 
@@ -271,6 +278,8 @@ export default definePlugin({
       clearing: async (sessionId, clear) => {
         await (sessionManager.present ? sessionManager.use.clearing(sessionId, clear) : clear());
       },
+      // 真实实现里放掉这个会话还没落定的话、记进历史，交回有没有这样的话
+      abort: () => false,
       // 真实实现里等这个会话排着的都定了位置
       placed: async () => {},
     };
