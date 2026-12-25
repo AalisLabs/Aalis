@@ -60,7 +60,7 @@ function registry(overrides: Record<string, Partial<OperationPolicy>>, logger: L
   const tasks = new BackgroundTasks({
     logger: silent,
     events: { emit: async () => {} },
-    limits: DEFAULT_LIMITS,
+    limits: () => DEFAULT_LIMITS,
     signal: new AbortController().signal,
     gateway: { present: true },
     memory: NO_MEMORY,

@@ -9,8 +9,8 @@ import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { config, definePlugin, lifecycle, liveConfig, logger, optional, ownHostConfig, provide } from '@aalis/core';
+import { defineConfig } from '@aalis/schema-config';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import { BackgroundTasks, DEFAULT_LIMITS } from './background.js';
 import { defineSessionToolsPage, defineToolsPage, type PanelScope, type PanelTarget } from './pages.js';
@@ -19,6 +19,7 @@ import { readSelection, ToolRegistry } from './tools.js';
 
 const configSchema = defineConfig({
   background: {
+    live: true,
     label: t('backgroundLabel'),
     fields: {
       maxWaitSeconds: {
@@ -86,7 +87,7 @@ export default definePlugin({
      * 会话设的宽，破坏性工具就够得着了
      */
     sessionSettings,
-    /** 按会话字段的全局层：宿主配置文档里本实例的那一段；它变了时会话右侧的工具页重取 */
+    /** 按会话字段的全局层与写了 live 的配置（改了当场生效）从这里现读：宿主配置文档里本实例的那一段；它变了时会话右侧的工具页重取 */
     document: optional(ownHostConfig),
     /** 后台任务登记写进插件数据；没有时只记在内存里 */
     storage: optional(storage),
@@ -108,7 +109,7 @@ export default definePlugin({
   },
   apply(caps) {
     const { logger, events, lifecycle } = caps;
-    const cfg = parseConfig(configSchema, caps.config.use, logger.use);
+    const live = liveConfig(configSchema, caps);
 
     /**
      * 工具分组哪一层都没设时：根会话（子会话取根会话的）带创建来源，即在本机的 WebUI 或终端建的，开全部分组；聊天平台的
@@ -130,7 +131,7 @@ export default definePlugin({
     const tasks = new BackgroundTasks({
       logger: logger.use,
       events: events.use,
-      limits: cfg.background,
+      limits: () => live().background,
       signal: lifecycle.use.signal,
       gateway: caps.gateway,
       memory: caps.memory,

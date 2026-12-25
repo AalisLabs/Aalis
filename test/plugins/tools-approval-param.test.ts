@@ -36,7 +36,7 @@ function setup() {
   const tasks = new BackgroundTasks({
     logger,
     events: { emit: async () => {} },
-    limits: DEFAULT_LIMITS,
+    limits: () => DEFAULT_LIMITS,
     signal: new AbortController().signal,
     gateway: { present: true },
     memory: NO_MEMORY,

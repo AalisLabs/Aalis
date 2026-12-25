@@ -356,7 +356,7 @@ describe('等着时当场收掉', () => {
       new BackgroundTasks({
         logger: silentLogger(),
         events: { emit: async () => {} },
-        limits: DEFAULT_LIMITS,
+        limits: () => DEFAULT_LIMITS,
         signal: life.signal,
         gateway: { present: true },
         memory: NO_MEMORY,

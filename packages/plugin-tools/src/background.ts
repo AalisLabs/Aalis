@@ -233,7 +233,8 @@ interface BackgroundTasksDeps {
   logger: Logger;
   /** 发 tool:output、background:changed 与结束通知 */
   events: Pick<Events, 'emit'>;
-  limits: BackgroundLimits;
+  /** 两项上限，每次用时现取：改了当场生效 */
+  limits: () => BackgroundLimits;
   /** 本次激活的中止信号：本插件开始关时断开，此后不再接可转后台的调用 */
   signal: AbortSignal;
   /** 结束通知只有网关收：它不在时不发 */
@@ -350,7 +351,7 @@ function settleWithin<T>(
  * 等待与停止；插件把会话名下的事、会话删除、停机、停用与存储接到它上面
  */
 export class BackgroundTasks implements BackgroundTaskService {
-  readonly limits: BackgroundLimits;
+  readonly limits: () => BackgroundLimits;
   private readonly logger: Logger;
   private readonly events: Pick<Events, 'emit'>;
   /** 本次激活的中止信号，同 {@link BackgroundTasksDeps.signal} */
@@ -491,11 +492,12 @@ export class BackgroundTasks implements BackgroundTaskService {
    */
   admit(ctx: ToolCallRequest, owner: object, plan: Plan): Call | string {
     if (this.signal.aborted) return JSON.stringify({ error: STOPPING });
+    const { maxPerSession } = this.limits();
     const counted = inTurn(ctx);
     const inSession = [...this.calls].filter(call => call.callId !== undefined && call.sessionId === ctx.sessionId);
-    if (counted && inSession.length >= this.limits.maxPerSession) {
+    if (counted && inSession.length >= maxPerSession) {
       const error =
-        `这个会话里已有 ${inSession.length} 个可转后台的工具调用在跑（上限 ${this.limits.maxPerSession}，前台与后台一起数），` +
+        `这个会话里已有 ${inSession.length} 个可转后台的工具调用在跑（上限 ${maxPerSession}，前台与后台一起数），` +
         '这次没有执行。先等它们返回、下一步再叫，或停掉一个后台任务';
       const running = this.list({ sessionId: ctx.sessionId }).filter(task => task.status === 'running');
       return JSON.stringify(fitting(0, chars => ({ error, running: running.map(task => viewOf(task, chars)) }), ctx));

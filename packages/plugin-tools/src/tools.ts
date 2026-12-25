@@ -444,7 +444,6 @@ export class ToolRegistry implements ToolService {
     if (taken.length > 0) this.logger.warn(`工具「${fn.name}」的参数表里已有 ${taken.join('、')}，当作不可转后台`);
     else if (tool.background) {
       yieldSeconds = tool.background.yieldSeconds ?? DEFAULT_YIELD_SECONDS;
-      const max = this.tasks.limits.maxWaitSeconds;
       added.runInBackground = {
         type: 'boolean',
         description:
@@ -452,7 +451,7 @@ export class ToolRegistry implements ToolService {
       };
       added.waitSeconds = {
         type: 'number',
-        description: `前台最多等多少秒，到时还没结束就转到后台（默认 ${Math.min(yieldSeconds, max)}，最多 ${max}）`,
+        description: `前台最多等多少秒，到时还没结束就转到后台（默认 ${yieldSeconds}，超过配置的上限按上限算）`,
       };
     }
     if (Object.keys(added).length === 0) return { definition: tool.definition };
@@ -710,7 +709,7 @@ export class ToolRegistry implements ToolService {
       }
       toolArgs = taken.args;
       plan = {
-        waitSeconds: Math.min(taken.waitSeconds ?? entry.yieldSeconds, this.tasks.limits.maxWaitSeconds),
+        waitSeconds: Math.min(taken.waitSeconds ?? entry.yieldSeconds, this.tasks.limits().maxWaitSeconds),
         immediate: taken.runInBackground,
       };
     }

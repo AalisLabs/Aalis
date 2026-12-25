@@ -141,7 +141,6 @@ function tool(
 }
 
 export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
-  const { maxWaitSeconds } = tasks.limits;
   const inSession = (ctx: ToolCallContext) => tasks.list({ sessionId: ctx.sessionId });
   const find = (ctx: ToolCallContext, id: unknown) => inSession(ctx).find(task => task.id === id);
   const taskId = { type: 'string', description: '任务 id（转到后台时回给你的 taskId）' };
@@ -184,13 +183,13 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
 
     tool(
       'background_wait',
-      `等列出的后台任务都结束，最多等 waitSeconds 秒（默认 ${DEFAULT_YIELD_SECONDS}，最多 ${maxWaitSeconds}），这一轮被中止时不再等。` +
+      `等列出的后台任务都结束，最多等 waitSeconds 秒（默认 ${DEFAULT_YIELD_SECONDS}，超过配置的上限按上限算），这一轮被中止时不再等。` +
         '返回各任务的状态与最后输出时间，结束的带工具的结果；合起来放不下时结果各给开头一段、写明 hint。在对话里转到后台的任务结束时会通知你，不必一直等。',
       {
         taskIds: { type: 'array', items: { type: 'string' }, description: '要等的任务 id' },
         waitSeconds: {
           type: 'number',
-          description: `最多等多少秒（默认 ${DEFAULT_YIELD_SECONDS}，最多 ${maxWaitSeconds}）`,
+          description: `最多等多少秒（默认 ${DEFAULT_YIELD_SECONDS}，超过配置的上限按上限算）`,
         },
       },
       ['taskIds'],
@@ -200,7 +199,7 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         if (waitSeconds < 0) return error('waitSeconds 要是不小于 0 的秒数');
         const unknown = taskIds.filter(id => !find(ctx, id));
         if (unknown.length > 0) return missing(unknown.join('、'));
-        await tasks.wait(taskIds, Math.min(waitSeconds, maxWaitSeconds) * 1000, ctx.signal);
+        await tasks.wait(taskIds, Math.min(waitSeconds, tasks.limits().maxWaitSeconds) * 1000, ctx.signal);
         const settled = taskIds.flatMap(id => find(ctx, id) ?? []);
         const resultUpTo = (task: BackgroundTask, chars: number) => {
           // 重启之前结束的、清空过的，结果不在手上

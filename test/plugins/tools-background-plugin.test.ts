@@ -14,7 +14,7 @@ import { type App, definePlugin, lifecycle, provide, services } from '../../pack
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { hostedApp } from '../fixtures/app.js';
+import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -57,7 +57,7 @@ interface Run {
 
 /** hubs 为 true 时装事件、钩子与贡献点三个枢纽插件，否则宿主根直接提供事件总线 */
 async function start(config: Record<string, unknown> = {}, opts: { storage?: StorageService; hubs?: boolean } = {}) {
-  const { app } = hostedApp();
+  const { app, store } = hostedApp({ plugins: { [toolsPlugin.name]: config } });
   if (opts.hubs) await registerHubs(app);
   else provideEvents(app);
   provideGateway(app);
@@ -66,7 +66,7 @@ async function start(config: Record<string, unknown> = {}, opts: { storage?: Sto
   if (opts.storage) host.provide.use(storage, opts.storage);
   // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}), {});
-  await app.plugins.register(toolsPlugin, config);
+  await registerFromDoc(app, store, toolsPlugin);
   const runs: Run[] = [];
   const tool: Omit<RegisteredTool, 'pluginName'> = {
     definition: {
@@ -126,9 +126,12 @@ describe('plugin-tools 的转后台接线', () => {
 
   it('前台最多等待超出计时器能表示的范围时不认，回落默认值', async () => {
     const w = await start({ background: { maxWaitSeconds: 9_999_999 } });
-    const [def] = w.host.tools.use.getDefinitions();
-    const { description } = def.function.parameters.properties.waitSeconds as { description: string };
-    expect(description).toContain('最多 600');
+    // 认了的话计时器按 1 毫秒算，这次调用当场就转到后台
+    const call = w.run({ waitSeconds: 9_999_999 });
+    await w.settle();
+    expect(w.tasks().list()).toEqual([]);
+    w.runs[0].finish('{"done":true}');
+    expect(await call).toEqual({ done: true });
   });
 
   it('会话删除事件只删掉登记、不中止（叫停在删除之前，经会话名下的事）；归档（会话更新为 archived）不停', async () => {

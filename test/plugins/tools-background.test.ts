@@ -96,7 +96,7 @@ function world(opts: WorldOptions = {}) {
   const tasks = new BackgroundTasks({
     logger,
     events: events as never,
-    limits: { maxWaitSeconds: opts.maxWaitSeconds ?? 600, maxPerSession: opts.maxPerSession ?? 4 },
+    limits: () => ({ maxWaitSeconds: opts.maxWaitSeconds ?? 600, maxPerSession: opts.maxPerSession ?? 4 }),
     signal: lifecycle.signal,
     gateway: { present: !opts.withoutGateway },
     memory: NO_MEMORY,

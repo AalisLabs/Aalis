@@ -185,10 +185,7 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
   it('停自己会话里的后台任务与自己派的子代理：0 级、不确认', async () => {
     // 后台任务工具是工具表自带的，不经插件登记
     const background = new Map(
-      backgroundTaskTools({ limits: { maxWaitSeconds: 1 } } as never).map(t => [
-        t.definition.function.name,
-        t.policy ?? UNDECLARED_POLICY,
-      ]),
+      backgroundTaskTools({} as never).map(t => [t.definition.function.name, t.policy ?? UNDECLARED_POLICY]),
     );
     expect({
       ...pick(await policiesOf(subagent), ['subagent_stop']),
@@ -640,7 +637,7 @@ describe('声明了 touches 的工具', () => {
       [websearch, { apiKey: 'zz-key' }],
     ];
     // 后台任务工具是工具表自带的，不经插件登记
-    const parallel = backgroundTaskTools({ limits: { maxWaitSeconds: 1 } } as never).filter(tool => tool.parallel);
+    const parallel = backgroundTaskTools({} as never).filter(tool => tool.parallel);
     for (const [definition, config, around] of booted)
       parallel.push(...(await plugins.boot(definition, config, around)).registered.filter(tool => tool.parallel));
     expect(parallel.length).toBeGreaterThan(100);

@@ -1060,7 +1060,7 @@ async function withBackground(nested = false) {
   const tasks = new BackgroundTasks({
     logger: silentLogger(),
     events: h.host.events.use,
-    limits: { maxWaitSeconds: 600, maxPerSession: 4 },
+    limits: () => ({ maxWaitSeconds: 600, maxPerSession: 4 }),
     signal: new AbortController().signal,
     gateway: { present: true },
     memory: NO_MEMORY,
