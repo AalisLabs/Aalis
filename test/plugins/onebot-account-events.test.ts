@@ -576,17 +576,6 @@ it('流控已撤回时，适配器停机仍关闭连接', async () => {
   expect(wire).toMatchObject({ readyState: 3 });
 });
 
-it('适配器停用时不撤销尚未同步给流控的禁言', async () => {
-  const { host } = await start();
-  await app.plugins.disable(flow.name);
-  ban();
-  await drain();
-  const setMuted = vi.fn();
-  host.provide.use(flowControl, { setMuted } as never);
-  await app.plugins.disable(onebot.name);
-  expect(setMuted).not.toHaveBeenCalled();
-});
-
 it('平台禁言到期后由关键词设下的禁言在适配器停用后保留', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const { host } = await start();
@@ -1060,7 +1049,7 @@ it('群成员与管理员通知只查入档用到的成员和操作者昵称', a
     });
   }
   await drain();
-  const users = sent('get_group_member_info').map(r => r.params.user_id);
+  const users = requests.filter(isIdentityQuery).map(r => r.params.user_id);
   expect(users.sort()).toEqual([30001, 30002, 30002, 30002]);
   const recorded = await rows();
   expect(recorded.filter(m => m.content?.includes('管理(30002)'))).toHaveLength(3);
@@ -1447,31 +1436,6 @@ it('同群重建会话后，第一条入站仍受尚未到期的平台禁言约�
   await drain();
   expect(inbox[0].sessionId).toBe(next.id);
   expect(host.flowControl.use.isMuted(next.id)).toBe(true);
-});
-
-it.each([true, false])('流控停用期间平台解禁，恢复时只解除已同步的禁言（已同步 %s）', async synced => {
-  const { host, inbox, call } = await start();
-  if (!synced) host.flowControl.use.setMuted(room, 600, 'onebot');
-  else ban();
-  await drain();
-  expect(host.flowControl.use.isMuted(room)).toBe(true);
-  await app.plugins.disable(flow.name);
-  if (!synced) ban();
-  push({
-    post_type: 'notice',
-    self_id: 10000,
-    group_id: 20001,
-    user_id: 10000,
-    notice_type: 'group_ban',
-    sub_type: 'lift_ban',
-  });
-  await drain();
-  await app.plugins.enable(flow.name);
-  expect(JSON.parse(await call('onebot_list_self_mutes')).total).toBe(0);
-  push(frame(1));
-  await drain();
-  expect(inbox).toHaveLength(1);
-  expect(host.flowControl.use.isMuted(room)).toBe(!synced);
 });
 
 it.each([

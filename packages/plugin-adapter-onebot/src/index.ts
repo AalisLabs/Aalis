@@ -859,26 +859,15 @@ function runAdapter(caps: Caps): void {
 
   // ===== 桥接：平台 notice 入档 + 自禁言桥接 =====
   //
-  // 平台事件经 archivePlatformNotice 入档。自己在群里的禁言按群记下（setSelfMute），经 carryMute 告诉流控
-  // （flow-control.setMuted，由它暂停触发）；启动、重连与换号之后经 recoverSelfMuteIfNeeded 向实现端核实。
+  // 平台事件经 archivePlatformNotice 入档。自己在群里的禁言按群记下、告诉流控（setSelfMute），由流控暂停触发；每次连上之后
+  // 各群第一次有事时向实现端核实一次（checkSelfMute）。
 
-  /**
-   * 自禁言记录，按群（{@link accountGroupKey}）记、不按会话：账号、群号、解禁时间（毫秒）与流控里按它禁着的会话 id（还没告诉过流控时没有），
-   * 用于 adapter.getSelfMutes()。群里的会话删掉、另建之后还是这一条，交出另建的会话里的事之前把剩下的禁言告诉流控（见 {@link carryMute}）
-   */
-  const selfMuted = new Map<
-    string,
-    { selfId: string; groupId: string; untilTs: number; sessionId?: string; toldUntil: number }
-  >();
-  /** 按账号与群记下禁言查询。断开或换号时立即失效，不能等到新登录应答才清掉。 */
-  const muteRecoveryChecked = new Map<string, { selfId: string; pending?: Promise<void> }>();
-  function clearMuteChecks(state: ConnectionState) {
-    for (const [key, query] of muteRecoveryChecked) {
-      if (query.selfId === state.selfId) muteRecoveryChecked.delete(key);
-    }
-  }
+  /** 账号此刻在哪些群被禁言、到什么时候（毫秒），按群（{@link accountGroupKey}）记、不按会话：会话管理建不了会话时照样记得下 */
+  const selfMuted = new Map<string, { selfId: string; groupId: string; untilTs: number }>();
+  /** 这次连上之后核实过（或收到过禁言通知）的群。值认得出是哪一次：之后又核实、又收到通知的，前一次的应答不算 */
+  const muteChecks = new Map<string, { done?: Promise<void> }>();
   function leaveAccount(state: ConnectionState) {
-    clearMuteChecks(state);
+    muteChecks.clear();
     state.accountEpoch++;
     state.accountConfirmed = false;
     state.backfill = {};
@@ -895,40 +884,70 @@ function runAdapter(caps: Caps): void {
    */
   const sentTracker = new SentMessageTracker();
 
-  /**
-   * 账号 selfId 在群 groupId 被禁言 durationSec 秒（不大于 0 为解禁）：按群记下，不用找会话（会话管理建不了会话时照样记得下），
-   * 流控里按这条记录禁着的会话随之改。这个群此刻的会话经 {@link carryMute} 告诉流控
-   */
-  function setSelfMute(selfId: string, groupId: string, durationSec: number): void {
+  /** 账号 selfId 在群 groupId 被禁言到 untilTs（0 为解禁）：按群记下，这个群有会话时告诉流控 */
+  function setSelfMute(selfId: string, groupId: string, untilTs: number): void {
     const key = accountGroupKey(selfId, groupId);
-    const { sessionId, toldUntil = 0 } = selfMuted.get(key) ?? {};
-    const untilTs = durationSec > 0 ? Date.now() + durationSec * 1000 : 0;
-    const sync = sessionId !== undefined && flowControl.present && (durationSec > 0 || toldUntil > Date.now());
-    if (sync) flowControl.use.setMuted(sessionId, durationSec, 'onebot');
-    // 流控缺席时保留上次告知的期限，回来后同步期间的解禁或时长变化。
-    if (untilTs || (!sync && toldUntil > Date.now()))
-      selfMuted.set(key, { selfId, groupId, untilTs, sessionId, toldUntil: sync ? untilTs : toldUntil });
+    if (untilTs) selfMuted.set(key, { selfId, groupId, untilTs });
     else selfMuted.delete(key);
+    const room = rooms.findRoom({ platform: PLATFORM, selfId, type: 'group', targetId: groupId });
+    if (room) tellFlowMuted(room.id, untilTs);
+  }
+
+  function tellFlowMuted(sessionId: string, untilTs: number): void {
+    if (!flowControl.present) return;
+    flowControl.use.setMuted(sessionId, untilTs ? Math.ceil((untilTs - Date.now()) / 1000) : 0, PLATFORM);
   }
 
   /**
-   * 账号在这个群还在禁言、流控里按它禁着的不是会话 sessionId（还没告诉过流控，或群里的会话删掉、另建了）：把剩下的禁言告诉流控、
-   * 记在这个会话下。收到这个会话里的事（禁言通知本身也是）、会话落定之后调，各件的准备同时做、不等前面的交出：第一条消息到流控时
-   * 它已知禁言；会话管理在建档通知之前取不到新会话，没能落定的也就不告诉流控。按实现端报的禁言时间恢复禁言之后也调
+   * 交出这个会话里的一件之前：这个群还在禁言、流控不知道的（会话是新建的，或流控刚回来）告诉它；这次连上之后还没核实过的，按
+   * get_group_member_info 的 shut_up_timestamp 核实一次，断开期间被禁言、解禁的都由它认出。问不出的（失败、超时）照常交出
    */
-  function carryMute(sessionId: string, inbound = false) {
+  async function checkSelfMute(sessionId: string): Promise<void> {
     const address = addressOf(sessionId);
     if (address?.type !== 'group' || address.selfId === undefined) return;
-    const mute = selfMuted.get(accountGroupKey(address.selfId, address.targetId));
-    if (mute && flowControl.present) {
-      if (mute.untilTs <= Date.now()) setSelfMute(address.selfId, address.targetId, 0);
-      else if (mute.sessionId !== sessionId || mute.toldUntil !== mute.untilTs) {
-        flowControl.use.setMuted(sessionId, Math.ceil((mute.untilTs - Date.now()) / 1000), 'onebot');
-        mute.toldUntil = mute.untilTs;
-        mute.sessionId = sessionId;
-      }
-    }
-    if (inbound) return recoverSelfMuteIfNeeded(sessionId, address.selfId, address.targetId);
+    const { selfId, targetId: groupId } = address;
+    const key = accountGroupKey(selfId, groupId);
+    const untilTs = selfMuted.get(key)?.untilTs ?? 0;
+    if (untilTs > Date.now() && flowControl.present && !flowControl.use.isMuted(sessionId))
+      tellFlowMuted(sessionId, untilTs);
+    const state = findStateBySelfId(selfId);
+    const running = muteChecks.get(key);
+    if (running || !isReady(state)) return running?.done;
+    const check: { done?: Promise<void> } = {};
+    muteChecks.set(key, check);
+    check.done = ask({ state, epoch: state.accountEpoch }, 'get_group_member_info', {
+      group_id: Number(groupId) || groupId,
+      user_id: Number(selfId) || selfId,
+      no_cache: true,
+    })
+      .then(async data => {
+        if (muteChecks.get(key) !== check) return;
+        const raw = (data as { shut_up_timestamp?: unknown } | null)?.shut_up_timestamp;
+        const until = (typeof raw === 'string' && raw.trim() ? Number(raw) : raw) as number;
+        if (!Number.isFinite(until)) return;
+        const muted = (selfMuted.get(key)?.untilTs ?? 0) > Date.now();
+        const remainSec = until - Math.floor(Date.now() / 1000);
+        if (remainSec <= 0) {
+          if (muted) setSelfMute(selfId, groupId, 0);
+          return;
+        }
+        setSelfMute(selfId, groupId, until * 1000);
+        // 本来就记着禁言的只改时间，不另记通知
+        if (muted) return;
+        logger.use.info(`[禁言恢复] session=${sessionId} 仍在禁言，剩余 ${remainSec}s`);
+        await archivePlatformNotice({
+          sessionId,
+          noticeType: 'group_ban',
+          subType: 'recovered',
+          content: `[notice/group_ban/recovered] 检测到我在该群仍处于禁言状态，剩余约 ${remainSec} 秒（重启/重连后从 shut_up_timestamp 恢复）`,
+          text: t('muteRecovered', { ms: remainSec * 1000 }),
+          targetId: selfId,
+          groupId,
+          data: { duration: remainSec, until: until * 1000 },
+        });
+      })
+      .catch(err => logger.use.debug(`[禁言恢复] session=${sessionId} 查询失败: ${err}`));
+    return check.done;
   }
 
   // ── 平台 notice 入档 ──
@@ -992,64 +1011,6 @@ function runAdapter(caps: Caps): void {
   /** 会话记下的账号是本实例的连接（含配置里写明、连接还没上来的）：会话路由与出站认领都按它判断 */
   function ownsRoom(sessionId: string): boolean {
     return findStateBySelfId(addressOf(sessionId)?.selfId) !== undefined;
-  }
-
-  /**
-   * 启动、重连与换号之后通过 get_group_member_info.shut_up_timestamp 核实禁言状态（每个群一次）：本地记着还没到期的也核实，断开或
-   * 换走期间解除了的随之解掉。这时连接不能以这个账号查的不算查过
-   */
-  function recoverSelfMuteIfNeeded(sessionId: string, selfId: string, groupId: string) {
-    const key = accountGroupKey(selfId, groupId);
-    const checked = muteRecoveryChecked.get(key);
-    if (checked) return checked.pending;
-    const state = findStateBySelfId(selfId);
-    if (!isReady(state)) return;
-    const recover = async () => {
-      try {
-        const data = (await ask({ state, epoch: state.accountEpoch }, 'get_group_member_info', {
-          group_id: Number(groupId) || groupId,
-          user_id: Number(selfId) || selfId,
-          no_cache: true,
-        })) as Record<string, unknown>;
-        if (muteRecoveryChecked.get(key)?.pending !== pending) return;
-        const raw = data?.shut_up_timestamp;
-        const ts = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
-        if (typeof ts !== 'number' || !Number.isFinite(ts)) return;
-        const muted = (selfMuted.get(key)?.untilTs ?? 0) > Date.now();
-        const nowSec = Math.floor(Date.now() / 1000);
-        if (ts <= nowSec) {
-          if (muted) setSelfMute(selfId, groupId, 0);
-          return;
-        }
-        const remainSec = ts - nowSec;
-        setSelfMute(selfId, groupId, remainSec);
-        carryMute(sessionId);
-        // 本地已经记着禁言的只按实现端报的时间改，不另记恢复通知
-        if (!muted) {
-          logger.use.info(
-            `[禁言恢复] session=${sessionId} 检测到 shut_up_timestamp=${ts}，剩余 ${remainSec}s，已恢复禁言状态`,
-          );
-          await archivePlatformNotice({
-            sessionId,
-            noticeType: 'group_ban',
-            subType: 'recovered',
-            content: `[notice/group_ban/recovered] 检测到我在该群仍处于禁言状态，剩余约 ${remainSec} 秒（重启/重连后从 shut_up_timestamp 恢复）`,
-            text: t('muteRecovered', { ms: remainSec * 1000 }),
-            targetId: selfId,
-            groupId,
-            data: { duration: remainSec, until: ts * 1000 },
-          });
-        }
-      } catch (err) {
-        // 静默失败：可能是协议端不支持或群已退出
-        logger.use.debug(
-          `[禁言恢复] session=${sessionId} shut_up_timestamp 查询失败: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    };
-    const pending = recover();
-    muteRecoveryChecked.set(key, { selfId, pending });
-    return pending;
   }
 
   // ----- 群信息缓存 -----
@@ -1781,14 +1742,14 @@ function runAdapter(caps: Caps): void {
 
     /**
      * 非标准扩展：返回当前进程内已知"自身被禁言"的群快照。
-     * 数据来自适配器自身的 selfMuted（由 group_ban notice 与 shut_up_timestamp 恢复维护）。
+     * 数据来自适配器自身的 selfMuted（由禁言通知与每次连上之后的核实维护）。
      */
     getSelfMutes(): Array<{ selfId: string; groupId: string; untilTs: number; remainingSec: number }> {
       const now = Date.now();
       const out: Array<{ selfId: string; groupId: string; untilTs: number; remainingSec: number }> = [];
-      for (const [key, { selfId, groupId, untilTs, toldUntil }] of selfMuted) {
+      for (const [key, { selfId, groupId, untilTs }] of selfMuted) {
         if (untilTs > now) out.push({ selfId, groupId, untilTs, remainingSec: Math.ceil((untilTs - now) / 1000) });
-        else if (toldUntil <= now) selfMuted.delete(key);
+        else selfMuted.delete(key);
       }
       return out;
     },
@@ -2450,7 +2411,6 @@ function runAdapter(caps: Caps): void {
    * 这里比代号，它的入档不经会话管理的收录
    */
   function deliverInOrder(
-    kind: 'inbound' | 'archive',
     sessionId: string,
     failure: string,
     prepare: () => Promise<() => Promise<unknown>>,
@@ -2459,10 +2419,8 @@ function runAdapter(caps: Caps): void {
     const generation = rooms.generationOf(sessionId);
     inOrder(inboundTails, sessionId, async () => {
       const settled = await rooms.roomSettled(sessionId);
-      // 同群首批入站共用一次核实，与各件准备并行，交给网关之前等它落定。
-      const mute = settled && carryMute(sessionId, kind === 'inbound');
+      if (settled) await checkSelfMute(sessionId);
       const deliver = settled ? await prepare() : undefined;
-      await mute;
       return async () => {
         if (deliver && (upload || !deletedSince(rooms, sessionId, generation))) return deliver();
         logger.use.debug(`会话 ${sessionId} 在准备期间删除了或建档没能落盘，这一件不交出`);
@@ -2544,7 +2502,6 @@ function runAdapter(caps: Caps): void {
     // 异步获取群信息、引用消息，然后送入 inbound:message
     const upload = sessionFiles.receive(sessionId, { from: PLATFORM, sender: event.userId });
     deliverInOrder(
-      'inbound',
       sessionId,
       'OneBot 消息处理异常',
       async () => {
@@ -2642,7 +2599,6 @@ function runAdapter(caps: Caps): void {
       const target = groupId === undefined ? { sessionType: 'private' } : { sessionType: 'group', groupId };
       const sessionId = roomOf(req.selfId, { ...target, userId: req.userId });
       deliverInOrder(
-        'inbound',
         sessionId,
         failure,
         async () => () =>
@@ -2716,7 +2672,7 @@ function runAdapter(caps: Caps): void {
       const sessionType = notice.groupId ? 'group' : 'private';
       const targetIsBot = notice.targetId === selfId || (!notice.groupId && notice.targetId == null);
       const sessionId = roomOf(selfId, { sessionType, groupId: notice.groupId, userId: notice.userId });
-      deliverInOrder('inbound', sessionId, 'poke 处理异常', async () => {
+      deliverInOrder(sessionId, 'poke 处理异常', async () => {
         // 两个昵称一起查：入站只等一个来回，与只查戳的人时一样
         const [nick, targetNick] = await Promise.all([
           resolveNickname(on, notice.userId, notice.groupId),
@@ -2763,15 +2719,12 @@ function runAdapter(caps: Caps): void {
         const untilTs = !isLift && duration > 0 ? Date.now() + duration * 1000 : 0;
         const dur = isLift ? 0 : duration > 0 ? duration : 60;
         if (isSelf) {
-          muteRecoveryChecked.set(accountGroupKey(notice.selfId, notice.groupId), { selfId: notice.selfId });
-          setSelfMute(notice.selfId, notice.groupId, dur);
+          muteChecks.set(accountGroupKey(notice.selfId, notice.groupId), {});
+          setSelfMute(notice.selfId, notice.groupId, isLift ? 0 : Date.now() + dur * 1000);
         }
         const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
 
-        // 禁言由 carryMute 同步。收到解禁通知时，流控从存储恢复、适配器没有记录的禁言也解掉。
         if (isSelf) {
-          if (isLift && flowControl.present && flowControl.use.isMuted(sessionId))
-            flowControl.use.setMuted(sessionId, 0);
           logger.use.info(
             isLift
               ? `[禁言解除] session=${sessionId} 操作者=${operatorId ?? 'unknown'}`
@@ -2780,7 +2733,7 @@ function runAdapter(caps: Caps): void {
         }
 
         // notice 入档（自己 / 他人都记录，便于 agent 感知群内动态）
-        deliverInOrder('archive', sessionId, 'group_ban 入档异常', async () => {
+        deliverInOrder(sessionId, 'group_ban 入档异常', async () => {
           const opNick = await resolveNickname(on, operatorId, notice.groupId);
           const op = who(opNick, operatorId, t('adminSubject'));
           const tag = `[notice/group_ban${isLift ? '/lift' : ''}]`;
@@ -2834,7 +2787,7 @@ function runAdapter(caps: Caps): void {
       const messageId = notice.data?.messageId as string | undefined;
       // 撤的是她自己发的也去掉（群管理撤的、她在别的设备上撤的），不然撤回自己的消息时先去撤这条已经没了的
       if (messageId) sentTracker.forget(notice.selfId, messageId);
-      deliverInOrder('archive', sessionId, 'recall 入档异常', async () => {
+      deliverInOrder(sessionId, 'recall 入档异常', async () => {
         const userNick = await resolveNickname(on, notice.userId, notice.groupId);
         const opNick = isGroup ? await resolveNickname(on, operatorId, notice.groupId) : undefined;
         const user = who(userNick, notice.userId, t('someoneSubject'));
@@ -2905,7 +2858,7 @@ function runAdapter(caps: Caps): void {
       const isJoin = notice.noticeType === 'group_increase' || notice.noticeType === 'group_member_increase';
       const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
       const operatorId = notice.data?.operatorId as string | undefined;
-      deliverInOrder('archive', sessionId, 'group_member 变动 入档异常', async () => {
+      deliverInOrder(sessionId, 'group_member 变动 入档异常', async () => {
         const user = isSelf ? t('selfSubject') : await memberLabel(notice.userId);
         const { subType } = notice;
         const byOperator = isJoin ? subType === 'invite' : subType === 'kick' || subType === 'kick_me';
@@ -2936,7 +2889,7 @@ function runAdapter(caps: Caps): void {
       if (!notice.groupId) return;
       const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
       if (isSelf) selfMemberInfoCache.delete(accountGroupKey(notice.selfId, notice.groupId));
-      deliverInOrder('archive', sessionId, 'group_admin 入档异常', async () => {
+      deliverInOrder(sessionId, 'group_admin 入档异常', async () => {
         const user = isSelf ? t('selfSubject') : await memberLabel(notice.userId);
         const text =
           notice.subType === 'set'
@@ -2964,7 +2917,7 @@ function runAdapter(caps: Caps): void {
     if (notice.noticeType === 'friend_add' || notice.noticeType === 'friend_increase') {
       if (!notice.userId) return;
       const sessionId = roomOf(notice.selfId, { sessionType: 'private', userId: notice.userId });
-      deliverInOrder('archive', sessionId, 'friend_add 入档异常', async () => {
+      deliverInOrder(sessionId, 'friend_add 入档异常', async () => {
         const userNick = await resolveNickname(on, notice.userId);
         const text = t('friendAdded', { user: who(userNick, notice.userId, t('someoneSubject')) });
         const content = `[notice/${notice.noticeType}] ${toSource(text)}`;
@@ -2993,7 +2946,6 @@ function runAdapter(caps: Caps): void {
       const upload = sessionFiles.receive(sessionId, { from: PLATFORM, sender: notice.userId });
 
       deliverInOrder(
-        'inbound',
         sessionId,
         'group_upload 处理异常',
         async () => {
@@ -3054,7 +3006,7 @@ function runAdapter(caps: Caps): void {
       if (!groupId || !userId || userId === selfId || !messageId || emojiIds.length === 0 || notice.data?.removed)
         return;
       const sessionId = roomOf(selfId, { sessionType: 'group', groupId });
-      deliverInOrder('inbound', sessionId, '表情回应处理异常', async () => {
+      deliverInOrder(sessionId, '表情回应处理异常', async () => {
         if (!(await sentBySelf(on, selfId, messageId))) return async () => {};
         const nick = await resolveNickname(on, userId, groupId);
         const emojis = emojiIds.map(id => `[表情:${id}]`).join('');
@@ -3098,8 +3050,8 @@ function runAdapter(caps: Caps): void {
       // 还没取到账号时报的离线也算
       if (state.selfId !== undefined && selfId !== state.selfId) return;
       if (online === false && selfId !== undefined) {
-        clearMuteChecks(state);
         if (state.offline) return;
+        muteChecks.clear();
         logger.use.info('OneBot 账号离线，漏收的消息等它回来再补');
         goOffline(state);
       } else if (online && (raw.status as { good?: unknown }).good === true) {
@@ -3516,15 +3468,10 @@ function runAdapter(caps: Caps): void {
   // ----- 生命周期 -----
 
   lifecycle.use.onDispose(() => {
-    // 只撤销本实例已同步且未到期的平台禁言。停机时流控可能已撤回，无法再通知它。
-    if (flowControl.present) {
-      const now = Date.now();
-      for (const { sessionId, toldUntil } of selfMuted.values()) {
-        if (sessionId !== undefined && toldUntil > now) flowControl.use.setMuted(sessionId, 0);
-      }
-    }
-    selfMuted.clear();
-    muteRecoveryChecked.clear();
+    // 还没到期的平台禁言在流控里撤掉：流控的禁言跨重启留着，停用期间解禁的没有谁再去解。下次起来再核实
+    for (const { selfId, groupId, untilTs } of selfMuted.values())
+      if (untilTs > Date.now()) setSelfMute(selfId, groupId, 0);
+    muteChecks.clear();
     nicknameCache.clear();
 
     for (const state of states) {

@@ -122,21 +122,23 @@ describe.each(['v11', 'v12'] as const)('OneBot %s poke 入站', protocol => {
     t.poke(30001, 30002, 20001);
     t.poke(30005, Number(SELF), 20001);
     await until(() => t.inbound.length === 4);
+    // 各群各自按先后，群与群之间不分先后
+    const inbound = t.inbound.toSorted((a, b) => a.sessionId.localeCompare(b.sessionId));
 
     expect(
-      t.inbound.map(m => [m.sessionId, m.sessionType, m.groupId, m.userId, m.noticeType, m.noticeTargetIsSelf]),
+      inbound.map(m => [m.sessionId, m.sessionType, m.groupId, m.userId, m.noticeType, m.noticeTargetIsSelf]),
     ).toEqual([
       [`onebot:${SELF}:group:20001`, 'group', '20001', '30001', 'poke', false],
-      [`onebot:${SELF}:group:20002`, 'group', '20002', '30003', 'poke', false],
       [`onebot:${SELF}:group:20001`, 'group', '20001', '30001', 'poke', false],
       [`onebot:${SELF}:group:20001`, 'group', '20001', '30005', 'poke', true],
+      [`onebot:${SELF}:group:20002`, 'group', '20002', '30003', 'poke', false],
     ]);
-    expect(t.inbound[0]?.content).toContain('30001');
-    expect(t.inbound[0]?.content).toContain('30002');
-    expect(t.inbound[0]?.content).not.toContain('戳了你');
-    expect(t.inbound[1]?.content).toContain('30003');
-    expect(t.inbound[1]?.content).toContain('30004');
-    expect(t.inbound[3]?.content).toContain('30005');
+    expect(inbound[0]?.content).toContain('30001');
+    expect(inbound[0]?.content).toContain('30002');
+    expect(inbound[0]?.content).not.toContain('戳了你');
+    expect(inbound[3]?.content).toContain('30003');
+    expect(inbound[3]?.content).toContain('30004');
+    expect(inbound[2]?.content).toContain('30005');
     expect(t.directNotices).toEqual([]);
   });
 
