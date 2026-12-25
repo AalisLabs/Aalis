@@ -1360,7 +1360,7 @@ describe('同一路径与上下级路径上的改动一件做完再做下一件'
 });
 
 // 沙箱里的命令在判定与系统调用之间把围栏里的一级换成指向围栏外的链接。用例在判定那一步（凭据规整路径时）或交检查点那一步换。
-// Windows 上没有沙箱，没有能在这段时间里换链接的命令
+// Windows 上没有办法不跟过去（见 docs/plugins/plugin-sandbox-os.md「做不到的」），不测
 describe.skipIf(process.platform === 'win32')('判过之后路径上哪一级换成了链接：不跟过去', () => {
   const sub = () => join(project, 'sub');
   /** 判到 path 时把 from 换成指向 to 的链接，只换一次 */
