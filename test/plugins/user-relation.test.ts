@@ -690,60 +690,6 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     expect(r).toMatchObject({ edgesRewritten: 2, edgesMerged: 3 });
   });
 
-  it.each([
-    'event',
-    'entity',
-  ] as const)('合并（%s）：同一事件对同一实体的几条关系折成最强的一条，证据都并进来，权重取最大', async kind => {
-    const { service, store } = await makeService();
-    const event = (title: string) => service.createEvent({ title, sessionScope: 'sess1', evidence: [ev()] });
-    const entity = (name: string) => service.createEntity({ name, entityKind: 'thing', evidence: [ev()] });
-    const create = kind === 'event' ? event : entity;
-    const [kept, gone] = [await create('<占位甲>'), await create('<占位乙>')];
-    const relate = (id: string, other: string, relationType: string, weight: number, messageId: string) =>
-      service.addEventEntityEdge({
-        ...(kind === 'event' ? { fromEventId: id, toEntityId: other } : { fromEventId: other, toEntityId: id }),
-        relationType,
-        weight,
-        evidence: evs(messageId),
-      });
-    const others = [];
-    for (const name of ['<占位丙>', '<占位丁>', '<占位戊>', '<占位己>'])
-      others.push((await (kind === 'event' ? entity : event)(name)).id);
-    // 丙：留下的一方上是 about，并进来的是 part-of；丁反过来，并进来的是 about；戊只有并进来的一条；己两边都是 about
-    await relate(kept.id, others[0], 'about', 0.7, 'm1');
-    const partOf = await relate(gone.id, others[0], 'part-of', 0.4, 'm2');
-    const stays = await relate(kept.id, others[1], 'part-of', 0.8, 'm3');
-    await relate(gone.id, others[1], 'about', 0.2, 'm3');
-    const only = await relate(gone.id, others[2], 'uses', 0.3, 'm5');
-    const same = await relate(kept.id, others[3], 'about', 0.5, 'm6');
-    await relate(gone.id, others[3], 'about', 0.5, 'm7');
-    // 与合并的两方无关的，留给整理
-    const apart = (await create('<占位庚>')).id;
-    for (const relationType of ['about', 'uses']) await relate(apart, others[0], relationType, 0.3, 'm8');
-    const r = await service.mergeAlias({ aliasId: gone.id, canonicalId: kept.id, kind });
-    const { edges } = await store.loadAll();
-    expect(edges.filter(e => edgeEndpoints(e).includes(apart))).toHaveLength(2);
-    const left = edges
-      .filter(e => !edgeEndpoints(e).includes(apart))
-      .map(e => ({
-        id: e.id,
-        relationType: 'relationType' in e && e.relationType,
-        weight: e.weight,
-        messages: e.evidence.flatMap(item => item.messageIds).sort(),
-      }));
-    expect(left).toHaveLength(4);
-    expect(left).toEqual(
-      expect.arrayContaining([
-        { id: partOf.id, relationType: 'part-of', weight: 0.7, messages: ['m1', 'm2'] },
-        { id: stays.id, relationType: 'part-of', weight: 0.8, messages: ['m3'] },
-        { id: only.id, relationType: 'uses', weight: 0.3, messages: ['m5'] },
-        { id: same.id, relationType: 'about', weight: 0.75, messages: ['m6', 'm7'] },
-      ]),
-    );
-    // 改指后留着的：丙的 part-of、戊的 uses；并掉的：丙原有的 about，丁、己并进来的 about
-    expect(r).toMatchObject({ edgesRewritten: 2, edgesMerged: 3 });
-  });
-
   it('整理：同一事件对同一实体一样强的几条关系留权重大的，与存的先后无关；按组计数，折过的重新起算衰减', async () => {
     const { service, store } = await makeService();
     const entity = await service.createEntity({ name: '莫干山', entityKind: 'place', evidence: [ev()] });
@@ -777,77 +723,6 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
       expect(e.lastReinforcedAt).toBeGreaterThanOrEqual(start);
     }
     expect(edges[3]).toMatchObject({ decayBase: 0.9, lastReinforcedAt: 1 });
-  });
-
-  it('合并：同一事件对同一实体一样强、一样重的几条关系留 id 靠前的，与哪条是改指过来的无关', async () => {
-    const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    for (const [n, [onKept, onGone]] of [
-      ['a1', 'a2'],
-      ['b2', 'b1'],
-    ].entries()) {
-      const [kept, gone] = [`kept${n}`, `gone${n}`];
-      for (const [nodeId, edgeId, relationType] of [
-        [kept, onKept, 'uses'],
-        [gone, onGone, 'at'],
-      ]) {
-        const at = { firstSeenAt: 1, lastReinforcedAt: 1, weight: 0.5, evidence: [] };
-        const node = { ...at, lastMentionedAt: 1, mentionCount: 1, name: nodeId, entityKind: 'thing' as const };
-        await store.upsertEntity({ ...node, id: nodeId });
-        const ends = { fromEventId: event.id, toEntityId: nodeId, directed: true };
-        await store.upsertEdge({ ...at, ...ends, id: edgeId, kind: 'event-entity', relationType });
-      }
-      await service.mergeAlias({ aliasId: gone, canonicalId: kept, kind: 'entity' });
-    }
-    expect((await store.loadAll()).edges.map(e => e.id)).toEqual(['a1', 'b1']);
-  });
-
-  it('合并：两个实体对同一事件都有两条同一关系的旧边，一起折成一条，证据都在', async () => {
-    const { service, store } = await makeService();
-    const event = await service.createEvent({ title: '<占位事件>', sessionScope: 'sess1', evidence: [ev()] });
-    const at = { firstSeenAt: 1, lastReinforcedAt: 1, weight: 0.5 };
-    for (const id of ['kept', 'gone'])
-      await store.upsertEntity({
-        ...at,
-        id,
-        name: id,
-        entityKind: 'thing',
-        evidence: [],
-        lastMentionedAt: 1,
-        mentionCount: 1,
-      });
-    for (const [id, toEntityId, relationType] of [
-      ['e1', 'kept', 'at'],
-      ['e2', 'kept', 'at'],
-      ['e3', 'gone', 'related'],
-      ['e4', 'gone', 'at'],
-      ['e5', 'gone', 'at'],
-    ]) {
-      const ends = { kind: 'event-entity', fromEventId: event.id, toEntityId, relationType, directed: true } as const;
-      await store.upsertEdge({ ...at, ...ends, id, evidence: evs(id) });
-    }
-    await service.mergeAlias({ aliasId: 'gone', canonicalId: 'kept', kind: 'entity' });
-    const { edges } = await store.loadAll();
-    expect(edges.map(e => [e.id, e.evidence.flatMap(x => x.messageIds).sort()])).toEqual([
-      ['e3', ['e1', 'e2', 'e3', 'e4', 'e5']],
-    ]);
-  });
-
-  it('整理：合并重复事件之后，同一事件对同一实体只留一条关系，不用等下一次整理', async () => {
-    const { service, store } = await makeService();
-    const entity = await service.createEntity({ name: '莫干山', entityKind: 'place', evidence: [ev()] });
-    for (const [title, relationType] of [
-      ['周末爬山', 'about'],
-      ['周末去爬山', 'part-of'],
-    ]) {
-      const { id } = await service.createEvent({ title, sessionScope: 'sess1', evidence: [ev()] });
-      await service.addEventEntityEdge({ fromEventId: id, toEntityId: entity.id, relationType });
-    }
-    const chat = async () => ({ content: '{"isSame":true}' });
-    const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
-    const llm = { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} };
-    expect(await service.consolidate({ autoLink: true, llm })).toMatchObject({ eventDuplicatesMerged: 1 });
-    expect((await store.loadAll()).edges).toMatchObject([{ relationType: 'part-of' }]);
   });
 
   it('合并事件：witness 并入同一人在合并后的事件上别的角色；留下的那条的态度照旧，没有时带上被并的那条的', async () => {

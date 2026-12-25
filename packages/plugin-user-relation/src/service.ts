@@ -938,10 +938,10 @@ export class RelationService {
   }
 
   /**
-   * 同一事件对同一实体的几条关系折成一条：留关系最强的（part-of > related > about，别的都更弱），一样强的留权重大的；证据都并进来，
-   * 权重取几条里最大的。整理与合并共用。交回并掉的边，一组一个数组
+   * 整理时把同一事件对同一实体的几条关系折成一条：留关系最强的（part-of > related > about，别的都更弱），一样强的留权重大的；证据都
+   * 并进来，权重取几条里最大的。交回折了几组
    */
-  private async foldEventEntityEdges(edges: Iterable<RelationEdge>): Promise<EventEntityEdge[][]> {
+  private async foldEventEntityEdges(edges: Iterable<RelationEdge>): Promise<number> {
     const links = new Map<string, EventEntityEdge[]>();
     for (const e of edges) {
       if (e.kind !== 'event-entity') continue;
@@ -950,18 +950,15 @@ export class RelationService {
       links.get(k)!.push(e);
     }
     const strength = (e: EventEntityEdge) => ['about', 'related', 'part-of'].indexOf(e.relationType);
-    const folded: EventEntityEdge[][] = [];
+    let folded = 0;
     for (const link of links.values()) {
       if (link.length < 2) continue;
-      // 都一样的按 id 定：合并途中停下再来时，几条的先后会变
-      const [keep, ...absorbed] = link.sort(
-        (a, b) => strength(b) - strength(a) || b.weight - a.weight || (a.id < b.id ? -1 : 1),
-      );
+      const [keep, ...absorbed] = link.sort((a, b) => strength(b) - strength(a) || b.weight - a.weight);
       const evidence = trimEvidence(link.flatMap(e => e.evidence));
       const weight = Math.max(...link.map(e => e.weight));
       const changed = !isDeepStrictEqual(evidence, keep.evidence) || weight !== keep.weight;
       await this.store.foldEdges(changed ? [{ ...keep, evidence, weight, ...restartDecay() }] : [], absorbed);
-      folded.push(absorbed);
+      folded++;
     }
     return folded;
   }
@@ -2602,7 +2599,7 @@ export class RelationService {
         eventEdgesNormalized++;
       }
 
-      eventEdgesNormalized += (await this.foldEventEntityEdges(graph.edges)).length;
+      eventEdgesNormalized += await this.foldEventEntityEdges(graph.edges);
     });
 
     // (B) 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），基于最新 snapshot 收集它的别名/相关事件/相关人物
@@ -3342,7 +3339,7 @@ export class RelationService {
   //    - 动别的之前先有 alias → canonical 的 is-alias-of 标记边，停在半路时整理照它接着并完（finishMerges）
   //    - 将所有引用 aliasId 的其它边重写为指向 canonicalId
   //    - 同 dedup key 冲突时合并 evidence/weight 并删除冗余；人与事件、人与实体的角色边改指后与同一人在 canonical 上
-  //      已有的按建边规则折叠（foldRoleEdges）；事件与实体的边改指后，同一事件对同一实体只留关系最强的一条（foldEventEntityEdges）
+  //      已有的按建边规则折叠（foldRoleEdges）
   //    - 合并 alias 的 name（或 title）+ aliases 到 canonical.aliases
   //    - 删除 alias 节点本身与它的否决记录，最后删标记边
   //  设计对齐：docs/plugins/user-relation.md §3 合并语义
@@ -3396,12 +3393,7 @@ export class RelationService {
     // 索引：未被 alias 引用的现有边按 dedupKey 入索引，用于冲突检测；角色边不按键，收各人在 canonical 上已有的与改指过来的，等改指完
     // 一起折叠
     const byKey = new Map<string, Exclude<RelationEdge, RoleEdge>>();
-    /** canonical 上的边，按 id：没整理过的旧边可以有几条同键，byKey 每个键只留一条 */
-    const onCanonical = new Map<string, RelationEdge>();
-    const index = (e: Exclude<RelationEdge, RoleEdge>) => {
-      byKey.set(edgeDedupKey(e), e);
-      if (edgeReferences(e, canonicalId, opts.kind)) onCanonical.set(e.id, e);
-    };
+    const index = (e: Exclude<RelationEdge, RoleEdge>) => byKey.set(edgeDedupKey(e), e);
     const roleLinks = new Map<string, RoleEdge[]>();
     const addRole = (e: RoleEdge) => {
       if (!roleLinks.has(e.fromPersonId)) roleLinks.set(e.fromPersonId, []);
@@ -3447,12 +3439,6 @@ export class RelationService {
         index(rewritten);
         rewrittenIds.add(e.id);
       }
-    }
-
-    // 改指之后同一事件对同一实体可以有几种关系，与整理同一折法
-    for (const e of (await this.foldEventEntityEdges(onCanonical.values())).flat()) {
-      rewrittenIds.delete(e.id);
-      edgesMerged++;
     }
 
     // 角色边按建边规则折叠：同角色的并成一条，不能并存的并入该并入的角色，被并的证据转过去。没有边改指过来的人也看：上一次停在写下
