@@ -3117,7 +3117,7 @@ describe('密钥存储的称呼', () => {
     const loader: PluginLoader = { discover: async () => [{ name: 'p', source: 'p' }], load: async () => p };
     await createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store)).loadAll();
     expect(lines.filter(line => line.startsWith('error') && line.includes('vault.yaml'))).toEqual([
-      'error p 引用的密钥在 vault.yaml 里没有值：apiKey（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里填上',
+      'error p 引用的密钥在 vault.yaml 里没有值：apiKey（键 gone）；这个插件会激活失败，或用到它的那一项不能用，重新填写或在 vault.yaml 里填上',
     ]);
   });
 
@@ -3146,7 +3146,7 @@ describe('密钥存储的称呼', () => {
     installConfigHotReload(app, store, discovery);
     const dangling = () => lines.splice(0).filter(line => line.startsWith('error p 引用的密钥'));
     const DANGLING =
-      'error p 引用的密钥在 vault.yaml 里没有值：apiKey（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里填上';
+      'error p 引用的密钥在 vault.yaml 里没有值：apiKey（键 gone）；这个插件会激活失败，或用到它的那一项不能用，重新填写或在 vault.yaml 里填上';
     dangling();
     await app.bind({ hostConfig }).hostConfig.use.applyPluginConfig('p', { model: 'm2', apiKey: { $secret: 'gone' } });
     expect(dangling(), '提交时原样带回').toEqual([DANGLING]);

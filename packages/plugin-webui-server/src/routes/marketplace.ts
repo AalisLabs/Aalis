@@ -3,7 +3,14 @@ import { dirname, join } from 'node:path';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
 import type { MarketplacePackage, MarketplaceUpdatesResponse, PackageCategory } from '@aalis/api-webui';
-import { liveSeats, type Logger, type PluginManagerService, type PluginStatusEntry, type Services, type ServiceSelection } from '@aalis/core';
+import {
+  type Logger,
+  liveSeats,
+  type PluginManagerService,
+  type PluginStatusEntry,
+  type ServiceSelection,
+  type Services,
+} from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import {
   classifyDepSpec,
