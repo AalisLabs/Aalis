@@ -568,20 +568,6 @@ class DefaultAgent implements AgentService {
     }
   }
 
-  /**
-   * 停机（见 {@link SessionQueues.shutdown}），撤回本服务的同一拍调。撤回之后发起清空的一方不再经 {@link clearing} 停下在跑的一轮：各会话的收尾
-   * （连同已在写的「一到就记」）早就在做，当场登记成会话管理的一步（betweenClears），之后的清空等它写完再清，清空的历史里才不留它的写入
-   */
-  async shutdown(): Promise<void> {
-    const stopped = this.queues.shutdown();
-    for (const id of new Set([...this.queues.sessions(), ...this.arriving.keys()]))
-      void this.caps.sessionManager.use.betweenClears(
-        id,
-        Promise.all([this.queues.settled(id), ...(this.arriving.get(id) ?? [])]),
-      );
-    await stopped;
-  }
-
   /** 每次交接或回合结束都同时复查入口和通道，等待期间的清理也可能按住新输入。 */
   async idle(sessionId: string): Promise<void> {
     for (;;) {
@@ -3053,19 +3039,10 @@ function run(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
   const agentImpl = new DefaultAgent(caps, cfg, caps.lifecycle.use.id, caps.lifecycle.use.signal);
   caps.provide.use(agentService, agentImpl);
-  // 开始关的那一拍就停下全部在跑的一轮、放掉排着与待插入的，不等到清理时：撤回服务到轮到清理之间还有一段，这中间来的清空看不到本服务，
-  // 收尾先向会话管理登记了，它才等收尾写完再清（见 shutdown）。清理等它们以 AbortError 收尾落定：被打断的一轮的被打断标记与回合记录、
-  // 放掉的这些输入经存档写进历史，都在清理返回之前写完；存档是 required，它的提供者等本插件关完才开始关，写的时候它还在。停下
-  // 之后交给通道的输入照样去记，但清理不等它们：它们是停下之前已进了 handleMessage、在等按住的会话放开的；记它们时存档的提供者可能已开始关，写不进的由 recordArrival 记一条告警、不进历史
-  let stopped: Promise<void> | undefined;
-  caps.lifecycle.use.signal.addEventListener(
-    'abort',
-    () => {
-      stopped = agentImpl.shutdown();
-    },
-    { once: true },
-  );
-  caps.lifecycle.use.onDispose(() => stopped, '停下在跑的回合');
+  // 清理时停下全部在跑的一轮、放掉排着与待插入的，等它们以 AbortError 收尾落定：被打断标记、回合记录与放掉的这些输入都在清理返回之前写进
+  // 历史；存档是 required，写的时候它还在。停下之后交给通道的（停下之前已进了 handleMessage、在等按住的会话放开的）照样去记，清理不等
+  // 它们，写不进的由 recordArrival 记一条告警
+  caps.lifecycle.use.onDispose(() => agentImpl.queues.shutdown(), '停下在跑的回合');
   // 会话名下在跑的回合：删会话时由会话管理叫停，停掉在跑的一轮、放掉排着的（不归档，不等逐条处理）并等它收尾。这时已在 clearing
   // 之内停过，立即兑现；没有上限，不响应中止的工具会让它一直等到工具返回
   caps.contributions.use.contribute('session:holdings', {

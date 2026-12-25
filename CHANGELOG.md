@@ -631,7 +631,7 @@
 - @aalis/schema-message、@aalis/plugin-agent：agent 停下（停机、停用、重载）时一起被中止的工具，它的结果在会话历史里带元数据 `agentStopped`（`WellKnownMetadataKeys.AgentStopped`）。检查点据此认出它自己停下之后这一轮还有没有工具在正常地做，模型请求断了的、那之后才停机的都不会漏。
 - @aalis/plugin-agent：她用着工具时程序崩溃或被强行结束，重启之后她知道自己叫过哪些工具、结果没有留下来，会重复发送、下单、改动的先查清楚再决定要不要重做。原先这一步的调用整个不在她读到的历史里，已经发出的消息、下好的单可能再做一遍。
 - @aalis/plugin-tools：同时在跑的可转后台的调用满了上限时，回给她的话写明这次没有执行，先等那几次返回、下一步再叫，或停掉一个后台任务。原先只写「先等待或停掉一个」，占着名额的是同一步里先叫的几次时（如一步里看六张图），没有任务可等、可停。
-- @aalis/plugin-agent、@aalis/api-agent、@aalis/plugin-message-archive、@aalis/api-message-archive：agent 重载或停用、在跑的一轮还没收尾时敲 `/clear`，等它收尾写完再清，清空的历史里不再留清空之前的话；在跑的一轮在等一个不理会中止的工具时，`/clear` 等到它返回，与 agent 在时一样；那一次没清成、紧接着又清或删掉这个会话的也一样。原先当场清掉，之后排着的话、提醒与通知又写回刚清空的历史。接连重载两次、排着的提醒两次都没轮到的，历史里只有一条，原先记两条。`MessageArchiveService.recordArrival` 收到记过的一条时，那一条还在就不另记，已被删掉的重新记；自己实现这个服务的照做，不然这时会记两条。
+- @aalis/plugin-message-archive、@aalis/api-message-archive：`MessageArchiveService.recordArrival` 收到记过的一条时，那一条还在就不另记，已被删掉的重新记；自己实现这个服务的照做，不然这时会记两条。
 - @aalis/plugin-llm-anthropic：回复停在上下文窗口上限（`model_context_window_exceeded`）、最后一块是工具调用时，当没写完、不执行，告诉她断了、分几次写短一些。服务端把断在半路的严格工具调用凑成规定的格式收尾，里面的值可能不全，原先照样执行，如拿半句话去搜。
 - @aalis/plugin-llm-anthropic：比 Claude 5.5 新的模型写不成严格工具规定的格式时（结束原因 `schema_enforcement_failed`），照 Anthropic 的文档丢弃整次应答：里面的工具调用不执行，还没交出内容的等着重发，已经交出的在聊天里写明是工具参数不合格式、再试一次。原先收了尾的调用照样执行，没收尾的报「应答流缺少结束标记」，只有前半句的当成完整的回复。
 - @aalis/plugin-llm-openai-account：她写工具参数写到一半就停下（停在输出上限、被内容审查截断）时，接着的那次请求里这次调用的参数是 `{}`，与告诉她的一致。原先把半截的参数原样发回，不是合法的 JSON。

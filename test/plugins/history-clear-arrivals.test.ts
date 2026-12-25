@@ -349,7 +349,7 @@ it('清空途中的指令照样当场执行', async () => {
   await clearing;
 });
 
-it('清全部还在等一步补写时 agent 重载：在跑的一轮收尾写完了才清，历史里不留清空之前的', async () => {
+it('清全部还在等一步补写时 agent 重载：排着的提醒不写回，历史里不留清空之前的', async () => {
   const s = await setup();
   const held = s.model.hold(1);
   const ending = deferred();
