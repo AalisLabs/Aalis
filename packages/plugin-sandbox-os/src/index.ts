@@ -6,12 +6,12 @@
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 工具链目录按 PATH 各项的真实路径推出，这些路径不在存储根里
-import { realpath } from 'node:fs/promises';
+import { readlink, realpath } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 推工具链目录时不把用户主目录整个放出来，要知道它在哪
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { type ExecResult, type ProcessService, processService } from '@aalis/api-process';
-import { isReachCredential } from '@aalis/api-reach';
+import { isReachCredential, matchesRule } from '@aalis/api-reach';
 import { type SandboxCommand, type SandboxService, type SandboxStatus, sandbox } from '@aalis/api-sandbox';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, lifecycle, logger, provide } from '@aalis/core';
@@ -52,22 +52,46 @@ async function probe(proc: ProcessService, signal: AbortSignal): Promise<Sandbox
   return { available: false, reason: t('probeFailed', { reason }) };
 }
 
+/** 走到 path 经过的每个链接（按它的真实上级写）与走到的地方；链接太多的（多半绕成圈）停在半路 */
+async function stepsOf(path: string): Promise<string[]> {
+  const links: string[] = [];
+  let rest = path.split('/').filter(Boolean);
+  let at = '/';
+  for (let name = rest.shift(); name !== undefined && links.length < 40; name = rest.shift()) {
+    const next = join(at, name);
+    const target = await readlink(next).catch(() => undefined);
+    if (target === undefined) {
+      at = next;
+      continue;
+    }
+    links.push(next);
+    rest = [...resolve(at, target).split('/').filter(Boolean), ...rest];
+    at = '/';
+  }
+  return [...links, at];
+}
+
+/** 用户主目录下各应用放数据的地方（shell 历史、登录状态、缓存），不是工具链 */
+const APP_DATA = ['.local', '.local/share', '.local/state', '.config', '.cache', 'Library'];
+
 /**
  * 读限在根里时另放的工具链目录：PATH 里每一项取真实路径，是 bin、sbin 时取上一级（同一套工具的库与脚本在那里）。上一级是根目录、
- * 用户主目录、它的上级或它下面的 .local 时只放这一项本身，这一项本身也是的跳过：不把整个主目录放出来，~/.local 下的 share、state
- * 是各应用放用户数据的地方（shell 历史、应用数据），不是工具链。用户主目录按写法与真实路径都比：PATH 的各项取的是真实路径，主目录
- * 是链接时只比写法认不出它。相对路径与取不到真实路径的跳过
+ * 用户主目录、它的上级或 APP_DATA 里的时只放这一项本身，这一项本身也是的跳过。用户主目录按写法与真实路径都比：PATH 的各项取的是
+ * 真实路径，主目录是链接时只比写法认不出它。相对路径与取不到真实路径的跳过；走到它经过的有一处在 write（可写的根）里的也跳过：
+ * 命令把那里的链接换掉，下一条命令照着放开的就是别处
  */
-async function toolchainDirs(path: string | undefined): Promise<string[]> {
+async function toolchainDirs(path: string | undefined, write: readonly string[]): Promise<string[]> {
   const home = homedir();
   const homes = [home, await realpath(home).catch(() => home)];
+  const data = homes.flatMap(each => APP_DATA.map(name => join(each, name)));
   const wide = (dir: string) =>
-    dir === '/' || homes.some(each => dir === each || dir === join(each, '.local') || each.startsWith(`${dir}/`));
+    dir === '/' || data.includes(dir) || homes.some(each => dir === each || each.startsWith(`${dir}/`));
+  const movable = (at: string) => write.some(root => matchesRule({ path: root }, at, process.platform));
   const dirs = new Set<string>();
   for (const entry of (path ?? '').split(delimiter)) {
     if (!isAbsolute(entry)) continue;
     const real = await realpath(entry).catch(() => undefined);
-    if (!real) continue;
+    if (!real || (await stepsOf(entry)).some(movable)) continue;
     if (['bin', 'sbin'].includes(basename(real)) && !wide(dirname(real))) dirs.add(dirname(real));
     else if (!wide(real)) dirs.add(real);
   }
@@ -87,7 +111,7 @@ class OsSandbox implements SandboxService {
     if (!isReachCredential(credential)) throw new TextError(t('notCredential'));
     const env = await credential.processEnv('sandbox');
     // 工具链目录只按凭据给的 PATH 算：命令另加的环境变量不放宽读的范围
-    const toolchain = await toolchainDirs(env.PATH);
+    const toolchain = await toolchainDirs(env.PATH, credential.sandboxPolicy().write);
     // 策略在起进程的同一拍取：等环境的期间改了档位，按改过的
     const profile = seatbeltProfile(credential.sandboxPolicy(), toolchain);
     return this.proc.spawn(SANDBOX_EXEC, ['-p', profile, cmd, ...args], {

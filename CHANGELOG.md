@@ -492,6 +492,7 @@
 
 ## 未发布
 
+- @aalis/plugin-sandbox-os：隔离档里，登录环境的 `PATH` 有一项在会话的目录里时，命令把它换成指到别处的链接，下一条命令不再读得到那里；`PATH` 里有 `~/.local/share/bin`、`~/.config/bin` 这类时只放这一项本身，原先连上一级整个目录（各应用的数据）都读得到。
 - @aalis/plugin-agent、@aalis/plugin-session-server：清空聊天记录、只清摘要或召回的记忆之后，网页与终端上的上下文用量跟着变。原先停在清之前的数，要等下一次模型调用。
 - @aalis/schema-message、@aalis/plugin-media、@aalis/plugin-adapter-onebot、@aalis/plugin-message-archive、@aalis/api-message-archive：收到的图片、语音、视频，识别的起止时刻记在存档的附件清单上（`recognition`）；合并转发从开始展开到摘要写好的起止时刻记在存档的转发上（`expansion`）。失败的、超时的也记；用了存下的描述或展开的照样记这一次的时刻，转发另标 `reused`。只进元数据，她看到的正文、消息的时间戳与界面都不变；以前的消息没有这两项。
 - @aalis/plugin-adapter-onebot：合并转发的摘要请求带会话 id 与用途「转发摘要」：用量账本里分得出是哪个会话的，会话的 token 数算上它。原先账本里只有模型与 token。

@@ -441,6 +441,55 @@ describe('sandbox-os 的 spawn', () => {
     }
   });
 
+  it('PATH 里的一项经过命令写得到的地方：不放，命令能把那里的链接换成指到别处的', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'zz-toolchain-own-')));
+    try {
+      const at = (path: string) => join(root, path);
+      for (const dir of ['docs/bin', 'w', 'opt/bin']) mkdirSync(at(dir), { recursive: true });
+      symlinkSync('../docs', at('w/bin'));
+      symlinkSync('w', at('tools'));
+      const PATH = ['w/bin', 'tools/bin', 'opt/bin'].map(at).join(':');
+      const { service, calls } = fakeProcess();
+      const sandbox = await readySandbox(service);
+      const policy = () => ({ ...POLICY, write: [at('w')], readWithin: [at('w')] });
+      const given = credential({ policy, env: async () => ({ PATH }) });
+      await sandbox.spawn({ cmd: '/bin/sh', args: [], cwd: at('w'), credential: given });
+      const profile = String(calls[1].args[1]);
+      expect(profile).toContain(`(subpath "${at('opt')}")`);
+      expect(profile).not.toContain(at('docs'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    '.local/share',
+    '.local/state',
+    '.config',
+    '.cache',
+    'Library',
+  ])('~/%s 是各应用放数据的地方：PATH 里有它下面的 bin 时只放这一项本身', async name => {
+    // 用户主目录是链接的也认得出
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'zz-toolchain-data-')));
+    symlinkSync(home, `${home}-link`);
+    vi.stubEnv('HOME', `${home}-link`);
+    try {
+      const data = join(home, name);
+      mkdirSync(join(data, 'bin'), { recursive: true });
+      const { service, calls } = fakeProcess();
+      const sandbox = await readySandbox(service);
+      const policy = () => ({ ...POLICY, readWithin: ['/zz/w'] });
+      const given = credential({ policy, env: async () => ({ PATH: join(data, 'bin') }) });
+      await sandbox.spawn({ cmd: '/bin/sh', args: [], cwd: '/zz/w', credential: given });
+      const profile = String(calls[1].args[1]);
+      expect(profile).toContain(`(subpath "${join(data, 'bin')}")`);
+      expect(profile).not.toContain(`(subpath "${data}")`);
+    } finally {
+      vi.unstubAllEnvs();
+      for (const each of [`${home}-link`, home]) rmSync(each, { recursive: true, force: true });
+    }
+  });
+
   it('用户主目录下的 .local 与主目录同样算宽：PATH 里的 ~/.local/bin 只放这一项本身，~/.local 本身不放（share、state 里是各应用的用户数据）', async () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'zz-toolchain-local-')));
     const savedHome = process.env.HOME;
