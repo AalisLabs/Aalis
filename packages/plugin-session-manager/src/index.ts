@@ -58,7 +58,6 @@ import {
   ownHostConfig,
   pluginsService,
   provide,
-  services,
 } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { asText, TextError, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
@@ -1572,7 +1571,6 @@ const uses = {
   storage: optional(storage),
   /** 选中的记忆后端换了一家时重载自己 */
   plugins: pluginsService,
-  services,
   /**
    * 当前目录作为会话状态交给检查点；删会话时叫停 session:holdings 登记的各份，缺席时有要删的会话就拒绝删除。登记会话附件的四种清理类型，
    * /clear -t 才选得中，缺席时登记排队
@@ -1685,8 +1683,6 @@ async function run(caps: Caps): Promise<void> {
     i18n: caps.i18n,
     logger: logger.use,
     retention: { days: retention.retentionDays, maxBytes: retention.maxTotalMB * 1024 * 1024 },
-    // 业务句柄每次激活各一个，认不出同一个宿主。根在加载插件之前就登记了插件管理服务
-    host: caps.services.use.get(pluginsService)!,
   });
   provide.use(sessionAttachments, attachments.service, { label: t('attachmentsLabel') });
   // 删了会话：删除之前那一代还在路上的附件随接着的清理删（删会话的事件在清它的数据之前发）

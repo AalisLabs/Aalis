@@ -72,8 +72,7 @@
         "logger",
         "memory",
         "plugins",
-        "provide",
-        "services"
+        "provide"
       ],
       "optional": [
         "agent",

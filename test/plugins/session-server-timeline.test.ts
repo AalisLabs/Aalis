@@ -5912,48 +5912,6 @@ describe('回合控制', () => {
     expect(c.notifications('sessions/changed')).toEqual([]);
   });
 
-  it('网关还在处理入站消息时重载会话管理，清理保留附件及元信息，交接后两者都删', async () => {
-    const { app, sm, server, host, stored, withdrawGateway } = await setup();
-    const { id: sessionId } = await sm.createSession({}, { createdFrom: 'webui' });
-    const waiting = deferred<string>();
-    const proceed = deferred();
-    const handed = deferred();
-    host.provide.use(agentService, {
-      idle: async () => {},
-      arrive: async () => {},
-      handleMessage: async () => handed.resolve(),
-    } as never);
-    withdrawGateway();
-    await app.plugins.register(gatewayPlugin);
-    host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
-      waiting.resolve(message.attachments![0].data!);
-      await proceed.promise;
-      await next();
-    });
-    const c = client(server());
-    await c.init();
-    await c.call('turn/send', {
-      sessionId,
-      content: '附件',
-      attachments: [{ name: 'notes.txt', data: 'data:text/plain;base64,bm90ZXM=' }],
-    });
-    const uri = await waiting.promise;
-    const clear = () =>
-      host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types: ['file'], results: [] });
-    const exists = () => [stored.has(uri), stored.has(`${uri}.json`)];
-    await app.plugins.reload(sessionManagerPlugin.name);
-    expect(host.sessionManager.use.getSession(sessionId)).toBeDefined();
-    expect(exists()).toEqual([true, true]);
-    await clear();
-    const during = exists();
-    proceed.resolve();
-    await handed.promise;
-    await macrotask();
-    await clear();
-    expect(during).toEqual([true, true]);
-    expect(exists()).toEqual([false, false]);
-  });
-
   it('turn/send 以连接的身份发入站消息；只有附件、没写文字的照常发出；会话不存在回 not-found', async () => {
     const { server, sm, host } = await setup();
     const s = await sm.createSession({ name: 'S' });
