@@ -24,7 +24,7 @@ const SOURCE = {
     'Chrome 的绝对路径。留空时用 puppeteer 配置里的可执行文件，没配置时用 puppeteer 自带的 Chrome。',
   sandboxLabel: 'Chromium 沙箱',
   sandboxDescription:
-    '打开后 Chromium 带沙箱启动，所画标记即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行或容器里没有可用的沙箱时，打开后 Chromium 无法启动。',
+    '打开后 Chromium 带沙箱启动，所画标记即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行、容器里或 Ubuntu 23.10 起的缺省设置下可能没有可用的沙箱，打开后 Chromium 无法启动。',
   idleShutdownSecLabel: '空闲关停（秒）',
   idleShutdownSecDescription: '渲染引擎空闲该时长后关停 Chromium 释放内存；0 = 常驻',
   maxConcurrencyLabel: '渲染并发上限',

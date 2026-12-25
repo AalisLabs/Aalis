@@ -24,7 +24,7 @@ export default defineLocale<Source>()({
     'Absolute path to Chrome. Left empty, the executable in the puppeteer configuration is used, or the Chrome bundled with puppeteer if none is configured.',
   sandboxLabel: 'Chromium sandbox',
   sandboxDescription:
-    'When on, Chromium starts with its sandbox, so markup that takes over the renderer process still cannot leave it. As root on Linux, or in a container without a usable sandbox, Chromium then cannot start.',
+    'When on, Chromium starts with its sandbox, so markup that takes over the renderer process still cannot leave it. As root on Linux, in a container, or with the default settings of Ubuntu 23.10 and later, there may be no usable sandbox and Chromium then cannot start.',
   idleShutdownSecLabel: 'Idle shutdown (seconds)',
   idleShutdownSecDescription:
     'Shut Chromium down to free memory after the renderer has been idle this long; 0 = always on',

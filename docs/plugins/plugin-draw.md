@@ -53,7 +53,7 @@ export default definePlugin({
 | `scale` | number | `2` | 截图缩放倍率：静态图的截图倍率，2 为高清（宽高各翻倍，文件更大） |
 | `headless` | boolean | `true` | 无头模式：调试时可关闭以观察渲染页面 |
 | `executablePath` | string | `''` | Chrome 路径：Chrome 的绝对路径。留空时用 puppeteer 配置里的可执行文件，没配置时用 puppeteer 自带的 Chrome。 |
-| `sandbox` | boolean | `false` | Chromium 沙箱：打开后 Chromium 带沙箱启动，所画标记即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行或容器里没有可用的沙箱时，打开后 Chromium 无法启动。 |
+| `sandbox` | boolean | `false` | Chromium 沙箱：打开后 Chromium 带沙箱启动，所画标记即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行、容器里或 Ubuntu 23.10 起的缺省设置下可能没有可用的沙箱，打开后 Chromium 无法启动。 |
 | `idleShutdownSec` | number | `300` | 空闲关停（秒）：渲染引擎空闲该时长后关停 Chromium 释放内存；0 = 常驻 |
 | `maxConcurrency` | number | `2` | 渲染并发上限：同时进行的渲染任务数上限，超出的排队 |
 | `animMaxDurationSec` | number | `8` | 动图时长上限（秒）：draw_animation 的动画时长硬上限 |

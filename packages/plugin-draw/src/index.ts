@@ -266,7 +266,7 @@ function registerDraw(caps: Caps): void {
   const failureText = (err: unknown): string => {
     const message = err instanceof Error ? err.message : String(err);
     return cfg.sandbox && err instanceof RenderUnavailableError && err.cause instanceof ChromiumLaunchError
-      ? `${message}。若是沙箱不可用（如 Linux 上以 root 运行、容器里），可在绘图的配置里关掉「Chromium 沙箱」（sandbox）`
+      ? `${message}。若是沙箱不可用（如 Linux 上以 root 运行、容器里、Ubuntu 23.10 起的缺省设置），可在绘图的配置里关掉「Chromium 沙箱」（sandbox）`
       : message;
   };
 
