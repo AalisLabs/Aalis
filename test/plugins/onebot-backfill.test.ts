@@ -544,7 +544,7 @@ describe('onebot 连上之后补存档', () => {
     ]);
     const at = history.findIndex(m => m.role === 'notice');
     expect(history[at + 1].metadata?.[WellKnownMetadataKeys.MessageId]).toBe('1031');
-    expect(history[at].timestamp).toBe((T + 31) * 1000);
+    expect(history[at].timestamp).toBe((T + 31) * 1000 - 1);
     expect(history[at]).toMatchObject({
       kind: 'backfill',
       content: '[notice/backfill/truncated] 这里漏收的消息超过 100 条，更早的没有补上',

@@ -236,9 +236,9 @@ describe('补记漏掉的入站消息', () => {
         notice,
       ),
     ).rejects.toThrow('盘满了');
-    // 通知占着 1000
-    expect((await history()).map(m => m.timestamp)).toEqual([1000, 1001, 1002]);
-    expect(messages.map(m => m.recordedAt)).toEqual([1001, 1002, undefined, undefined]);
+    // 通知占着 999
+    expect((await history()).map(m => m.timestamp)).toEqual([999, 1000, 1001]);
+    expect(messages.map(m => m.recordedAt)).toEqual([1000, 1001, undefined, undefined]);
   });
 
   it('给了通知时记在补进的最早一条之前，记法同平台通知入档，不带补记的标记', async () => {
@@ -252,8 +252,8 @@ describe('补记漏掉的入站消息', () => {
     );
     const after = await history();
     expect(after.map(m => [m.role, m.metadata?.[WellKnownMetadataKeys.MessageId], m.timestamp])).toEqual([
-      ['notice', undefined, 1000],
-      ['user', 'm2', 1001],
+      ['notice', undefined, 999],
+      ['user', 'm2', 1000],
       ['user', 'm3', 2000],
     ]);
     const archived = await archive.archiveNotice?.({ sessionId: OTHER_ROOM, ...NOTICE });

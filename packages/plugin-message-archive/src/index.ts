@@ -765,7 +765,7 @@ function createArchiveService(
       const head = notice && noticeEntry(notice);
       if (head) {
         const earliest = rows.reduce((at, { recorded }) => Math.min(at, recorded.timestamp), Infinity);
-        rows.unshift({ recorded: { ...head, timestamp: earliest } });
+        rows.unshift({ recorded: { ...head, timestamp: earliest - 1 } });
       }
       // 不经 write：时间戳不由时钟取，按发送时间插回历史中间，避开已存着的各条；不发写完的通知
       let written = 0;

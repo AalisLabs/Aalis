@@ -3698,6 +3698,49 @@ describe('平台的钟比本机快几秒', () => {
     expect(await heard(await roomId())).toEqual(['早', '漏掉的', '接着说的']);
   });
 
+  it('清空还没做完时收到一句，掉线又漏收一句：清完记下的在前，漏收的在后', async () => {
+    const t = await boot();
+    await say('早');
+    const go = deferred<void>();
+    t.host.hooks.use.middleware('memory:clear', async (_data, next) => {
+      await go.promise;
+      await next();
+    });
+    const sessionId = await roomId();
+    for (const content of ['/clear', 'y']) {
+      void t.host.gateway.use.ingressMessage({ platform: 'webui', userId: 'console', sessionId, content });
+      await settle();
+    }
+    const kept = post('先收到的');
+    early(kept);
+    push(kept);
+    await settle();
+    online(false);
+    await settle();
+    early(post('漏掉的'));
+    online(true);
+    await settle();
+    // 清完的时刻落在平台给这两条的发送时间之间
+    vi.setSystemTime(Date.now() + 2000);
+    go.resolve();
+    await settle();
+    expect(await heard(sessionId)).toEqual(['先收到的', '漏掉的']);
+  });
+
+  it('漏收的超过 100 条，说没补上的那一条通知不占掉最早一条的位置：仍排在之后收到的前面', async () => {
+    await boot();
+    await say('早');
+    online(false);
+    await settle();
+    for (const text of ['更早的', '最早补的']) early(post(text));
+    onHistory = () => ({ status: 'failed', retcode: 200, data: null });
+    await sayEarly('连上之后说的');
+    for (let i = 0; i < 99; i++) early(post(`其余${i}`));
+    onHistory = undefined;
+    await relogin();
+    expect((await heard(await roomId())).slice(0, 4)).toEqual(['早', '最早补的', '连上之后说的', '其余0']);
+  });
+
   it('漏收的要排的那一毫秒上已有她的话：往前让一毫秒，不错到后一条的后面去', async () => {
     await ahead();
     const room = await roomId();
