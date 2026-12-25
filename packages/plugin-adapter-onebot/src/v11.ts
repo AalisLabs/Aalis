@@ -91,6 +91,12 @@ export class OneBotV11 implements OneBotProtocol {
     };
   }
 
+  /** 查不出来的写 null */
+  onlineOf(status: unknown): boolean | undefined {
+    const online = (status as Record<string, unknown> | null | undefined)?.online;
+    return typeof online === 'boolean' ? online : undefined;
+  }
+
   parseEventType(raw: OneBotRawEvent): 'message' | 'meta' | 'notice' | 'request' | 'other' {
     const type = raw.post_type;
     switch (type) {

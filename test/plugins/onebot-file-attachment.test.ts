@@ -998,11 +998,11 @@ describe('onebot 动作：失败带返回码，合并转发只按 id 拉', () =>
       },
     });
     const unsupported = await t.callAction('zz_unknown', {}).catch((err: unknown) => err);
-    expect(unsupported).toMatchObject({ unsupported: true, retcode: 1404 });
+    expect(unsupported).toMatchObject({ unsupported: true });
     expect(String((unsupported as Error).message)).toContain('retcode=1404');
     const refused = await t.callAction('set_group_ban', {}).catch((err: unknown) => err);
-    expect(refused).toMatchObject({ unsupported: false, retcode: 200 });
-    expect(String((refused as Error).message)).toContain('<占位原话>');
+    expect(refused).toMatchObject({ unsupported: false });
+    expect(String((refused as Error).message)).toContain('retcode=200）：<占位原话>');
   });
 
   it('收到时没获取到的转发：get_forward_msg 交回收到它的会话与当场获取的办法、不先获取；当场获取只按 id 获取，获取失败时抛出实现端原话；从没收到过的会话为空', async () => {

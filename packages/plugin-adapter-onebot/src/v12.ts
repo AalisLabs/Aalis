@@ -62,6 +62,14 @@ export class OneBotV12 implements OneBotProtocol {
     };
   }
 
+  /** 按账号列在 bots 里，还不知道自己是哪个账号时认不出 */
+  onlineOf(status: unknown, selfId: string | undefined): boolean | undefined {
+    if (selfId === undefined) return undefined;
+    const bots = (status as Record<string, unknown> | null | undefined)?.bots;
+    const bot = Array.isArray(bots) ? bots.find(b => idOf(b?.self?.user_id) === selfId) : undefined;
+    return typeof bot?.online === 'boolean' ? bot.online : undefined;
+  }
+
   parseEventType(raw: OneBotRawEvent): 'message' | 'meta' | 'notice' | 'request' | 'other' {
     const type = raw.type;
     switch (type) {

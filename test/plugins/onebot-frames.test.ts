@@ -394,13 +394,14 @@ describe('补存档', () => {
     await vi.waitFor(async () => expect(Date.now()).toBeGreaterThanOrEqual((await rows()).at(-1)!.timestamp!));
   });
 
-  it('已在线后取历史回未登录：下一次明确在线的心跳重新补', async () => {
+  it('已在线后取历史失败，实现端说账号不在线：下一次明确在线的心跳重新补', async () => {
     let n = 0;
     const { ids } = await start([incoming(1), incoming(2)], action => {
       if (action === 'get_group_msg_history' && ++n === 1) {
         beat(true);
-        return { status: 'failed', retcode: 100, message: 'QQ未登录' };
+        return { status: 'failed', retcode: 100, message: 'QQ 会话不在' };
       }
+      if (action === 'get_status') return ok({ online: false, good: false });
     });
     beat(true);
     await drain();

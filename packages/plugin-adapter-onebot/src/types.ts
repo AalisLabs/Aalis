@@ -181,6 +181,9 @@ export interface OneBotProtocol {
   /** 解析自身信息响应 */
   parseSelfInfo(data: unknown): OneBotSelfInfo;
 
+  /** 状态（get_status 的应答，心跳带的同一种）说账号 selfId 在不在线；没说清的交回 undefined */
+  onlineOf(status: unknown, selfId: string | undefined): boolean | undefined;
+
   /** 解析原始事件类型 */
   parseEventType(raw: OneBotRawEvent): 'message' | 'meta' | 'notice' | 'request' | 'other';
 

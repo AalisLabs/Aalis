@@ -33,6 +33,7 @@ import { roomAddress } from '../fixtures/rooms.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
+import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -48,23 +49,44 @@ import { silentLogger } from '../helpers/silent-logger.js';
 let onHistory: ((params: Frame) => Frame | undefined) | undefined;
 /** 取历史的请求各问的是哪个群、哪个人 */
 let asked: number[];
-/** 实现端收到这些动作不回 */
+/** 实现端收到这些动作不回；最后一次问的记在 pending 里，用例可以之后再答 */
 let unanswered: Set<string>;
+let pending: Map<string, string>;
 /** 实现端隔几拍才答取历史的请求 */
 let lag: number;
 /** 实现端此刻登录着的账号 */
 let account: number;
+/** 账号没登录：取账号信息时实现端回失败，get_status 说不在线 */
+let loggedOut: boolean;
+/** 实现端怎么答 get_status；没给时照 loggedOut 说在不在线 */
+let onStatus: (() => Frame) | undefined;
+/** 问过几次 get_status */
+let statuses: number;
+/** 取过几次账号信息 */
+let logins: number;
 /** 连接的配置里写没写账号 */
 let selfId: string | undefined;
 /** 实现端存着的各条，从早到晚 */
 let platformHistory: Frame[];
 let replies = 0;
+const NOT_LOGGED_IN = { status: 'failed', retcode: 100, message: 'QQ 未登录', data: null };
+const statusOf = (online: boolean | null) => ok({ online, good: online === true });
 vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', async () => {
   const { onebotWire } = await import('../fixtures/onebot-wire.js');
   return onebotWire(({ action, params, echo }) => {
     if (action.endsWith('_msg_history')) asked.push(Number(params.group_id ?? params.user_id));
-    if (unanswered.has(action)) return undefined;
-    if (action === 'get_login_info') return ok({ user_id: account, nickname: '她' });
+    if (unanswered.has(action)) {
+      pending.set(action, echo);
+      return undefined;
+    }
+    if (action === 'get_login_info') {
+      logins++;
+      return loggedOut ? NOT_LOGGED_IN : ok({ user_id: account, nickname: '她' });
+    }
+    if (action === 'get_status') {
+      statuses++;
+      return onStatus?.() ?? statusOf(!loggedOut);
+    }
     if (action === 'get_group_msg_history' || action === 'get_friend_msg_history') {
       const answer = onHistory?.(params);
       if (answer) return answer;
@@ -110,8 +132,13 @@ beforeEach(async () => {
   onHistory = undefined;
   asked = [];
   unanswered = new Set();
+  pending = new Map();
   lag = 0;
   account = 10000;
+  loggedOut = false;
+  onStatus = undefined;
+  statuses = 0;
+  logins = 0;
   selfId = '10000';
   nextId = 1000;
   // 记忆比各次运行活得久
@@ -1886,9 +1913,9 @@ describe('还有缺口的房间又有一条有了着落：不等重新连上，�
   });
 });
 
-describe('一遍补到一半，实现端回账号未登录', () => {
+describe('一遍补到一半，账号掉线了', () => {
   /**
-   * 两个群都说过「早」。连上之后先补完一个群，轮到另一个时实现端回未登录；掉着时补完的那个群漏收一句。再登录上，补到它之前它又收到一句，
+   * 两个群都说过「早」。连上之后先补完一个群，轮到另一个时取不到、实现端说账号不在线；掉着时补完的那个群漏收一句。再登录上，补到它之前它又收到一句，
    * 过了 5 秒写盘的时候，这时才停机、重新连上
    */
   it.each([
@@ -1902,6 +1929,7 @@ describe('一遍补到一半，实现端回账号未登录', () => {
     clock(true);
     asked = [];
     onHistory = ({ group_id }) => (group_id === asked[0] ? undefined : NOT_LOGGED_IN);
+    onStatus = () => statusOf(false);
     const t = await boot();
     const [group] = asked;
     expect(new Set(asked).size).toBe(2);
@@ -1920,7 +1948,7 @@ describe('一遍补到一半，实现端回账号未登录', () => {
   });
 });
 
-it('还在等历史时账号离线又上线，等着的那一次才回未登录：重新起的一遍照补', async () => {
+it('还在等历史时账号离线又上线，等着的那一次才回失败：重新起的一遍照补', async () => {
   await boot();
   await say('早');
   unanswered.add('get_group_msg_history');
@@ -1928,22 +1956,169 @@ it('还在等历史时账号离线又上线，等着的那一次才回未登录�
   unanswered.clear();
   post('漏掉的');
   await relogin();
+  onStatus = () => statusOf(false);
   push({ ...NOT_LOGGED_IN, echo: pending.get('get_group_msg_history') });
   await settle();
   expect(await heard(await roomId())).toEqual(['早', '漏掉的']);
 });
 
-it('取历史回的话里写着未登录、返回码不是 100：只跳过这个房间，别的房间照取', async () => {
+it.each([
+  '离线又上线',
+  '换走又换回来',
+  '断开又连上',
+])('问在不在线的那一次还没回，账号%s，之后才回不在线：重新起的一遍照补，在线的心跳不引起重取', async what => {
   await boot();
-  for (const group of [GROUP, GROUP + 1]) await say('早', { group });
-  asked = [];
-  onHistory = () => ({ ...NOT_LOGGED_IN, retcode: 200 });
+  await say('早');
+  clock(true);
+  post('漏掉的');
+  onHistory = () => NOT_LOGGED_IN;
+  unanswered.add('get_status');
   await relogin();
-  expect(new Set(asked)).toEqual(new Set([GROUP, GROUP + 1]));
+  const [echo, old] = [pending.get('get_status'), wire];
+  expect(echo).toBeDefined();
+  unanswered.clear();
+  onHistory = undefined;
+  if (what === '离线又上线') await relogin();
+  else if (what === '换走又换回来')
+    for (const self_id of [10001, 10000]) {
+      account = self_id;
+      push({ post_type: 'meta_event', meta_event_type: 'lifecycle', sub_type: 'connect', self_id });
+      await settle();
+    }
+  else {
+    wire.emit('close');
+    await vi.advanceTimersByTimeAsync(5_000);
+    wire.emit('open');
+  }
+  old.emit('message', JSON.stringify({ ...statusOf(false), echo }));
+  await settle();
+  expect(await heard(await roomId())).toEqual(['早', '漏掉的']);
+  online(true);
+  await settle();
+  const once = asked.length;
+  online(true);
+  await settle();
+  expect(asked).toHaveLength(once);
 });
 
-describe('取账号信息时实现端回账号未登录', () => {
-  /** 说过「早」，重启时回未登录，随后报了连接事件；掉着时漏收一句 */
+it.each<[string, () => Frame]>([
+  ['在线', () => statusOf(true)],
+  ['查不出来', () => statusOf(null)],
+  ['不清楚：没有写在不在线', () => ok({})],
+  ['不出：这个动作也失败', () => NOT_LOGGED_IN],
+  ['不出：不支持这个动作', () => ({ status: 'failed', retcode: 1404, message: '不支持的API', data: null })],
+])('取历史回未登录，问实现端账号在不在线，说%s：只跳过这个房间，别的房间照取，一直在线的心跳不引起重取', async (_what, status) => {
+  const { lines } = await boot();
+  for (const group of [GROUP, GROUP + 1]) await say('早', { group });
+  asked = [];
+  onHistory = () => NOT_LOGGED_IN;
+  onStatus = status;
+  await relogin();
+  online(true);
+  await settle();
+  expect(asked.sort()).toEqual([GROUP, GROUP + 1]);
+  expect(lines).toEqual([]);
+  // 回过不支持的不再问
+  expect(statuses).toBe(status().retcode === 1404 ? 1 : 2);
+});
+
+it('取自己的账号信息、取历史回「不支持」：不问账号在不在线', async () => {
+  const first = await boot();
+  await say('早');
+  await first.stop();
+  const unsupported = { status: 'failed', retcode: 1404, message: '不支持的API', data: null };
+  onHistory = () => unsupported;
+  unanswered.add('get_login_info');
+  asked = [];
+  await boot();
+  push({ post_type: 'meta_event', meta_event_type: 'lifecycle', sub_type: 'connect', self_id: account });
+  push({ ...unsupported, echo: pending.get('get_login_info') });
+  await settle();
+  expect(asked).toEqual([GROUP]);
+  expect(statuses).toBe(0);
+});
+
+it('问着账号在不在线：等它回了才取下一个房间；这时停用，不等它回', async () => {
+  const first = await boot();
+  for (const group of [GROUP, GROUP + 1]) await say('早', { group });
+  await first.stop();
+  onHistory = () => NOT_LOGGED_IN;
+  unanswered.add('get_status');
+  asked = [];
+  const t = await boot();
+  expect(asked).toHaveLength(1);
+  await within(t.stop(), 5_000);
+});
+
+it('账号不在线、暂停着：没说清的、说在线又说不正常的心跳都不接着补；补完之后没说清的心跳不算离线', async () => {
+  await boot();
+  await say('早');
+  onHistory = () => NOT_LOGGED_IN;
+  onStatus = () => statusOf(false);
+  await relogin();
+  online(false);
+  onHistory = onStatus = undefined;
+  asked = [];
+  const beat = (status?: Frame) =>
+    push({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: account, status });
+  for (const status of [undefined, { good: true }, { online: null, good: true }, { online: true, good: false }]) {
+    beat(status);
+    await settle();
+  }
+  expect(asked).toEqual([]);
+  online(true);
+  await settle();
+  const once = asked.length;
+  expect(once).toBeGreaterThan(0);
+  beat();
+  online(true);
+  await settle();
+  expect(asked).toHaveLength(once);
+});
+
+it.each([
+  ['还没有会话', { message: 'QQ 会话不在' }],
+  ['等结果时断了线', { message: "Cannot read properties of undefined (reading 'code')" }],
+  ['返回码是别的', { retcode: 200, message: undefined }],
+])('连上时取历史失败（%s）、实现端说账号不在线：不逐房间取，之后收到的头一次心跳就是在线的，接着补', async (_what, reply) => {
+  const first = await boot();
+  for (const group of [GROUP, GROUP + 1]) await say('早', { group });
+  await first.stop();
+  post('漏掉的');
+  onHistory = () => ({ ...NOT_LOGGED_IN, ...reply });
+  onStatus = () => statusOf(false);
+  asked = [];
+  await boot();
+  expect(asked).toHaveLength(1);
+  onHistory = onStatus = undefined;
+  online(true);
+  await settle();
+  expect(await heard(await roomId())).toEqual(['早', '漏掉的']);
+});
+
+it('取历史没等到回执、实现端说账号不在线：同样暂停，上线之后接着补', async () => {
+  const first = await boot();
+  await say('早');
+  await first.stop();
+  post('漏掉的');
+  clock(true);
+  unanswered.add('get_group_msg_history');
+  onStatus = () => statusOf(false);
+  await boot();
+  online(true);
+  await settle();
+  await vi.advanceTimersByTimeAsync(30_000);
+  await settle();
+  unanswered.clear();
+  onStatus = undefined;
+  expect(await heard(await roomId())).toEqual(['早']);
+  online(true);
+  await settle();
+  expect(await heard(await roomId())).toEqual(['早', '漏掉的']);
+});
+
+describe('取账号信息失败，实现端说账号不在线', () => {
+  /** 说过「早」，重启时账号没登录，随后报了连接事件；掉着时漏收一句 */
   async function loggedOutOnConnect() {
     const first = await boot();
     await say('早');
@@ -1971,26 +2146,32 @@ describe('取账号信息时实现端回账号未登录', () => {
     expect(await heard(await roomId())).toEqual(['早', '掉着时漏掉的', '上线后说的']);
   });
 
-  it('还在取着时换了号，等着的那一次才回未登录：新号照补', async () => {
+  it.each([
+    ['取账号信息', NOT_LOGGED_IN, 'get_login_info'],
+    ['问在不在线', statusOf(false), 'get_status'],
+  ])('%s的还没回时换了号，之后才回：新号照补', async (_what, reply, action) => {
     const first = await boot();
     account = 10001;
     await say('早');
     const room = await roomId(String(GROUP), '10001');
     await first.stop();
     account = 10000;
-    unanswered.add('get_login_info');
+    loggedOut = true;
+    unanswered.add(action);
     await boot();
     unanswered.clear();
+    loggedOut = false;
     account = 10001;
     post('漏掉的');
     const status = { online: true, good: true };
     push({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: account, status });
-    push({ ...NOT_LOGGED_IN, echo: pending.get('get_login_info') });
+    push({ ...reply, echo: pending.get(action) });
     await settle();
     expect(await heard(room)).toEqual(['早', '漏掉的']);
+    expect(statuses).toBe(0);
   });
 
-  it('在线的心跳起的那一次也回未登录：一直报在线的不反复取，离线之后再上线才取', async () => {
+  it('在线的心跳起的那一次仍取不到、说不在线：一直报在线的不反复取，离线之后再上线才取', async () => {
     const first = await boot();
     await say('早');
     await first.stop();

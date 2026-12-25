@@ -103,7 +103,7 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
  * onHistory 在回第 nth 个取历史的请求之前调（reply 按这个请求回一条应答），交回 false 时不回，交回数字时回失败、带这个返回码；onAction 在回
  * 别的动作之前调，交回 false 时不回；retired 是删过的会话（随时可加：会话管理认它删过，会话附件认它换了代）；memory 给了时在记下 anchors
  * 之后、装适配器之前把记忆换成一层代理（换掉它交回的那几个方法，inner 是原来的记忆）。loginFailure 为 true 时要登录的动作（取历史、
- * 取自己的账号信息）回返回码 100 与 loginFailureText，为 'history' 时只有取历史这样回（报出账号之后才下线）。account 是实现端那边登录着的账号（缺省 SELF），取账号信息与历史里的收件账号按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
+ * 取自己的账号信息）回返回码 100，为 'history' 时只有取历史这样回（报出账号之后才下线），get_status 都说不在线。account 是实现端那边登录着的账号（缺省 SELF），取账号信息与历史里的收件账号按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
  * 取历史请求，inbound 是交给网关的入站，changed 是发过 history:changed 的会话，lines 是 debug、info 与 warn 日志，drop 让实现端
  * 断开现有的连接，self 是适配器报的自身身份，selfInfos 是收到的取自己账号信息的请求数，backfillIncoming 观察存档的补记入口
  * （装了存档时），archiveIncoming 把一条入站经存档记下（同 agent 归档收到的消息），history 读一个会话的全部记录，stored 是一个
@@ -115,7 +115,6 @@ async function boot(opts: {
   anchors: Record<string, Array<[string, number, ('user' | 'notice')?]>>;
   fail?: Record<string, number>;
   loginFailure?: boolean | 'history';
-  loginFailureText?: string;
   onHistory?: (h: { socket: WsSocket; nth: number; reply: (body: Raw) => void }) => false | number | undefined;
   onAction?: (h: { socket: WsSocket; action: string }) => false | undefined;
   retired?: Set<string>;
@@ -135,7 +134,9 @@ async function boot(opts: {
       if (history) requests.push({ action: req.action, params: req.params });
       if (req.action === 'get_login_info') selfInfos++;
       if (opts.loginFailure && (history || (req.action === 'get_login_info' && opts.loginFailure === true)))
-        return reply({ status: 'failed', retcode: 100, message: opts.loginFailureText ?? 'QQ未登录', data: null });
+        return reply({ status: 'failed', retcode: 100, message: 'QQ 未登录', data: null });
+      if (opts.loginFailure && req.action === 'get_status')
+        return reply({ status: 'ok', retcode: 0, data: { online: false, good: false } });
       if (retcode !== undefined) return reply({ status: 'failed', retcode, data: null });
       if (!history && opts.onAction?.({ socket: ws, action: req.action }) === false) return;
       if (!history)
@@ -291,28 +292,6 @@ describe('onebot 连上之后补存档', () => {
     expect((await t.backfilled(OTHER_GROUP)).map(([id]) => id)).toEqual(['202']);
   });
 
-  it('英文未登录原话暂停，其他错误文本不暂停', async () => {
-    const english = await boot({
-      rooms: [GROUP, OTHER_GROUP],
-      histories: {},
-      anchors: { [GROUP]: [['101', 1]], [OTHER_GROUP]: [['201', 1]] },
-      loginFailure: 'history',
-      loginFailureText: 'QQ is not logged in',
-    });
-    await until(() => english.requests.length === 1);
-    await new Promise(r => setTimeout(r, 20));
-    expect(english.requests).toHaveLength(1);
-    const unrelated = await boot({
-      rooms: [GROUP, OTHER_GROUP],
-      histories: {},
-      anchors: { [GROUP]: [['101', 1]], [OTHER_GROUP]: [['201', 1]] },
-      loginFailure: 'history',
-      loginFailureText: '其他账号消息：QQ 未登录',
-    });
-    await until(() => unrelated.requests.length === 2);
-    expect(unrelated.requests).toHaveLength(2);
-  });
-
   it('同账号明确在线心跳按边沿恢复，持续在线不反复补', async () => {
     const opts: Parameters<typeof boot>[0] = {
       rooms: [GROUP, OTHER_GROUP],
@@ -403,7 +382,7 @@ describe('onebot 连上之后补存档', () => {
   it('连上时账号未登录取不到自己的昵称，同一条连接上心跳转为在线后补取；账号与昵称都有了不再取', async () => {
     const opts = { rooms: [], histories: {}, anchors: {}, loginFailure: true };
     const t = await boot(opts);
-    await until(() => t.lines.some(line => line.includes('获取 self info 失败')));
+    await until(() => t.lines.some(line => line.includes('OneBot 账号不在线，暂停')));
     expect(t.self()).toEqual({ platform: 'onebot', selfId: SELF, nickname: undefined });
     const heartbeat = (online: boolean) =>
       t.sendEvent({

@@ -717,6 +717,48 @@ it('一页中的空条目、缺段数据与空正文各告警一次，前后合�
   expect(warn).toHaveBeenCalledTimes(3);
 });
 
+it('v12 的账号下线又上线由 meta.status_update 报（元事件不带 self）：期间漏收的上线时补进来；别的账号的不算', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1700000001000);
+  const { host, rooms, rows, history } = await start('v12');
+  rooms.push(room);
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '起点',
+    messageId: '1',
+  });
+  const status = (online: boolean, user_id = '10000') =>
+    push({
+      type: 'meta',
+      detail_type: 'status_update',
+      status: { good: true, bots: [{ self: { platform: 'qq', user_id }, online }] },
+    });
+  const said = (id: number) => ({
+    type: 'message',
+    detail_type: 'group',
+    self: { platform: 'qq', user_id: '10000' },
+    group_id: '20001',
+    user_id: '30001',
+    message_id: String(id),
+    time: 1700000000 + id,
+    message: [{ type: 'text', data: { text: '话' } }],
+  });
+  const ids = async () => (await rows()).map(m => m.metadata?.messageId);
+  history.push(said(1), said(2));
+  status(false, '20000');
+  status(true, '20000');
+  await drain();
+  expect(await ids()).toEqual(['1']);
+  status(false);
+  push({ type: 'meta', detail_type: 'heartbeat', interval: 5000 });
+  await drain();
+  expect(await ids()).toEqual(['1']);
+  status(true);
+  await drain();
+  expect(await ids()).toEqual(['1', '2']);
+});
+
 it('v12 忽略其他账号的消息、通知与申请，仍接收本账号的同号消息和通知', async () => {
   const { host, inbox, rows } = await start('v12');
   for (const user_id of ['20000', '10000']) {

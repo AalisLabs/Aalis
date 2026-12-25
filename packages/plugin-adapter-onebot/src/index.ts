@@ -432,22 +432,18 @@ class ActionUnconfirmedError extends Error {
 }
 
 /**
- * action 的三种结局之一：实现端回了失败，确定没执行。retcode 是实现端的返回码；unsupported 表示实现端不支持这个动作（返回码
- * 由协议对象的 unsupportedRetcode 给），调用方只在这时才可以改用别的动作名。带文字对象（投递失败的原因给人看），实现端的原话
- * 原样作参数；message 是它的原文（工具结果取它）
+ * action 的三种结局之一：实现端回了失败，确定没执行。unsupported 表示实现端不支持这个动作（返回码由协议对象的
+ * unsupportedRetcode 给），调用方只在这时才可以改用别的动作名。带文字对象（投递失败的原因给人看），实现端的原话作
+ * 参数；message 是它的原文（工具结果取它）
  */
 class OneBotActionError extends Error {
   readonly text: TextRef;
-  readonly retcode: number;
   readonly unsupported: boolean;
-  readonly detail: string | undefined;
   constructor(action: string, retcode: number, unsupported: boolean, detail: string | undefined) {
     const text = detail ? t('actionFailedDetail', { action, retcode, detail }) : t('actionFailed', { action, retcode });
     super(text.source);
     this.text = text;
-    this.retcode = retcode;
     this.unsupported = unsupported;
-    this.detail = detail;
   }
 }
 
@@ -2309,7 +2305,7 @@ function runAdapter(caps: Caps): void {
    */
   async function setUpAccount(state: ConnectionState, backfill = state.backfill): Promise<void> {
     await fetchSelfInfo(state);
-    // 这期间（含认实现端时）换过号、离线过或已经起了一遍的：由换号、重新上线那一边起
+    // 这期间（含认实现端时）换过号、离线过、回过未登录或已经起了一遍的：由换号、重新上线那一边起
     if (state.backfill !== backfill || state.backfillPaused === 'login') return;
     if (!state.accountConfirmed) {
       state.backfillPaused = 'account';
@@ -2356,9 +2352,9 @@ function runAdapter(caps: Caps): void {
   /**
    * v11 的频道成员 id 还缺着时向实现端取它（实现端回过不支持的，这条连接上不再取），账号或昵称还缺着时取自己的账号信息：连上时与
    * 换号之后取一次；账号未登录时取不到，同一条连接上登录之后（实现端不断开重连）心跳转为在线时再取。应答里的账号经 takeAccount
-   * 认；发出之后换了号的应答不写。取不到只记 debug
+   * 认；发出之后换了号的应答不写。取不到只记 debug，账号不在线的另暂停补存档（见 {@link pauseIfOffline}）。afterOnline：由明确在线的心跳的边沿取
    */
-  async function fetchSelfInfo(state: ConnectionState): Promise<void> {
+  async function fetchSelfInfo(state: ConnectionState, afterOnline = false): Promise<void> {
     if (!state.protocol) return;
     const epoch = state.accountEpoch;
     const current = () => state.accountEpoch === epoch;
@@ -2383,7 +2379,27 @@ function runAdapter(caps: Caps): void {
       logger.use.info(`OneBot self_id: ${state.selfId}, nickname=${state.selfNickname} (via ${action})`);
     } catch (err) {
       logger.use.debug(`获取 self info 失败: ${err}`);
+      if (current() && !(err instanceof OneBotActionError && err.unsupported)) await pauseIfOffline(state, afterOnline);
     }
+  }
+
+  /**
+   * 取历史或自己的账号信息失败时，问实现端账号是不是不在线：没登录、会话没了、等结果时断线回的原话不固定，从失败的回执认不出。明确不在线的
+   * 暂停这条连接的补存档，等同账号的入站消息或明确在线的心跳：掉着时漏收的由重新登录之后的一遍补，在补的一遍作废，补完了的房间也要重来。
+   * 不是由在线心跳的边沿起的（afterOnline）：期间看到的在线心跳没拿来补，之后明确在线的心跳算登录恢复的边沿、重新补；边沿起的等再次明确
+   * 离线后转为在线。没说清、问不到的，与问的途中断开、换号、离线过或另起了一遍的，算普通失败
+   */
+  async function pauseIfOffline(state: ConnectionState, afterOnline: boolean): Promise<void> {
+    if (state.unsupported.has('get_status')) return;
+    const { backfill } = state;
+    const status = await sendOptional(state, 'get_status', {}, state.accountEpoch).catch(err =>
+      logger.use.debug(`OneBot 问不到账号在不在线: ${err}`),
+    );
+    if (state.backfill !== backfill || state.protocol?.onlineOf(status, state.selfId) !== false) return;
+    state.backfill = { progress: new Map() };
+    state.backfillPaused = 'login';
+    if (!afterOnline) state.backfillOnlineSeen = false;
+    logger.use.info('OneBot 账号不在线，暂停这条连接补存档，等待同账号入站消息或明确在线心跳后再补');
   }
 
   // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
@@ -2455,7 +2471,7 @@ function runAdapter(caps: Caps): void {
    * 上一遍随之作废。账号不明、存档不在时不补；连接断了、账号报离线或未登录、换号或本插件停用时停下。
    * 前面还有没落定的房间等它们落定（见 api-gateway 的 placed）、清空做完才排进队，先收到的才排得到补的前面；队不等它，别的房间照补。
    * 补到一半碰上清空的同样让出队，在队外等清完再排一次。
-   * afterOnline：这一遍由明确在线的心跳的边沿起（见 {@link loggedOut}）
+   * afterOnline：这一遍由明确在线的心跳的边沿起（见 {@link pauseIfOffline}）
    */
   function startBackfill(state: ConnectionState, afterOnline = false): void {
     const backfill: ConnectionState['backfill'] = { progress: new Map() };
@@ -2612,20 +2628,10 @@ function runAdapter(caps: Caps): void {
         } catch (err) {
           if (err instanceof OneBotActionError && err.unsupported) {
             logger.use.info(`OneBot 实现端不支持 ${action}，这条连接不再为${group ? '群' : '私聊'}补存档`);
-          } else if (
-            err instanceof OneBotActionError &&
-            err.retcode === 100 &&
-            /^(?:QQ\s*未登录|账号\s*未登录|QQ is not logged in)$/i.test(err.detail?.trim() ?? '') &&
-            going()
-          ) {
-            // 掉着时漏收的由重新登录之后的一遍补，这一遍补完了的房间也要重来
-            state.backfill = { progress: new Map() };
-            state.backfillPaused = 'login';
-            // 这一遍不是在线心跳的边沿起的：期间看到的在线心跳没拿来补，之后明确在线的心跳算登录恢复的边沿、重新补；边沿起的这一遍
-            // 回未登录的，等再次明确离线后转为在线
-            if (!afterOnline) state.backfillOnlineSeen = false;
-            logger.use.info('OneBot 账号未登录，暂停这条连接补存档，等待同账号入站消息或明确在线心跳后再补');
-          } else if (going()) logger.use.debug(`OneBot 补存档取会话 ${sessionId} 的历史失败，这个房间不补: ${err}`);
+          } else if (going()) {
+            logger.use.debug(`OneBot 补存档取会话 ${sessionId} 的历史失败，这个房间不补: ${err}`);
+            await pauseIfOffline(state, afterOnline);
+          }
           stopped = true;
           return;
         }
@@ -2740,6 +2746,13 @@ function runAdapter(caps: Caps): void {
       }
       /** 上次没写完、通知写下了的：它在历史里，前面的各条之后，不再给一条 */
       const told = history.some(m => m.kind === BACKFILL_NOTICE && m.timestamp! > previousAt);
+      /**
+       * 平台次序里，还没排的各条前面已在历史里的最晚一条的时间戳：先是开始时已有、这次没翻到的，停下那一刻之后发的（在平台上撤回了）不算
+       */
+      let previousAt = -Infinity;
+      for (const id of earlier)
+        if (!order.has(id) && (arrivals.get(id)?.at ?? 0) <= floor())
+          previousAt = Math.max(previousAt, recorded.get(id)!);
       const fresh: Array<{ message: IncomingMessage; at: number }> = [];
       /** 这一遍之后有着落的 */
       const settled: Received[] = [];
@@ -3639,18 +3652,20 @@ function runAdapter(caps: Caps): void {
           `OneBot 实现: ${meta.version.impl ?? 'unknown'} v${meta.version.version ?? '?'} (onebot ${meta.version.onebot_version ?? '?'})`,
         );
       }
-    } else if (meta.subType === 'heartbeat') {
-      const status = raw.status as { online?: unknown; good?: unknown } | undefined;
-      const online = status?.online === true;
-      const ready = online && status.good === true;
+    } else if (meta.subType === 'heartbeat' || meta.subType === 'status_update') {
+      // v11 的状态随每次心跳报，v12 的变了才报（status_update），心跳不带
+      const online = protocol.onlineOf(raw.status, state.selfId);
+      // v12 的元事件不写是哪个账号的，onlineOf 已经照 status 里列的认过
+      const selfId = protocol.version === 'v12' ? state.selfId : meta.selfId;
+      const ready = online === true && (raw.status as { good?: unknown }).good === true;
       // 换号时由新账号的初始化流程补记，这次心跳只记下在线状态。
-      if (online && takeAccount(state, meta.selfId, ready ? 'online' : 'event')) {
+      if (online && takeAccount(state, selfId, ready ? 'online' : 'event')) {
         state.backfillOnlineSeen = ready;
         return;
       }
       // 还没取到账号时报的离线也算
-      if (state.selfId !== undefined && meta.selfId !== state.selfId) return;
-      if (status?.online === false && meta.selfId !== undefined) {
+      if (state.selfId !== undefined && selfId !== state.selfId) return;
+      if (online === false && selfId !== undefined) {
         state.backfillOnlineSeen = false;
         clearMuteChecks(state);
         state.backfill = { progress: new Map() };
@@ -3658,14 +3673,12 @@ function runAdapter(caps: Caps): void {
         state.backfillPaused = 'login';
       } else if (ready && !state.backfillOnlineSeen) {
         state.backfillOnlineSeen = true;
-        void fetchSelfInfo(state);
+        void fetchSelfInfo(state, true);
         if (state.backfillPaused === 'login') {
           state.backfillPaused = undefined;
           startBackfill(state, true);
         }
       }
-    } else if (meta.subType === 'status_update') {
-      logger.use.debug(`OneBot[${protocol.version}] 状态更新事件`);
     } else {
       logger.use.debug(`OneBot[${protocol.version}] 跳过未识别 meta 事件: sub_type=${meta.subType}`);
     }

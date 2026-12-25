@@ -1743,8 +1743,9 @@ it('未配账号且心跳没有账号，随后登录查询确认时才开始补�
   expect(await s.ids()).toEqual(['1', '2']);
 });
 
-it('确认账号的在线心跳发起补记，回未登录后持续在线不重复发起', async () => {
+it('确认账号的在线心跳发起补记，取不到、实现端说账号不在线，之后持续在线不重复发起', async () => {
   const s = await boot();
+  replies.set('get_status', { online: false, good: false });
   answer('get_login_info', {});
   await tick();
   held.add(historyAction);
@@ -1872,6 +1873,53 @@ it('v12 以登录查询确认的新账号为准', async () => {
   replies.set('get_self_info', { user_id: '10000', nickname: '甲' });
   const s = await boot('v12', [room], '30000');
   expect(s.host.platform.list()[0].use.getConnections()[0].selfId).toBe('10000');
+});
+
+it('v12 取历史失败、get_status 里这个账号不在线：不逐房间取，收到这个账号的消息再从头补', async () => {
+  const other = 'onebot:10000:private:20001';
+  const bot = (user_id: string, online: boolean) => ({ self: { platform: 'qq', user_id }, online });
+  const v12 = (id: number, user_id = '20000') => ({
+    type: 'message',
+    detail_type: 'private',
+    self: { platform: 'qq', user_id: '10000' },
+    user_id,
+    message_id: String(id),
+    time: raw(id).time,
+    message: [{ type: 'text', data: { text: `消息${id}` } }],
+  });
+  replies.set('get_self_info', { user_id: '10000', user_name: '甲' });
+  replies.set('get_status', { good: true, bots: [bot('10001', true), bot('10000', false)] });
+  held.add(historyAction);
+  const s = await boot('v12', [room, other]);
+  await tick();
+  push({ status: 'failed', retcode: 34001, data: null, echo: actions.find(a => a.action === historyAction)!.echo });
+  await tick();
+  expect(historyCount()).toBe(1);
+  held.delete(historyAction);
+  replies.set(historyAction, { messages: [v12(1), v12(2), v12(3)] });
+  push(v12(3));
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2', '3']);
+});
+
+it.each<[unknown, boolean | undefined, boolean | undefined]>([
+  [{ online: true, good: false }, true, undefined],
+  [{ online: false, good: false }, false, undefined],
+  [{ online: null, good: false }, undefined, undefined],
+  [{ online: 'false' }, undefined, undefined],
+  [{ good: true, bots: [{ self: { user_id: '2' }, online: false }] }, undefined, undefined],
+  [{ good: true, bots: [null, {}, { self: { user_id: '1' }, online: true }] }, undefined, true],
+  [{ good: true, bots: [{ self: { user_id: '1' }, online: 0 }] }, undefined, undefined],
+  [{ bots: {} }, undefined, undefined],
+  [null, undefined, undefined],
+  [undefined, undefined, undefined],
+])('状态里账号 1 在不在线：%j', (status, v11, v12) => {
+  expect(new OneBotV11().onlineOf(status)).toBe(v11);
+  expect(new OneBotV12().onlineOf(status, '1')).toBe(v12);
+});
+
+it('还不知道自己是哪个账号时，状态里没写账号的那一项不当成自己的', () => {
+  expect(new OneBotV12().onlineOf({ good: true, bots: [{ online: false }] }, undefined)).toBeUndefined();
 });
 
 it('同一条连接换号，前一账号的历史返回后才读新账号的历史', async () => {
