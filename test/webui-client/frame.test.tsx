@@ -22,6 +22,7 @@ import {
   HOME_WORKSPACE,
   language,
   lists,
+  pluginRow,
   reconnectAdmin,
   renderApp,
   requests,
@@ -148,8 +149,8 @@ afterEach(() => {
 const PLUGINS: FakeRest = {
   '/api/plugins': {
     plugins: [
-      { name: 'zz-board', instanceId: 'zz-board', displayName: '看板插件', state: 'active' },
-      { name: 'zz-roster', instanceId: 'zz-roster', displayName: '子会话面板', state: 'active' },
+      pluginRow('zz-board', { displayName: '看板插件' }),
+      pluginRow('zz-roster', { displayName: '子会话面板' }),
     ],
   },
 };
@@ -552,19 +553,6 @@ describe('界面的语言与插件的字典', () => {
     expect((await connect()).init).toMatchObject(TEXTS);
   });
 
-  it('字典的回应不是预期的形状：写明没取到与原因，不挂框架；补充里形状不对的条目丢掉，init 里只有合格的', async () => {
-    app = await renderApp(pagePath(BOARD), {}, boardRest({ [textsPath(BOARD)]: { texts: 'x', packs: {} } }));
-    expect(await screen.findByText('插件前端的字典没取到')).toBeTruthy();
-    expect(screen.getByText('插件前端字典的回应不是预期的形状')).toBeTruthy();
-    expect(frame()).toBeNull();
-    app.close();
-
-    const [good] = TEXTS.packs.hi;
-    const packs = { hi: [null, good, { ...good, text: 5 }, 'x'], other: 'x' };
-    app = await renderApp(pagePath(BOARD), {}, boardRest({ [textsPath(BOARD)]: { texts: TEXTS.texts, packs } }));
-    expect((await connect()).init.packs).toEqual({ hi: [good], other: [] });
-  });
-
   it('字典还没取回就离开这一页：这次请求作废', async () => {
     app = await renderApp(
       ['/', pagePath(BOARD)],
@@ -800,8 +788,8 @@ describe('转发', () => {
         [actionPath(BOARD, 'purge')]: () => Response.json({ error: '列表锁住了' }, { status: 500 }),
         '/api/plugins': {
           plugins: [
-            { name: 'zz-board', instanceId: 'zz-board', displayName: '看板插件', state: 'active' },
-            { name: 'zz-ui', instanceId: 'zz-ui', displayName: '界面服务', state: 'active', self: true },
+            pluginRow('zz-board', { displayName: '看板插件' }),
+            pluginRow('zz-ui', { displayName: '界面服务', self: true }),
           ],
         },
       }),

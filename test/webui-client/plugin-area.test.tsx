@@ -416,7 +416,7 @@ describe('没有装载的插件留下的配置与没人引用的密钥', () => {
 });
 
 describe('详情', () => {
-  it('服务端比客户端新时认不出的根：照收，写「原因见日志」，状态与标记照旧；认得的根缺字段时整张列表不认', async () => {
+  it('服务端比客户端新时认不出的根：写「原因见日志」，状态与标记照旧', async () => {
     const withRoot = (root: Record<string, unknown>) =>
       PLUGINS.map(row =>
         row.instanceId === 'zz-agent' ? { ...row, lacking: [{ service: 'zz-model', chain: ['zz-model'], root }] } : row,
@@ -424,10 +424,6 @@ describe('详情', () => {
     app = await renderApp('/plugins/zz-agent', {}, pluginRest(withRoot({ kind: 'zz-future', instance: 'zz-model' })));
     expect((await tree().findByRole('link', { name: /对话代理/ })).textContent).toBe('需要处理对话代理缺服务');
     expect(await detail().findAllByText('模型服务，原因见日志')).toHaveLength(2);
-    app.close();
-
-    app = await renderApp('/plugins/zz-agent', {}, pluginRest(withRoot({ kind: 'cycle' })));
-    expect((await tree().findByRole('alert')).textContent).toContain('插件 zz-agent 缺的服务认不出');
   });
 
   it.each([
@@ -757,7 +753,7 @@ describe('详情', () => {
     await vi.waitFor(() => expect(detail().queryByRole('heading', { name: '服务偏好' })).toBeNull());
   });
 
-  it('服务偏好：它声明的、有几个提供者的服务各一行，写本插件偏好或跟随全局与此刻用的那一家及依据；改选与「跟随全局」按实例发，所选的不在时写明；依据认不出的选中项不认', async () => {
+  it('服务偏好：它声明的、有几个提供者的服务各一行，写本插件偏好或跟随全局与此刻用的那一家及依据；改选与「跟随全局」按实例发，所选的不在时写明', async () => {
     const provider = (contextId: string, displayName: string) => ({
       contextId,
       displayName,
@@ -821,15 +817,6 @@ describe('详情', () => {
     });
     app = await renderApp('/plugins/zz-agent', {}, pluginRest([gone], { '/api/services': services }));
     expect(await detail().findByText('这一家现在不在，现在用：看图（全局偏好）')).toBeTruthy();
-    app.close();
-
-    const unknown = plugin('zz-agent', {
-      optionalServices: ['zz-vision'],
-      serviceSelections: { 'zz-vision': { contextId: 'zz-eye', basis: 'zz-later' } },
-    });
-    app = await renderApp('/plugins/zz-agent', {}, pluginRest([unknown], { '/api/services': services }));
-    await detail().findByRole('group', { name: 'zz-vision' });
-    expect(detail().queryByText(/现在用/), '依据不是约定的三种之一的那一条不认').toBeNull();
   });
 
   it('页面：只列页面名，插件页面与设置里的一节可以点开，会话面板只写名字；没有页面时整块不出现', async () => {
@@ -1584,23 +1571,6 @@ describe('市场', () => {
     expect(await dialog.findByText('当前渠道没有可更新项')).toBeTruthy();
     expect(dialog.queryByRole('button', { name: '确认更新全部' })).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: '取消' }));
-    expect(posts('/api/marketplace/update')).toHaveLength(0);
-  });
-
-  it.each([
-    ['缺版本', { name: 'zz-theme-ui', from: '0.9.0', category: 'interface' }],
-    ['类别不认得', { name: 'zz-theme-ui', from: '0.9.0', version: '1.0.0', category: 'theme' }],
-    ['类别不是字符串', { name: 'zz-theme-ui', from: '0.9.0', version: '1.0.0', category: ['core'] }],
-  ])('全量清单的条目%s时阻止提交并明确报错', async (_problem, target) => {
-    app = await renderApp(
-      '/market',
-      {},
-      marketRest({ '/api/marketplace/updates?channel=stable': { targets: [target] } }),
-    );
-    fireEvent.click(await screen.findByRole('button', { name: '更新全部' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '更新全部' }));
-    expect((await dialog.findByRole('alert')).textContent).toContain('未能检查完整更新清单');
-    expect(dialog.queryByRole('button', { name: '确认更新全部' })).toBeNull();
     expect(posts('/api/marketplace/update')).toHaveLength(0);
   });
 

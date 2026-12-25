@@ -172,28 +172,6 @@ it('版本列表与所选版本的详情在各自取数时显示加载环', asyn
   expect(dialog.queryByRole('status')).toBeNull();
 });
 
-it.each(['required', 'provides', 'optional'])('版本详情中的服务列表 %s 含有非文字项时提示回应无效', async key => {
-  app = await renderApp(
-    '/market',
-    {},
-    {
-      [first]: { packages: [pkg('first')], total: 1 },
-      '/api/marketplace/versions?name=first&channel=stable': {
-        versions: [{ version: '1.0.0', maturity: 'stable', upgradable: true }],
-      },
-      '/api/marketplace/versions?name=first&version=1.0.0': {
-        version: '1.0.0',
-        dependencies: {},
-        peerDependencies: {},
-        optionalDependencies: {},
-        service: { [key]: ['a', 1] },
-      },
-    },
-  );
-  fireEvent.click(await screen.findByRole('button', { name: '详情' }));
-  expect(await within(screen.getByRole('dialog')).findByText(/市场的回应不是预期的形状/)).toBeTruthy();
-});
-
 it('详情随所选版本展示发布时间和依赖，且不可升级版本仍可查看', async () => {
   app = await renderApp(
     '/market',
@@ -373,39 +351,6 @@ it('详情版本下拉里每一版的成熟度按界面语言写，不写原样�
   } finally {
     setLanguage({ chain: [], timeZone: 'UTC', packs: new Map() });
   }
-});
-
-it('版本表里成熟度不是那五种的行不列出', async () => {
-  vi.stubGlobal('fetch', async (path: string) => {
-    const version = new URLSearchParams(path.split('?')[1]).get('version');
-    return Response.json(
-      version
-        ? { version, dependencies: {}, peerDependencies: {}, optionalDependencies: {} }
-        : {
-            versions: [
-              { version: '1.0.0', maturity: 'stable', upgradable: true },
-              { version: '1.1.0-nightly.1', maturity: 'nightly', upgradable: true },
-              { version: '1.1.0-x.1', maturity: 'toString', upgradable: true },
-              { version: '1.1.0-y.1', maturity: 1, upgradable: true },
-              { version: '1.1.0-z.1', maturity: ['stable'], upgradable: true },
-            ],
-          },
-    );
-  });
-  const { unmount } = render(
-    <VersionDialog
-      pkg={pkg('first')}
-      channel="prerelease"
-      busy={false}
-      canChoose
-      onClose={() => {}}
-      onChoose={() => {}}
-    />,
-  );
-  fireEvent.click(await screen.findByRole('combobox'));
-  const options = screen.getAllByRole('option').map(option => option.textContent);
-  unmount();
-  expect(options).toEqual(['1.0.0，正式版']);
 });
 
 it('版本对话框的档变了时，按新的档重取版本表', async () => {
@@ -639,10 +584,7 @@ it('按类型关键词搜索不丢掉服务端已经匹配的包', async () => {
   expect(await screen.findByText('@aalis/zz-result', {}, { timeout: 2000 })).toBeTruthy();
 });
 
-it.each([
-  ['{"ok":fal', '结果未确认'],
-  ['{}', '市场的回应不是预期的形状'],
-])('安装回执 %s 无法确认成功时保留对话框并提示原因', async (body, reason) => {
+it('安装回执读不出来、无法确认成功时保留对话框并提示原因', async () => {
   const item = pkg('zz-package');
   app = await renderApp(
     '/market',
@@ -651,7 +593,7 @@ it.each([
       [first]: { packages: [item], total: 1 },
       [`${first}&fresh=1`]: { packages: [{ ...item, description: '刷新后的包说明' }], total: 1 },
       '/api/marketplace/depgraph?name=zz-package&version=1.0.0': emptyGraph(item.name),
-      '/api/marketplace/install': () => new Response(body, { status: 200 }),
+      '/api/marketplace/install': () => new Response('{"ok":fal', { status: 200 }),
     },
   );
   fireEvent.click(await screen.findByRole('button', { name: '安装' }));
@@ -660,7 +602,7 @@ it.each([
   expect(restCalls().some(call => call.path === '/api/marketplace/install')).toBe(true);
   expect(screen.queryByText('已安装 zz-package')).toBeNull();
   expect(screen.getByRole('dialog')).toBeTruthy();
-  expect(screen.getByText(new RegExp(reason))).toBeTruthy();
+  expect(screen.getByText(/结果未确认/)).toBeTruthy();
   expect(await screen.findByText('刷新后的包说明')).toBeTruthy();
 });
 
@@ -773,77 +715,21 @@ it('非 registry 来源即使源上有新版本，详情也不提供不可用的
   expect(update.disabled).toBe(true);
 });
 
-it.each([
-  'name',
-  'version',
-  'description',
-  'installed',
-  'official',
-  'updatable',
-  'category',
-  'origin',
-  'displayName',
-  'author',
-  'resolved',
-  'license',
-  'updated',
-  'downloads',
-  'insecure',
-  'links',
-])('市场字段 %s 被填入对象时显示取数错误，并保留重试入口', async key => {
-  const invalid = { ...marketRow('pkg-a'), [key]: key === 'links' ? { homepage: {} } : {} };
-  app = await renderApp('/market', {}, { [first]: { packages: [invalid] } });
-  expect((await main().findByRole('alert')).textContent).toContain('市场的回应不是预期的形状');
-  expect(main().getByRole('button', { name: '重试' })).toBeTruthy();
-});
-
-it.each([
-  'name',
-  'kind',
-  'origin',
-  'updatable',
-  'description',
-])('系统组件的 %s 异常时显示来源错误，仍能查看市场结果', async key => {
+it('系统组件没取到时写明原因，仍能查看市场结果', async () => {
   app = await renderApp(
     '/market',
     {},
     {
       [first]: { packages: [pkg('zz-first')] },
       [all]: { packages: [pkg('zz-market')] },
-      '/api/system-components?channel=stable': {
-        components: [
-          {
-            name: 'zz-core',
-            kind: 'core',
-            origin: 'registry',
-            updatable: false,
-            [key]: key === 'kind' ? 'unknown' : {},
-          },
-        ],
-      },
+      '/api/system-components?channel=stable': () =>
+        new Response(JSON.stringify({ error: '宿主没有安装目录' }), { status: 503 }),
     },
   );
   await screen.findByText('zz-first');
   choose(screen.getByRole('combobox', { name: '类型' }), '全部');
   await screen.findByText('zz-market');
-  expect(main().getByText('系统组件没取到：市场的回应不是预期的形状')).toBeTruthy();
-});
-
-it.each([{}, '完成'])('卸载回执缺少成功标志时不报已卸载 %#', async reply => {
-  app = await renderApp(
-    '/market',
-    {},
-    {
-      [first]: { packages: [marketRow('pkg-a')] },
-      '/api/marketplace/depgraph?name=pkg-a': emptyGraph('pkg-a'),
-      '/api/marketplace/uninstall': reply,
-    },
-  );
-  fireEvent.click(await screen.findByRole('button', { name: '卸载' }));
-  await act(async () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '卸载' })));
-  expect(restCalls().some(call => call.path === '/api/marketplace/uninstall')).toBe(true);
-  expect(screen.queryByText('已卸载 pkg-a')).toBeNull();
-  expect(screen.getByRole('alert').textContent).toContain('市场的回应不是预期的形状');
+  expect(main().getByText('系统组件没取到：宿主没有安装目录')).toBeTruthy();
 });
 
 it('从详情指定版本更新，预检失败时应能逐条看到冲突', async () => {

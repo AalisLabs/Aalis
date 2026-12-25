@@ -142,13 +142,16 @@ function ModelInput(props: ChoiceProps) {
   const provider = isRecord(props.value) && typeof props.value.provider === 'string' ? props.value.provider : undefined;
   const refresh = () => {
     setBusy(true);
-    postJson(`/api/llm-providers/${encodeURIComponent(provider as string)}/refresh`, {})
+    postJson<'POST /api/llm-providers/:contextId/refresh'>(
+      `/api/llm-providers/${encodeURIComponent(provider as string)}/refresh`,
+      {},
+    )
       .then(
-        reply => {
-          const counts = isRecord(reply) ? reply : {};
-          const added = Array.isArray(counts.added) ? counts.added.length : 0;
-          const removed = Array.isArray(counts.removed) ? counts.removed.length : 0;
-          toast({ kind: 'success', text: tr('modelsRefreshed', { added, removed }) });
+        ({ added, removed }) => {
+          toast({
+            kind: 'success',
+            text: tr('modelsRefreshed', { added: added.length, removed: removed.length }),
+          });
           props.options.refetch();
         },
         (err: Error) =>

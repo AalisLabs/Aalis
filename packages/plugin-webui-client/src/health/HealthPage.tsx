@@ -14,7 +14,7 @@ import { useConnectionState, useSessionClient, useSessionless } from '../connect
 import { text, tr } from '../language';
 import { withInstance } from '../pages/registry';
 import { SESSION_PROTOCOL, useHost, useProvider } from '../plugins/list';
-import { isRecord, useJson } from '../rest';
+import { useJson } from '../rest';
 import { paths, routes } from '../routes';
 import { useSessionList } from '../sessions/live-list';
 import { BackgroundStatus } from '../sessions/status';
@@ -136,26 +136,11 @@ const STATUS_TEXT: Record<Connection['status'], TextRef> = {
   connecting: t('connectionConnecting'),
 };
 
-function parsePlatforms(body: unknown): PlatformStatus[] {
-  const rows = isRecord(body) && Array.isArray(body.platforms) ? body.platforms : undefined;
-  const valid = rows?.every(
-    row =>
-      isRecord(row) &&
-      typeof row.adapterName === 'string' &&
-      typeof row.contextId === 'string' &&
-      Array.isArray(row.connections) &&
-      row.connections.every(
-        c => isRecord(c) && typeof c.id === 'string' && Object.hasOwn(STATUS_TEXT, String(c.status)),
-      ),
-  );
-  if (!valid) throw new Error(tr('platformsMalformed'));
-  return rows as PlatformStatus[];
-}
-
 /** 没有适配器时不出现 */
 function Platforms({ version, refresh }: { version: number; refresh(): void }) {
   const open = useConnectionState(useSessionClient()).status === 'open';
-  const { value: platforms, error } = useJson('/api/platforms', parsePlatforms, `${version}/${open}`);
+  const { value, error } = useJson<'GET /api/platforms'>('/api/platforms', `${version}/${open}`);
+  const platforms = value?.platforms;
   const host = useHost();
   if ((!platforms || platforms.length === 0) && !error) return null;
   return (

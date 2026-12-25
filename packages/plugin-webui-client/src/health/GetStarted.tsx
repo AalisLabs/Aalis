@@ -8,10 +8,8 @@ import { tr } from '../language';
 import { usePluginAction } from '../plugins/action';
 import { InstallDialog } from '../plugins/InstallDialog';
 import { CHAT, LLM, labelOf, type PluginRow, useFindPlugin, useHost, usePlugins } from '../plugins/list';
-import { parseMarket } from '../plugins/Market';
 import { fixLink, markerOf, pluginName, statusLine, statusOf } from '../plugins/status';
 import { postJson, useJson } from '../rest';
-import { parseModelOptions } from '../settings/options';
 import { type Row, Rows } from './AttentionList';
 
 // 「开始使用」：模型列表里没有一个能对话的模型时，首页「需要处理」摘要上方出现「选一个对话模型」：已装的对话模型插件与它为什么
@@ -23,9 +21,9 @@ export function GetStarted() {
   const [version, reload] = useReducer((n: number) => n + 1, 0);
   useAdminRefresh('plugins.changed', reload);
   useAdminRefresh('attention.changed', reload);
-  const { value, error } = useJson(`/api/models/${LLM}`, parseModelOptions, version);
-  const models = value?.options;
-  const choose = models && !models.some(model => model.capabilities?.includes(CHAT));
+  const { value, error } = useJson<'GET /api/models/:service'>(`/api/models/${LLM}`, version);
+  const models = value && 'providers' in value ? value.providers : undefined;
+  const choose = models && !models.some(model => model.capabilities.includes(CHAT));
   if (!choose && !error) return null;
   return (
     <section className="attention-summary" aria-label={tr('getStarted')}>
@@ -55,7 +53,7 @@ function ChooseModel() {
   const host = useHost();
   const action = usePluginAction(undefined, true);
   const [marketVersion, reloadMarket] = useReducer((n: number) => n + 1, 0);
-  const market = useJson('/api/marketplace?q=', parseMarket, marketVersion);
+  const market = useJson<'GET /api/marketplace'>('/api/marketplace?q=', marketVersion);
   const [installing, setInstalling] = useState<MarketplacePackage>();
 
   const installed = (plugins ?? [])
@@ -97,7 +95,7 @@ function ChooseModel() {
             action.run(
               enable,
               tr('enablePlugin', { name: pluginName(id, find) }),
-              () => postJson(`/api/plugins/${encodeURIComponent(id)}/enable`, {}),
+              () => postJson<'POST /api/plugins/:name/enable'>(`/api/plugins/${encodeURIComponent(id)}/enable`, {}),
               undefined,
               id,
             )

@@ -1,3 +1,4 @@
+import type { WebuiRestResponse } from '@aalis/api-webui';
 import { useReducer, useState } from 'react';
 import { Block } from '../components/Block';
 import { Button } from '../components/Button';
@@ -6,7 +7,7 @@ import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
-import { isRecord, postJson, putJson, useJson } from '../rest';
+import { postJson, putJson, useJson } from '../rest';
 import type { Field } from './field';
 import { LoginToken } from './LoginToken';
 import { SettingRow } from './SettingRow';
@@ -15,34 +16,9 @@ import { savePreference, serviceField, useServices } from './services';
 // 设置的「系统」：宿主配置的核心键（来源是配置文件或默认，要重启的键写明，改了之后出「重启以生效」与重启按钮）、登录口令、
 // 服务偏好（全局偏好：有几个提供者的服务选用哪一个，界面前端与模型服务也在其中）与数据目录
 
-interface HostConfigView {
-  /** 配置文件里写了的核心键 */
-  config: Record<string, unknown>;
-  schema: Record<string, Field>;
-  restartKeys: string[];
-  dataDir?: string;
-}
-
-function parseHostConfig(body: unknown): HostConfigView {
-  if (!isRecord(body) || !isRecord(body.config) || !isRecord(body.schema) || !Array.isArray(body.restartKeys)) {
-    throw new Error(tr('hostConfigMalformed'));
-  }
-  return {
-    config: body.config,
-    schema: Object.fromEntries(
-      Object.entries(body.schema).filter(
-        (entry): entry is [string, Field] =>
-          isRecord(entry[1]) && typeof entry[1].type === 'string' && typeof entry[1].label === 'string',
-      ),
-    ),
-    restartKeys: body.restartKeys.filter(key => typeof key === 'string'),
-    dataDir: typeof body.dataDir === 'string' ? body.dataDir : undefined,
-  };
-}
-
 export function SystemSection() {
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
-  const { value, error } = useJson('/api/config', parseHostConfig, version);
+  const { value, error } = useJson<'GET /api/config'>('/api/config', version);
   const host = useHost();
   return (
     <div className="page-screen settings-screen">
@@ -68,16 +44,16 @@ export function SystemSection() {
   );
 }
 
-function HostConfig({ view, saved }: { view: HostConfigView; saved(): void }) {
+function HostConfig({ view, saved }: { view: WebuiRestResponse<'GET /api/config'>; saved(): void }) {
   const toast = useToast();
   const host = useHost();
   const { restartNeeded, noteRestartNeeded } = useConnection();
   const [restarting, setRestarting] = useState(false);
   const written = (key: string) => Object.hasOwn(view.config, key);
   const save = (key: string) => async (value: unknown) => {
-    const reply = await putJson('/api/config', { [key]: value });
+    const reply = await putJson<'PUT /api/config'>('/api/config', { [key]: value });
     saved();
-    if (isRecord(reply) && reply.restartNeeded === true) noteRestartNeeded();
+    if (reply.restartNeeded) noteRestartNeeded();
   };
   const restart = () => {
     setRestarting(true);
@@ -97,7 +73,7 @@ function HostConfig({ view, saved }: { view: HostConfigView; saved(): void }) {
         </div>
       )}
       <div className="settings-rows">
-        {Object.entries(view.schema).map(([key, field]) => (
+        {Object.entries(view.schema as Record<string, Field>).map(([key, field]) => (
           <SettingRow
             key={key}
             field={field}

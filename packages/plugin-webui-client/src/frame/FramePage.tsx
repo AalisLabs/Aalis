@@ -16,9 +16,8 @@ import { FetchError } from '../components/FetchError';
 import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { text, tr } from '../language';
-import { packedTexts } from '../language-provider';
 import { useHost, usePlugins } from '../plugins/list';
-import { getJson, isRecord, pageBase } from '../rest';
+import { getJson, pageBase } from '../rest';
 import { paths } from '../routes';
 import { formatValue } from '../settings/field';
 import { t } from '../texts';
@@ -50,17 +49,6 @@ interface FramePageProps {
   reload(): void;
 }
 
-/** 插件前端的字典：字典本身由框架里的助手核（schema-i18n 的 registerCatalogEntry），这里核外层与语言包的补充 */
-function parseTexts(body: unknown): FrameTexts {
-  if (!isRecord(body) || !(body.texts === null || isRecord(body.texts)) || !isRecord(body.packs)) {
-    throw new Error(tr('frameTextsMalformed'));
-  }
-  return {
-    texts: body.texts as FrameTexts['texts'],
-    packs: Object.fromEntries(Object.entries(body.packs).map(([key, candidates]) => [key, packedTexts(candidates)])),
-  };
-}
-
 export function FramePage({ page, sessionId, reloads, reload }: FramePageProps) {
   const { instances } = usePlugins();
   // IPv6 字面地址写不进框架响应头里的来源：不挂框架，也不取字典
@@ -87,12 +75,10 @@ function Mount({ page, sessionId, reload }: Omit<FramePageProps, 'reloads'>) {
   const [fetched, setFetched] = useState<{ texts: FrameTexts } | { error: Error }>();
   useEffect(() => {
     const controller = new AbortController();
-    getJson(`${pageBase(page)}/texts`, controller.signal)
-      .then(parseTexts)
-      .then(
-        texts => setFetched({ texts }),
-        (error: Error) => setFetched({ error }),
-      );
+    getJson<'GET /api/pages/:instance/:pageKey/texts'>(`${pageBase(page)}/texts`, controller.signal).then(
+      texts => setFetched({ texts }),
+      (error: Error) => setFetched({ error }),
+    );
     // 只在卸下时作废：之后落定的写进已卸下的组件，React 不理
     return () => controller.abort();
   }, []);

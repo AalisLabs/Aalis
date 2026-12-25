@@ -94,9 +94,12 @@ export function pluginRow(instanceId: string, fields: Record<string, unknown> = 
     providing: {},
     requiredServices: [],
     optionalServices: [],
+    servicePreferences: {},
+    serviceSelections: {},
     lacking: [],
     waiting: [],
     unconfigured: [],
+    invalid: [],
     tools: [],
     commands: [],
     configSection: false,
@@ -300,6 +303,15 @@ export type FakeRest = Record<string, unknown>;
 
 const MESSAGES = '/api/i18n/messages';
 
+/** 插件列表的回应里必有的几项：用例只写关心的，其余补成空的，各行同样 */
+const pluginList = (reply: { plugins?: Array<{ instanceId: string }> }) => ({
+  leftovers: [],
+  unreferencedSecrets: [],
+  secretRefCounts: {},
+  ...reply,
+  plugins: reply.plugins?.map(row => pluginRow(row.instanceId, { ...row })) ?? [],
+});
+
 /**
  * 界面的语言：GET /api/i18n/languages 回全局默认层的这条语言链与服务进程的时区（取测试进程的时区，用例里本地时间构造的时刻
  * 照常对得上；前端不读 languages，给空的），语言包的补充是 packs；链为空是 i18n 不在。缺省的回应是 zh-CN；英文界面的用例在
@@ -328,7 +340,7 @@ function stubRest(rest: FakeRest = {}): FakeRest {
   const routes: FakeRest = {
     '/api/auth/status': { authed: true },
     '/api/auth/token': { token: 'zz-token-placeholder', mode: 'persist' },
-    '/api/plugins': { plugins: [] },
+    '/api/plugins': {},
     '/api/pages': { pages: [] },
     '/api/layout': { pinned: [], panelTabs: hostTabs() },
     '/api/attention': { items: [] },
@@ -341,9 +353,10 @@ function stubRest(rest: FakeRest = {}): FakeRest {
     const url = new URL(input, location.origin);
     const route = routes[url.pathname === MESSAGES ? MESSAGES : url.pathname + url.search];
     if (route === undefined) return Response.json({ error: '未知 API' }, { status: 404 });
-    if (typeof route !== 'function') return Response.json(route);
-    const reply = await (route as (request: FakeRequest) => unknown)(requestOf(init));
-    return reply instanceof Response ? reply : Response.json(reply);
+    const reply =
+      typeof route === 'function' ? await (route as (request: FakeRequest) => unknown)(requestOf(init)) : route;
+    if (reply instanceof Response) return reply;
+    return Response.json(url.pathname === '/api/plugins' ? pluginList(reply as object) : reply);
   };
   vi.stubGlobal(
     'fetch',

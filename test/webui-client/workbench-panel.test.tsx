@@ -1252,7 +1252,9 @@ describe('右侧面板与会话头', () => {
       },
       {
         '/api/models/toolGroups': ALL_GROUPS,
-        '/api/models/llm': { providers: [{ contextId: 'zz-llm', model: 'zz-chat', provider: 'zz-llm' }] },
+        '/api/models/llm': {
+          providers: [{ contextId: 'zz-llm', model: 'zz-chat', provider: 'zz-llm', capabilities: ['chat'] }],
+        },
       },
     );
     expect(await settingRow('工具分组').findByText('<本机建的全开>（此刻：全部分组）')).toBeTruthy();
@@ -1338,38 +1340,6 @@ describe('右侧面板与会话头', () => {
 
     const all = panel().getByRole('checkbox', { name: '全部分组' }).closest('.field-option') as HTMLElement;
     expect(within(all).queryByRole('button'), '没有成员的一项没有展开').toBeNull();
-  });
-
-  it('可选项接口给的成员不合形状：不是字符串的不画、重名的只画一次，没有成员的没有展开', async () => {
-    const rows = [
-      row('first', {
-        field: { type: 'multiselect', label: '甲组', dynamicOptions: 'zz-first' },
-        value: [],
-        effective: [],
-        source: 'session',
-      }),
-    ];
-    app = await renderApp(
-      '/s/s1/settings',
-      { ...subscribe(), 'session/config/get': () => ({ items: rows }) },
-      {
-        '/api/models/zz-first': {
-          details: [
-            { value: 'a', label: '甲', members: [1, 'a1', 'a1'] },
-            { value: 'b', label: '乙', members: [] },
-          ],
-        },
-      },
-    );
-    fireEvent.click(await settingRow('甲组').findByRole('button', { name: /甲组/ }));
-    const members = panel().getByRole('button', { name: '甲：包含 1 项' });
-    fireEvent.click(members);
-    expect(
-      [...(members.nextElementSibling?.querySelectorAll('li') ?? [])].map(item => item.textContent),
-      '只画字符串的成员，重名的一次',
-    ).toEqual(['a1']);
-    const empty = panel().getByRole('checkbox', { name: '乙' }).closest('.field-option') as HTMLElement;
-    expect(within(empty).queryByRole('button'), '成员为空的没有展开').toBeNull();
   });
 
   it('有序的多选：成员的展开在上下移那一行的下面', async () => {
@@ -1770,7 +1740,9 @@ describe('右侧面板与会话头', () => {
       { ...subscribe(), 'session/config/get': () => ({ items: rows }) },
       {
         ...PLUGINS,
-        '/api/models/llm': { providers: [{ model: 'alpha', provider: '服务甲', contextId: '@aalis/llm-a' }] },
+        '/api/models/llm': {
+          providers: [{ model: 'alpha', provider: '服务甲', contextId: '@aalis/llm-a', capabilities: ['chat'] }],
+        },
         '/api/llm-providers/%40aalis%2Fllm-a/refresh': { ok: true, added: [], removed: [], total: 1 },
       },
     );
@@ -2485,7 +2457,10 @@ it.each(['服务上线', '手动刷新'])('%s后设置面板和快捷选择器�
   app = await renderApp(
     '/s/s1/settings',
     { 'session/subscribe': () => snapshot([]), 'session/config/get': () => ({ items: [model] }) },
-    { '/api/models/llm': () => ({ providers }), '/api/llm-providers/zz-a/refresh': { added: ['beta'] } },
+    {
+      '/api/models/llm': () => ({ providers }),
+      '/api/llm-providers/zz-a/refresh': { ok: true, added: ['beta'], removed: [], total: 2 },
+    },
   );
   fireEvent.click(await panel().findByText('alpha'));
   const selector = () => panel().getByRole('combobox', { name: '模型' });

@@ -5,7 +5,6 @@ import { Dialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { tr } from '../language';
 import { useLatestRequest } from '../requests';
-import { messageOf } from '../rest';
 import { paths } from '../routes';
 import { changePackage, type PluginAction } from './action';
 import { InstallDisclosure } from './disclosure';
@@ -34,10 +33,10 @@ export function InstallDialog({ pkg, channel, action, onClose, onSettled }: Inst
       tr('installPackage', { name }),
       () => changePackage('install', { name, version, channel: channel ?? 'stable' }),
       reply => {
-        toast({ kind: 'success', text: messageOf(reply) ?? tr('installedPackage', { name }) });
+        toast({ kind: 'success', text: reply.message });
         if (!current()) return;
         onClose();
-        if (typeof reply.plugin === 'string') navigate(paths.plugin(reply.plugin, 'config'));
+        if ('plugin' in reply && reply.plugin) navigate(paths.plugin(reply.plugin, 'config'));
       },
       source,
     );

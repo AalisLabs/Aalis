@@ -15,7 +15,7 @@ import { useAdminRefresh, useConnection } from '../connection';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
-import { getJson, isRecord, postJson, useJson } from '../rest';
+import { getJson, postJson, useJson } from '../rest';
 import { paths } from '../routes';
 
 // 插件登记的页面与 owner 的布局记录（固定的页面、会话面板的标签）：整页各取一份，页面表在插件登记表变了（plugins.changed）、
@@ -101,51 +101,24 @@ export const pageAddress = (page: Localized<PageView>): string | undefined =>
       ? paths.settingsPage(refOf(page))
       : undefined;
 
-function parsePages(body: unknown): Localized<PageView>[] {
-  if (!isRecord(body) || !Array.isArray(body.pages)) throw new Error(tr('pagesMalformed'));
-  return body.pages as Localized<PageView>[];
-}
-
-function parseLayout(body: unknown): LayoutRecords {
-  const page = (ref: Record<string, unknown>) => typeof ref.instance === 'string' && typeof ref.pageKey === 'string';
-  if (
-    !isRecord(body) ||
-    !Array.isArray(body.pinned) ||
-    !body.pinned.every(ref => isRecord(ref) && page(ref)) ||
-    !Array.isArray(body.panelTabs) ||
-    !body.panelTabs.every(
-      entry =>
-        isRecord(entry) &&
-        typeof entry.open === 'boolean' &&
-        isRecord(entry.tab) &&
-        ('host' in entry.tab ? typeof entry.tab.host === 'string' : page(entry.tab)),
-    )
-  ) {
-    throw new Error(tr('layoutMalformed'));
-  }
-  return { pinned: body.pinned, panelTabs: body.panelTabs };
-}
-
 export function PagesProvider({ children }: { children: ReactNode }) {
   const { adminVersion } = useConnection();
   const [pagesVersion, reloadPages] = useReducer((n: number) => n + 1, 0);
   const [layoutVersion, reloadLayout] = useReducer((n: number) => n + 1, 0);
-  const pages = useJson('/api/pages', parsePages, pagesVersion);
+  const pages = useJson<'GET /api/pages'>('/api/pages', pagesVersion);
   const [{ layout, layoutError }, setLayout] = useState<{ layout?: LayoutRecords; layoutError?: Error }>({});
   const begin = useLatestRequest();
   useEffect(() => {
     const current = begin();
     const controller = new AbortController();
-    getJson('/api/layout', controller.signal)
-      .then(parseLayout)
-      .then(
-        layout => {
-          if (current()) setLayout({ layout });
-        },
-        (layoutError: Error) => {
-          if (current()) setLayout(last => ({ ...last, layoutError }));
-        },
-      );
+    getJson<'GET /api/layout'>('/api/layout', controller.signal).then(
+      layout => {
+        if (current()) setLayout({ layout });
+      },
+      (layoutError: Error) => {
+        if (current()) setLayout(last => ({ ...last, layoutError }));
+      },
+    );
     return () => controller.abort();
   }, [begin, layoutVersion, adminVersion]);
 
@@ -153,7 +126,7 @@ export function PagesProvider({ children }: { children: ReactNode }) {
     async (operation: LayoutOperation) => {
       const current = begin();
       try {
-        const layout = parseLayout(await postJson('/api/layout', operation));
+        const layout = await postJson<'POST /api/layout'>('/api/layout', operation);
         if (current()) setLayout({ layout });
       } catch (error) {
         // 写入发起时作废了还在路上的读取，没写成就重取
@@ -174,7 +147,7 @@ export function PagesProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Pages>(
     () => ({
-      pages: pages.value,
+      pages: pages.value?.pages,
       pagesError: pages.error,
       pagesPending: pages.pending,
       layout,

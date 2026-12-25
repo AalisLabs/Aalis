@@ -12,15 +12,7 @@ import { usePlugins } from './list';
 // 服务的插件（卸载会被拒）与引用了它的已装包（卸掉后它们可能无法启动），并写明卸载删掉什么、留下什么：配置默认留着，
 // 配置文件里有它的配置段时可以勾上一并删除。没查到不拦着装卸，写明原因
 
-type DependencyGraph = WebuiRestResponse<'GET /api/marketplace/depgraph'>;
-type ChainNode = DependencyGraph['upstream'];
-
-function parseGraph(body: unknown): DependencyGraph {
-  if (!isRecord(body) || !isRecord(body.upstream) || !isRecord(body.downstream) || !isRecord(body.services)) {
-    throw new Error(tr('depGraphMalformed'));
-  }
-  return body as unknown as DependencyGraph;
-}
+type ChainNode = WebuiRestResponse<'GET /api/marketplace/depgraph'>['upstream'];
 
 /** 树里挑出的包名，去重、按先后 */
 function namesIn(node: ChainNode, pick: (node: ChainNode) => boolean): string[] {
@@ -36,9 +28,8 @@ function namesIn(node: ChainNode, pick: (node: ChainNode) => boolean): string[] 
 }
 
 function useGraph(name: string, version?: string) {
-  return useJson(
+  return useJson<'GET /api/marketplace/depgraph'>(
     `/api/marketplace/depgraph?${new URLSearchParams({ name, ...(version ? { version } : {}) })}`,
-    parseGraph,
     0,
   );
 }

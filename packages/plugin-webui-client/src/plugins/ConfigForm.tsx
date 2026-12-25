@@ -8,7 +8,7 @@ import { firstClick } from '../components/gesture';
 import { useToast } from '../components/Toast';
 import { tr } from '../language';
 import { useLatestRequest } from '../requests';
-import { isRecord, messageOf, putJson, RestError } from '../rest';
+import { isRecord, putJson, RestError } from '../rest';
 import { type FieldCommon, FieldInput, FieldRow, UNREADABLE } from '../settings/FieldInput';
 import { authorDefault, dependencyText, isSessionEntry, sameValue } from '../settings/field';
 import { useFieldOptions } from '../settings/options';
@@ -266,8 +266,11 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting, affe
     setError(undefined);
     setRejected(undefined);
     try {
-      const reply = await putJson(`/api/plugins/${encodeURIComponent(row.instanceId)}/config`, { config: patch });
-      await onSaved(messageOf(reply) ?? tr('saved'));
+      const { message } = await putJson<'PUT /api/plugins/:name/config'>(
+        `/api/plugins/${encodeURIComponent(row.instanceId)}/config`,
+        { config: patch },
+      );
+      await onSaved(message);
     } catch (err) {
       const error = (err as Error).message;
       if (current()) {

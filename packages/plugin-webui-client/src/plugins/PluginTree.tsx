@@ -14,7 +14,7 @@ import { groupBy } from '../group-by';
 import { type Row, Rows } from '../health/AttentionList';
 import { text, tr } from '../language';
 import { instanceName } from '../pages/registry';
-import { deleteJson, messageOf, postJson } from '../rest';
+import { deleteJson, postJson } from '../rest';
 import { paths } from '../routes';
 import { Left } from '../shell/Shell';
 import { usePluginAction } from './action';
@@ -100,8 +100,8 @@ export function PluginTree() {
     action.run(
       'rescan',
       tr('pluginTreeRescan'),
-      () => postJson('/api/plugins/scan', {}),
-      reply => toast({ kind: 'success', text: messageOf(reply) ?? tr('pluginTreeRescanned') }),
+      () => postJson<'POST /api/plugins/scan'>('/api/plugins/scan', {}),
+      reply => toast({ kind: 'success', text: reply.message }),
     );
 
   return (
@@ -224,7 +224,7 @@ function Leftovers() {
       'remove-leftover',
       actionName(removal),
       () =>
-        deleteJson(
+        deleteJson<'DELETE /api/plugins/:instanceId/leftover' | 'DELETE /api/secrets/:key'>(
           removal.kind === 'leftover'
             ? `/api/plugins/${encodeURIComponent(removal.instanceId)}/leftover`
             : `/api/secrets/${encodeURIComponent(removal.key)}`,

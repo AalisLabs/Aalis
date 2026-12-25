@@ -1798,11 +1798,6 @@ describe('系统', () => {
       expect(figure().hasAttribute('data-swap')).toBe(false);
     });
 
-    it('回应不是预期的形状：写明原因', async () => {
-      app = await renderApp('/settings/system', {}, systemRest({ '/api/auth/token': { token: TOKEN, mode: 'zz' } }));
-      expect((await (await block()).findByRole('alert')).textContent).toContain('登录口令的回应不是预期的形状');
-    });
-
     it('换新：确认之后换，回执已带上新口令的登录 cookie、不再另外登录，显示的是新口令', async () => {
       app = await renderApp('/settings/system', {}, tokenRest());
       const token = await block();

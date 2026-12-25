@@ -22,7 +22,7 @@ import { useAttention } from '../health/attention';
 import { tr } from '../language';
 import { instanceName, pageAddress, usePages } from '../pages/registry';
 import { useLatestRequest } from '../requests';
-import { deleteJson, isRecord, messageOf, postJson, RestError } from '../rest';
+import { deleteJson, postJson, RestError } from '../rest';
 import { paths, useScrollToHash } from '../routes';
 import { type Field, isSessionEntry } from '../settings/field';
 import { SettingRow } from '../settings/SettingRow';
@@ -137,7 +137,7 @@ function Summary({ row, affected }: { row: PluginRow; affected: PluginRow[] }) {
       reply => {
         setUninstalling(false);
         market.reload();
-        toast({ kind: 'success', text: messageOf(reply) ?? tr('uninstalled', { name: labelOf(row) }) });
+        toast({ kind: 'success', text: reply.message });
         if (stillHere()) navigate(paths.plugins);
       },
       packageManager,
@@ -166,7 +166,9 @@ function Summary({ row, affected }: { row: PluginRow; affected: PluginRow[] }) {
             variant="primary"
             busy={busy === 'enable'}
             disabled={busy !== undefined}
-            onClick={() => run('enable', tr('enable'), () => postJson(`${base}/enable`, {}))}
+            onClick={() =>
+              run('enable', tr('enable'), () => postJson<'POST /api/plugins/:name/enable'>(`${base}/enable`, {}))
+            }
           >
             {tr('enable')}
           </Button>
@@ -175,14 +177,18 @@ function Summary({ row, affected }: { row: PluginRow; affected: PluginRow[] }) {
             <Button
               busy={busy === 'disable'}
               disabled={locked}
-              onClick={() => run('disable', tr('disable'), () => postJson(`${base}/disable`, {}))}
+              onClick={() =>
+                run('disable', tr('disable'), () => postJson<'POST /api/plugins/:name/disable'>(`${base}/disable`, {}))
+              }
             >
               {tr('disable')}
             </Button>
             <Button
               busy={busy === 'reload'}
               disabled={busy !== undefined}
-              onClick={() => run('reload', tr('reload'), () => postJson(`${base}/reload`, {}))}
+              onClick={() =>
+                run('reload', tr('reload'), () => postJson<'POST /api/plugins/:name/reload'>(`${base}/reload`, {}))
+              }
             >
               {tr('reload')}
             </Button>
@@ -248,7 +254,7 @@ function RemoveInstanceDialog({ target, current, action, onClose }: RemoveInstan
     return action.run(
       'remove-instance',
       tr('removeInstance'),
-      () => deleteJson(`/api/plugins/${enc(plugin.instanceId)}/instance`),
+      () => deleteJson<'DELETE /api/plugins/:instanceId/instance'>(`/api/plugins/${enc(plugin.instanceId)}/instance`),
       () => {
         if (active()) onClose();
         if (plugin.instanceId === current.instanceId && stillHere()) navigate(paths.plugin(current.name));
@@ -396,7 +402,11 @@ function Relations({ row }: { row: PluginRow }) {
                             run(
                               enable.id,
                               enable.label,
-                              () => postJson(`/api/plugins/${enc(root.instance)}/enable`, {}),
+                              () =>
+                                postJson<'POST /api/plugins/:name/enable'>(
+                                  `/api/plugins/${enc(root.instance)}/enable`,
+                                  {},
+                                ),
                               undefined,
                               root.instance,
                             )
@@ -589,7 +599,9 @@ function Instances({ row }: { row: PluginRow }) {
       tr('createInstance'),
       async () => {
         try {
-          return await postJson(`/api/plugins/${enc(row.name)}/instances`, { suffix: suffix.trim() });
+          return await postJson<'POST /api/plugins/:name/instances'>(`/api/plugins/${enc(row.name)}/instances`, {
+            suffix: suffix.trim(),
+          });
         } catch (err) {
           // 写法不对、已存在这类可以就地改正的写在输入框下，其余（实例已登记、只是没写进文件）照常报
           if (current() && err instanceof RestError && err.status === 400) {
@@ -600,11 +612,8 @@ function Instances({ row }: { row: PluginRow }) {
         }
       },
       reply => {
-        if (!isRecord(reply) || typeof reply.instanceId !== 'string') return;
-        toast({
-          kind: 'success',
-          text: typeof reply.message === 'string' ? reply.message : tr('created', { name: reply.instanceId }),
-        });
+        if (!reply) return;
+        toast({ kind: 'success', text: reply.message });
         setSuffix('');
         if (stillHere()) navigate(paths.plugin(reply.instanceId));
       },

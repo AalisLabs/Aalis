@@ -477,7 +477,7 @@ describe('插件故障的写法', () => {
     );
   });
 
-  it('服务端比客户端新时认不出的根：照收，写「原因见日志」；认得的根缺字段的那一项只丢这一项，别的照常', async () => {
+  it('服务端比客户端新时认不出的根：写「原因见日志」', async () => {
     app = await renderApp('/health', noSessions, {
       '/api/plugins': { plugins: CHAIN_PLUGINS, secretRefCounts: {} },
       '/api/attention': {
@@ -485,8 +485,6 @@ describe('插件故障的写法', () => {
           pending('zz-routed', [
             { service: 'zz-x', chain: ['zz-sqlite'], root: { kind: 'zz-future', instance: 'zz-sqlite' } },
           ]),
-          pending('zz-a', [{ service: 'zz-y', chain: ['zz-a', 'zz-b'], root: { kind: 'cycle' } }]),
-          { kind: 'plugin', instance: 'zz-sqlite', state: 'error', error: '打不开数据库', ...clear },
         ],
       },
     });
@@ -494,7 +492,6 @@ describe('插件故障的写法', () => {
     await vi.waitFor(() =>
       expect(rows(region)).toEqual([
         { text: '路由缺服务：SQLite 记忆，原因见日志', tone: '需要处理', action: ['去处理', '/plugins/zz-routed'] },
-        { text: 'SQLite 记忆失败：打不开数据库', tone: '出错', action: ['去处理', '/plugins/zz-sqlite'] },
       ]),
     );
   });

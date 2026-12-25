@@ -133,14 +133,8 @@ function storedImports(): ThemeEntry[] {
   });
 }
 
-function parsePluginThemes(body: unknown): ThemeEntry[] {
-  if (!isRecord(body) || !Array.isArray(body.themes)) throw new Error(tr('pluginThemesMalformed'));
-  return (body.themes as PluginTheme[]).map(({ id, instance, theme }) => ({
-    id: `plugin:${id}`,
-    theme,
-    origin: { kind: 'plugin', instance },
-  }));
-}
+const pluginEntries = (themes: readonly PluginTheme[]): ThemeEntry[] =>
+  themes.map(({ id, instance, theme }) => ({ id: `plugin:${id}`, theme, origin: { kind: 'plugin', instance } }));
 
 export function useMediaQuery(media: string): boolean {
   return useSyncExternalStore(
@@ -212,14 +206,14 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   // 文件读完才知道主题标识。只在并发读取期间记住每个标识最后一次成功导入或移除的先后。
   const imports = useRef({ next: 0, reading: 0, applied: new Map<string, number>() });
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
-  const plugin = useJson('/api/themes', parsePluginThemes, version);
+  const plugin = useJson<'GET /api/themes'>('/api/themes', version);
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)');
   const wallpaper = useWallpaper();
 
   useAdminRefresh('plugins.changed', refetch);
 
   const themes = useMemo(
-    () => [...builtins(), ...imported, ...(plugin.value ?? initial.cached)],
+    () => [...builtins(), ...imported, ...(plugin.value ? pluginEntries(plugin.value.themes) : initial.cached)],
     [imported, plugin.value, initial.cached],
   );
   const find = useCallback(

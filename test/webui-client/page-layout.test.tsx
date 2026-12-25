@@ -846,29 +846,6 @@ it('先关「计划」再关「设置」，先发出的布局写入回执不能�
   expect(settings.getAttribute('aria-checked')).toBe('false');
 });
 
-it.each([
-  { pinned: [null], panelTabs: [] },
-  { pinned: [{}], panelTabs: [] },
-  { pinned: [{ instance: 'zz' }], panelTabs: [] },
-  { pinned: [], panelTabs: [null] },
-  { pinned: [], panelTabs: [{ open: true }] },
-  { pinned: [], panelTabs: [{ open: true, tab: { host: 3 } }] },
-  { pinned: [], panelTabs: [{ open: true, tab: { pageKey: 'zz' } }] },
-  { pinned: [], panelTabs: [{ open: 1, tab: { host: 'settings' } }] },
-])('布局记录不完整时提示取数失败，仍能使用会话页 %#', async layout => {
-  const pending = deferred<unknown>();
-  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) }, { '/api/layout': () => pending.promise });
-  const input = await screen.findByRole('textbox', { name: '消息' });
-  await act(async () => pending.resolve(layout));
-  expect(input.isConnected).toBe(true);
-  expect(rail().getByRole('button', { name: /布局记录的回应不是预期的形状/ })).toBeTruthy();
-  expect(
-    rail()
-      .getByText(/布局记录的回应不是预期的形状/)
-      .getAttribute('aria-live'),
-  ).toBe('polite');
-});
-
 it.each(['成功', '失败'])('固定成功后，先发起的布局读取%s都不影响已固定的页面', async outcome => {
   const old = deferred<unknown>();
   const page: DeclarativePageView = { instance: 'zz', key: 'demo', title: '示例', placement: 'plugin', content: [] };

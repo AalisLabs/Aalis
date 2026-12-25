@@ -5,7 +5,7 @@ import { FieldInput } from '../../packages/plugin-webui-client/src/settings/Fiel
 import {
   type Field,
   type Option,
-  parseOptions,
+  optionsOf,
   staticOptions,
 } from '../../packages/plugin-webui-client/src/settings/field.js';
 
@@ -106,11 +106,11 @@ it('有序多选按已选键排序，同键选项沿用首次出现的名称', (
 });
 
 it('模型选项只为重名的模型加上提供者，键按实例和模型区分', () => {
-  const { options } = parseOptions(true, {
+  const { options } = optionsOf({
     providers: [
-      { contextId: 'a', provider: '甲', model: 'shared' },
-      { contextId: 'a', provider: '甲', model: 'single' },
-      { contextId: 'b', provider: '乙', model: 'shared' },
+      { contextId: 'a', provider: '甲', model: 'shared', capabilities: [] },
+      { contextId: 'a', provider: '甲', model: 'single', capabilities: [] },
+      { contextId: 'b', provider: '乙', model: 'shared', capabilities: [] },
     ],
   });
   expect(options.map(({ key, label }) => [key, label])).toEqual([

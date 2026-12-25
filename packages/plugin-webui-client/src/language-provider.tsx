@@ -36,7 +36,7 @@ function writtenLanguage(): PageLanguage | undefined {
 }
 
 /** 语言包给一条补的译文，形状不对的丢掉（插件前端的字典里的补充同一读法） */
-export const packedTexts = (candidates: unknown): PackedText[] =>
+const packedTexts = (candidates: unknown): PackedText[] =>
   (Array.isArray(candidates) ? candidates : []).filter(
     (candidate): candidate is PackedText =>
       isRecord(candidate) &&

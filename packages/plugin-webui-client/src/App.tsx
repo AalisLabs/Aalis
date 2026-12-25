@@ -3,6 +3,7 @@ import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import { AppearanceProvider } from './appearance';
 import { HistoryTrail } from './back';
 import { BackgroundProvider } from './background/tasks';
+import { PageError } from './components/PageError';
 import { ToastProvider } from './components/Toast';
 import { ConnectionProvider } from './connection';
 import { AttentionProvider } from './health/attention';
@@ -33,79 +34,81 @@ export function App({ session, admin }: { session: SessionClient; admin: AdminCl
   // 在捕获阶段装在文档上：先于元素上各处自己的按键处理，整个界面一条规则
   useEffect(watchHeldEnter, []);
   return (
-    <ConnectionProvider session={session} admin={admin}>
-      <LanguageProvider>
-        <PluginsProvider>
-          <ToastProvider>
-            <SessionActionsProvider>
-              <PagesProvider>
-                <AttentionProvider>
-                  <MineProvider>
-                    <WorkspaceActionsProvider>
-                      <BackgroundProvider>
-                        <AppearanceProvider>
-                          <HistoryTrail>
-                            <Routes>
-                              <Route element={<Shell />}>
-                                <Route
-                                  element={
-                                    <>
-                                      <SessionList />
-                                      <Outlet />
-                                    </>
-                                  }
-                                >
-                                  <Route path={routes.home} element={<NewSession />} />
-                                  <Route path={routes.newSession} element={<NewSessionOnPhone />} />
-                                  <Route path={routes.session} element={<SessionRoute />} />
-                                  <Route path={routes.sessionTab} element={<SessionRoute />} />
-                                  <Route path={routes.sessionPanel} element={<SessionRoute />} />
-                                  <Route path={routes.rooms} element={<RoomsPage />} />
-                                  <Route path={routes.archive} element={<ArchivePage />} />
+    <PageError>
+      <ConnectionProvider session={session} admin={admin}>
+        <LanguageProvider>
+          <PluginsProvider>
+            <ToastProvider>
+              <SessionActionsProvider>
+                <PagesProvider>
+                  <AttentionProvider>
+                    <MineProvider>
+                      <WorkspaceActionsProvider>
+                        <BackgroundProvider>
+                          <AppearanceProvider>
+                            <HistoryTrail>
+                              <Routes>
+                                <Route element={<Shell />}>
+                                  <Route
+                                    element={
+                                      <>
+                                        <SessionList />
+                                        <Outlet />
+                                      </>
+                                    }
+                                  >
+                                    <Route path={routes.home} element={<NewSession />} />
+                                    <Route path={routes.newSession} element={<NewSessionOnPhone />} />
+                                    <Route path={routes.session} element={<SessionRoute />} />
+                                    <Route path={routes.sessionTab} element={<SessionRoute />} />
+                                    <Route path={routes.sessionPanel} element={<SessionRoute />} />
+                                    <Route path={routes.rooms} element={<RoomsPage />} />
+                                    <Route path={routes.archive} element={<ArchivePage />} />
+                                  </Route>
+                                  <Route path={routes.pages} element={<Pages />} />
+                                  <Route path={routes.page} element={<PluginPage />} />
+                                  <Route path={routes.health} element={<HealthPage />} />
+                                  <Route path={routes.healthLogs} element={<HealthPage />} />
+                                  <Route
+                                    element={
+                                      <>
+                                        <PluginTree />
+                                        <Outlet />
+                                      </>
+                                    }
+                                  >
+                                    <Route path={routes.plugins} element={<PluginsHome />} />
+                                    <Route path={routes.market} element={<Market />} />
+                                    <Route path={routes.plugin} element={<PluginDetail />} />
+                                  </Route>
+                                  <Route
+                                    element={
+                                      <>
+                                        <SettingsDirectory />
+                                        <Outlet />
+                                      </>
+                                    }
+                                  >
+                                    <Route path={routes.settings} element={<SettingsHome />} />
+                                    <Route path={routes.settingsSection} element={<SettingsSection />} />
+                                    <Route path={routes.settingsPage} element={<SettingsSection />} />
+                                  </Route>
+                                  <Route path="*" element={<Navigate to={paths.home} replace />} />
                                 </Route>
-                                <Route path={routes.pages} element={<Pages />} />
-                                <Route path={routes.page} element={<PluginPage />} />
-                                <Route path={routes.health} element={<HealthPage />} />
-                                <Route path={routes.healthLogs} element={<HealthPage />} />
-                                <Route
-                                  element={
-                                    <>
-                                      <PluginTree />
-                                      <Outlet />
-                                    </>
-                                  }
-                                >
-                                  <Route path={routes.plugins} element={<PluginsHome />} />
-                                  <Route path={routes.market} element={<Market />} />
-                                  <Route path={routes.plugin} element={<PluginDetail />} />
-                                </Route>
-                                <Route
-                                  element={
-                                    <>
-                                      <SettingsDirectory />
-                                      <Outlet />
-                                    </>
-                                  }
-                                >
-                                  <Route path={routes.settings} element={<SettingsHome />} />
-                                  <Route path={routes.settingsSection} element={<SettingsSection />} />
-                                  <Route path={routes.settingsPage} element={<SettingsSection />} />
-                                </Route>
-                                <Route path="*" element={<Navigate to={paths.home} replace />} />
-                              </Route>
-                            </Routes>
-                          </HistoryTrail>
-                        </AppearanceProvider>
-                      </BackgroundProvider>
-                    </WorkspaceActionsProvider>
-                  </MineProvider>
-                </AttentionProvider>
-              </PagesProvider>
-            </SessionActionsProvider>
-          </ToastProvider>
-        </PluginsProvider>
-      </LanguageProvider>
-    </ConnectionProvider>
+                              </Routes>
+                            </HistoryTrail>
+                          </AppearanceProvider>
+                        </BackgroundProvider>
+                      </WorkspaceActionsProvider>
+                    </MineProvider>
+                  </AttentionProvider>
+                </PagesProvider>
+              </SessionActionsProvider>
+            </ToastProvider>
+          </PluginsProvider>
+        </LanguageProvider>
+      </ConnectionProvider>
+    </PageError>
   );
 }
 

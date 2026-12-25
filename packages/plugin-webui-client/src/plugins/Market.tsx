@@ -15,7 +15,7 @@ import { useConnection } from '../connection';
 import { compactNumber, listTime, lower, partsText } from '../format';
 import { text, tr } from '../language';
 import { isWebUrl } from '../media';
-import { getJson, isRecord, messageOf, postJson, strings } from '../rest';
+import { getJson, postJson } from '../rest';
 import { paths } from '../routes';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
@@ -36,28 +36,6 @@ type MarketItem = Omit<MarketplacePackage, 'category'> & {
 type Category = MarketItem['category'];
 type Origin = NonNullable<MarketItem['origin']>;
 type UpdateTarget = MarketplaceUpdatesResponse['targets'][number];
-
-function parseAllUpdates(body: unknown): UpdateTarget[] {
-  if (
-    !isRecord(body) ||
-    !Array.isArray(body.targets) ||
-    !body.targets.every(
-      item =>
-        isRecord(item) &&
-        typeof item.name === 'string' &&
-        item.name.length > 0 &&
-        typeof item.from === 'string' &&
-        item.from.length > 0 &&
-        typeof item.version === 'string' &&
-        item.version.length > 0 &&
-        validCategory(item.category),
-    ) ||
-    new Set(body.targets.map(item => item.name)).size !== body.targets.length
-  ) {
-    throw new Error(tr('marketUpdatesIncomplete'));
-  }
-  return body.targets as UpdateTarget[];
-}
 
 /** 只有插件与客户端是自己装的；其余随脚手架就位，或随依赖它的插件自动装卸 */
 const INSTALLABLE: ReadonlySet<Category> = new Set(['plugin', 'interface']);
@@ -103,18 +81,6 @@ const CATEGORY_NAMES: Record<Exclude<Category, 'plugin'>, TextRef> = {
   runtime: t('categoryRuntime'),
 };
 
-function optionalStrings(record: Record<string, unknown>, keys: string[]): boolean {
-  return keys.every(key => record[key] === undefined || typeof record[key] === 'string');
-}
-
-function validOrigin(origin: unknown): boolean {
-  return origin === 'registry' || (typeof origin === 'string' && Object.hasOwn(ORIGINS, origin));
-}
-
-function validCategory(category: unknown): boolean {
-  return category === 'plugin' || (typeof category === 'string' && Object.hasOwn(CATEGORY_NAMES, category));
-}
-
 /** 「更新所选」与「更新全部」确认时的说明：选了内核或工具链时写明整个应用重启 */
 const updateNote = (targets: readonly { category: Category }[]) =>
   tr(
@@ -122,38 +88,6 @@ const updateNote = (targets: readonly { category: Category }[]) =>
       ? 'marketUpdateCoreNote'
       : 'marketUpdateNote',
   );
-
-/** GET /api/marketplace 的回应；「开始使用」也用它。缺少 provides 时，按没有声明提供服务处理 */
-export function parseMarket(body: unknown): { packages: MarketplacePackage[]; warning?: string; total: number } {
-  if (
-    !isRecord(body) ||
-    !Array.isArray(body.packages) ||
-    !body.packages.every(
-      pkg =>
-        isRecord(pkg) &&
-        typeof pkg.name === 'string' &&
-        typeof pkg.version === 'string' &&
-        typeof pkg.description === 'string' &&
-        typeof pkg.installed === 'boolean' &&
-        typeof pkg.official === 'boolean' &&
-        typeof pkg.updatable === 'boolean' &&
-        validCategory(pkg.category) &&
-        (pkg.origin === undefined || validOrigin(pkg.origin)) &&
-        optionalStrings(pkg, ['displayName', 'author', 'resolved', 'license', 'updated']) &&
-        (pkg.downloads === undefined || typeof pkg.downloads === 'number') &&
-        (pkg.insecure === undefined || typeof pkg.insecure === 'boolean') &&
-        (pkg.links === undefined ||
-          (isRecord(pkg.links) && optionalStrings(pkg.links, ['homepage', 'repository', 'npm']))),
-    )
-  ) {
-    throw new Error(tr('marketMalformed'));
-  }
-  return {
-    packages: body.packages.map(pkg => ({ ...pkg, provides: strings(pkg.provides) })) as MarketplacePackage[],
-    warning: typeof body.warning === 'string' ? body.warning : undefined,
-    total: typeof body.total === 'number' ? body.total : body.packages.length,
-  };
-}
 
 /**
  * 本地已装的系统组件，最新版与可更新按所选渠道取（fresh 时与市场检索一样不用服务端的缓存），并进检索结果（检索已有的不再加）；
@@ -165,26 +99,10 @@ async function systemComponents(
   fresh: boolean,
 ): Promise<{ packages: MarketItem[]; warning?: string }> {
   try {
-    const body = await getJson(
+    const { components, warning } = await getJson<'GET /api/system-components'>(
       `/api/system-components?${new URLSearchParams({ channel, ...(fresh ? { fresh: '1' } : {}) })}`,
       signal,
     );
-    if (
-      !isRecord(body) ||
-      !Array.isArray(body.components) ||
-      !body.components.every(
-        component =>
-          isRecord(component) &&
-          typeof component.name === 'string' &&
-          typeof component.updatable === 'boolean' &&
-          validOrigin(component.origin) &&
-          typeof component.kind === 'string' &&
-          Object.hasOwn(CATEGORY_NAMES, component.kind) &&
-          optionalStrings(component, ['version', 'latest', 'description']),
-      )
-    )
-      throw new Error(tr('marketMalformed'));
-    const components = body.components as SystemComponent[];
     return {
       packages: components.map(component => ({
         name: component.name,
@@ -198,7 +116,7 @@ async function systemComponents(
         category: component.kind,
         provides: [],
       })),
-      warning: typeof body.warning === 'string' ? body.warning : undefined,
+      warning,
     };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -217,14 +135,14 @@ async function loadMarket(
   fresh: boolean,
 ) {
   const [market, system] = await Promise.all([
-    getJson(
+    getJson<'GET /api/marketplace'>(
       `/api/marketplace?${new URLSearchParams({ q: query, channel, ...(page !== undefined && { page: String(page) }), kind, status, ...(publisher === 'all' ? {} : { publisher }), ...(fresh ? { fresh: '1' } : {}) })}`,
       signal,
-    ).then(parseMarket),
+    ),
     page === undefined ? systemComponents(signal, channel, fresh) : undefined,
   ]);
   const warnings = [market.warning, system?.warning].filter((text): text is string => text !== undefined);
-  if (!system) return { packages: market.packages, warnings, total: market.total };
+  if (!system) return { packages: market.packages, warnings, total: market.total ?? market.packages.length };
 
   const listed = new Set(market.packages.map(pkg => pkg.name));
   const terms = lower(query.trim()).split(/\s+/).filter(Boolean);
@@ -338,7 +256,7 @@ export function Market() {
       reply => {
         setUninstalling(undefined);
         reload();
-        toast({ kind: 'success', text: messageOf(reply) ?? tr('uninstalled', { name }) });
+        toast({ kind: 'success', text: reply.message });
       },
       packageManager,
     );
@@ -356,18 +274,17 @@ export function Market() {
     setUpdating(true);
     setUpdate(undefined);
     try {
-      const reply = await postJson('/api/marketplace/update', {
+      const {
+        ok,
+        message,
+        conflicts = [],
+        restarting,
+      } = await postJson<'POST /api/marketplace/update'>('/api/marketplace/update', {
         channel,
         targets: targets.map(({ name, version }) => ({ name, version })),
       });
-      const body = isRecord(reply) ? reply : {};
-      const ok = body.ok === true;
-      report({
-        ok,
-        message: typeof body.message === 'string' ? body.message : tr(ok ? 'updateSubmitted' : 'updateFailed'),
-        conflicts: strings(body.conflicts),
-      });
-      if (body.restarting === true) waitForRestart();
+      report({ ok, message, conflicts });
+      if (restarting) waitForRestart();
       else if (ok) reload();
     } catch (err) {
       report({ ok: false, message: (err as Error).message, conflicts: [] });
@@ -388,8 +305,9 @@ export function Market() {
     setAllPreview({});
     void (async () => {
       try {
-        const targets = parseAllUpdates(
-          await getJson(`/api/marketplace/updates?${new URLSearchParams({ channel })}`, controller.signal),
+        const { targets } = await getJson<'GET /api/marketplace/updates'>(
+          `/api/marketplace/updates?${new URLSearchParams({ channel })}`,
+          controller.signal,
         );
         if (!controller.signal.aborted) setAllPreview({ targets });
       } catch (error) {

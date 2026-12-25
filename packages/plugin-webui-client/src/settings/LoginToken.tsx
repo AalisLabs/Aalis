@@ -11,7 +11,7 @@ import { FetchError } from '../components/FetchError';
 import { IconButton } from '../components/IconButton';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
-import { isRecord, postJson, useJson } from '../rest';
+import { postJson, useJson } from '../rest';
 import './LoginToken.css';
 
 // 设置「系统」里的登录口令：看（默认遮着）、复制、带口令的登录链接的二维码、换新与改成固定。换了之后服务端已把旧口令作废、
@@ -24,22 +24,10 @@ const MODES = {
   fixed: 'tokenModeFixed',
 } as const satisfies Record<TokenResponse['mode'], unknown>;
 
-function parseToken(body: unknown): TokenResponse {
-  if (
-    !isRecord(body) ||
-    typeof body.token !== 'string' ||
-    typeof body.mode !== 'string' ||
-    !Object.hasOwn(MODES, body.mode)
-  ) {
-    throw new Error(tr('tokenMalformed'));
-  }
-  return { token: body.token, mode: body.mode as TokenResponse['mode'] };
-}
-
 export function LoginToken() {
   const host = useHost();
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
-  const { value, error } = useJson('/api/auth/token', parseToken, version);
+  const { value, error } = useJson<'GET /api/auth/token'>('/api/auth/token', version);
   const [shown, setShown] = useState(false);
   const [qr, setQr] = useState(false);
   const [confirming, setConfirming] = useState(false);

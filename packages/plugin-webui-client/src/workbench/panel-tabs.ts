@@ -17,7 +17,7 @@ import { text, tr } from '../language';
 import { pageName, refOf, sameRef, usePages } from '../pages/registry';
 import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
-import { isRecord, useJson } from '../rest';
+import { useJson } from '../rest';
 import { paths } from '../routes';
 import { useShell } from '../shell/Shell';
 import { t } from '../texts';
@@ -105,11 +105,6 @@ function composeTabs(
   return { bar, add };
 }
 
-function parseRefs(body: unknown): PageRef[] {
-  if (!isRecord(body) || !Array.isArray(body.pages)) throw new Error(tr('sessionPanelMalformed'));
-  return body.pages as PageRef[];
-}
-
 export interface SessionTabs {
   bar: PanelTab[];
   add: PanelTab[];
@@ -195,11 +190,14 @@ export function useSessionTabs(sessionId: string, data: HostData): SessionTabs {
     });
   }, [admin, sessionId, sessionPages, pagesPending]);
 
-  const applicable = useJson(`/api/session-pages?${new URLSearchParams({ sessionId })}`, parseRefs, version);
+  const applicable = useJson<'GET /api/session-pages'>(
+    `/api/session-pages?${new URLSearchParams({ sessionId })}`,
+    version,
+  );
   const { bar, add } = composeTabs(
     layout?.panelTabs ?? NEW_RECORD,
     tab => HOST_TABS[tab].available(data),
-    (sessionPages ?? []).filter(page => applicable.value?.some(sameRef(refOf(page)))),
+    (sessionPages ?? []).filter(page => applicable.value?.pages.some(sameRef(refOf(page)))),
   );
 
   const pathOf = (ref: PanelTabRef) =>

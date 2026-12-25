@@ -1,5 +1,5 @@
 import type { ActionView, DeclarativePageView, PageDataByType, PageRow } from '@aalis/api-webui';
-import type { Localized, TextRef } from '@aalis/schema-i18n';
+import type { Localized } from '@aalis/schema-i18n';
 import {
   createContext,
   type ReactNode,
@@ -19,9 +19,8 @@ import { useConnection } from '../connection';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
-import { isRecord, messageOf, pageBase, postJson, useJson } from '../rest';
+import { pageBase, postJson, useJson } from '../rest';
 import { sameValue } from '../settings/field';
-import { t } from '../texts';
 import { ActionForm } from './ActionForm';
 
 // 一个打开着的声明式页面：取数与动作都按它的实例、key 与会话（会话面板）走。整页在手动刷新与每次管理连接建立后重取；
@@ -72,21 +71,8 @@ const enc = encodeURIComponent;
 /** 界面拿到的各种组件的数据 */
 type PageData = Localized<PageDataByType>;
 
-const PARSERS: { [T in keyof PageData]: (body: unknown) => PageData[T] } = {
-  table: body => dataOf(body, Array.isArray, t('shapeRows')) as PageData['table'],
-  info: body => dataOf(body, Array.isArray, t('shapeInfo')) as PageData['info'],
-  markdown: body => dataOf(body, data => typeof data === 'string', t('shapeText')) as string,
-};
-
-function dataOf(body: unknown, test: (data: unknown) => boolean, shape: TextRef): unknown {
-  const data = isRecord(body) ? body.data : undefined;
-  if (!test(data)) throw new Error(tr('pageDataShape', { shape }));
-  return data;
-}
-
 /** 一个组件的数据：详情里的组件带上选中的 rowKey */
 export function usePageData<T extends keyof PageData>(
-  type: T,
   componentId: string,
   rowKey?: string,
 ): { value?: PageData[T]; error?: Error; retry(): void } {
@@ -110,8 +96,8 @@ export function usePageData<T extends keyof PageData>(
   if (rowKey !== undefined) query.set('rowKey', rowKey);
   const search = query.toString();
   const path = `${pageBase(page)}/data/${enc(componentId)}${search ? `?${search}` : ''}`;
-  const result = useJson(path, PARSERS[type], `${version}:${own}`);
-  return { ...result, retry: invalidate };
+  const { value, error } = useJson<'GET /api/pages/:instance/:pageKey/data/:componentId'>(path, `${version}:${own}`);
+  return { value: value?.data as PageData[T] | undefined, error, retry: invalidate };
 }
 
 /** 弹出的确认框或表单：哪个动作、作用于哪一行 */
@@ -145,7 +131,10 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
       setBusy(current => new Set(current).add(key));
       try {
         const body = { sessionId, rowKey: target?.rowKey, input };
-        const message = messageOf(await postJson(`${pageBase(page)}/actions/${enc(name)}`, body));
+        const { message } = await postJson<'POST /api/pages/:instance/:pageKey/actions/:action'>(
+          `${pageBase(page)}/actions/${enc(name)}`,
+          body,
+        );
         if (message !== undefined) toast({ kind: 'success', text: message });
       } finally {
         setBusy(current => {

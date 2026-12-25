@@ -150,7 +150,7 @@ function MasterDetail({
 const TEXTUAL = new Set([undefined, 'text', 'code', 'time', 'countdown', 'status']);
 
 function TableBlock({ component, target }: { component: Of<'table'>; target?: ActionTarget }) {
-  const { value: rows, error, retry } = usePageData('table', component.id, target?.rowKey);
+  const { value: rows, error, retry } = usePageData<'table'>(component.id, target?.rowKey);
   const selection = useSelection(component.id);
   const { page } = usePageScope();
   if (error) return <Failed label={component.label} error={error} retry={retry} />;
@@ -281,7 +281,7 @@ function RowActions({ entries, target }: { entries: readonly RowAction[]; target
 // ----- 键值、文字与按钮组 -----
 
 function InfoBlock({ component, target }: { component: Of<'info'>; target?: ActionTarget }) {
-  const { value: items, error, retry } = usePageData('info', component.id, target?.rowKey);
+  const { value: items, error, retry } = usePageData<'info'>(component.id, target?.rowKey);
   if (error) return <Failed label={component.label} error={error} retry={retry} />;
   if (!items) return null;
   return (
@@ -299,7 +299,7 @@ function InfoBlock({ component, target }: { component: Of<'info'>; target?: Acti
 }
 
 function MarkdownBlock({ component, target }: { component: Of<'markdown'>; target?: ActionTarget }) {
-  const { value: text, error, retry } = usePageData('markdown', component.id, target?.rowKey);
+  const { value: text, error, retry } = usePageData<'markdown'>(component.id, target?.rowKey);
   if (error) return <Failed label={component.label} error={error} retry={retry} />;
   if (text === undefined) return null;
   return (

@@ -1,6 +1,4 @@
-import type { UnmetService } from '@aalis/api-doctor';
-import type { PluginListItem, PluginListResponse } from '@aalis/api-webui';
-import type { WireConfigSchema } from '@aalis/schema-config';
+import type { PluginListResponse } from '@aalis/api-webui';
 import type { Localized } from '@aalis/schema-i18n';
 import {
   createContext,
@@ -17,157 +15,15 @@ import { FetchError } from '../components/FetchError';
 import { useAdminRefresh, useConnection } from '../connection';
 import { lower } from '../format';
 import { tr } from '../language';
-import { getJson, isRecord, issuesOf, strings } from '../rest';
+import { getJson } from '../rest';
 
 // 插件列表：整页取一份，插件登记表变了（plugins.changed）或每次管理连接建立后重取。插件区、各处的插件显示名、
 // 「没有会话服务」与页面占位的去处都读它；没有装载的插件留下的配置段与没人引用的密钥随它一起取
 
-type PluginState = PluginListItem['state'];
+type PluginList = Localized<PluginListResponse>;
 
-const STATES: ReadonlySet<string> = new Set<PluginState>([
-  'pending',
-  'activating',
-  'active',
-  'deactivating',
-  'disabled',
-  'disposed',
-  'error',
-]);
-
-type SelectionBasis = PluginListItem['serviceSelections'][string]['basis'];
-
-const BASES: ReadonlySet<unknown> = new Set<SelectionBasis>(['plugin', 'global', 'rank']);
-
-/** GET /api/plugins 的一项（一个插件实例）；未启动的原因（缺、在等、待配置）与配置里不合法的值照契约 */
-export type PluginRow = Omit<Localized<PluginListItem>, 'self'> & { self?: boolean };
-
-const isString = (value: unknown): value is string => typeof value === 'string';
-
-const countsOf = (value: unknown): Record<string, number> =>
-  isRecord(value)
-    ? Object.fromEntries(
-        Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
-      )
-    : {};
-
-const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
-
-/** 根的字段按种类核；服务端比客户端新时的根这里不认识，只核有种类，写兜底的说明（见 status.ts 的 rootText） */
-function rootOk(root: Record<string, unknown>): boolean {
-  switch (root.kind) {
-    case 'error':
-      return isString(root.instance) && (root.error === undefined || isString(root.error));
-    case 'disabled':
-    case 'starting':
-      return isString(root.instance);
-    case 'withdrawn':
-      return isString(root.instance) && isString(root.service);
-    case 'unprovided':
-      return isString(root.service);
-    case 'cycle':
-      return Array.isArray(root.instances) && root.instances.every(isString);
-    default:
-      return isString(root.kind);
-  }
-}
-
-/**
- * 缺与在等的各条，插件列表与「需要处理」的插件项共用：形状不对时没有（插件列表整张不认，「需要处理」只丢这一项），
- * 免得画出半截的链；没给时是空的
- */
-export function unmetOf(value: unknown): Localized<UnmetService>[] | undefined {
-  if (value === undefined) return [];
-  const ok =
-    Array.isArray(value) &&
-    value.every(
-      item =>
-        isRecord(item) &&
-        isString(item.service) &&
-        Array.isArray(item.chain) &&
-        item.chain.every(isString) &&
-        isRecord(item.root) &&
-        rootOk(item.root),
-    );
-  return ok ? (value as Localized<UnmetService>[]) : undefined;
-}
-
-function parseRow(row: unknown): PluginRow {
-  if (!isRecord(row) || typeof row.name !== 'string' || typeof row.instanceId !== 'string') {
-    throw new Error(tr('pluginRowMalformed'));
-  }
-  if (typeof row.state !== 'string' || !STATES.has(row.state)) {
-    throw new Error(tr('pluginStateUnknown', { instance: row.instanceId }));
-  }
-  const lacking = unmetOf(row.lacking);
-  const waiting = unmetOf(row.waiting);
-  if (!lacking || !waiting) throw new Error(tr('pluginUnmetUnknown', { instance: row.instanceId }));
-  const extended = isRecord(row.extends) ? row.extends : undefined;
-  return {
-    name: row.name,
-    instanceId: row.instanceId,
-    displayName: text(row.displayName),
-    version: text(row.version),
-    subsystem: text(row.subsystem),
-    state: row.state as PluginState,
-    waitingFor: strings(row.waitingFor),
-    error: text(row.error),
-    self: row.self === true,
-    reusable: row.reusable === true,
-    declaredProvides: Array.isArray(row.declaredProvides) ? row.declaredProvides.filter(isString) : undefined,
-    providing: countsOf(row.providing),
-    requiredServices: strings(row.requiredServices),
-    optionalServices: strings(row.optionalServices),
-    servicePreferences: isRecord(row.servicePreferences)
-      ? Object.fromEntries(
-          Object.entries(row.servicePreferences).filter((entry): entry is [string, string] => isString(entry[1])),
-        )
-      : {},
-    serviceSelections: isRecord(row.serviceSelections)
-      ? Object.fromEntries(
-          Object.entries(row.serviceSelections).flatMap(([name, value]) =>
-            isRecord(value) && isString(value.contextId) && BASES.has(value.basis)
-              ? [[name, { contextId: value.contextId, basis: value.basis as SelectionBasis }]]
-              : [],
-          ),
-        )
-      : {},
-    lacking,
-    waiting,
-    unconfigured: strings(row.unconfigured),
-    invalid: issuesOf(row.invalid),
-    tools: strings(row.tools),
-    commands: strings(row.commands),
-    extends: extended && { events: strings(extended.events), hooks: strings(extended.hooks) },
-    configSection: row.configSection === true,
-    config: isRecord(row.config) ? row.config : {},
-    configSchema: isRecord(row.configSchema) ? (row.configSchema as Localized<WireConfigSchema>) : undefined,
-    defaultConfig: isRecord(row.defaultConfig) ? row.defaultConfig : {},
-  };
-}
-
-/** 没有装载的插件留下的配置段：实例 id 与文档形态的配置 */
-type Leftover = PluginListResponse['leftovers'][number];
-
-const isLeftover = (item: unknown): item is Leftover =>
-  isRecord(item) && typeof item.instanceId === 'string' && isRecord(item.config);
-
-interface PluginList {
-  plugins: PluginRow[];
-  leftovers: Leftover[];
-  unreferencedSecrets: string[];
-  secretRefCounts: Record<string, number>;
-}
-
-/** 留下的段与没人引用的密钥形状不对的项丢掉 */
-function parse(body: unknown): PluginList {
-  if (!isRecord(body) || !Array.isArray(body.plugins)) throw new Error(tr('pluginsMalformed'));
-  return {
-    plugins: body.plugins.map(parseRow),
-    leftovers: Array.isArray(body.leftovers) ? body.leftovers.filter(isLeftover) : [],
-    unreferencedSecrets: strings(body.unreferencedSecrets),
-    secretRefCounts: countsOf(body.secretRefCounts),
-  };
-}
+/** GET /api/plugins 的一项（一个插件实例） */
+export type PluginRow = PluginList['plugins'][number];
 
 export type UpdateResult = { ok: boolean; message: string; conflicts: string[] };
 
@@ -188,7 +44,7 @@ interface Plugins {
   /** 没取到之前为 undefined；重取失败时留着上一次的 */
   plugins?: readonly PluginRow[];
   /** 没有装载的插件留下的配置段；没取到之前为空，下两项同 */
-  leftovers: readonly Leftover[];
+  leftovers: PluginList['leftovers'];
   /** 密钥存储里没人引用的键 */
   unreferencedSecrets: readonly string[];
   /** 配置文档里每个密钥键被引用的处数 */
@@ -227,7 +83,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     const settled = (async () => {
       try {
-        const fetched = parse(await getJson('/api/plugins', controller.signal));
+        const fetched = await getJson<'GET /api/plugins'>('/api/plugins', controller.signal);
         if (!controller.signal.aborted) {
           setState(fetched);
           if (withOptions) refreshOptions();
@@ -313,7 +169,7 @@ export function usePackageManager(): string | undefined {
 }
 
 /** 插件实例的显示名：显示名，没有时是包名 */
-export const labelOf = (row: Pick<PluginRow, 'name' | 'displayName'>): string => row.displayName ?? row.name;
+export const labelOf = (row: Pick<PluginRow, 'name' | 'displayName'>): string => row.displayName || row.name;
 
 /**
  * 按名字找插件实例（全局搜索与插件树共用）：显示名或实例 id 里有 needle（去掉首尾空白、过了 lower 的搜索词）。实例 id 是

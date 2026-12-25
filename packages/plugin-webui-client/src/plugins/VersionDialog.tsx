@@ -7,14 +7,14 @@ import { Dialog } from '../components/Dialog';
 import { Select } from '../components/Select';
 import { fullTime, partsText } from '../format';
 import { text, tr } from '../language';
-import { getJson, isRecord } from '../rest';
+import { getJson } from '../rest';
 import { t } from '../texts';
 
-type Versions = WebuiRestResponse<'GET /api/marketplace/versions'>;
-type VersionRow = Extract<Versions, { versions: unknown }>['versions'][number];
-type Details = Extract<Versions, { version: string }>;
-type VersionDetails = Omit<Details, 'version' | 'service'> & { service?: Partial<Details['service']> };
-
+/** 给了 version 时回那一版的详情，没给时回版本表 */
+type Reply = WebuiRestResponse<'GET /api/marketplace/versions'>;
+type Versions = Extract<Reply, { versions: unknown }>;
+type VersionRow = Versions['versions'][number];
+type Details = Extract<Reply, { version: string }>;
 /** 版本下拉里每一版后面写的成熟度 */
 const MATURITY: Record<VersionRow['maturity'], TextRef> = {
   stable: t('marketMaturityStable'),
@@ -23,28 +23,6 @@ const MATURITY: Record<VersionRow['maturity'], TextRef> = {
   alpha: t('marketMaturityAlpha'),
   other: t('marketMaturityOther'),
 };
-
-function stringMap(value: unknown): value is Record<string, string> {
-  return isRecord(value) && Object.values(value).every(item => typeof item === 'string');
-}
-
-function readDetails(body: unknown, version: string): VersionDetails {
-  if (
-    !isRecord(body) ||
-    body.version !== version ||
-    (body.publishedAt !== undefined && typeof body.publishedAt !== 'string') ||
-    !stringMap(body.dependencies) ||
-    !stringMap(body.peerDependencies) ||
-    !stringMap(body.optionalDependencies) ||
-    (body.service !== undefined &&
-      (!isRecord(body.service) ||
-        ![body.service.required, body.service.provides, body.service.optional].every(
-          value => value === undefined || (Array.isArray(value) && value.every(item => typeof item === 'string')),
-        )))
-  )
-    throw new Error(tr('marketMalformed'));
-  return body as unknown as VersionDetails;
-}
 
 function DetailList({ label, items }: { label: string; items: Record<string, string> | string[] }) {
   const entries = Array.isArray(items) ? items.map(item => [item, ''] as const) : Object.entries(items);
@@ -84,7 +62,7 @@ export function VersionDialog({
   const [chosen, setChosen] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [details, setDetails] = useState<VersionDetails>();
+  const [details, setDetails] = useState<Details>();
   const [detailsError, setDetailsError] = useState('');
   const [detailsLoading, setDetailsLoading] = useState(false);
   useEffect(() => {
@@ -95,20 +73,14 @@ export function VersionDialog({
     setInstalledVersion('');
     setError('');
     setLoading(true);
-    getJson(`/api/marketplace/versions?${new URLSearchParams({ name: pkg.name, channel })}`, controller.signal)
+    getJson<'GET /api/marketplace/versions'>(
+      `/api/marketplace/versions?${new URLSearchParams({ name: pkg.name, channel })}`,
+      controller.signal,
+    )
       .then(body => {
         if (controller.signal.aborted) return;
-        if (!isRecord(body) || !Array.isArray(body.versions)) throw new Error(tr('marketMalformed'));
-        const rows = body.versions.filter(
-          (row): row is VersionRow =>
-            isRecord(row) &&
-            typeof row.version === 'string' &&
-            typeof row.maturity === 'string' &&
-            Object.hasOwn(MATURITY, row.maturity) &&
-            typeof row.upgradable === 'boolean',
-        );
+        const { versions: rows, installed = '' } = body as Versions;
         setVersions(rows);
-        const installed = typeof body.installed === 'string' ? body.installed : '';
         setInstalledVersion(installed);
         setChosen(
           rows.find(row => row.version === installed)?.version ??
@@ -133,9 +105,12 @@ export function VersionDialog({
     setDetails(undefined);
     setDetailsError('');
     setDetailsLoading(true);
-    getJson(`/api/marketplace/versions?${new URLSearchParams({ name: pkg.name, version: chosen })}`, controller.signal)
+    getJson<'GET /api/marketplace/versions'>(
+      `/api/marketplace/versions?${new URLSearchParams({ name: pkg.name, version: chosen })}`,
+      controller.signal,
+    )
       .then(body => {
-        if (!controller.signal.aborted) setDetails(readDetails(body, chosen));
+        if (!controller.signal.aborted) setDetails(body as Details);
       })
       .catch(err => {
         if (!controller.signal.aborted) setDetailsError((err as Error).message);

@@ -967,6 +967,17 @@
 - @aalis/core（破坏性）：配置文档里的 `servicePreferences`、`pluginServicePreferences` 写错形状时报错点名，与 `plugins`、`disabledPlugins` 同一处置：整段或某个插件的那一段不是映射（写成了列表或单独一个值），或哪一项的值不是字符串，启动时报错、不启动；运行中手改成这样的，这次改动搁置、文件不动。此前照常启动、把写错的部分当成没写，下一次保存就从文件里抹掉。留空的段照旧当作没有偏好。
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
+本文件只记录**破坏性变更与看得到的行为变化**，写改了什么，不写旧项目的升级步骤。逐包的完整改动见 git 历史。
+
+版本号语义：core 在 1.0 之前，次版本（`0.x.0`）可含破坏性变更并在此列出；
+补丁版本（`0.x.y`）只做修复与加法。1.0 之后按标准 semver，稳定性条款见
+[`docs/design/kernel-contract.md`](docs/design/kernel-contract.md)。
+
+---
+
+## 未发布
+
+- @aalis/plugin-webui-client：界面画不出来时整页写「这一页出错了」、原因与「刷新」，原先是一张空白页。管理面的回应按路由表的类型直接用，形状由服务端照同一份类型保证，网页不再逐字段核。
 - @aalis/plugin-webui-client：设置的「外观」里可以选一张图当壁纸，铺在会话与新会话页的文字后面，上面盖一层主题的底色，两侧盖得更厚，显露程度分淡、适中、明显三档。与主题分开，换主题时图不变；图存在本浏览器里，别的设备上另选。
 - @aalis/plugin-webui-client：会话列表里工作区组与房间组的开合记在本浏览器，刷新页面、离开会话区再回来都照上次的；原先每次回到默认（工作区展开、房间折叠）。
 - @aalis/plugin-webui-client：回滚按钮出现时，这一轮的文字不再变窄，提问的位置也不动：每一段第一行的右端一直给按钮留着位置，按钮比这一行高时也不把它撑高，提问后面的回复占满对话的整个宽度（没有提问的一段，如房间里她的回复，整段都留）；原先按钮一出现，整轮的文字窄一列、重新折行。引用块与前后段落隔开同样的距离，原先紧贴上面一段（列表项里的引用照旧不隔）。表格里的数字与词不从中间折开（日期在连字符处照旧可以折），放不下时表格在自己的框里横向滚动，路径、哈希这类连着二十多个字符的长串照旧折在格子里，字多的格子每行至少留得下六个字，不被旁边几列压窄；原先手机上「26%」拆成两行。

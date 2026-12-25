@@ -19,7 +19,7 @@ import type { Localized } from '@aalis/schema-i18n';
 import { language, tr } from '../language';
 import type { AdminClient } from '../protocol/admin-client';
 import { ConnectionLostError, INVALID_PARAMS, RequestError, type SessionClient } from '../protocol/session-client';
-import { getJson, isRecord, messageOf, pageBase, postJson, RestError } from '../rest';
+import { getJson, pageBase, postJson, RestError } from '../rest';
 
 // 插件前端的消息通道，宿主一侧。先在窗口上等框架的 hello，核过来源窗口、nonce 与主版本，交给框架一个专用端口，
 // 之后只走这个端口。框架发来的每条消息先过 api-webui 的校验函数；实例、页面与会话面板的会话一律取挂载时的值；
@@ -224,9 +224,7 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
     if (input !== undefined) query.set('input', input);
     const search = query.toString();
     const path = `${base}/data/${enc(source)}${search ? `?${search}` : ''}`;
-    const body = await rest(() => getJson(path, closed.signal));
-    if (!isRecord(body) || !('data' in body)) throw new Error('取回的数据不是 { data } 的形状');
-    return body.data;
+    return (await rest(() => getJson<'GET /api/pages/:instance/:pageKey/data/:componentId'>(path, closed.signal))).data;
   }
 
   async function action(name: string, json?: string): Promise<string | null> {
@@ -237,8 +235,12 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
     const confirmed = declared.effect === 'destructive';
     if (confirmed) await throughDialog({ kind: 'action', action: declared, input });
     try {
-      const reply = await rest(() => postJson(`${base}/actions/${enc(name)}`, { sessionId, input }));
-      const message = messageOf(reply) ?? null;
+      const { message = null } = await rest(() =>
+        postJson<'POST /api/pages/:instance/:pageKey/actions/:action'>(`${base}/actions/${enc(name)}`, {
+          sessionId,
+          input,
+        }),
+      );
       if (confirmed && message !== null) host.report('success', message);
       return message;
     } catch (err) {

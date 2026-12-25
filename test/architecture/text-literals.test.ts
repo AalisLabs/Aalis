@@ -73,11 +73,6 @@ const POSITION_ALLOWLIST: readonly (Position & { reason: string })[] = [
   },
   {
     file: 'packages/plugin-webui-client/src/frame/channel.ts',
-    literal: "'取回的数据不是 { data } 的形状'",
-    reason: '协议诊断：服务端的回应与契约不符，只在宿主一方的代码写错时出现，同 frame 校验句不翻',
-  },
-  {
-    file: 'packages/plugin-webui-client/src/frame/channel.ts',
     literal: `\`这一页没有动作 \${name}\``,
     reason: '协议诊断：插件前端调了这一页没声明的动作，只在它的代码写错时出现，同 frame 校验句不翻',
   },

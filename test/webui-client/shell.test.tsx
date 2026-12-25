@@ -197,6 +197,15 @@ describe('布局与层级', () => {
     expect(seen).toHaveBeenCalledTimes(1);
   });
 
+  it('渲染时抛的错没有别处接：写「这一页出错了」、原因与刷新，不留一张空白页', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => quiet.mockRestore());
+    app = await renderApp('/health', handlers, { '/api/platforms': { platforms: [{}] } });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/^这一页出错了.+刷新$/);
+    expect(within(alert).getByRole('button', { name: '刷新' })).toBeTruthy();
+  });
+
   it('桌面上 /new 重定向到首页；认不出的地址回首页', async () => {
     stubViewport(1440);
     app = await renderApp('/new', handlers);

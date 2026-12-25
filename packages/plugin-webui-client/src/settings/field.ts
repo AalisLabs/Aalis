@@ -1,10 +1,11 @@
 import type { SettingRow } from '@aalis/api-session-protocol';
+import type { WebuiRestResponse } from '@aalis/api-webui';
 import { isSessionField, readFieldValue, type WireSchemaField } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { listText } from '../format';
 import { groupBy } from '../group-by';
 import { tr } from '../language';
-import { isRecord, strings } from '../rest';
+import { isRecord } from '../rest';
 
 // 设置项、插件配置与页面动作输入的字段（schema-config 的词汇）：取值写成一句、选项的键、作者默认的说法，以及可选项接口回应的
 // 解析。前端不认识任何设置键，只按字段类型与声明渲染；模型字段（llm-ref）的取值是 { provider, model }，可选项来自模型服务
@@ -140,57 +141,27 @@ export function qualifyOptions<T extends { label: string }>(items: T[], key: key
 
 /**
  * 可选项接口（/api/models/:service）的回应：模型服务给 providers（每个模型带提供它的插件实例 id，即 contextId，与它的能力），分组等给 details
- * （标了 default 的是没设时生效的那一项，标了 all 的代表其余全部，带成员的另有 members），其余给 models 的名字列表
+ * （标了 default 的是没设时生效的那一项，标了 all 的代表其余全部，带成员的另有 members），其余给 models 的名字列表。
+ * names 是本次选项以外的取值的名字，只用于显示
  */
-export function parseOptions(models: boolean, body: unknown): { options: Option[]; names: Option[] } {
-  if (!isRecord(body)) throw new Error(tr('optionsMalformed'));
-  const list = (key: string) => (Array.isArray(body[key]) ? (body[key] as unknown[]).filter(isRecord) : undefined);
-  if (models) {
-    const entries = (list('providers') ?? []).flatMap(entry => {
-      const model = modelOf({ provider: entry.contextId, model: entry.model });
-      const capabilities = strings(entry.capabilities);
-      return model
-        ? [{ ...model, label: typeof entry.provider === 'string' ? entry.provider : model.provider, capabilities }]
-        : [];
-    });
-    const byModel = groupBy(entries, entry => entry.model);
-    const options = entries.map(({ provider, model, label, capabilities }) => ({
-      key: modelKey(provider, model),
-      label: byModel.get(model)!.length > 1 ? tr('modelWithProvider', { model, provider: label }) : model,
-      value: { provider, model },
+export function optionsOf(body: WebuiRestResponse<'GET /api/models/:service'>): { options: Option[]; names: Option[] } {
+  if ('providers' in body) {
+    const byModel = groupBy(body.providers, entry => entry.model);
+    const options = body.providers.map(({ model, provider, contextId, capabilities }) => ({
+      key: modelKey(contextId, model),
+      label: byModel.get(model)!.length > 1 ? tr('modelWithProvider', { model, provider }) : model,
+      value: { provider: contextId, model },
       capabilities,
     }));
     return { options: qualifyOptions(options, 'key', option => option.value.provider), names: [] };
   }
-  const details = list('details');
-  const options: Option[] = details
-    ? details.flatMap(entry => {
-        if (typeof entry.value !== 'string') return [];
-        // 成员的名字：字符串的项，重名的只留一个（界面按名字列出）
-        const members = [...new Set(strings(entry.members))];
-        const { group } = entry;
-        return [
-          {
-            key: entry.value,
-            label: typeof entry.label === 'string' ? entry.label : entry.value,
-            value: entry.value,
-            ...(entry.default === true ? { isDefault: true } : {}),
-            ...(entry.all === true ? { all: true } : {}),
-            ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
-            ...(members.length > 0 ? { members } : {}),
-            ...(isRecord(group) && typeof group.id === 'string' && typeof group.label === 'string'
-              ? { group: { id: group.id, label: group.label } }
-              : {}),
-          },
-        ];
-      })
-    : strings(body.models).map(name => ({ key: name, label: name, value: name }));
-  // labels 给出本次选项以外的取值名称，只用于显示。
-  const labels = isRecord(body.labels) ? body.labels : {};
-  const names = Object.entries(labels).flatMap(([value, label]) =>
-    typeof label === 'string' ? [{ key: value, label, value }] : [],
-  );
-  return { options, names };
+  const named = (value: string, label = value) => ({ key: value, label, value });
+  return {
+    options: body.details
+      ? body.details.map(({ default: isDefault, ...detail }) => ({ ...detail, key: detail.value, isDefault }))
+      : body.models.map(name => named(name)),
+    names: Object.entries(body.labels ?? {}).map(([value, label]) => named(value, label)),
+  };
 }
 
 /** 两个取值一样没有：值为 undefined 的键当作没有（JSON 丢掉它们） */

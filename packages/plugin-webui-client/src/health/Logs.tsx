@@ -14,7 +14,7 @@ import { compareText, fullTime, logTime } from '../format';
 import { text, tr } from '../language';
 import { withInstance } from '../pages/registry';
 import { labelOf, usePlugins, useProvider } from '../plugins/list';
-import { getJson, isRecord } from '../rest';
+import { getJson } from '../rest';
 import { logFilterFrom, logQuery, paths } from '../routes';
 import { t } from '../texts';
 
@@ -51,22 +51,6 @@ function mergeLogs(older: LogEntry[], newer: LogEntry[]) {
 function appendLog(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   if (entry.seq <= (entries.at(-1)?.seq ?? Number.NEGATIVE_INFINITY)) return entries;
   return mergeLogs(entries, [entry]);
-}
-
-function parseEntries(body: unknown): LogEntry[] {
-  const valid =
-    Array.isArray(body) &&
-    body.every(
-      entry =>
-        isRecord(entry) &&
-        typeof entry.seq === 'number' &&
-        typeof entry.timestamp === 'string' &&
-        Object.hasOwn(LEVELS, String(entry.level)) &&
-        typeof entry.scope === 'string' &&
-        typeof entry.message === 'string',
-    );
-  if (!valid) throw new Error(tr('logsMalformed'));
-  return body as LogEntry[];
 }
 
 /** 取历史的地址：给了 before 时往前翻 */
@@ -116,21 +100,19 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
         });
     });
     admin.send({ type: 'log.subscribe', filter });
-    getJson(historyPath(query), controller.signal)
-      .then(parseEntries)
-      .then(
-        tail => {
-          if (controller.signal.aborted) return;
-          const last = tail.at(-1)?.seq ?? Number.NEGATIVE_INFINITY;
-          const live = early!.filter(entry => entry.seq > last);
-          early = undefined;
-          setState({ query, loaded: { entries: mergeLogs(tail, live), more: tail.length === PAGE } });
-        },
-        (error: Error) => {
-          early = undefined;
-          if (!controller.signal.aborted) setState({ query, error });
-        },
-      );
+    getJson<'GET /api/logs/tail'>(historyPath(query), controller.signal).then(
+      tail => {
+        if (controller.signal.aborted) return;
+        const last = tail.at(-1)?.seq ?? Number.NEGATIVE_INFINITY;
+        const live = early!.filter(entry => entry.seq > last);
+        early = undefined;
+        setState({ query, loaded: { entries: mergeLogs(tail, live), more: tail.length === PAGE } });
+      },
+      (error: Error) => {
+        early = undefined;
+        if (!controller.signal.aborted) setState({ query, error });
+      },
+    );
     return () => {
       off();
       controller.abort();
@@ -146,8 +128,7 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
     const controller = new AbortController();
     older.current = controller;
     setBusy(true);
-    getJson(historyPath(query, first), controller.signal)
-      .then(parseEntries)
+    getJson<'GET /api/logs/range'>(historyPath(query, first), controller.signal)
       .then(
         earlier =>
           setState(last => {
