@@ -403,7 +403,14 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     files,
     storedRuns: () => String(files.get('pluginData:/subagent/workflow-runs.json')),
     usage: (sessionId: string, inputTokens: number, outputTokens = 0) =>
-      started.host.events.use.emit('llm:usage', { provider: 'p', model: 'm', sessionId, inputTokens, outputTokens }),
+      started.host.events.use.emit('llm:usage', {
+        provider: 'p',
+        model: 'm',
+        sessionId,
+        startedAt: 0,
+        inputTokens,
+        outputTokens,
+      }),
     executed,
   };
 }

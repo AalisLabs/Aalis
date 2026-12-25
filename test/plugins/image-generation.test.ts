@@ -539,7 +539,14 @@ it('没有进程服务：从零画照样画得了', async () => {
 
 describe('花了多少看得到', () => {
   it('服务报了用量：发一条 llm:usage，日志写明改图还是从零画、给了几张、多少 token、存到哪', async () => {
-    const { call, usages, logs } = await setup();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const sentAt = Date.now();
+    const { call, usages, logs } = await setup({
+      reply: () => {
+        vi.setSystemTime(sentAt + 40_000);
+        return drawn();
+      },
+    });
     const { ref } = await call({ prompt: '换背景', images: [at(GROUP, 'png'), at(GROUP, 'jpeg')] });
     expect(usages).toEqual([
       {
@@ -547,6 +554,7 @@ describe('花了多少看得到', () => {
         model: 'gpt-image-2.6-flare',
         sessionId: GROUP,
         purpose: '生成图片',
+        startedAt: sentAt,
         inputTokens: 812,
         outputTokens: 563,
       },

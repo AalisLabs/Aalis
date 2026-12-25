@@ -726,7 +726,14 @@ describe('摘要里的子树字段', () => {
     const c = await connect(w.server());
     await c.call('sessions/watch', {});
     const usage = (sessionId: string, inputTokens: number, outputTokens: number) =>
-      w.host.events.use.emit('llm:usage', { provider: 'zz', model: 'zz', sessionId, inputTokens, outputTokens });
+      w.host.events.use.emit('llm:usage', {
+        provider: 'zz',
+        model: 'zz',
+        sessionId,
+        startedAt: 0,
+        inputTokens,
+        outputTokens,
+      });
 
     await usage(C, 100, 10);
     await usage(G, 5, 1);

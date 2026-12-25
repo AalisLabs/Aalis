@@ -232,6 +232,8 @@ export interface LLMUsageEvent {
   caller?: string;
   sessionId?: string;
   purpose?: string;
+  /** 调用发出的毫秒时刻；事件在调用结束时发。重发与重发前的等待都在这两个时刻之间，各次尝试写同一个 */
+  startedAt: number;
   inputTokens: number;
   cachedTokens?: number;
   outputTokens: number;
@@ -300,7 +302,7 @@ export function tokenUsage(
  * 逐次各发一条、记在那次的模型下，没有时发一条。
  */
 export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel {
-  const report = (request: ChatModelRequest, usage: ChatResponse['usage']) => {
+  const report = (request: ChatModelRequest, startedAt: number, usage: ChatResponse['usage']) => {
     if (!usage) return;
     for (const each of usage.attempts ?? [{ ...usage, model: model.id }]) {
       void events.emit('llm:usage', {
@@ -309,6 +311,7 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
         caller: request.caller,
         sessionId: request.sessionId,
         purpose: request.purpose,
+        startedAt,
         inputTokens: each.promptTokens,
         ...(each.cachedPromptTokens !== undefined ? { cachedTokens: each.cachedPromptTokens } : {}),
         outputTokens: each.completionTokens,
@@ -318,22 +321,24 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
   const { chatStream } = model;
   return withCalls(model, {
     async chat(request) {
+      const startedAt = Date.now();
       let response: ChatResponse;
       try {
         response = await model.chat(request);
       } catch (err) {
         const hasUsage = err instanceof ChatFailureWithUsage;
-        if (hasUsage) report(request, err.usage);
+        if (hasUsage) report(request, startedAt, err.usage);
         request.signal?.throwIfAborted();
         throw hasUsage ? err.cause : err;
       }
-      report(request, response.usage);
+      report(request, startedAt, response.usage);
       request.signal?.throwIfAborted();
       return response;
     },
     chatStream:
       chatStream &&
       async function* (request) {
+        const startedAt = Date.now();
         // 重试层可能已预读下一块，甚至在交出第一份用量前就被关闭。记账以它读到的为准。
         const stream: AsyncIterable<ChatStreamChunk> & { retryUsage?: Pick<ChatStreamChunk, 'usage'> } =
           chatStream.call(model, request);
@@ -344,7 +349,7 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
             yield chunk;
           }
         } finally {
-          report(request, current.usage);
+          report(request, startedAt, current.usage);
         }
       },
   });

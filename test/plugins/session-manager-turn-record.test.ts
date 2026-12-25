@@ -75,6 +75,7 @@ async function setup(stored?: Record<string, Record<string, unknown>>) {
     host.events.use.emit('llm:usage', {
       provider: '<服务商>',
       model: '<模型>',
+      startedAt: 0,
       inputTokens: 0,
       outputTokens: 0,
       ...fields,

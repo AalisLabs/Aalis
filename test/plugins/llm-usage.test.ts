@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import {
+  ChatFailureWithUsage,
   type ChatModelRequest,
   type ChatResponse,
   type LLMModel,
@@ -8,6 +9,8 @@ import {
   llm,
   metered,
   resolveLLMModel,
+  retrying,
+  TransientError,
 } from '../../packages/api-llm/src/index.js';
 import {
   App,
@@ -34,6 +37,7 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 /** usage 为 null 时服务商不报用量 */
@@ -105,6 +109,7 @@ describe('模型调用的记账', () => {
         caller: 'consumer',
         sessionId: 's1',
         purpose: '摘要',
+        startedAt: expect.any(Number),
         inputTokens: 100,
         cachedTokens: 40,
         outputTokens: 20,
@@ -134,18 +139,91 @@ describe('模型调用的记账', () => {
     await bound.use.chat({ messages: [], purpose: '对话' });
     for await (const _ of bound.use.chatStream?.({ messages: [], purpose: '对话' }) ?? []);
     const recorded = [
-      { provider: 'fake-llm', model: 'm', caller: 'consumer', purpose: '对话', inputTokens: 100, outputTokens: 50 },
+      {
+        provider: 'fake-llm',
+        model: 'm',
+        caller: 'consumer',
+        purpose: '对话',
+        startedAt: expect.any(Number),
+        inputTokens: 100,
+        outputTokens: 50,
+      },
       {
         provider: 'fake-llm',
         model: 'm-backup',
         caller: 'consumer',
         purpose: '对话',
+        startedAt: expect.any(Number),
         inputTokens: 120,
         cachedTokens: 60,
         outputTokens: 30,
       },
     ];
     expect(usages).toEqual([...recorded, ...recorded]);
+  });
+
+  it('startedAt 是调用发出的那一刻：失败重发、等着重发与逐段交出的时间都在它之后，列出的几次尝试写同一个', async () => {
+    vi.useFakeTimers();
+    const attempts = [
+      { model: 'm', promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      { model: 'm-backup', promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+    ];
+    const usage = { promptTokens: 2, completionTokens: 2, totalTokens: 4, attempts };
+    let calls = 0;
+    let failing = false;
+    const takes = async (ms: number) => void (await vi.advanceTimersByTimeAsync(ms));
+    const model: LLMModel = {
+      id: 'm',
+      providerId: 'fake-llm',
+      contextLength: 1000,
+      capabilities: ['chat', 'streaming'],
+      async chat() {
+        await takes(500);
+        if (failing) throw new ChatFailureWithUsage(new Error('应答不合形状'), usage);
+        if (++calls === 1) throw new TransientError({ i18n: 'test', key: 'k', source: '连不上' });
+        return { content: 'ok', usage };
+      },
+      async *chatStream() {
+        await takes(500);
+        yield { contentDelta: 'o' };
+        await takes(500);
+        yield { contentDelta: 'k', done: true, usage };
+      },
+    };
+    const reported: Array<[name: unknown, startedAt: number, endedAt: number]> = [];
+    const bus = {
+      emit: (async (name: string, event: LLMUsageEvent) => {
+        if (name === 'llm:usage') reported.push([event.model, event.startedAt, Date.now()]);
+      }) as never,
+    };
+    const calling = metered(retrying(model, bus), bus);
+
+    const first = Date.now();
+    const answered = calling.chat({ messages: [] });
+    await takes(2_000);
+    await answered;
+    // 第一次 500 毫秒后失败，等 2 秒，第二次又用 500 毫秒
+    expect(reported).toEqual([
+      ['m', first, first + 3_000],
+      ['m-backup', first, first + 3_000],
+    ]);
+
+    reported.length = 0;
+    const second = Date.now();
+    for await (const _ of calling.chatStream?.({ messages: [] }) ?? []) await takes(100);
+    expect(reported.map(([, startedAt, endedAt]) => [startedAt, endedAt > second + 1_000])).toEqual([
+      [second, true],
+      [second, true],
+    ]);
+
+    reported.length = 0;
+    failing = true;
+    const third = Date.now();
+    await expect(calling.chat({ messages: [] })).rejects.toThrow('应答不合形状');
+    expect(reported).toEqual([
+      ['m', third, third + 500],
+      ['m-backup', third, third + 500],
+    ]);
   });
 
   it('经绑定接口拿到的模型字段与其余方法照原样；句柄每次取到的是同一个', async () => {

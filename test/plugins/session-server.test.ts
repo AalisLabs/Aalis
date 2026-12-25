@@ -817,6 +817,7 @@ describe('watch 增量', () => {
       provider: 'zz',
       model: 'zz',
       sessionId: root.id,
+      startedAt: 0,
       inputTokens: 1,
       outputTokens: 2,
     });

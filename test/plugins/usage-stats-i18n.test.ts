@@ -119,6 +119,7 @@ describe('用量统计页按全局层的语言', () => {
     await app.bind({ events }).events.use.emit('llm:usage', {
       provider: '@zz/usage-provider:work',
       model: 'm',
+      startedAt: 0,
       inputTokens: 1,
       outputTokens: 1,
     });

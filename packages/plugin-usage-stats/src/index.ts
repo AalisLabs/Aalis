@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════
-// 用量统计：订阅 api-llm 的 llm:usage，每次模型调用在 data:/usage/llm-calls.jsonl 里追加一行（时刻、服务商、模型、
+// 用量统计：订阅 api-llm 的 llm:usage，每次模型调用在 data:/usage/llm-calls.jsonl 里追加一行（起止时刻、服务商、模型、
 // 调用方、会话、用途与三种 token），启动时读回、按天与模型合计。「用量统计」页按天、按周、按模型列出输入、缓存命中与输出；
 // 配置里填了单价才有费用一列；有服务商的模型实现了余额查询（LLMModel.balance）才有「余额」一页，服务商上下线时随之增减
 // ════════════════════════════════════════════════════════════
@@ -63,9 +63,10 @@ export default definePlugin({
   apply: run,
 });
 
-/** 账本的一行 */
-interface LedgerLine extends LLMUsageEvent {
+/** 账本的一行：at 是调用结束的时刻；早先记的行没有 startedAt */
+interface LedgerLine extends Omit<LLMUsageEvent, 'startedAt'> {
   at: number;
+  startedAt?: number;
 }
 
 /** 一段时间里一个模型的合计；缓存命中只加服务商报了的，一次都没报时为 null */
@@ -94,6 +95,7 @@ function isLedgerLine(value: unknown): value is LedgerLine {
   const line = value as Record<string, unknown>;
   return (
     isCount(line.at) &&
+    (line.startedAt === undefined || isCount(line.startedAt)) &&
     typeof line.provider === 'string' &&
     typeof line.model === 'string' &&
     isCount(line.inputTokens) &&

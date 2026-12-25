@@ -102,6 +102,7 @@ async function start(
       await host.events.use.emit('llm:usage', {
         provider: 'fake-llm',
         model: 'a',
+        startedAt: at.getTime() - 1_500,
         inputTokens: 0,
         outputTokens: 0,
         ...usage,
@@ -175,6 +176,7 @@ describe('plugin-usage-stats', () => {
     ]);
     expect(lines[0]).toEqual({
       at: SEP_28.getTime(),
+      startedAt: SEP_28.getTime() - 1_500,
       provider: 'fake-llm',
       model: 'a',
       caller: '@aalis/plugin-agent',
@@ -186,8 +188,9 @@ describe('plugin-usage-stats', () => {
     });
 
     appendFileSync(ledgerOf(home), '\n不是 JSON\n{"at":1}\n');
+    appendFileSync(ledgerOf(home), `${JSON.stringify({ ...lines[0], startedAt: '九点' })}\n`);
     const second = await start(home);
-    expect(second.warnings).toEqual([expect.stringContaining('2 行')]);
+    expect(second.warnings).toEqual([expect.stringContaining('3 行')]);
     expect((await second.pages.data<TableRow[]>(PAGE, 'days')).map(row => row.day)).toEqual([
       '2026-10-05',
       '2026-10-04',
@@ -204,7 +207,7 @@ describe('plugin-usage-stats', () => {
 
     const second = await start(home, {}, async emit => {
       vi.setSystemTime(OCT_4);
-      await emit({ provider: 'fake-llm', model: 'a', inputTokens: 20, outputTokens: 0 });
+      await emit({ provider: 'fake-llm', model: 'a', startedAt: SEP_28.getTime(), inputTokens: 20, outputTokens: 0 });
       vi.setSystemTime(OCT_5);
     });
     await second.record(OCT_5, { inputTokens: 300 });

@@ -156,6 +156,7 @@ function registerImageGeneration(caps: Caps): void {
           images,
           size: args.size as string | undefined,
         };
+        const startedAt = Date.now();
         const reply = await requestImage(request, cfg, network, signal);
         const { usage } = reply;
         spent = `${images.length > 0 ? `改图（给了 ${images.length} 张）` : '从零画'}，${
@@ -167,6 +168,7 @@ function registerImageGeneration(caps: Caps): void {
             model: cfg.model,
             sessionId: callCtx.sessionId,
             purpose: '生成图片',
+            startedAt,
             inputTokens: usage.promptTokens,
             outputTokens: usage.completionTokens,
           });
