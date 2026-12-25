@@ -11,6 +11,8 @@ while read -r _local_ref _local_oid _remote_ref remote_oid; do
     *[!0]*) git cat-file -e "$remote_oid^{commit}" 2>/dev/null && base="$remote_oid" ;;
   esac
 done
+# 在 git worktree 里推送时，git 会把 GIT_DIR 交给钩子。测试在临时目录里建仓库、提交，带着它就全写进这个仓库
+unset $(git rev-parse --local-env-vars)
 
 if [ -n "$base" ] && git diff --name-only "$base" -- package.json pnpm-lock.yaml 'vitest*.ts' 'tsconfig*.json' \
   test/setup test/helpers test/fixtures test/heavy-tests.ts | grep -q .; then
