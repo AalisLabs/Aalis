@@ -1,7 +1,4 @@
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Network } from '../../packages/api-network/src/index.js';
 import type { PackageManagerService } from '../../packages/api-package-manager/src/index.js';
@@ -85,9 +82,9 @@ function mount(appDir = '/zz-nonexistent-project') {
   };
 }
 
-it('缺少安装集目录时，市场、更新预览和系统组件都回 503', async () => {
+it('缺少安装集目录时，市场与更新预览都回 503', async () => {
   const request = mount('');
-  for (const path of ['/api/marketplace', '/api/marketplace/updates', '/api/system-components']) {
+  for (const path of ['/api/marketplace', '/api/marketplace/updates']) {
     expect((await request(path, {}).reply).status).toBe(503);
   }
 });
@@ -127,27 +124,6 @@ describe('市场替前端做的请求随客户端断开中止', () => {
     hang = () => false;
     await list('/api/marketplace', { q }).reply;
     expect(sent.filter(({ url }) => url.endsWith('/latest'))).toHaveLength(2);
-  });
-
-  it('系统组件查 latest 途中客户端断开：到源的请求随之中止', async () => {
-    // 项目根：根依赖声明一个契约包，node_modules 里是它本地已装的版本
-    const project = mkdtempSync(join(tmpdir(), 'aalis-market-abort-'));
-    try {
-      writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { '@zz/api-b': '^0.1.0' } }));
-      mkdirSync(join(project, 'node_modules', '@zz', 'api-b'), { recursive: true });
-      writeFileSync(
-        join(project, 'node_modules', '@zz', 'api-b', 'package.json'),
-        JSON.stringify({ name: '@zz/api-b', version: '0.1.0', keywords: ['aalis', 'aalis-api'] }),
-      );
-      hang = () => true;
-      const { connection, reply } = mount(project)('/api/system-components', {});
-      await expect.poll(() => sent.map(({ url }) => url)).toEqual([`${SEARCH}/@zz/api-b/latest`]);
-      connection.emit('close');
-      expect(sent[0].signal.aborted).toBe(true);
-      await reply;
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
   });
 
   it('依赖图取 packument 途中客户端断开：到源的请求随之中止', async () => {

@@ -124,7 +124,6 @@ export default defineLocale<Source>()({
   categoryUtil: 'Library',
   categoryCore: 'Core',
   categoryRuntime: 'Toolchain',
-  systemComponentsFailed: 'Couldn’t load the system components: {error}',
   uninstallPackage: 'Uninstall {name}',
   refresh: 'Refresh',
   pageCrashed: 'This page ran into an error',

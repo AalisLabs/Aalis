@@ -1185,9 +1185,18 @@ describe('市场', () => {
       provides: [],
       links: { homepage: 'https://example.invalid/ui' },
     },
-  ];
-  const SYSTEM = [
-    { name: '@aalis/core', version: '0.19.0', latest: '0.20.0', kind: 'core', origin: 'registry', updatable: true },
+    {
+      name: '@aalis/core',
+      description: '',
+      version: '0.20.0',
+      installed: true,
+      resolved: '0.19.0',
+      origin: 'registry',
+      updatable: true,
+      official: true,
+      category: 'core',
+      provides: [],
+    },
   ];
   const GRAPH = {
     upstream: {
@@ -1217,7 +1226,7 @@ describe('市场', () => {
       for (const kind of ['plugin', 'interface', 'all']) {
         for (const status of ['all', 'installed']) {
           for (const fresh of [false, true]) {
-            const path = `/api/marketplace?${new URLSearchParams({ q, channel: 'stable', ...(kind !== 'all' && { page: '1' }), kind, status, ...(fresh ? { fresh: '1' } : {}) })}`;
+            const path = `/api/marketplace?${new URLSearchParams({ q, channel: 'stable', page: '1', kind, status, ...(fresh ? { fresh: '1' } : {}) })}`;
             routes[path] = async () => {
               const response = (typeof source === 'function' ? await source({ method: 'GET' }) : source) as {
                 packages: typeof PACKAGES;
@@ -1241,7 +1250,6 @@ describe('市场', () => {
     const { '/api/marketplace?q=': _legacy, ...other } = extra;
     return pluginRest(undefined, {
       ...routes,
-      '/api/system-components?channel=stable': { components: SYSTEM },
       '/api/marketplace/depgraph?name=%40aalis%2Fplugin-zz-notes&version=0.3.0': GRAPH,
       ...other,
     });
@@ -1251,7 +1259,7 @@ describe('市场', () => {
       .getAllByRole('listitem')
       .map(item => item.querySelector('.market-entry-title span, .market-entry-title a')?.textContent);
 
-  it('默认只列插件；市场按类型、状态与搜索词筛选后并入系统组件；不安全的链接不当链接；服务端的说明写在头部下面', async () => {
+  it('默认只列插件；类型、状态与搜索词交给服务端筛；不安全的链接不当链接；服务端的说明写在头部下面', async () => {
     app = await renderApp('/market', {}, marketRest());
     await screen.findByRole('list', { name: '包' });
     await vi.waitFor(() => expect(entries()).toEqual(['@aalis/plugin-zz-notes']));
@@ -1288,6 +1296,7 @@ describe('市场', () => {
     const packages = [
       { ...PACKAGES[0], displayName: '笔记本' },
       { ...PACKAGES[1], displayName: '另一套界面' },
+      PACKAGES[2],
     ];
     app = await renderApp('/market', {}, marketRest({ '/api/marketplace?q=': { packages } }));
     await screen.findByRole('list', { name: '包' });
@@ -1580,11 +1589,8 @@ describe('市场', () => {
       '/market',
       {},
       marketRest({
-        '/api/system-components?channel=stable': {
-          components: SYSTEM.map(component => ({ ...component, updatable: false })),
-        },
         '/api/marketplace?q=': () => ({
-          packages: updated ? PACKAGES.map(pkg => ({ ...pkg, updatable: false })) : PACKAGES,
+          packages: PACKAGES.slice(0, 2).map(pkg => (updated ? { ...pkg, updatable: false } : pkg)),
         }),
         '/api/marketplace/update': () => {
           updated = true;

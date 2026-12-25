@@ -123,7 +123,6 @@ const SOURCE = {
   categoryUtil: '工具库',
   categoryCore: '内核',
   categoryRuntime: '工具链',
-  systemComponentsFailed: '系统组件没取到：{error}',
   uninstallPackage: '卸载 {name}',
   refresh: '刷新',
   pageCrashed: '这一页出错了',

@@ -2,21 +2,8 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
-import type {
-  DependencyNode,
-  MarketplacePackage,
-  MarketplaceUpdatesResponse,
-  PackageCategory,
-  SystemComponent,
-} from '@aalis/api-webui';
-import {
-  type Logger,
-  liveSeats,
-  type PluginManagerService,
-  type PluginStatusEntry,
-  type ServiceSelection,
-  type Services,
-} from '@aalis/core';
+import type { DependencyNode, MarketplacePackage, MarketplaceUpdatesResponse, PackageCategory } from '@aalis/api-webui';
+import { liveSeats, type Logger, type PluginManagerService, type PluginStatusEntry, type Services, type ServiceSelection } from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import {
   classifyDepSpec,
@@ -123,20 +110,33 @@ interface PluginManifest {
 
 const isOfficial = (name: string) => name.startsWith('@aalis/');
 
-function libraryKind(keywords: readonly string[]) {
+/**
+ * 市场只收录标了五类关键词之一的包，客户端优先于契约、数据规范和工具库；本地装着的另认内核与工具链。`aalis-core` 与
+ * `aalis-runtime` 不进 `AALIS_KEYWORDS`、只看本地清单里的：检索源上谁都能写这两个关键词，照它分就会给冒名的包一张「内核」卡片
+ */
+export function classifyPackage(keywords: readonly string[], installed: readonly string[] = []): PackageCategory {
+  if (installed.includes('aalis-core')) return 'core';
+  if (installed.includes('aalis-runtime')) return 'runtime';
+  if (keywords.includes('aalis-interface')) return 'interface';
   if (keywords.includes('aalis-api')) return 'api';
   if (keywords.includes('aalis-schema')) return 'schema';
-  return keywords.includes('aalis-util') ? 'util' : undefined;
+  return keywords.includes('aalis-util') ? 'util' : 'plugin';
 }
 
-/** 市场只收录标了五类关键词之一的包，客户端优先于契约、数据规范和工具库。 */
-export function classifyPackage(keywords: string[]): PackageCategory {
-  if (keywords.includes('aalis-interface')) return 'interface';
-  return libraryKind(keywords) ?? 'plugin';
-}
+/** 市场列的关键词：检索用的五类，加上只有本地装着才列的内核与工具链 */
+const listed = (keywords: readonly string[] | undefined) =>
+  keywords?.some(k => AALIS_KEYWORDS.includes(k) || k === 'aalis-core' || k === 'aalis-runtime') === true;
 
-function cardTags(provides: string[], keywords: string[] = []) {
-  return { category: classifyPackage(keywords), provides, keywords: keywords.filter(k => !AALIS_KEYWORDS.includes(k)) };
+/** 系统组件：不单独装卸的几类，按列出的次序 */
+const SYSTEM: readonly PackageCategory[] = ['core', 'runtime', 'api', 'schema', 'util'];
+const isSystem = (category: PackageCategory) => SYSTEM.includes(category);
+
+function cardTags(provides: string[], keywords: string[] = [], installed?: string[]) {
+  return {
+    category: classifyPackage(keywords, installed),
+    provides,
+    keywords: keywords.filter(k => !AALIS_KEYWORDS.includes(k)),
+  };
 }
 
 /**
@@ -287,29 +287,6 @@ export function localPackageLookup(
 }
 
 /**
- * 按 keywords 判定系统组件分类；非系统组件返回 undefined。
- *
- * `aalis-core` / `aalis-runtime` **故意不进 `AALIS_KEYWORDS`**——那个常量是 npm 检索轴，
- * 而关键词是开放命名空间：任何人都能发一个带 `aalis-core` 关键词的包，在市场里拿到一张
- * 「内核」卡片。本函数的输入只来自**本地已装包**的 keywords（不可伪造），关键词在这里
- * 只作分类标注；版本查询按精确包名而非关键词搜索，故不存在冒名空间。纯函数，便于单测。
- */
-export function classifySystemComponent(keywords: readonly string[] | undefined): SystemComponent['kind'] | undefined {
-  const kw = keywords ?? [];
-  if (kw.includes('aalis-core')) return 'core';
-  if (kw.includes('aalis-runtime')) return 'runtime';
-  return libraryKind(kw);
-}
-
-/** 组件排序：内核与工具链置顶（更新它们必须全量重启），其余按类型再按名。 */
-const SYSTEM_KIND_ORDER: Record<SystemComponent['kind'], number> = { core: 0, runtime: 1, api: 2, schema: 3, util: 4 };
-export function sortSystemComponents(list: SystemComponent[]): SystemComponent[] {
-  return [...list].sort(
-    (a, b) => SYSTEM_KIND_ORDER[a.kind] - SYSTEM_KIND_ORDER[b.kind] || a.name.localeCompare(b.name),
-  );
-}
-
-/**
  * 检索结果按搜索词在 name、显示名、description、发布者、keywords 与提供的服务上做本地包含过滤：不区分大小写，按空白分词，每个词都要
  * 命中。npm search 的匹配范围由检索源决定（全文、相近词），会带回这几处都不含该词的包。空搜索词全部保留。纯函数，便于单测。
  */
@@ -373,7 +350,7 @@ export function toMarketplacePackages(
       author: o.package.publisher?.username,
       installed: installed.has(o.package.name),
       official: isOfficial(o.package.name),
-      ...cardTags(meta?.provides ?? [], o.package.keywords),
+      ...cardTags(meta?.provides ?? [], o.package.keywords, local?.keywords),
       downloads: o.downloads?.monthly,
       updated: o.updated ?? o.package.date,
       score: o.score?.final,
@@ -393,7 +370,7 @@ export function toMarketplacePackages(
 export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q: string): MarketplacePackage[] {
   const matches = queryMatcher(q);
   return [...local.entries()]
-    .filter(([, info]) => (info.keywords ?? []).some(k => AALIS_KEYWORDS.includes(k)))
+    .filter(([, info]) => listed(info.keywords))
     .filter(([name, info]) => matches({ name, ...info }))
     .map(([name, info]) => ({
       name,
@@ -408,7 +385,7 @@ export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q: str
       description: info.description ?? '',
       installed: true,
       official: isOfficial(name),
-      ...cardTags(info.provides, info.keywords),
+      ...cardTags(info.provides, info.keywords, info.keywords),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -643,8 +620,7 @@ export function registerMarketplaceRoutes(
     const filterStatus = typeof req.query.status === 'string' ? req.query.status : 'all';
     /** 类型、安装状态与发布者三项筛选：离线降级的卡片与在线的检索结果共用 */
     const wanted = (pkg: Pick<MarketplacePackage, 'category' | 'installed' | 'name'>) =>
-      (kind === 'all' ||
-        (kind === 'system' ? pkg.category !== 'plugin' && pkg.category !== 'interface' : pkg.category === kind)) &&
+      (kind === 'all' || (kind === 'system' ? isSystem(pkg.category) : pkg.category === kind)) &&
       (filterStatus === 'all' || (filterStatus === 'installed' ? pkg.installed : !pkg.installed)) &&
       (official === undefined || isOfficial(pkg.name) === official);
     const paged = req.query.page !== undefined;
@@ -658,9 +634,18 @@ export function registerMarketplaceRoutes(
     const appDir = appDirOr503(res);
     if (!appDir) return;
     const localPkgs = getLocalPackages();
+    const rootDeps = readRootDependencies(appDir);
     /** 已装判定与版本展示共用，每个包名只读一次盘 */
-    const localOf = localPackageLookup(appDir, localPkgs);
+    const localOf = localPackageLookup(appDir, localPkgs, rootDeps);
     const gone = clientGone(res);
+    /** 装着的系统组件，内核与工具链在前（更新它们要全量重启），其余按类型再按名；工作区源码目录里的包没有版本可比，不列 */
+    const rank = (name: string) => {
+      const keywords = localOf(name)?.keywords ?? [];
+      return listed(keywords) ? SYSTEM.indexOf(classifyPackage(keywords, keywords)) : -1;
+    };
+    const own = (kind === 'all' || kind === 'system' ? [...localPkgs.keys(), ...Object.keys(rootDeps)] : [])
+      .filter(name => rank(name) >= 0 && installedPackageJson(appDir, name))
+      .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     // npm 的关键词组合是交集，每个相关类型单独查询后按包名合并。
     const fetchKw = async (kw: string): Promise<NpmSearchResponse> => {
       const cached = indexCache.get(kw);
@@ -740,15 +725,27 @@ export function registerMarketplaceRoutes(
       // 都失败了，说明取第一条的原因
       const reason = textOf((settled[0] as PromiseRejectedResult).reason);
       caps.logger.debug(`market: npm registry 检索失败: ${toSource(reason)}`);
-      // 降级：只列本地已装。名单取自本地扫描 + 运行时已加载插件（后者覆盖扫描目录之外的部署）。
+      // 降级：只列本地已装。名单取自本地扫描 + 运行时已加载插件（后者覆盖扫描目录之外的部署），加上装着的系统组件。
       const local = new Map<string, LocalPkgInfo>();
-      for (const n of new Set([...localPkgs.keys(), ...status.map(p => p.name)])) {
+      for (const n of new Set([...localPkgs.keys(), ...own, ...status.map(p => p.name)])) {
         const info = localOf(n);
         if (info) local.set(n, info);
       }
       const filtered = toLocalPackages(local, q).filter(wanted);
+      const packages = pageOf(filtered);
+      // 内核与工具链本来就不靠检索列出：检索不通时照样向安装源查最新版
+      const source = await versionSource();
+      const core = packages.filter(pkg => pkg.category === 'core' || pkg.category === 'runtime');
+      if ('base' in source) {
+        await mapMarketplace(core, gone, async pkg => {
+          const latest = (await cachedLatest(source.base, pkg.name, gone, channel, fresh, order))?.version;
+          pkg.updatable = pkg.origin === 'registry' && isUpgrade(pkg.resolved, latest);
+          pkg.version = latest ?? pkg.version;
+        });
+      }
+      if (gone.aborted) return;
       res.json({
-        packages: pageOf(filtered),
+        packages,
         total: filtered.length,
         page,
         pageSize: PAGE_SIZE,
@@ -758,12 +755,17 @@ export function registerMarketplaceRoutes(
     }
     const byName = new Map<string, SearchHit>();
     for (const r of okResults) for (const o of r.value.objects) byName.set(o.package.name, o);
+    // 装着的系统组件在检索源上没有的也列，接在检索结果后面
+    for (const name of own.filter(name => !byName.has(name)))
+      byName.set(name, {
+        package: { name, description: localOf(name)?.description, keywords: localOf(name)?.keywords },
+      });
     const installed = augmentInstalled(byName.keys(), status, n => localOf(n) !== undefined);
     const source = await versionSource();
     const latest = new Map<string, LatestManifest>();
     const eligible = [...byName.values()].filter(o =>
       wanted({
-        category: classifyPackage(o.package.keywords ?? []),
+        category: classifyPackage(o.package.keywords ?? [], localOf(o.package.name)?.keywords),
         installed: installed.has(o.package.name),
         name: o.package.name,
       }),
@@ -839,11 +841,9 @@ export function registerMarketplaceRoutes(
         return;
       }
       const keywords = keywordsOf(meta.keywords) ?? [];
-      // 类别与市场列表上的一致：带市场收录的类型关键词的在检索结果里，按市场包分；其余按系统组件分。两样都不是的不归市场更新
-      const category = keywords.some(k => AALIS_KEYWORDS.includes(k))
-        ? classifyPackage(keywords)
-        : classifySystemComponent(keywords);
-      if (!category) continue;
+      // 类别与市场列表上的一致；市场不列的不归市场更新
+      if (!listed(keywords)) continue;
+      const category = classifyPackage(keywords, keywords);
       if (typeof meta.version !== 'string' || compareVersions(meta.version, meta.version) === undefined) {
         res.status(503).json({ error: t('marketInstalledVersionUnavailable', { name }) });
         return;
@@ -950,57 +950,6 @@ export function registerMarketplaceRoutes(
     } catch (err) {
       res.status(503).json({ error: textOf(err) });
     }
-  });
-
-  // 系统组件：内核 / 宿主 / 契约 / 规范 / 工具库。**列表只来自本地实况**（已装包 + 根依赖表），
-  // 不走 npm 关键词检索——关键词是开放命名空间，任何人都能发一个带 aalis-core 关键词的包，
-  // 在市场里拿到一张「内核」卡片。版本查询按精确包名，故不存在冒名空间。
-  // 这一页只提供更新，无安装无卸载：它们要么随脚手架就位，要么是插件的依赖被自动带入。
-  route(expressApp, 'GET /api/system-components', async (req, res) => {
-    const order = ++sequence;
-    const gone = clientGone(res);
-    const fresh = req.query.fresh === '1';
-    const channel = channelOf(req.query.channel);
-    const appDir = appDirOr503(res);
-    if (!appDir) return;
-    const localPkgs = getLocalPackages();
-    const rootDeps = readRootDependencies(appDir);
-    /** 候选名单：本地扫描到的 + 根依赖里声明的。两路并集才覆盖两种部署形态。 */
-    const candidates = new Set([...localPkgs.keys(), ...Object.keys(rootDeps)]);
-
-    const components: SystemComponent[] = [];
-    // 扫描表传空：安装集里找不到的（工作区源码目录里的包）无版本可比，不进本页
-    const lookup = localPackageLookup(appDir, new Map(), rootDeps);
-    for (const name of candidates) {
-      const local = lookup(name);
-      if (!local) continue;
-      const kind = classifySystemComponent(local.keywords);
-      if (!kind) continue;
-      components.push({
-        name,
-        version: local.version,
-        request: local.request,
-        origin: local.origin,
-        description: local.description,
-        kind,
-        updatable: local.origin === 'registry',
-      });
-    }
-
-    // 按精确包名向安装源查所给档里的最新版，与市场卡片同一条路：同一份版本清单缓存（fresh 时重取）、同一个并发上限，与更新全部
-    // 同一判据；任何一条失败只让该行缺 latest（显示"—"），不拖垮整页。
-    const source = await versionSource();
-    if ('base' in source) {
-      await mapMarketplace(components, gone, async c => {
-        c.latest = (await cachedLatest(source.base, c.name, gone, channel, fresh, order))?.version;
-      });
-    }
-    // 安装源的 latest 可能比已装版本低或查不到，只有来源合格且版本严格更新时才能更新。
-    for (const c of components) c.updatable = c.updatable && isUpgrade(c.version, c.latest);
-    res.json({
-      components: sortSystemComponents(components),
-      ...('error' in source ? { warning: source.error } : {}),
-    });
   });
 
   // 依赖图：本地 import 依赖图（name→deps 扫描）+ 运行时服务图（getStatus）合成，供装/卸/装前展示。

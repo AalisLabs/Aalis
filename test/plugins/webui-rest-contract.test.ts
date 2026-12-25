@@ -549,7 +549,6 @@ describe('管理面 REST 的回应与契约', () => {
     await ok('GET /api/marketplace', '/api/marketplace?q=');
     await ok('GET /api/marketplace/updates', '/api/marketplace/updates?channel=stable');
     await ok('GET /api/marketplace/versions', '/api/marketplace/versions?name=zz-plugin-remote');
-    await ok('GET /api/system-components', '/api/system-components');
     await ok('GET /api/marketplace/depgraph', `/api/marketplace/depgraph?name=${enc('@zz/api-probe')}`);
     await ok('POST /api/marketplace/install', '/api/marketplace/install', { name: 'zz-plugin-remote' });
     await ok('POST /api/marketplace/uninstall', '/api/marketplace/uninstall', {

@@ -50,7 +50,7 @@ function emptyGraph(name: string) {
 
 const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
 const second = first.replace('page=1', 'page=2');
-const all = first.replace('page=1&kind=plugin', 'kind=all');
+const all = first.replace('kind=plugin', 'kind=all');
 const ten = Array.from({ length: 10 }, (_, i) => pkg(`@aalis/zz-${i}`));
 
 it('市场按服务端页翻页，并在刷新时重新请求当前页', async () => {
@@ -417,7 +417,6 @@ it('第二页切换发布来源时，从第一页查默认档的第三方插件�
       },
       [third]: { packages: [community], total: 1 },
       [third.replace('third-party', 'official')]: { packages: [], total: 0 },
-      '/api/system-components?channel=stable': { components: [] },
       [all]: {
         packages: [pkg('@aalis/plugin-first'), community],
         total: 2,
@@ -434,7 +433,6 @@ it('第二页切换发布来源时，从第一页查默认档的第三方插件�
   choose(screen.getByRole('combobox', { name: '发布来源' }), '第三方');
   expect(await screen.findByText('@community/plugin-budget')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '下一页' })).toBeNull();
-  expect(restCalls().some(call => call.path === '/api/system-components?channel=stable')).toBe(false);
   choose(screen.getByRole('combobox', { name: '发布来源' }), '官方');
   expect(await screen.findByText('没有符合筛选的包')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
@@ -453,75 +451,6 @@ it('默认档查不到最新版（卡片版本为空）时不能安装，详情�
   expect(await screen.findByText('zz-preview')).toBeTruthy();
   expect((screen.getByRole('button', { name: '安装' }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByRole('button', { name: '详情' })).toBeTruthy();
-});
-
-it('市场每页十项，系统组件与市场包合并后仍分页；刷新时系统组件与市场包一样带 fresh=1 重取，页数缩小就回到有内容的页', async () => {
-  const core = { name: '@aalis/core', version: '1.0.0', kind: 'core', origin: 'registry', updatable: false };
-  app = await renderApp(
-    '/market',
-    {},
-    {
-      [first]: { packages: ten, total: 10 },
-      [all]: { packages: ten, total: 10 },
-      [`${all}&fresh=1`]: { packages: [pkg('zz-fresh')], total: 1 },
-      '/api/system-components?channel=stable': { components: [core] },
-      '/api/system-components?channel=stable&fresh=1': { components: [core] },
-    },
-  );
-  await screen.findByText('@aalis/zz-0');
-  choose(screen.getByRole('combobox', { name: '类型' }), '全部');
-  await screen.findByText('第 1 / 2 页');
-  expect(document.querySelectorAll('.market-entry').length).toBe(10);
-  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-  expect(await screen.findByText('@aalis/core')).toBeTruthy();
-  expect(document.querySelectorAll('.market-entry')).toHaveLength(1);
-  expect(restCalls().filter(call => call.path === '/api/system-components?channel=stable')).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
-  await screen.findByText('zz-fresh');
-  expect(screen.getByText('@aalis/core')).toBeTruthy();
-  expect(restCalls().map(call => call.path)).toContain('/api/system-components?channel=stable&fresh=1');
-  expect(screen.queryByRole('button', { name: '上一页' })).toBeNull();
-});
-
-it('系统组件与同名包只显示一次，本地组件也按发布来源和安装状态筛选', async () => {
-  const system = first.replace('page=1&kind=plugin', 'kind=system');
-  const core = {
-    ...pkg('@aalis/core'),
-    category: 'core',
-    kind: 'core',
-    origin: 'registry',
-    installed: true,
-    updatable: true,
-  };
-  app = await renderApp(
-    '/market',
-    {},
-    {
-      [first]: { packages: [pkg('zz-plugin')], total: 1 },
-      [system]: { packages: [core], total: 1 },
-      [`${system}&publisher=third-party`]: { packages: [], total: 0 },
-      [first.replace('kind=plugin&status=all', 'kind=system&status=available&publisher=third-party')]: {
-        packages: [],
-        total: 0,
-      },
-      '/api/system-components?channel=stable': {
-        components: [core, { ...core, name: 'zz-core' }, { ...core, name: '@aalis/extra' }],
-      },
-    },
-  );
-  await screen.findByText('zz-plugin');
-  choose(screen.getByRole('combobox', { name: '类型' }), '系统组件');
-  await screen.findByText('zz-core');
-  expect(screen.getAllByText('@aalis/core')).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: '全选本页' }));
-  expect(screen.getByRole('button', { name: '更新所选（3）' })).toBeTruthy();
-  choose(screen.getByRole('combobox', { name: '发布来源' }), '第三方');
-  await vi.waitFor(() => expect(screen.queryByText('@aalis/extra')).toBeNull());
-  expect(screen.getByText('zz-core')).toBeTruthy();
-  expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(false);
-  choose(screen.getByRole('combobox', { name: '状态' }), '没装');
-  await screen.findByText('没有符合筛选的包');
-  expect(screen.queryByText('zz-core')).toBeNull();
 });
 
 it('市场刷新后总页数缩小，用户仍能回到有内容的第一页', async () => {
@@ -550,7 +479,6 @@ it('由依赖管理的契约包在版本详情里也不提供独立安装', asyn
     {
       [first]: { packages: ten, total: 10 },
       [all]: { packages: [api], total: 1 },
-      '/api/system-components?channel=stable': { components: [] },
       [`${versions}&channel=stable`]: { versions: [{ version: '1.0.0', maturity: 'stable', upgradable: true }] },
       [`${versions}&version=1.0.0`]: {
         version: '1.0.0',
@@ -715,23 +643,6 @@ it('非 registry 来源即使源上有新版本，详情也不提供不可用的
   expect(update.disabled).toBe(true);
 });
 
-it('系统组件没取到时写明原因，仍能查看市场结果', async () => {
-  app = await renderApp(
-    '/market',
-    {},
-    {
-      [first]: { packages: [pkg('zz-first')] },
-      [all]: { packages: [pkg('zz-market')] },
-      '/api/system-components?channel=stable': () =>
-        new Response(JSON.stringify({ error: '宿主没有安装目录' }), { status: 503 }),
-    },
-  );
-  await screen.findByText('zz-first');
-  choose(screen.getByRole('combobox', { name: '类型' }), '全部');
-  await screen.findByText('zz-market');
-  expect(main().getByText('系统组件没取到：宿主没有安装目录')).toBeTruthy();
-});
-
 it('从详情指定版本更新，预检失败时应能逐条看到冲突', async () => {
   app = await renderApp(
     '/market',
@@ -771,17 +682,15 @@ it('从含 RC、Beta 渠道发起安装，确认时提交该渠道与选中版�
   });
 });
 
-it('换渠道后系统组件按新渠道重取，卡片与「更新所选」用这一档的版本', async () => {
-  const core = { name: '@aalis/core', version: '1.0.0', kind: 'core', origin: 'registry' };
+it('换渠道后按新渠道重取，内核的卡片与「更新所选」用这一档的版本', async () => {
+  const core = { ...marketRow('@aalis/core'), category: 'core' };
   app = await renderApp(
     '/market',
     {},
     {
       [first]: { packages: [], total: 0 },
-      [all]: { packages: [], total: 0 },
-      [all.replace('stable', 'beta')]: { packages: [], total: 0 },
-      '/api/system-components?channel=stable': { components: [{ ...core, latest: '1.0.0', updatable: false }] },
-      '/api/system-components?channel=beta': { components: [{ ...core, latest: '1.1.0-rc.1', updatable: true }] },
+      [all]: { packages: [{ ...core, version: '1.0.0', updatable: false }], total: 1 },
+      [all.replace('stable', 'beta')]: { packages: [{ ...core, version: '1.1.0-rc.1' }], total: 1 },
       '/api/marketplace/update': { ok: true },
     },
   );

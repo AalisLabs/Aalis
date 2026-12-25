@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { SystemComponent } from '../../packages/api-webui/src/index.js';
 import { declaresPlugin } from '../../packages/core/src/index.js';
 import { nonMarketKind } from '../../packages/plugin-package-manager/src/index.js';
 import {
@@ -8,12 +7,10 @@ import {
   buildDependencyChain,
   buildSearchUrl,
   classifyPackage,
-  classifySystemComponent,
   findPackageDependents,
   type LocalPkgInfo,
   queryMatcher,
   resolveLocalInfo,
-  sortSystemComponents,
   toLocalPackages,
   toManifest,
   toMarketplacePackages,
@@ -270,7 +267,6 @@ describe('classifyPackage（按类型关键词分类）', () => {
     const { keywords } = manifest;
     expect(classifyPackage(keywords)).toBe('interface');
     expect(nonMarketKind(keywords)).toBeUndefined();
-    expect(classifySystemComponent(keywords)).toBeUndefined();
     expect(manifest.aalis?.client).toBeUndefined();
     expect(declaresPlugin(manifest)).toBe(false);
   });
@@ -552,64 +548,11 @@ describe('queryMatcher（检索结果按搜索词本地过滤：包名、描述�
   });
 });
 
-// ════════════════════════════════════════════════════════════
-// 系统组件（内核 / 宿主 / 契约 / 规范 / 工具库）
-//
-// 这一页与市场检索的**数据源不同**：列表只来自本地已装 + 根依赖表（不可伪造），
-// 版本按精确包名查询。npm 关键词是开放命名空间，任何人都能发一个带 aalis-core
-// 关键词的包——若走检索，它就能在市场里拿到一张「内核」卡片。
-// ════════════════════════════════════════════════════════════
-
-describe('classifySystemComponent（本地已装包 → 系统组件分类）', () => {
-  it('五类各自命中', () => {
-    expect(classifySystemComponent(['aalis', 'aalis-core'])).toBe('core');
-    expect(classifySystemComponent(['aalis', 'aalis-runtime'])).toBe('runtime');
-    expect(classifySystemComponent(['aalis', 'aalis-api'])).toBe('api');
-    expect(classifySystemComponent(['aalis', 'aalis-schema'])).toBe('schema');
-    expect(classifySystemComponent(['aalis', 'aalis-util'])).toBe('util');
-  });
-
-  it('功能插件与客户端不属系统组件（它们在市场页可装可卸）', () => {
-    expect(classifySystemComponent(['aalis', 'aalis-plugin'])).toBeUndefined();
-    expect(classifySystemComponent(['aalis', 'aalis-interface'])).toBeUndefined();
-  });
-
-  it('无关键词 / undefined 一律不收', () => {
-    expect(classifySystemComponent([])).toBeUndefined();
-    expect(classifySystemComponent(undefined)).toBeUndefined();
-    expect(classifySystemComponent(['express'])).toBeUndefined();
-  });
-
-  it('同时带多个类型词时按 core > runtime > api > schema > util 取先', () => {
-    expect(classifySystemComponent(['aalis-util', 'aalis-core'])).toBe('core');
-  });
-});
-
-describe('sortSystemComponents', () => {
-  it('内核与宿主置顶（更新它们必须全量重启），其余按类型再按名', () => {
-    const list: SystemComponent[] = [
-      { name: '@aalis/util-cron', kind: 'util', origin: 'registry', updatable: false },
-      { name: '@aalis/schema-message', kind: 'schema', origin: 'registry', updatable: false },
-      { name: '@aalis/runtime', kind: 'runtime', origin: 'registry', updatable: false },
-      { name: '@aalis/api-tools', kind: 'api', origin: 'registry', updatable: false },
-      { name: '@aalis/core', kind: 'core', origin: 'registry', updatable: false },
-    ];
-    expect(sortSystemComponents(list).map(c => c.name)).toEqual([
-      '@aalis/core',
-      '@aalis/runtime',
-      '@aalis/api-tools',
-      '@aalis/schema-message',
-      '@aalis/util-cron',
-    ]);
-  });
-
-  it('同类按包名字典序，且不改写入参', () => {
-    const list: SystemComponent[] = [
-      { name: '@aalis/api-z', kind: 'api', origin: 'registry', updatable: false },
-      { name: '@aalis/api-a', kind: 'api', origin: 'registry', updatable: false },
-    ];
-    const sorted = sortSystemComponents(list);
-    expect(sorted.map(c => c.name)).toEqual(['@aalis/api-a', '@aalis/api-z']);
-    expect(list[0].name).toBe('@aalis/api-z'); // 原数组未被排序
+// npm 关键词是开放命名空间，任何人都能发一个带 aalis-core 关键词的包：内核与工具链只按本地清单的关键词认
+describe('classifyPackage（本地装着的系统组件）', () => {
+  it('内核与工具链只认本地清单里的关键词，先于别的类型词', () => {
+    expect(classifyPackage(['aalis'], ['aalis', 'aalis-core'])).toBe('core');
+    expect(classifyPackage(['aalis-util'], ['aalis-util', 'aalis-runtime'])).toBe('runtime');
+    expect(classifyPackage(['aalis-plugin', 'aalis-core'])).toBe('plugin');
   });
 });

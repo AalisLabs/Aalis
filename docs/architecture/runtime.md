@@ -250,7 +250,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 
 `hostPaths`（`@aalis/api-host-paths`：数据目录与安装集的绝对路径）不归 `createHost`：有文件系统的宿主在调 `Host.start()` 之前经
 `host.app.bind({ provide })` 提供。`@aalis/plugin-storage-local` 与 `@aalis/plugin-package-manager` 以 required 声明它，不提供时两者停在
-pending；WebUI 以 `optional` 声明，缺席时市场与系统组件接口返回 503，也发现不到前端。
+pending；WebUI 以 `optional` 声明，缺席时市场接口返回 503，也发现不到前端。
 
 不经 `createHost`、自己编排的宿主用 `App` 的公开 API：`new App({ logger })`、`app.bind`、
 `app.plugins.register(definition, config?, instanceId?, { disabled? })`。文档里的服务偏好经根绑定的 `services.use.prefer` 应用

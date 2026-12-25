@@ -1,5 +1,5 @@
-import type { MarketplacePackage, MarketplaceUpdatesResponse, SystemComponent } from '@aalis/api-webui';
-import { type TextRef, textClauses } from '@aalis/schema-i18n';
+import type { MarketplacePackage, WebuiRestResponse } from '@aalis/api-webui';
+import type { TextRef } from '@aalis/schema-i18n';
 import { LoaderCircle, Package, RotateCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { Badge } from '../components/Badge';
@@ -12,10 +12,10 @@ import { Panel } from '../components/Panel';
 import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
-import { compactNumber, listTime, lower, partsText } from '../format';
+import { compactNumber, listTime, partsText } from '../format';
 import { text, tr } from '../language';
 import { isWebUrl } from '../media';
-import { getJson, postJson } from '../rest';
+import { getJson, postJson, useJson } from '../rest';
 import { paths } from '../routes';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
@@ -26,16 +26,11 @@ import { labelOf, type UpdateResult, useHost, usePackageManager, usePlugins } fr
 import { VersionDialog } from './VersionDialog';
 import './Market.css';
 
-// 市场按类型关键词检索插件、客户端、契约、规范和工具库。服务端筛选市场包；需要合并本地系统组件时，客户端按包名去重后分页。
+// 市场按类型关键词检索插件、客户端、契约、规范和工具库，本地装着的系统组件一并列出；筛选、搜索与分页都由服务端做。
 // 只有插件和客户端可以装卸。「可更新」由服务端判定，装卸更新同一时刻只做一个。
 
-/** 一行：检索出的包，或并进来的系统组件（类别另有内核与工具链） */
-type MarketItem = Omit<MarketplacePackage, 'category'> & {
-  category: MarketplacePackage['category'] | SystemComponent['kind'];
-};
-type Category = MarketItem['category'];
-type Origin = NonNullable<MarketItem['origin']>;
-type UpdateTarget = MarketplaceUpdatesResponse['targets'][number];
+type Category = MarketplacePackage['category'];
+type Origin = NonNullable<MarketplacePackage['origin']>;
 
 /** 只有插件与客户端是自己装的；其余随脚手架就位，或随依赖它的插件自动装卸 */
 const INSTALLABLE: ReadonlySet<Category> = new Set(['plugin', 'interface']);
@@ -48,8 +43,8 @@ const KINDS = {
 };
 type Kind = keyof typeof KINDS;
 const PAGE_SIZE = 10;
-const versionsOf = (packages: readonly MarketItem[]) => new Map(packages.map(pkg => [pkg.name, pkg.version]));
-const pageCountOf = (total: number) => Math.max(1, Math.ceil(total / PAGE_SIZE));
+const versionsOf = (packages: readonly MarketplacePackage[]) => new Map(packages.map(pkg => [pkg.name, pkg.version]));
+const pageCountOf = (total = 0) => Math.max(1, Math.ceil(total / PAGE_SIZE));
 
 const CHANNELS = { stable: t('marketStable'), beta: t('marketBeta'), prerelease: t('marketPrerelease') };
 type Channel = keyof typeof CHANNELS;
@@ -89,74 +84,8 @@ const updateNote = (targets: readonly { category: Category }[]) =>
       : 'marketUpdateNote',
   );
 
-/**
- * 本地已装的系统组件，最新版与可更新按所选渠道取（fresh 时与市场检索一样不用服务端的缓存），并进检索结果（检索已有的不再加）；
- * 取不到时只少这一部分，写明原因
- */
-async function systemComponents(
-  signal: AbortSignal,
-  channel: string,
-  fresh: boolean,
-): Promise<{ packages: MarketItem[]; warning?: string }> {
-  try {
-    const { components, warning } = await getJson<'GET /api/system-components'>(
-      `/api/system-components?${new URLSearchParams({ channel, ...(fresh ? { fresh: '1' } : {}) })}`,
-      signal,
-    );
-    return {
-      packages: components.map(component => ({
-        name: component.name,
-        description: component.description ?? '',
-        version: component.latest ?? '',
-        resolved: component.version,
-        origin: component.origin,
-        updatable: component.updatable,
-        installed: true,
-        official: component.name.startsWith('@aalis/'),
-        category: component.kind,
-        provides: [],
-      })),
-      warning,
-    };
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return { packages: [], warning: tr('systemComponentsFailed', { error: (error as Error).message }) };
-  }
-}
-
-async function loadMarket(
-  signal: AbortSignal,
-  query: string,
-  channel: string,
-  page: number | undefined,
-  kind: Kind,
-  status: State,
-  publisher: Publisher,
-  fresh: boolean,
-) {
-  const [market, system] = await Promise.all([
-    getJson<'GET /api/marketplace'>(
-      `/api/marketplace?${new URLSearchParams({ q: query, channel, ...(page !== undefined && { page: String(page) }), kind, status, ...(publisher === 'all' ? {} : { publisher }), ...(fresh ? { fresh: '1' } : {}) })}`,
-      signal,
-    ),
-    page === undefined ? systemComponents(signal, channel, fresh) : undefined,
-  ]);
-  const warnings = [market.warning, system?.warning].filter((text): text is string => text !== undefined);
-  if (!system) return { packages: market.packages, warnings, total: market.total ?? market.packages.length };
-
-  const listed = new Set(market.packages.map(pkg => pkg.name));
-  const terms = lower(query.trim()).split(/\s+/).filter(Boolean);
-  const local = system.packages.filter(pkg => {
-    if (listed.has(pkg.name) || (publisher !== 'all' && pkg.official !== (publisher === 'official'))) return false;
-    const haystack = lower(`${pkg.name} ${pkg.description}`);
-    return terms.every(term => haystack.includes(term));
-  });
-  const packages = [...market.packages, ...local];
-  return { packages, warnings, total: packages.length };
-}
-
 /** 只认 http、https 的链接：检索结果原样透传，恶意包可以塞 javascript: 地址 */
-const safeLink = (pkg: MarketItem) => {
+const safeLink = (pkg: MarketplacePackage) => {
   const link = pkg.links?.homepage ?? pkg.links?.repository ?? pkg.links?.npm;
   return link && isWebUrl(link) ? link : undefined;
 };
@@ -164,10 +93,7 @@ const safeLink = (pkg: MarketItem) => {
 export function Market() {
   const { version, reload, updating, setUpdating, report: receiver } = usePlugins().market;
   const lastVersion = useRef(version);
-  const [state, setState] = useState<{ packages?: MarketItem[]; warnings: string[]; error?: Error; total: number }>({
-    warnings: [],
-    total: 0,
-  });
+  const [state, setState] = useState<{ found?: WebuiRestResponse<'GET /api/marketplace'>; error?: Error }>({});
   const [loading, setLoading] = useState(true);
   const action = usePluginAction(undefined, true);
   const host = useHost();
@@ -183,20 +109,21 @@ export function Market() {
   const { serverClosed, waitForRestart } = useConnection();
   const acting = action.busy !== undefined;
   const busy = acting || updating || serverClosed;
-  const [installing, setInstalling] = useState<MarketItem>();
-  const [detail, setDetail] = useState<MarketItem>();
+  const [installing, setInstalling] = useState<MarketplacePackage>();
+  const [detail, setDetail] = useState<MarketplacePackage>();
   const [uninstalling, setUninstalling] = useState<string>();
   const [update, setUpdate] = useState<UpdateResult>();
   useImperativeHandle(receiver, () => setUpdate, []);
-  const [allPreview, setAllPreview] = useState<{ targets?: UpdateTarget[]; error?: string }>();
-  const targets = allPreview?.targets;
-  const previewRequest = useRef<AbortController | null>(null);
+  /** 「更新全部」的预览：打开时取，每次打开都重取 */
+  const [previewing, setPreviewing] = useState(false);
+  const preview = useJson<'GET /api/marketplace/updates'>(
+    previewing ? `/api/marketplace/updates?${new URLSearchParams({ channel })}` : undefined,
+    previewing,
+  );
+  const targets = preview.pending || preview.error ? undefined : preview.value?.targets;
   const submitting = useRef(false);
-  useEffect(() => () => previewRequest.current?.abort(), []);
   const searchId = useId();
 
-  // 需要合并本地组件时整份取回，翻页只切换本地切片。
-  const serverPage = (kind === 'system' || kind === 'all') && status !== 'available' ? undefined : page;
   // version 是刷新的次数，变了就重取
   useEffect(() => {
     const controller = new AbortController();
@@ -205,19 +132,19 @@ export function Market() {
     const timer = setTimeout(
       () => {
         lastVersion.current = version;
-        loadMarket(controller.signal, query, channel, serverPage, kind, status, publisher, fresh).then(
-          ({ packages, warnings, total }) => {
+        const params = new URLSearchParams({ q: query, channel, page: String(page), kind, status });
+        if (publisher !== 'all') params.set('publisher', publisher);
+        if (fresh) params.set('fresh', '1');
+        getJson<'GET /api/marketplace'>(`/api/marketplace?${params}`, controller.signal).then(
+          found => {
             if (controller.signal.aborted) return;
-            const last = pageCountOf(total);
-            if (page > last) {
-              changePage(last);
-              if (serverPage !== undefined) return;
-            }
+            const last = pageCountOf(found.total);
+            if (page > last) return changePage(last);
             setSelected(current => {
               if (!current.size) return current;
-              return versionsOf(packages.filter(pkg => pkg.updatable && current.get(pkg.name) === pkg.version));
+              return versionsOf(found.packages.filter(pkg => pkg.updatable && current.get(pkg.name) === pkg.version));
             });
-            setState({ packages, warnings, total });
+            setState({ found });
             setLoading(false);
           },
           (error: Error) => {
@@ -233,15 +160,14 @@ export function Market() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [version, query, channel, serverPage, kind, status, publisher]);
+  }, [version, query, channel, page, kind, status, publisher]);
 
-  const packages = state.packages ?? [];
-  const shown = serverPage === undefined ? packages.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : packages;
+  const shown = state.found?.packages ?? [];
   const searching = query.trim() !== '';
   const hasFilters = searching || publisher !== 'all' || kind !== 'all' || status !== 'all';
   const updatable = state.error ? [] : shown.filter(pkg => pkg.updatable);
   const chosen = updatable.filter(pkg => selected.has(pkg.name));
-  const pageCount = pageCountOf(state.total);
+  const pageCount = pageCountOf(state.found?.total);
   const changePage = (next: number) => {
     setSelected(new Map());
     setPage(next);
@@ -294,27 +220,7 @@ export function Market() {
     }
   };
 
-  const closeAllPreview = () => {
-    previewRequest.current?.abort();
-    setAllPreview(undefined);
-  };
-  const previewAll = () => {
-    previewRequest.current?.abort();
-    const controller = new AbortController();
-    previewRequest.current = controller;
-    setAllPreview({});
-    void (async () => {
-      try {
-        const { targets } = await getJson<'GET /api/marketplace/updates'>(
-          `/api/marketplace/updates?${new URLSearchParams({ channel })}`,
-          controller.signal,
-        );
-        if (!controller.signal.aborted) setAllPreview({ targets });
-      } catch (error) {
-        if (!controller.signal.aborted) setAllPreview({ error: (error as Error).message });
-      }
-    })();
-  };
+  const closePreview = () => setPreviewing(false);
 
   return (
     <Main>
@@ -322,7 +228,7 @@ export function Market() {
         title={tr('market')}
         back={paths.plugins}
         actions={<IconButton icon={RotateCw} label={tr('refresh')} disabled={loading} onClick={reload} />}
-        banner={state.warnings.length > 0 ? text(textClauses(state.warnings)) : undefined}
+        banner={state.found?.warning}
       >
         <div className="page-screen market">
           <div className="market-filters">
@@ -344,7 +250,7 @@ export function Market() {
               value={channel}
               options={choicesOf(CHANNELS)}
               onChange={value => {
-                closeAllPreview();
+                closePreview();
                 setChannel(value as Channel);
                 changePage(1);
               }}
@@ -378,7 +284,7 @@ export function Market() {
             />
           </div>
           <div className="market-updates">
-            <Button variant="text" disabled={busy} onClick={previewAll}>
+            <Button variant="text" disabled={busy} onClick={() => setPreviewing(true)}>
               {tr('marketUpdateAll')}
             </Button>
             {updatable.length > 0 && (
@@ -428,7 +334,7 @@ export function Market() {
               {state.error && !loading ? (
                 <FetchError what={tr('market')} error={state.error} retry={reload} source={host} />
               ) : (
-                state.packages &&
+                state.found &&
                 (shown.length === 0 ? (
                   <EmptyState
                     title={tr(hasFilters ? 'marketNoMatch' : 'marketEmpty')}
@@ -501,14 +407,14 @@ export function Market() {
         onSettled={reload}
       />
       <Dialog
-        open={allPreview !== undefined}
+        open={previewing}
         title={tr('marketUpdateAll')}
         size="form"
-        onClose={closeAllPreview}
+        onClose={closePreview}
         footer={
-          allPreview && (
+          previewing && (
             <>
-              <Button data-autofocus onClick={closeAllPreview}>
+              <Button data-autofocus onClick={closePreview}>
                 {tr('cancel')}
               </Button>
               {targets && targets.length > 0 && (
@@ -517,7 +423,7 @@ export function Market() {
                   busy={updating}
                   disabled={busy}
                   onClick={() => {
-                    closeAllPreview();
+                    closePreview();
                     void applyUpdates(targets);
                   }}
                 >
@@ -528,9 +434,9 @@ export function Market() {
           )
         }
       >
-        {allPreview &&
-          (allPreview.error ? (
-            <div role="alert">{allPreview.error}</div>
+        {previewing &&
+          (preview.error && !preview.pending ? (
+            <div role="alert">{preview.error.message}</div>
           ) : !targets ? (
             <p role="status" className="market-dialog-loading">
               <LoaderCircle aria-hidden className="spin" />
@@ -589,7 +495,7 @@ export function Market() {
 }
 
 interface MarketEntryProps {
-  pkg: MarketItem;
+  pkg: MarketplacePackage;
   busy: boolean;
   selected: boolean;
   onSelect(selected: boolean): void;

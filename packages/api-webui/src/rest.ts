@@ -349,8 +349,11 @@ export interface PageActionResponse {
 
 // ----- 市场 -----
 
-/** 组件类别：plugin 可装卸，api 与 schema 只读，interface 是客户端（网页前端与终端客户端），util 是工具库 */
-export type PackageCategory = 'plugin' | 'api' | 'schema' | 'interface' | 'util';
+/**
+ * 组件类别：plugin 可装卸，api 与 schema 只读，interface 是客户端（网页前端与终端客户端），util 是工具库；core（内核）与
+ * runtime（工具链）只有本地装着的
+ */
+export type PackageCategory = 'plugin' | 'api' | 'schema' | 'interface' | 'util' | 'core' | 'runtime';
 
 export interface MarketplacePackage {
   name: string;
@@ -399,11 +402,8 @@ export interface MarketplaceUpdatesResponse {
     name: string;
     from: string;
     version: string;
-    /**
-     * 类别，与市场列表上的一致：带市场收录的类型关键词的取市场包的 category，其余取系统组件的 kind。界面按它判断选没选内核
-     * 或工具链
-     */
-    category: PackageCategory | SystemComponent['kind'];
+    /** 类别，与市场列表上的一致：界面按它判断选没选内核或工具链 */
+    category: PackageCategory;
   }>;
 }
 
@@ -413,27 +413,6 @@ export interface MarketplaceResponse {
   page?: number;
   pageSize?: number;
   /** 检索源或安装源查不到时的说明 */
-  warning?: string | TextRef;
-}
-
-/** 系统组件：本地已装的内核、工具链、契约、规范与工具库 */
-export interface SystemComponent {
-  name: string;
-  /** 本地已装的版本 */
-  version?: string;
-  /** 安装源上所选渠道里的最新版，查不到时没有 */
-  latest?: string;
-  request?: string;
-  /** 来源分档：已是最新版与查不到最新版都不能更新，从 updatable 推不出来源，所以另给 */
-  origin: DepOrigin;
-  description?: string;
-  kind: 'core' | 'runtime' | 'api' | 'schema' | 'util';
-  /** 根 dependencies 里以 semver 范围声明、且 latest 严格新于本地 */
-  updatable: boolean;
-}
-
-export interface SystemComponentsResponse {
-  components: SystemComponent[];
   warning?: string | TextRef;
 }
 
@@ -624,7 +603,6 @@ export interface WebuiRestRoutes {
           service?: { required: string[]; optional: string[]; provides: string[] };
         };
   };
-  'GET /api/system-components': { query: { channel?: string; fresh?: string }; response: SystemComponentsResponse };
   'GET /api/marketplace/depgraph': { query: { name: string; version?: string }; response: DependencyGraphResponse };
   /** 包管理拒绝时也回 200，ok 为 false、message 写原因 */
   'POST /api/marketplace/install': { body: PackageRequest; response: InstallResult };

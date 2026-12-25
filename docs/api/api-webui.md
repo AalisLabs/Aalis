@@ -819,9 +819,8 @@ interface PageActionRequest {
 | 路由 | 请求 | 返回 |
 |---|---|---|
 | `GET /api/marketplace` | 查询参数 `q?` 搜索词、`channel?` 渠道、`kind?` 类型、`status?` 安装状态、`publisher?` 发布者、`page?` 页码、`fresh?`（`1` 不用缓存） | `MarketplaceResponse`：`{ packages: MarketplacePackage[], total?, page?, pageSize?, warning? }` |
-| `GET /api/marketplace/updates` | 查询参数 `channel?` | `{ targets: [{ name, from, version, category }] }`：根项目直接装的、可由包管理独立升级的市场包与系统组件里这个渠道有新版的，按包名排；`category` 是类别，与市场列表上的一致：带市场收录的类型关键词的取 `MarketplacePackage` 的 `category`，其余取 `SystemComponent` 的 `kind` |
+| `GET /api/marketplace/updates` | 查询参数 `channel?` | `{ targets: [{ name, from, version, category }] }`：根项目直接装的、可由包管理独立升级的市场包与系统组件里这个渠道有新版的，按包名排；`category` 是类别，与市场列表上的一致 |
 | `GET /api/marketplace/versions` | 查询参数 `name` 包名、`channel?` 渠道、`version?` | 不给 `version`：这个渠道收的版本，`{ versions: [{ version, maturity, upgradable }], installed? }`，每一版的成熟度 `maturity` 是 `stable`、`rc`、`beta`、`alpha` 或 `other`（预发布标记认不出）；给了：这一版的 `{ version, publishedAt?, dependencies, peerDependencies, optionalDependencies, service? }` |
-| `GET /api/system-components` | 查询参数 `channel?` 渠道、`fresh?`（`1` 不用缓存） | `{ components: SystemComponent[], warning? }`：最新版与可更新按这个渠道取 |
 | `GET /api/marketplace/depgraph` | 查询参数 `name` 包名、`version?` | `DependencyGraphResponse` |
 | `POST /api/marketplace/install` | `{ name, version?, channel? }`（`PackageRequest`），给了 `version` 时 `channel` 必填 | `InstallResult`（api-package-manager） |
 | `POST /api/marketplace/uninstall` | `{ name, removeConfig? }`（`UninstallRequest`），`removeConfig` 不给为 `false` | `{ ok, message }` |
@@ -842,7 +841,7 @@ interface MarketplacePackage {
   origin?: DepOrigin; // 本地这份从哪来（util-dep-spec）
   updatable: boolean; // 能否经市场更新，界面直接用它，不自己比版本
   official: boolean; // @aalis/ 下的包
-  category: 'plugin' | 'api' | 'schema' | 'interface' | 'util';
+  category: 'plugin' | 'api' | 'schema' | 'interface' | 'util' | 'core' | 'runtime'; // core（内核）与 runtime（工具链）只有本地装着的
   provides: string[]; // 声明提供的服务（aalis.service.provides）：已装的取本地这份，没装的取 version 那一版
   keywords?: string[];
   downloads?: number; // 月下载量
@@ -851,16 +850,6 @@ interface MarketplacePackage {
   insecure?: boolean;
   license?: string;
   links?: { npm?: string; homepage?: string; repository?: string };
-}
-interface SystemComponent {
-  name: string;
-  version?: string; // 本地已装的版本
-  latest?: string; // 安装源上所选渠道里的最新版
-  request?: string;
-  origin: DepOrigin; // 从 updatable 推不出来源，所以另给
-  description?: string;
-  kind: 'core' | 'runtime' | 'api' | 'schema' | 'util';
-  updatable: boolean; // 根 dependencies 里以 semver 范围声明、且 latest 严格新于本地
 }
 interface DependencyGraphResponse {
   upstream: DependencyNode; // 它依赖谁
