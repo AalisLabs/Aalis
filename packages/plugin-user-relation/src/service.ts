@@ -21,6 +21,7 @@ import {
   HIERARCHY_BATCH,
   inferEntityHierarchy,
   inferMissingParent,
+  type PairContext,
   type PairScores,
   resolveConsolidateModel,
   rewriteEntitySummary,
@@ -34,11 +35,12 @@ import {
   foldEventEntities,
   foldRoles,
   type Graph,
-  type MergeRejectRecord,
   merge,
   nodeName,
+  rejectionEvidence,
   removeNode,
   restartDecay,
+  standingReject,
 } from './graph.js';
 import type { RelationStore } from './store.js';
 import type {
@@ -57,7 +59,6 @@ import type {
 } from './types.js';
 
 import {
-  clusterEntitiesByPairs,
   commonPrefix,
   computeAdaptiveResolution,
   computeEdgeStats,
@@ -77,15 +78,12 @@ import {
   effectiveWeight,
   embeddingHashFor,
   eventJaccard,
-  evidenceKey,
   findOrphans,
   getEdgeOtherEnd,
-  hash64x2,
   indexNodes,
   isTwoWay,
   mergeAliases,
   type NodeKind,
-  nearestFirst,
   neighborsOf,
   normalizeName,
   pairKeyOf,
@@ -168,31 +166,32 @@ type DirectionStats = Record<
   }
 >;
 
-// 核验的是当时的名称，改了名的结论不再适用
-function sameName<T extends EventNode | EntityNode>(expected: T, live: T | undefined): live is T {
-  return !!live && nodeName(live) === nodeName(expected);
-}
-
-function evidenceHash(node: EntityNode | EventNode) {
-  // 名称与实体的类别也算：核验的是当时的名称与类别，更正之后旧的否决不再适用。衰减不影响证据。证据满额后替换一条仍要重新核验。
-  const kind = 'title' in node ? undefined : node.entityKind;
-  return hash64x2(JSON.stringify([nodeName(node), kind, node.evidence.map(e => [evidenceKey(e), e.quote])]));
-}
-
-function rejectionEvidence(a: EntityNode | EventNode, b: EntityNode | EventNode) {
-  const [first, second] = a.id < b.id ? [a, b] : [b, a];
-  return { aId: first.id, bId: second.id, aEvidenceHash: evidenceHash(first), bEvidenceHash: evidenceHash(second) };
-}
-
-function matchesEvidence(cached: MergeRejectRecord, pair: ReturnType<typeof rejectionEvidence>) {
-  return cached.aEvidenceHash === pair.aEvidenceHash && cached.bEvidenceHash === pair.bEvidenceHash;
-}
-
 function evidenceQuotes(node: EntityNode | EventNode) {
   return node.evidence
     .slice(0, 3)
     .map(ev => (ev.quote ?? '').trim())
     .filter(Boolean);
+}
+
+/** 挑出来之后没改过名字与类别、没拆过别名 */
+function isAsPicked<T extends EntityNode | EventNode>(picked: T, live: T | undefined): live is T {
+  const kindOf = (node: EntityNode | EventNode) => ('title' in node ? undefined : node.entityKind);
+  return (
+    !!live &&
+    nodeName(live) === nodeName(picked) &&
+    kindOf(live) === kindOf(picked) &&
+    (picked.aliases ?? []).every(alias => live.aliases?.includes(alias))
+  );
+}
+
+/** 两个实体之间写明一方是另一方一部分的边 */
+function hierarchyEdges(graph: Graph, aId: string, bId: string) {
+  return [...graph.edge.values()].filter(
+    e =>
+      e.kind === 'entity-entity' &&
+      (e.relationType === 'part-of' || e.relationType === 'contains') &&
+      ((e.fromEntityId === aId && e.toEntityId === bId) || (e.fromEntityId === bId && e.toEntityId === aId)),
+  );
 }
 
 const cutoffForDays = (days = 0) => (days > 0 ? Date.now() - days * 86400_000 : 0);
@@ -1203,10 +1202,122 @@ export class RelationService {
     return collected.slice(0, queryLimit(opts.limit, 30));
   }
 
+  /**
+   * 逐对核验是不是同一个，实体与事件共用。候选从开头的图里挑，问的是此刻的两个：这一轮并掉了的换成留下的那个；已经没有、改了名字或
+   * 类别、拆了别名的跳过。判过「不是」、双方都没变的沿用，不再问。判是的当场合并，判不是的当场记下（一方是另一方一部分的建边），
+   * 所以判过「不是」的两个不会经第三个并到一起。dryRun 时不合并
+   */
+  private pairJudge(kind: 'entity' | 'event', model: LLMModel, dryRun = false) {
+    type PairNode = EntityNode | EventNode;
+    const counts = { verified: 0, rejected: 0, cacheHits: 0, merged: 0, hierarchyEdges: 0 };
+    /** 这一轮并掉的，各并进了哪个 */
+    const into = new Map<string, PairNode>();
+    const current = (graph: Graph, picked: PairNode) => {
+      let node = picked;
+      for (let kept = into.get(node.id); kept; kept = into.get(node.id)) node = kept;
+      const live = graph[kind].get(node.id);
+      return isAsPicked(node, live) ? live : undefined;
+    };
+    const verify = (a: PairNode, b: PairNode, context?: PairContext): ReturnType<typeof verifyAliasPair> =>
+      kind === 'entity'
+        ? verifyAliasPair(model, a as EntityNode, b as EntityNode, this.signal, context)
+        : verifyEventPair(model, a as EventNode, b as EventNode, this.signal, context);
+
+    const judge = async (
+      a: PairNode,
+      b: PairNode,
+      decidedBy: 'strict-equiv' | 'wide-recall',
+      scores?: PairScores,
+    ): Promise<{ isSame: boolean; reason: string; cacheHit?: true } | undefined> => {
+      const graph = await this.store.graph();
+      const [x, y] = [current(graph, a), current(graph, b)];
+      if (!x || !y || x === y) return undefined;
+      const past = standingReject(graph, x, y);
+      if (past) {
+        counts.cacheHits++;
+        return { isSame: false, reason: `mergeReject 缓存：${past.reason}`, cacheHit: true };
+      }
+      const label = `${x.id}(${nodeName(x).slice(0, 20)}) ↔ ${y.id}(${nodeName(y).slice(0, 20)})`;
+      // 只信有证据的上下级边：提取时模型会凭空写出没有证据的，不能让它们挡住合并
+      const isPart = (live: Graph) => hierarchyEdges(live, x.id, y.id).some(e => e.evidence.length);
+      if (isPart(graph)) {
+        this.logger.info(`[user-relation] consolidate 跳过 ${label}：有证据写明一方是另一方的一部分`);
+        return undefined;
+      }
+      const evidence = rejectionEvidence(x, y);
+      const context = (): PairContext => {
+        const snapshot = graph.snapshot();
+        const nodes = indexNodes(snapshot);
+        return {
+          aEvidenceQuotes: evidenceQuotes(x),
+          bEvidenceQuotes: evidenceQuotes(y),
+          aNeighbors: this._computeNeighborProfile(x.id, snapshot, nodes),
+          bNeighbors: this._computeNeighborProfile(y.id, snapshot, nodes),
+          scores,
+        };
+      };
+      // 名字完全相同的实体只给名字、别名与摘要
+      const verdict = await verify(x, y, kind === 'event' || scores ? context() : undefined);
+      // 模型调用失败（出错、限流、模型插件重载）不是「不是」：不记，下次整理再判
+      if (verdict.failed) {
+        this.logger.info(`[user-relation] consolidate LLM 核验没有判成，这次跳过 ${label}: ${verdict.reason}`);
+        return undefined;
+      }
+      const applied = await this.store.update(live => {
+        const [p, q] = [current(live, x), current(live, y)];
+        if (!p || !q || isPart(live)) return false;
+        if (verdict.isSame) {
+          counts.verified++;
+          if (!dryRun) {
+            // 会话里的事并进同名的全局那件；别的留信息多的那个
+            const hubs = [p, q].filter(node => 'sessionScope' in node && node.sessionScope === 'global');
+            const canonicalId =
+              hubs.length === 1
+                ? hubs[0].id
+                : pickCanonicalByMergeScore(
+                    new Set([p.id, q.id]),
+                    live[kind],
+                    computeEdgeStats(kind, live.edge.values()),
+                  );
+            const aliasId = canonicalId === p.id ? q.id : p.id;
+            merge(live, kind, aliasId, canonicalId);
+            if (kind === 'entity') live.put(kind, { ...live.entity.get(canonicalId)!, summaryStale: true });
+            into.set(aliasId, live[kind].get(canonicalId)!);
+            counts.merged++;
+          }
+          return true;
+        }
+        counts.rejected++;
+        const { hierarchy } = verdict;
+        if (hierarchy && !hierarchyEdges(live, p.id, q.id).length) {
+          addEdge(live, {
+            kind: 'entity-entity',
+            fromEntityId: hierarchy.childId,
+            toEntityId: hierarchy.parentId,
+            relationType: 'part-of',
+            weight: 0.6,
+            description: `consolidate LLM 判定 hierarchy：${verdict.reason}`.slice(0, 80),
+          });
+          counts.hierarchyEdges++;
+        }
+        const reason = hierarchy ? `hierarchy: ${verdict.reason}` : verdict.reason;
+        live.putReject({ ...evidence, decidedAt: Date.now(), reason, decidedBy, kind });
+        return true;
+      });
+      if (!applied) return undefined;
+      const verb = verdict.isSame ? '判为同一个' : verdict.hierarchy ? '判为一方是另一方的一部分' : '判为不是同一个';
+      this.logger.info(`[user-relation] consolidate LLM ${verb} ${label}: ${verdict.reason}`);
+      return { isSame: verdict.isSame, reason: verdict.reason };
+    };
+    return { counts, judge };
+  }
+
   // 1) 别名候选发现：实体之间 name/aliases 的等价或高相似对，给出候选
-  //    （开启 autoLink 且配了整理模型时，经模型核验后建 is-alias-of 边并真合并；没有模型时只报候选、不改图）
-  // 2) 角色边整理：同一人对同一事件、同一实体的角色边按建边规则折叠（修正遗留数据）
-  // 3) 报告：返回结构化结果，调用方按需展示
+  //    （开启 autoLink 且配了整理模型时，经模型核验后合并；没有模型时只报候选、不改图）
+  // 2) 重复的事件：同上
+  // 3) 角色边整理：同一人对同一事件、同一实体的角色边按建边规则折叠（修正遗留数据），同一件事对同一实体只留最强的关系
+  // 4) 摘要重写、实体层级、共同父实体
+  // 5) 报告：返回结构化结果，调用方按需展示
   //
   // 注：不做「自动 part-of」步骤（实体名是事件标题子串时自动建边）：标题里有这个名字，事件可能围绕它（part-of），也可能只是
   //   顺带提到（about），要看对话内容，由提取阶段的模型定。
@@ -1233,74 +1344,16 @@ export class RelationService {
     }
   > {
     const snapshot = await this.store.loadAll();
-    const hierarchyEdges = (graph: RelationGraphSnapshot, aId: string, bId: string) =>
-      graph.edges.filter(
-        e =>
-          e.kind === 'entity-entity' &&
-          (e.relationType === 'part-of' || e.relationType === 'contains') &&
-          ((e.fromEntityId === aId && e.toEntityId === bId) || (e.fromEntityId === bId && e.toEntityId === aId)),
-      );
-    // 严格等价段与宽召回段共用的 hierarchy 守门，只信任有证据的层级边（任一方向）。
-    const hasEvidencedHierarchy = (graph: RelationGraphSnapshot, aId: string, bId: string) =>
-      hierarchyEdges(graph, aId, bId).some(e => e.evidence.length >= 1);
     const aliasCandidates: AliasCandidate[] = [];
-    let aliasEdgesCreated = 0;
     let eventEdgesNormalized = 0;
     let entityHierarchyCandidates = 0;
     let entityHierarchyEdgesCreated = 0;
-    let llmVerified = 0;
-    let llmRejected = 0;
-    /** consolidate 命中持久化 negativeCache 而省下的 LLM 调用次数。 */
-    let llmRejectCacheHits = 0;
-    const rejectAlias = (
-      graph: Graph,
-      v: Awaited<ReturnType<typeof verifyAliasPair>>,
-      pair: ReturnType<typeof rejectionEvidence>,
-      decidedBy: MergeRejectRecord['decidedBy'],
-    ) => {
-      const label = decidedBy === 'wide-recall' ? '（宽召回）' : '';
-      llmRejected++;
-      if (v.hierarchy) {
-        const { parentId, childId } = v.hierarchy;
-        const exists = hierarchyEdges(graph.snapshot(), childId, parentId).length > 0;
-        if (!exists) {
-          addEdge(graph, {
-            kind: 'entity-entity',
-            fromEntityId: childId,
-            toEntityId: parentId,
-            relationType: 'part-of',
-            weight: 0.6,
-            description: `consolidate LLM 判定 hierarchy：${v.reason}`.slice(0, 80),
-          });
-          entityHierarchyEdgesCreated++;
-        }
-        this.logger.info(
-          `[user-relation] consolidate LLM 判定 hierarchy${label} ${childId} part-of ${parentId}: ${v.reason}${exists ? '（part-of 边已存在）' : '（已新建 part-of 边）'}`,
-        );
-      } else {
-        this.logger.info(`[user-relation] consolidate LLM 否决合并${label} ${pair.aId} ↔ ${pair.bId}: ${v.reason}`);
-      }
-      // 落 negativeCache，避免下次 maintain 重复送 LLM（hierarchy 与 different 都阻断合并）
-      graph.putReject({
-        ...pair,
-        decidedAt: Date.now(),
-        reason: v.hierarchy ? `hierarchy: ${v.reason}` : v.reason,
-        decidedBy,
-        kind: 'entity',
-      });
-    };
     let summariesRewritten = 0;
 
-    // 解析可选 LLM 模型（A: 别名核验；B: 合并后摘要重写）
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
     // 这一轮的 embedding 提供者钉在开头选中的那一条登记上，中途换人不跟过去：两家的向量空间不同，不能混在一轮里比
     const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
-    const mergeEntities = (graph: Graph, aliasId: string, canonicalId: string) => {
-      merge(graph, 'entity', aliasId, canonicalId);
-      this.logger.info(`[user-relation] consolidate 已合并 entity ${aliasId} → ${canonicalId}`);
-      graph.put('entity', { ...graph.entity.get(canonicalId)!, summaryStale: true });
-      aliasEdgesCreated++;
-    };
+    const aliases = opts.autoLink && llmModel ? this.pairJudge('entity', llmModel) : undefined;
     /** 两端都还在：前面并掉的、清空了的不再问模型 */
     const present = async (...nodes: EntityNode[]) => {
       const { entity } = await this.store.graph();
@@ -1319,16 +1372,6 @@ export class RelationService {
       }
     }
     const reportedEntityPairs = new Set<string>();
-    let nodes: ReturnType<typeof indexNodes> | undefined;
-    const snapshotNodes = () => (nodes ??= indexNodes(snapshot));
-    const entityStats = computeEdgeStats('entity', snapshot.edges);
-    const indexEntities = (graph: RelationGraphSnapshot) => new Map(graph.entities.map(e => [e.id, e]));
-    const aliasPair = (live: RelationGraphSnapshot, a: EntityNode, b: EntityNode, entities = indexEntities(live)) => {
-      const left = entities.get(a.id),
-        right = entities.get(b.id);
-      if (sameName(a, left) && sameName(b, right) && !hasEvidencedHierarchy(live, a.id, b.id))
-        return [left, right] as const;
-    };
     for (const [norm, list] of entitiesByNormName.entries()) {
       for (let i = 0; i + 1 < list.length; i++) {
         for (let j = i + 1; j < list.length; j++) {
@@ -1344,54 +1387,13 @@ export class RelationService {
             reason: `name/aliases 完全等价于「${norm}」`,
           });
           // 没有整理模型时只记候选、不改图：名字相同不等于同一对象，要经模型核验才合并
-          if (!opts.autoLink || !llmModel) continue;
-          if (!(await present(a, b))) continue;
-          // hierarchy 守门：若 a/b 之间已存在**有证据**的 part-of/contains 边
-          // → 视为已知层级，禁止 alias 合并。
-          // 注意：必须卡 evidence≥1——LLM 抽取阶段会产出大量 evidence=0 的幻觉层级边，
-          // 无视 evidence 数会让这道安全网被污染（如 APEX ↔ 《Apex英雄》被锁住无法合并）。
-          // 只信任 evidence≥1 的层级边：幻觉边不阻塞合并，真实层级仍守门。
-          if (hasEvidencedHierarchy(snapshot, a.id, b.id)) {
-            this.logger.info(
-              `[user-relation] consolidate 跳过严格等价合并 ${a.id} ↔ ${b.id}：已存在 part-of/contains 边（evidence≥1）`,
-            );
-            continue;
-          }
-
-          const pair = rejectionEvidence(a, b);
-          const cached = (await this.store.graph()).reject(a.id, b.id);
-          if (cached && matchesEvidence(cached, pair)) {
-            llmRejectCacheHits++;
-            this.logger.debug(
-              `[user-relation] consolidate 命中 mergeReject 缓存 ${a.id} ↔ ${b.id}（${cached.decidedBy}）：${cached.reason}`,
-            );
-            continue;
-          }
-          const v = await verifyAliasPair(llmModel, a, b, this.signal);
-          // 模型调用失败（出错、限流、模型插件重载）不是否决：这一对这次不判，不记缓存，下次整理再判
-          if (v.failed) {
-            this.logger.info(`[user-relation] consolidate LLM 核验没有判成，这次跳过 ${a.id} ↔ ${b.id}: ${v.reason}`);
-            continue;
-          }
-          await this.store.update(graph => {
-            if (!aliasPair(graph.snapshot(), a, b)?.every(e => entityNames(e).includes(norm))) return;
-            if (!v.isSame) return rejectAlias(graph, v, pair, 'strict-equiv');
-            llmVerified++;
-            this.logger.info(`[user-relation] consolidate LLM 同意合并 ${a.id} ↔ ${b.id}: ${v.reason}`);
-            // 之前否决但本次同意 → 清掉缓存（节点已演化）
-            if (cached) graph.deleteReject(a.id, b.id);
-            // 名字相同给不出谁并进谁：与宽召回同一个合并分挑留下的一方
-            const canonicalId = pickCanonicalByMergeScore(new Set([a.id, b.id]), snapshotNodes().entity, entityStats);
-            const aliasId = canonicalId === a.id ? b.id : a.id;
-            mergeEntities(graph, aliasId, canonicalId);
-          });
+          await aliases?.judge(a, b, 'strict-equiv');
         }
       }
     }
 
     // (1.5) 宽召回先查同类，再用更高门槛跨类查找。严格等价阶段登记过的实体对只核验一次。
-    // 候选共用一份快照，等模型核验完再按簇合并，避免提前删除后续候选的端点。
-    if (opts.autoLink && llmModel) {
+    if (aliases) {
       const entitiesByKind = new Map<string, EntityNode[]>();
       for (const e of snapshot.entities) {
         const k = e.entityKind;
@@ -1400,15 +1402,13 @@ export class RelationService {
       }
 
       // 实体只在名称未命中时取向量，同一轮也记住未取到的结果。
-      const embedCache = new Map<string, { hash: string; vector: number[] | undefined }>();
-      const hashOf = (e: EntityNode) => computeEntityEmbeddingHash(e.name, e.summary, e.entityKind);
+      const embedCache = new Map<string, number[] | undefined>();
       const ensureEntityEmbedding = async (en: EntityNode, model: EmbeddingService) => {
-        const cached = embedCache.get(en.id);
-        if (cached) return cached.vector;
-        const hash = hashOf(en);
-        const vector = (await this.loadEmbedding(model, 'entity', en, en.name, hash))?.vector;
-        embedCache.set(en.id, { hash, vector });
-        return vector;
+        if (!embedCache.has(en.id)) {
+          const hash = computeEntityEmbeddingHash(en.name, en.summary, en.entityKind);
+          embedCache.set(en.id, (await this.loadEmbedding(model, 'entity', en, en.name, hash))?.vector);
+        }
+        return embedCache.get(en.id);
       };
 
       // 先收齐候选，才能按双方的综合分排序和筛选。
@@ -1423,20 +1423,6 @@ export class RelationService {
       const containsName = (an: string, bn: string, crossKind: boolean) => {
         const minLength = crossKind ? 3 : 2;
         return (an.length >= minLength && bn.includes(an)) || (bn.length >= minLength && an.includes(bn));
-      };
-      const stillCandidate = (cand: Candidate, live: RelationGraphSnapshot, entities?: Map<string, EntityNode>) => {
-        const { a, b, cosineScore } = cand;
-        const pair = aliasPair(live, a, b, entities);
-        if (!pair) return false;
-        const [left, right] = pair;
-        if (cosineScore === null)
-          return containsName(
-            normalizeName(left.name),
-            normalizeName(right.name),
-            left.entityKind !== right.entityKind,
-          );
-        // 向量只对生成它的名称、类别和摘要有效。
-        return hashOf(left) === embedCache.get(a.id)!.hash && hashOf(right) === embedCache.get(b.id)!.hash;
       };
       const collect = async (list: readonly EntityNode[], crossKind: boolean) => {
         const threshold = crossKind ? 0.9 : 0.86;
@@ -1479,16 +1465,11 @@ export class RelationService {
       for (const list of entitiesByKind.values()) await collect(list, false);
       await collect(snapshot.entities, true);
 
-      function cacheById<T>(compute: (id: string) => T) {
-        const cache = new Map<string, T>();
-        return (id: string) => {
-          if (!cache.has(id)) cache.set(id, compute(id));
-          return cache.get(id)!;
-        };
-      }
       const nodeIndex = nodeScoreIndex(snapshot);
-      const scoreOf = cacheById(id => this._computeSingleNodeScore(id, nodeIndex)?.compositeScore ?? 0);
-      const neighborsOf = cacheById(id => this._computeNeighborProfile(id, snapshot, snapshotNodes()));
+      const scores = new Map<string, number>();
+      for (const { id } of candidates.flatMap(({ a, b }) => [a, b]))
+        if (!scores.has(id)) scores.set(id, this._computeSingleNodeScore(id, nodeIndex)?.compositeScore ?? 0);
+      const scoreOf = (id: string) => scores.get(id)!;
 
       // 优先核验至少一端重要的候选，同分按 pairKey 字典序。
       candidates.sort((x, y) => {
@@ -1501,8 +1482,6 @@ export class RelationService {
       const skipLowScore = opts.skipLowScorePairs !== false;
       const lowScoreThreshold = opts.lowScoreThreshold ?? 0.2;
 
-      // 同类与跨类的确认对一起分簇
-      const confirmed: Array<{ candidate: Candidate; cached: boolean; reason: string }> = [];
       let lowScoreSkipped = 0;
 
       for (const cand of candidates) {
@@ -1516,47 +1495,10 @@ export class RelationService {
           );
           continue;
         }
-        // hierarchy 守门（同严格等价段）：仅信任 evidence≥1 的真实层级边，幻觉边不再阻塞。
-        if (hasEvidencedHierarchy(snapshot, a.id, b.id)) {
-          this.logger.info(
-            `[user-relation] consolidate 跳过宽召回候选 ${a.id} ↔ ${b.id}：已存在 part-of/contains 边（evidence≥1，层级关系优先）`,
-          );
-          continue;
-        }
-
-        const pair = rejectionEvidence(a, b);
-        const cached = (await this.store.graph()).reject(a.id, b.id);
-        if (cached && matchesEvidence(cached, pair)) {
-          llmRejectCacheHits++;
-          this.logger.debug(
-            `[user-relation] consolidate 命中 mergeReject 缓存（宽召回）${a.id} ↔ ${b.id}：${cached.reason}`,
-          );
-          continue;
-        }
-        if (!(await present(a, b))) continue;
-        const v = await verifyAliasPair(llmModel, a, b, this.signal, {
-          aEvidenceQuotes: evidenceQuotes(a),
-          bEvidenceQuotes: evidenceQuotes(b),
-          aNeighbors: neighborsOf(a.id),
-          bNeighbors: neighborsOf(b.id),
-          scores: {
-            ...(cand.cosineScore !== null ? { cosineScore: cand.cosineScore } : {}),
-            jaccardScore: 0, // 名称和别名相交的对已在严格等价阶段排除
-          },
+        await aliases.judge(a, b, 'wide-recall', {
+          ...(cand.cosineScore !== null ? { cosineScore: cand.cosineScore } : {}),
+          jaccardScore: 0, // 名称和别名相交的对已在严格等价阶段排除
         });
-        if (v.failed) {
-          this.logger.info(
-            `[user-relation] consolidate LLM 核验没有判成（宽召回），这次跳过 ${a.id} ↔ ${b.id}: ${v.reason}`,
-          );
-          continue;
-        }
-        if (v.isSame) {
-          confirmed.push({ candidate: cand, cached: !!cached, reason: v.reason });
-        } else {
-          await this.store.update(graph => {
-            if (stillCandidate(cand, graph.snapshot())) rejectAlias(graph, v, pair, 'wide-recall');
-          });
-        }
       }
 
       if (lowScoreSkipped > 0) {
@@ -1564,35 +1506,10 @@ export class RelationService {
           `[user-relation] consolidate 低权阈值跳过 ${lowScoreSkipped} 个 pair（阈值 ${lowScoreThreshold}）`,
         );
       }
-
-      // ─── 并查集分簇 + 簇内挑 canonical + 统一合并 ───
-      if (confirmed.length > 0)
-        await this.store.update(graph => {
-          const live = graph.snapshot();
-          // 等待其余候选时图仍可变动。失效的配对不能通过传递关系把两个簇连起来。
-          const entities = indexEntities(live);
-          const yesPairs = [];
-          for (const { candidate, cached, reason } of confirmed) {
-            if (!stillCandidate(candidate, live, entities)) continue;
-            const { a, b } = candidate;
-            llmVerified++;
-            this.logger.info(`[user-relation] consolidate LLM 同意合并（宽召回）${a.id} ↔ ${b.id}: ${reason}`);
-            if (cached) graph.deleteReject(a.id, b.id);
-            yesPairs.push({ aId: a.id, bId: b.id });
-          }
-          // 并查集分簇：自然处理传递闭包 (A↔B yes & B↔C yes ⇒ {A,B,C} 一簇)
-          for (const members of clusterEntitiesByPairs(yesPairs).values()) {
-            // 簇内 mergeScore 最高者当 canonical，其他成员并进它；与已算进来的哪个有证据写明是上下位的不并
-            const canonicalId = pickCanonicalByMergeScore(members, snapshotNodes().entity, entityStats);
-            const joined = [canonicalId];
-            for (const aliasId of nearestFirst(canonicalId, yesPairs)) {
-              if (joined.some(id => hasEvidencedHierarchy(live, aliasId, id))) continue;
-              joined.push(aliasId);
-              mergeEntities(graph, aliasId, canonicalId);
-            }
-          }
-        });
     }
+
+    // (2) 重复事件
+    const events = opts.autoLink && llmModel ? await this.findDuplicateEvents(llmModel, embedding) : undefined;
 
     // ─── (3) 角色边遗留数据整理：同一人对同一事件（实体）的几条按建边规则折叠，只计真有边被并掉的组；同一件事对同一实体只留最强的关系
     await this.store.update(graph => {
@@ -1609,7 +1526,7 @@ export class RelationService {
     });
     let graph = await this.store.loadAll();
 
-    // (B) 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），照并好的别名、相关事件与相关人物重写
+    // 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），照并好的别名、相关事件与相关人物重写
     const stale = llmModel ? graph.entities.filter(e => e.summaryStale) : [];
     if (llmModel && stale.length) {
       const { person: personById, event: eventById } = indexNodes(graph);
@@ -1689,12 +1606,11 @@ export class RelationService {
       entityHierarchyCandidates = hierarchyCandidates.length;
 
       if (llmModel) {
-        // 判过不从属、两端的名称、类别与证据都没变的不再问
-        const judged = await this.store.graph();
-        const unjudged = hierarchyCandidates.filter(({ parent, child }) => {
-          const cached = judged.reject(parent.id, child.id, true);
-          return !cached || !matchesEvidence(cached, rejectionEvidence(parent, child));
-        });
+        // 判过、两端的名称、类别与证据都没变的不再问。别名核验问的就是同一个、从属还是都不是，判过也算
+        const past = await this.store.graph();
+        const unjudged = hierarchyCandidates.filter(
+          ({ parent, child }) => !standingReject(past, parent, child, true) && !standingReject(past, parent, child),
+        );
         for (let i = 0; i < unjudged.length; i += HIERARCHY_BATCH) {
           const { entity } = await this.store.graph();
           const batch = unjudged
@@ -1709,8 +1625,8 @@ export class RelationService {
             for (const { parent, child, isPartOf, reason } of judged) {
               if (
                 connected.has(pairKeyOf(parent.id, child.id)) ||
-                !sameName(parent, current.get(parent.id)) ||
-                !sameName(child, current.get(child.id))
+                !isAsPicked(parent, current.get(parent.id)) ||
+                !isAsPicked(child, current.get(child.id))
               )
                 continue;
               if (!isPartOf) {
@@ -1754,7 +1670,7 @@ export class RelationService {
     if (opts.autoLink) {
       const minLcpLen = 3;
       // 已经有 entity-entity[part-of] 出边、父实体也还在的子实体 id 集合
-      const alive = indexEntities(graph);
+      const alive = indexNodes(graph).entity;
       const hasParent = new Set<string>();
       for (const e of graph.edges) {
         if (e.kind === 'entity-entity' && e.relationType === 'part-of' && alive.has(e.toEntityId)) {
@@ -1816,7 +1732,7 @@ export class RelationService {
             continue;
           }
           await this.store.update(live => {
-            if (!cluster.members.every(member => sameName(member, live.entity.get(member.id)))) return;
+            if (!cluster.members.every(member => isAsPicked(member, live.entity.get(member.id)))) return;
             const name = verdict.suggestedName ?? cluster.lcp;
             // 模型可能修正成已有的名字
             const known = findEntity(live, entityKind, name);
@@ -1830,7 +1746,7 @@ export class RelationService {
               });
             if (!known) lateralParentsCreated++;
             for (const child of cluster.members) {
-              if (child.id === parent.id || hierarchyEdges(live.snapshot(), child.id, parent.id).length) continue;
+              if (child.id === parent.id || hierarchyEdges(live, child.id, parent.id).length) continue;
               addEdge(live, {
                 kind: 'entity-entity',
                 fromEntityId: child.id,
@@ -1845,34 +1761,20 @@ export class RelationService {
       }
     }
 
-    let eventDuplicateCandidates = 0;
-    let eventDuplicatesMerged = 0;
-    let eventDuplicatesPartial = false;
-    if (opts.autoLink && llmModel) {
-      const r = await this._consolidateEventDuplicates({
-        llmModel,
-        embedding,
-        dryRun: false,
-      });
-      eventDuplicateCandidates = r.candidateCount;
-      eventDuplicatesMerged = r.merged;
-      eventDuplicatesPartial = r.partial;
-      llmVerified += r.llmVerified;
-      llmRejected += r.llmRejected;
-      llmRejectCacheHits += r.llmRejectCacheHits;
-    }
-
+    const judged = [aliases?.counts, events?.counts];
+    const total = (key: 'verified' | 'rejected' | 'cacheHits') => judged.reduce((sum, c) => sum + (c?.[key] ?? 0), 0);
+    const [llmVerified, llmRejected, llmRejectCacheHits] = [total('verified'), total('rejected'), total('cacheHits')];
     const counts = {
-      aliasEdgesCreated,
+      entitiesMerged: aliases?.counts.merged ?? 0,
       eventEdgesNormalized,
       entityHierarchyCandidates,
-      entityHierarchyEdgesCreated,
+      entityHierarchyEdgesCreated: entityHierarchyEdgesCreated + (aliases?.counts.hierarchyEdges ?? 0),
       lateralParentCandidates,
       lateralParentsCreated,
       lateralEdgesCreated,
-      eventDuplicateCandidates,
-      eventDuplicatesMerged,
-      eventDuplicatesPartial,
+      eventDuplicateCandidates: events?.candidateCount ?? 0,
+      eventDuplicatesMerged: events?.counts?.merged ?? 0,
+      eventDuplicatesPartial: events?.partial ?? false,
     };
     const consolidateResult = {
       aliasCandidates,
@@ -1894,160 +1796,54 @@ export class RelationService {
   }
 
   // ============================================================
-  //  Event 重复合并：consolidate (3) 段提取出的可复用实现 + dry-run API
+  //  重复的事件：整理与只查重共用
   // ============================================================
 
   /**
-   * 内部入口：执行一次 event 重复检测；可选 dryRun 仅返回候选不合并。
+   * 找重复的事件并核验（见 {@link pairJudge}），dryRun 时只列候选与结论、不合并。
    *
    * 融合分、字符 Jaccard、结构分任一达到阈值即为候选。向量缺失时只看后两项。
    * 文本权重较高，让没有共同邻居的同义事件也能入选。
    *
-   * sessionScope 隔离：
-   *  - 同 scope 池内才比对（含「都 'global'」、「同 sessionId」）；
-   *  - 跨 scope 不进相似度比对；唯一的跨 scope 合并路径是非 dryRun 且有模型时先做的同名预合并：
-   *    与某 global 事件 normalizeName 相同的会话级事件，与池内一样经 verifyEventPair 判是才并入该 global hub
+   * 只比同一会话里的（都是 'global' 的也算）；会话里的事与某件全局的同名时先单独核验，只在要合并时做。
    *
-   * Lazy embed：当 EventNode.embeddingHash !== embeddingHashFor(computeEventEmbeddingHash(title, summary), modelId) 时，
-   *  实时调 embedding.embed() 并写回（持久化），下次 consolidate 复用。
+   * 向量存的指纹与此刻的标题、摘要、模型对不上时当场重算写回，下次整理复用。
    */
-  private async _consolidateEventDuplicates(opts: {
-    llmModel?: LLMModel;
-    embedding?: EmbeddingService;
-    /** dryRun=true: 仅返回候选 + LLM 终判结果，不执行 mergeAlias */
-    dryRun: boolean;
-  }): Promise<{
-    candidateCount: number;
-    /** 仅查重时收集明细。 */
-    candidates: EventDuplicateCandidate[];
-    llmVerified: number;
-    llmRejected: number;
-    llmRejectCacheHits: number;
-    /** 实际合并的别名 event 数（dryRun=true 时为 0） */
-    merged: number;
-    /** 结构分的扩展上限用完了，有的对没看全，候选可能没列全 */
-    partial: boolean;
-  }> {
+  private async findDuplicateEvents(
+    llmModel: LLMModel | undefined,
+    embedding: EmbeddingService | undefined,
+    dryRun = false,
+  ) {
     const fusedThreshold = 0.7;
     const jaccardThreshold = 0.4;
     const structuralThreshold = 0.5;
     const logger = this.logger;
+    const events = llmModel && this.pairJudge('event', llmModel, dryRun);
 
-    const snapshot = await this.store.loadAll();
-    let graph = snapshot;
-    let nodes: ReturnType<typeof indexNodes> | undefined;
-
-    let llmVerified = 0;
-    let llmRejected = 0;
-    let llmRejectCacheHits = 0;
-    let merged = 0;
-    const unchanged = (live: Graph, a: EventNode, b: EventNode) =>
-      sameName(a, live.event.get(a.id)) && sameName(b, live.event.get(b.id));
-    const mergeEvents = (live: Graph, aliasId: string, canonicalId: string) => {
-      merge(live, 'event', aliasId, canonicalId);
-      logger.info(`[user-relation] consolidate 已合并 event ${aliasId} → ${canonicalId}`);
-      merged++;
-    };
-    /**
-     * 一对事件交模型判是不是同一件事：双方证据不变、上次判过否的沿用那次否决，不再问模型；判否的记进 mergeReject
-     * 缓存，判是的清掉旧的否决
-     */
-    const judge = async (
-      llmModel: LLMModel,
-      a: EventNode,
-      b: EventNode,
-      decidedBy: MergeRejectRecord['decidedBy'],
-      scores?: PairScores,
-    ): Promise<{ verdict: Awaited<ReturnType<typeof verifyEventPair>>; cacheHit: boolean } | undefined> => {
-      const pair = rejectionEvidence(a, b);
-      const current = await this.store.graph();
-      const cached = current.reject(a.id, b.id);
-      if (cached && matchesEvidence(cached, pair)) {
-        llmRejectCacheHits++;
-        logger.debug(
-          `[user-relation] consolidate event 命中 mergeReject 缓存 ${a.id}(${a.title.slice(0, 20)}) ↔ ${b.id}(${b.title.slice(0, 20)})：${cached.reason}`,
-        );
-        return { verdict: { isSame: false, reason: `mergeReject 缓存：${cached.reason}` }, cacheHit: true };
-      }
-
-      // 前面并掉的、清空了的不再问
-      if (!current.event.has(a.id) || !current.event.has(b.id)) return;
-      nodes ??= indexNodes(graph);
-      const verdict = await verifyEventPair(llmModel, a, b, this.signal, {
-        aEvidenceQuotes: evidenceQuotes(a),
-        bEvidenceQuotes: evidenceQuotes(b),
-        aNeighbors: this._computeNeighborProfile(a.id, graph, nodes),
-        bNeighbors: this._computeNeighborProfile(b.id, graph, nodes),
-        scores,
-      });
-      if (verdict.failed) {
-        logger.info(
-          `[user-relation] consolidate event LLM 核验没有判成，这次跳过 ${a.id}(${a.title.slice(0, 20)}) ↔ ${b.id}(${b.title.slice(0, 20)}): ${verdict.reason}`,
-        );
-        return;
-      }
-      // 真合并在落笔时统计通过的配对，级联删除会一并清理否决。只查重时在此清除失效否决。
-      if (!verdict.isSame || opts.dryRun) {
-        const applies = await this.store.update(live => {
-          if (!unchanged(live, a, b)) return false;
-          if (verdict.isSame) {
-            llmVerified++;
-            if (cached) live.deleteReject(a.id, b.id);
-          } else {
-            llmRejected++;
-            live.putReject({ ...pair, decidedAt: Date.now(), reason: verdict.reason, decidedBy, kind: 'event' });
-          }
-          return true;
-        });
-        if (!applies) return;
-      }
-      logger.info(
-        `[user-relation] consolidate event LLM ${verdict.isSame ? '同意合并' : '否决'} ${a.id}(${a.title.slice(0, 20)}) ↔ ${b.id}(${b.title.slice(0, 20)}): ${verdict.reason}`,
-      );
-      return { verdict, cacheHit: false };
-    };
-
-    // 跨 scope 同名预合并：池按 sessionScope 分，比不到会话级事件与同名的 global 事件这一对；LLM 会在会话内外各建一个同名
-    // 事件，reinforceEvent 也不会把会话事件升成 global。判是的并进 global（global 留下）。只在非 dryRun 且有模型时走。
-    if (!opts.dryRun && opts.llmModel) {
+    // 会话里的事与同名的全局那件不在一处比，会各留一份：提取时模型可能在会话内外各建一件
+    if (events && !dryRun) {
+      const snapshot = await this.store.loadAll();
       const globalByTitle = new Map<string, EventNode>();
       for (const g of snapshot.events.filter(e => e.sessionScope === 'global')) {
         const norm = normalizeName(g.title);
         if (norm) globalByTitle.set(norm, g);
       }
       for (const ev of snapshot.events) {
-        if (ev.sessionScope === 'global') continue;
-        const norm = normalizeName(ev.title);
-        if (!norm) continue;
-        const hub = globalByTitle.get(norm);
-        if (!hub) continue;
-        const decision = await judge(opts.llmModel, ev, hub, 'strict-equiv');
-        if (!decision?.verdict.isSame) continue;
-        await this.store.update(live => {
-          if (!unchanged(live, ev, hub)) return;
-          llmVerified++;
-          mergeEvents(live, ev.id, hub.id);
-        });
+        const hub = ev.sessionScope !== 'global' && globalByTitle.get(normalizeName(ev.title));
+        if (hub) await events.judge(ev, hub, 'strict-equiv');
       }
     }
-
-    // 跨作用域合并后，邻居索引与结构分都取自重新加载的图。
-    if (merged) {
-      graph = await this.store.loadAll();
-      nodes = undefined;
-    }
-    const workingEvents = graph.events;
+    const graph = await this.store.loadAll();
 
     const pools = new Map<string, EventNode[]>();
-    for (const ev of workingEvents) {
+    for (const ev of graph.events) {
       const s = ev.sessionScope;
       if (!pools.has(s)) pools.set(s, []);
       pools.get(s)!.push(ev);
     }
 
-    // 跨作用域合并后只预热仍在的事件，每个编号只读一次。缺席或未算出的向量不进表。
+    // 缺席或未算出的向量不进表
     const eventVecCache = new Map<string, number[]>();
-    const { embedding } = opts;
     if (embedding) {
       let embeddedCount = 0;
       const preload = async (ev: EventNode) => {
@@ -2059,13 +1855,13 @@ export class RelationService {
       };
 
       const EMBED_CONCURRENCY = 8;
-      for (let start = 0; start < workingEvents.length; start += EMBED_CONCURRENCY) {
+      for (let start = 0; start < graph.events.length; start += EMBED_CONCURRENCY) {
         // 同批已拿到向量的先写完，再传播失败或中止。
-        const settled = await Promise.allSettled(workingEvents.slice(start, start + EMBED_CONCURRENCY).map(preload));
+        const settled = await Promise.allSettled(graph.events.slice(start, start + EMBED_CONCURRENCY).map(preload));
         for (const result of settled) if (result.status === 'rejected') throw result.reason;
       }
       logger.info(
-        `[user-relation] consolidate event 预热 embedding：${workingEvents.length} 个事件（重算 ${embeddedCount}，其余读库/缓存命中）`,
+        `[user-relation] consolidate event 预热 embedding：${graph.events.length} 个事件（重算 ${embeddedCount}，其余读库/缓存命中）`,
       );
     }
 
@@ -2122,53 +1918,30 @@ export class RelationService {
       return sy - sx;
     });
     logger.info(
-      `[user-relation] consolidate event 候选生成完成：events=${snapshot.events.length}，candidates=${candidates.length}${partial ? '（结构分的扩展次数用完了，之后的对只按共同邻居算）' : ''}`,
+      `[user-relation] consolidate event 候选生成完成：events=${graph.events.length}，candidates=${candidates.length}${partial ? '（结构分的扩展次数用完了，之后的对只按共同邻居算）' : ''}`,
     );
 
     const report: EventDuplicateCandidate[] = [];
-    const confirmed: Candidate[] = [];
     for (const cand of candidates) {
-      const decision = opts.llmModel
-        ? await judge(opts.llmModel, cand.a, cand.b, 'wide-recall', {
-            ...(cand.cosineScore !== null ? { cosineScore: cand.cosineScore } : {}),
-            jaccardScore: cand.jaccardScore,
-            structuralScore: cand.structuralScore,
-            ...(cand.fusedScore !== null ? { fusedScore: cand.fusedScore } : {}),
-          })
-        : undefined;
-      if (opts.dryRun) {
-        const { a, b, ...scores } = cand;
-        const entry: EventDuplicateCandidate = { aId: a.id, bId: b.id, aTitle: a.title, bTitle: b.title, ...scores };
-        if (decision?.cacheHit) entry.cacheHit = true;
-        if (decision) entry.llmVerdict = decision.verdict;
-        report.push(entry);
-      } else if (decision?.verdict.isSame) {
-        confirmed.push(cand);
-      }
-    }
-    if (confirmed.length > 0)
-      await this.store.update(live => {
-        // 先排除失效的配对，再按传递关系成簇，防止改名的中间节点把两场活动串起来。
-        const yesPairs = confirmed
-          .filter(({ a, b }) => unchanged(live, a, b))
-          .map(({ a, b }) => ({ aId: a.id, bId: b.id }));
-        llmVerified += yesPairs.length;
-        const eventEdgeStats = computeEdgeStats('event', live.snapshot().edges);
-        for (const members of clusterEntitiesByPairs(yesPairs).values()) {
-          const canonicalId = pickCanonicalByMergeScore(members, live.event, eventEdgeStats);
-          for (const aliasId of nearestFirst(canonicalId, yesPairs)) mergeEvents(live, aliasId, canonicalId);
-        }
+      const { a, b, ...scores } = cand;
+      const { cosineScore, jaccardScore, structuralScore, fusedScore } = cand;
+      const verdict = await events?.judge(a, b, 'wide-recall', {
+        ...(cosineScore !== null && { cosineScore }),
+        jaccardScore,
+        structuralScore,
+        ...(fusedScore !== null && { fusedScore }),
       });
-
-    return {
-      candidateCount: candidates.length,
-      candidates: report,
-      llmVerified,
-      llmRejected,
-      llmRejectCacheHits,
-      merged,
-      partial,
-    };
+      report.push({
+        aId: a.id,
+        bId: b.id,
+        aTitle: a.title,
+        bTitle: b.title,
+        ...scores,
+        ...(verdict && { llmVerdict: { isSame: verdict.isSame, reason: verdict.reason } }),
+        ...(verdict?.cacheHit && { cacheHit: true }),
+      });
+    }
+    return { candidateCount: candidates.length, candidates: report, counts: events?.counts, partial };
   }
 
   /**
@@ -2187,16 +1960,12 @@ export class RelationService {
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
     // 钉住此刻选中的那一家，理由同整理
     const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
-    const r = await this._consolidateEventDuplicates({
-      llmModel,
-      embedding,
-      dryRun: true,
-    });
+    const r = await this.findDuplicateEvents(llmModel, embedding, true);
     return {
       candidates: r.candidates,
-      llmVerified: r.llmVerified,
-      llmRejected: r.llmRejected,
-      llmRejectCacheHits: r.llmRejectCacheHits,
+      llmVerified: r.counts?.verified ?? 0,
+      llmRejected: r.counts?.rejected ?? 0,
+      llmRejectCacheHits: r.counts?.cacheHits ?? 0,
       embeddingAvailable: !!embedding,
       partial: r.partial,
     };

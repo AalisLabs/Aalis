@@ -254,7 +254,7 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
     expectLiveRelations(after);
   });
 
-  it('跨组吸收：成员已在另一同名组被并掉时，它在本组的对（b 端已死）不铸 is-alias-of 边', async () => {
+  it('跨组吸收：成员已在另一同名组被并掉时，它在本组的那一对换成留下的那个，同一轮并完', async () => {
     const { store, service } = await makeService();
     const mk = (id: string, name: string, aliases: string[]): EntityNode => ({
       id,
@@ -269,7 +269,7 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
       evidence: [ev()],
     });
     // 写入顺序决定分组顺序：先处理「甲」组 (X, Y)，合并分相同时按 id 挑 X 留下，Y 并入 X 后被删；
-    // 随后「乙」组 (Z, Y) 的 b 端 Y 已死
+    // 随后「乙」组 (Z, Y) 的 Y 已经并进 X，问的是 Z 与 X
     await putEntity(store, mk('e-1', '甲', ['x1', 'x2'])); // X
     await putEntity(store, mk('e-2', '乙', [])); // Z
     await putEntity(store, mk('e-3', '乙', ['甲'])); // Y
@@ -277,7 +277,8 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
     await service.consolidate({ autoLink: true, llm: AGREEING_LLM });
 
     const after = await service.loadAll();
-    expect(after.entities.map(n => n.id).sort()).toEqual(['e-1', 'e-2']);
+    expect(after.entities.map(n => n.id)).toEqual(['e-1']);
+    expect(after.entities[0].aliases).toContain('乙');
     expectLiveRelations(after);
   });
 

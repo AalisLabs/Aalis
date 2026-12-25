@@ -14,7 +14,7 @@ import {
   computeEventEmbeddingHash,
   embeddingHashFor,
 } from '../../packages/plugin-user-relation/src/utils.js';
-import { getEvent, makeStore, putEntity, putEvent, putVector } from '../fixtures/user-relation.js';
+import { duplicateEvents, getEvent, makeStore, putEntity, putEvent, putVector } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -156,8 +156,7 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
     const { embedding, calls } = makeHarness();
     await seedTwinEvents(store, true);
 
-    // biome-ignore lint/suspicious/noExplicitAny: 私有方法 dryRun 直驱，回避重型 LLM 装配
-    const r = await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    const r = await duplicateEvents(service, { embedding, dryRun: true });
     expect(calls, 'hash 一致且向量在库时不得重算').toHaveLength(0);
     expect(r.candidates.length).toBeGreaterThan(0);
     // 两条向量相同 → cos 必须精确为 1；这是「迁移前后相似度结果不变」的直接断言
@@ -172,8 +171,7 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
     const { embedding, calls } = makeHarness();
     await seedTwinEvents(store, false); // hash 匹配但向量缺失
 
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    const result = await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    const result = await duplicateEvents(service, { embedding, dryRun: true });
     expect(info).toHaveBeenCalledWith(expect.stringContaining('重算 2'));
     expect(result.candidates[0].cosineScore).toBeCloseTo(1, 5);
     expect(calls.length, '两个事件各自愈重算一次').toBe(2);
@@ -191,8 +189,7 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
     await putVector(store, 'event', 'a1', VEC, 'stale-hash');
     await putVector(store, 'event', 'b1', VEC, 'stale-hash');
 
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    await duplicateEvents(service, { embedding, dryRun: true });
     expect(calls.length, '旧 hash 向量不得被当作现行向量使用').toBe(2);
   });
 
@@ -208,8 +205,7 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
       },
     };
 
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    await duplicateEvents(service, { embedding, dryRun: true });
     expect(await getEvent(store, 'a1')).toBeUndefined();
     expect(
       await store.getVector('event', 'a1', computeEventEmbeddingHash('开黑打三角洲a1', '摘要')),
@@ -232,8 +228,7 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
       vectorReads++;
       return origGet(...args);
     };
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    await duplicateEvents(service, { embedding, dryRun: true });
     // 预热一次 + 配对循环命中缓存：读与算都不随 O(N²) 膨胀
     expect(calls.length).toBe(2);
     expect(vectorReads).toBeLessThanOrEqual(2);
@@ -312,8 +307,7 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
     await seedTwinEvents(store, true, 'A');
     const { embedding, calls } = makeHarness('B', VEC_B);
 
-    // biome-ignore lint/suspicious/noExplicitAny: 私有方法 dryRun 直驱
-    await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    await duplicateEvents(service, { embedding, dryRun: true });
     expect(calls.length, '跨向量空间的旧向量不得被当作现行向量').toBe(2);
     expect(
       await store.getVector('event', 'a1', embeddingHashFor(computeEventEmbeddingHash('开黑打三角洲a1', '摘要'), 'B')),
@@ -326,8 +320,7 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
     await seedTwinEvents(store, true);
     const { embedding, calls } = makeHarness('A');
 
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    await duplicateEvents(service, { embedding, dryRun: true });
     expect(calls).toHaveLength(2);
   });
 
@@ -337,8 +330,7 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
     await seedTwinEvents(store, true, 'A');
     const { embedding, calls } = makeHarness('A');
 
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    await duplicateEvents(service, { embedding, dryRun: true });
     expect(calls).toHaveLength(0);
   });
 });

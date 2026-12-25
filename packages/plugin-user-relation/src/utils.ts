@@ -1196,84 +1196,20 @@ export function computeSlpa(snap: RelationGraphSnapshot): Map<string, CommunityM
   return result;
 }
 
-// ─── 别名簇并查集 + canonical 挑选（consolidate 宽召回 P1 范式） ───
+// ─── 合并时留哪一个 ───
 
 /**
- * 把若干个"语义同一对象"的 pair 按并查集合并成簇。
- *
- * 输入：LLM 已判 yes 的 pair 列表（{aId, bId}）。
- * 输出：`Map<rootId, Set<memberId>>`；同一 root 下所有 id 在同一簇。
- *
- * 自然解决传递闭包：A↔B yes & B↔C yes ⇒ {A,B,C} 一簇。
- * size<2 的簇（孤立 id）也会出现（如果某 id 只出现在自身），调用方按需过滤。
- *
- * 实现：路径压缩 + 按 rank 启发式合并，O(α(n)) 近似常数。
- */
-export function clusterEntitiesByPairs(
-  yesPairs: ReadonlyArray<{ aId: string; bId: string }>,
-): Map<string, Set<string>> {
-  const parent = new Map<string, string>();
-  const rank = new Map<string, number>();
-  const find = (x: string): string => {
-    let cur = x;
-    while (parent.get(cur) !== cur) cur = parent.get(cur)!;
-    // 路径压缩
-    let p = x;
-    while (parent.get(p) !== cur) {
-      const next = parent.get(p)!;
-      parent.set(p, cur);
-      p = next;
-    }
-    return cur;
-  };
-  const union = (x: string, y: string) => {
-    const rx = find(x);
-    const ry = find(y);
-    if (rx === ry) return;
-    const ra = rank.get(rx) ?? 0;
-    const rb = rank.get(ry) ?? 0;
-    if (ra < rb) parent.set(rx, ry);
-    else if (ra > rb) parent.set(ry, rx);
-    else {
-      parent.set(ry, rx);
-      rank.set(rx, ra + 1);
-    }
-  };
-  for (const p of yesPairs) {
-    if (!parent.has(p.aId)) parent.set(p.aId, p.aId);
-    if (!parent.has(p.bId)) parent.set(p.bId, p.bId);
-    union(p.aId, p.bId);
-  }
-  const clusters = new Map<string, Set<string>>();
-  for (const id of parent.keys()) {
-    const r = find(id);
-    if (!clusters.has(r)) clusters.set(r, new Set());
-    clusters.get(r)!.add(id);
-  }
-  return clusters;
-}
-
-/**
- * 在一个簇内挑选 canonical（合并后保留的代表）。
- *
- * 打分公式（"合并专用"，**不复用 compositeScore**，因为后者含 recency 偏向新节点）：
- *   `mergeScore = 0.5·weightSum + 0.3·edgeCount + 0.2·evidenceCount`，
- *   三项各自按"簇内 max"归一化到 [0,1]。
- *
- * 语义：信息越丰富（关系密、权值高、evidence 多）越当代表。
- * 平局规则：分数并列时取 id 字典序最小者（稳定可复现）。
- *
- * @param members 簇内成员 id 集合
- * @param nodeById 节点 id → 节点映射（实体或事件；只用于查 evidence 数量）
- * @param edgeStats 节点 id → {weightSum, edgeCount}（由调用方一次扫边表得到）
- * @returns canonical 的 id；簇为空时返回 ''（调用方应过滤 size<2 簇，不应触发）
+ * 挑合并后留下的那个：关系密、权重高、证据多的分高，分数并列时取 id 字典序最小的。
+ * 不用 compositeScore：它带新近度，偏向新节点。
+ * @param edgeStats 节点 id → {weightSum, edgeCount}（调用方一次扫边表得到）
+ * @returns 留下的 id；members 为空时返回 ''
  */
 export function pickCanonicalByMergeScore(
   members: ReadonlySet<string>,
   nodeById: ReadonlyMap<string, { evidence?: readonly unknown[] }>,
   edgeStats: ReadonlyMap<string, { weightSum: number; edgeCount: number }>,
 ): string {
-  // 簇内 max 归一化基准
+  // 三项各除以这一组里最大的
   let maxW = 0;
   let maxE = 0;
   let maxEv = 0;
@@ -1303,21 +1239,10 @@ export function pickCanonicalByMergeScore(
   return canonicalId;
 }
 
-/** 一簇里除 canonicalId 外的各成员，从它起沿 yesPairs 一圈圈往外：直接与它成对的在前，隔着别的成员才连上的在后 */
-export function nearestFirst(canonicalId: string, yesPairs: ReadonlyArray<{ aId: string; bId: string }>): string[] {
-  const reached = new Set([canonicalId]);
-  for (const id of reached)
-    for (const { aId, bId } of yesPairs) {
-      if (aId === id) reached.add(bId);
-      if (bId === id) reached.add(aId);
-    }
-  return [...reached].slice(1);
-}
-
 /** 一次遍历按指定类型汇总端点的权重和边数，同类边的两端都计入。 */
 export function computeEdgeStats(
   kind: 'entity' | 'event',
-  edges: readonly RelationEdge[],
+  edges: Iterable<RelationEdge>,
 ): Map<string, { weightSum: number; edgeCount: number }> {
   const stats = new Map<string, { weightSum: number; edgeCount: number }>();
   const bump = (id: string, w: number) => {

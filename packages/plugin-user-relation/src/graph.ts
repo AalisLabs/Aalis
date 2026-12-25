@@ -21,8 +21,10 @@ import {
   EDGE_ENDPOINT_KINDS,
   edgeEndpoints,
   edgeReferences,
+  evidenceKey,
   findEdge,
   foldRoleEdges,
+  hash64x2,
   isDirectedEntityEntityRelation,
   isDirectedEventEventRelation,
   isEdgeSelfLoop,
@@ -159,12 +161,6 @@ export class Graph {
     const key = rejectKey(record.aId, record.bId, record.decidedBy === 'hierarchy');
     this.rejects.set(key, record);
     this.write(key, record);
-  }
-
-  deleteReject(aId: string, bId: string) {
-    const key = rejectKey(aId, bId, false);
-    this.rejects.delete(key);
-    this.write(key);
   }
 
   putVector(kind: 'event' | 'entity', id: string, vector: number[], hash: string) {
@@ -336,6 +332,27 @@ export function reinforceEntity(
     summary: patch.summary ?? entity.summary,
     ...reinforced(entity, evidence),
   });
+}
+
+// ----- 判过「不是」 -----
+
+/** 判的是当时的名字、实体的类别与证据，有一样变了就要重新判。权重与次数不算 */
+function evidenceHash(node: EntityNode | EventNode) {
+  const kind = 'title' in node ? undefined : node.entityKind;
+  return hash64x2(JSON.stringify([nodeName(node), kind, node.evidence.map(e => [evidenceKey(e), e.quote])]));
+}
+
+export function rejectionEvidence(a: EntityNode | EventNode, b: EntityNode | EventNode) {
+  const [first, second] = a.id < b.id ? [a, b] : [b, a];
+  return { aId: first.id, bId: second.id, aEvidenceHash: evidenceHash(first), bEvidenceHash: evidenceHash(second) };
+}
+
+/** 这一对判过不是同一个（partOf 时是不从属），判过之后双方都没变 */
+export function standingReject(graph: Graph, a: EntityNode | EventNode, b: EntityNode | EventNode, partOf = false) {
+  const past = graph.reject(a.id, b.id, partOf);
+  if (!past) return undefined;
+  const { aEvidenceHash, bEvidenceHash } = rejectionEvidence(a, b);
+  return past.aEvidenceHash === aEvidenceHash && past.bEvidenceHash === bEvidenceHash ? past : undefined;
 }
 
 // ----- 边 -----
@@ -520,6 +537,15 @@ export function foldEventEntities(graph: Graph): number {
 export function merge(graph: Graph, kind: 'event' | 'entity', aliasId: string, canonicalId: string) {
   if (aliasId === canonicalId || !graph[kind].has(aliasId) || !graph[kind].has(canonicalId)) return undefined;
   const counts = { rewritten: 0, merged: 0, deleted: 0 };
+  // 判过「不是同一个」、双方都没变的跟到主节点上：合并带来的证据不算新的，被并的那个也没有变成别的东西
+  const both = [aliasId, canonicalId];
+  const apart = [...graph.rejects.values()].flatMap(({ aId, bId }) => {
+    const [mine, otherId] = both.includes(aId) ? [aId, bId] : [bId, aId];
+    const [node, other] = [mine, otherId].map(id => graph[kind].get(id));
+    if (!node || !other || !both.includes(mine) || both.includes(otherId)) return [];
+    const past = standingReject(graph, node, other);
+    return past ? [{ past, other }] : [];
+  });
   if (kind === 'event') {
     const [alias, canonical] = [aliasId, canonicalId].map(id => graph.event.get(id)!);
     const names = new Set([...(canonical.aliases ?? []), alias.title, ...(alias.aliases ?? [])]);
@@ -558,6 +584,8 @@ export function merge(graph: Graph, kind: 'event' | 'entity', aliasId: string, c
     counts.rewritten += kept.filter(e => ids.has(e.id)).length;
   }
   graph.delete(kind, [aliasId]);
+  const canonical = graph[kind].get(canonicalId)!;
+  for (const { past, other } of apart) graph.putReject({ ...past, ...rejectionEvidence(canonical, other) });
   return counts;
 }
 

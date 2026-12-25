@@ -21,7 +21,6 @@ import { registerRelationTools } from '../../packages/plugin-user-relation/src/t
 import type { RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import {
   clamp01,
-  clusterEntitiesByPairs,
   computeAdaptiveResolution,
   computeEdgeStats,
   computeEntityEmbeddingHash,
@@ -52,6 +51,7 @@ import {
   addPersonPersonEdge,
   createEntity,
   createEvent,
+  duplicateEvents,
   ev,
   findEntityByKindAndName,
   findEventByTitle,
@@ -730,6 +730,23 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     expect(edges[3]).toMatchObject({ decayBase: 0.9, lastReinforcedAt: 1 });
   });
 
+  it('整理：合并重复事件之后，同一事件对同一实体只留一条关系，不用等下一次整理', async () => {
+    const { service, store } = await makeService();
+    const entity = await createEntity(service, { name: '莫干山', entityKind: 'place', evidence: [ev()] });
+    for (const [title, relationType] of [
+      ['周末爬山', 'about'],
+      ['周末去爬山', 'part-of'],
+    ]) {
+      const { id } = await createEvent(service, { title, sessionScope: 'sess1', evidence: [ev()] });
+      await addEventEntityEdge(service, { fromEventId: id, toEntityId: entity.id, relationType });
+    }
+    const chat = async () => ({ content: '{"isSame":true}' });
+    const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
+    const llm = { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} };
+    expect(await service.consolidate({ autoLink: true, llm })).toMatchObject({ eventDuplicatesMerged: 1 });
+    expect((await store.loadAll()).edges).toMatchObject([{ relationType: 'part-of' }]);
+  });
+
   it('合并事件：witness 并入同一人在合并后的事件上别的角色；留下的那条的态度照旧，没有时带上被并的那条的', async () => {
     const { service, store } = await makeService();
     const kept = await createEvent(service, { title: '<占位事件甲>', sessionScope: 'sess1', evidence: [ev()] });
@@ -1195,42 +1212,6 @@ describe('plugin-user-relation: helpers', () => {
     );
     // 同 quote 但 messageIds 完全不相交 → 不算覆盖（可能是不同时段的独立陈述）
     expect(isEvidenceFullyCovered([ev({ sessionId: 's1', messageIds: ['m9'], quote: 'a' })], existing)).toBe(false);
-  });
-});
-
-describe('plugin-user-relation: clusterEntitiesByPairs', () => {
-  it('合并传递闭包：A↔B, B↔C → 一簇 {A,B,C}', () => {
-    const clusters = clusterEntitiesByPairs([
-      { aId: 'A', bId: 'B' },
-      { aId: 'B', bId: 'C' },
-    ]);
-    expect(clusters.size).toBe(1);
-    const members = [...clusters.values()][0];
-    expect(members).toEqual(new Set(['A', 'B', 'C']));
-  });
-
-  it('独立 pair 不合并：A↔B, C↔D → 两簇', () => {
-    const clusters = clusterEntitiesByPairs([
-      { aId: 'A', bId: 'B' },
-      { aId: 'C', bId: 'D' },
-    ]);
-    expect(clusters.size).toBe(2);
-    const setsBySize = [...clusters.values()].map(s => [...s].sort().join(','));
-    expect(setsBySize.sort()).toEqual(['A,B', 'C,D']);
-  });
-
-  it('空输入 → 空 Map', () => {
-    expect(clusterEntitiesByPairs([]).size).toBe(0);
-  });
-
-  it('幂等：重复 pair 不影响簇结构', () => {
-    const clusters = clusterEntitiesByPairs([
-      { aId: 'A', bId: 'B' },
-      { aId: 'A', bId: 'B' },
-      { aId: 'B', bId: 'A' },
-    ]);
-    expect(clusters.size).toBe(1);
-    expect([...clusters.values()][0]).toEqual(new Set(['A', 'B']));
   });
 });
 
@@ -1874,7 +1855,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
 
     const r = await service.consolidate({ autoLink: true });
     expect(r.aliasCandidates).toHaveLength(1);
-    expect(r.aliasEdgesCreated).toBe(0);
+    expect(r.entitiesMerged).toBe(0);
 
     const snap = await service.loadAll();
     expect(snap.entities.map(e => e.id).sort()).toEqual([work.id, topic.id].sort());
@@ -3043,11 +3024,12 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       id: 'mock',
       providerId: 'mock',
       contextLength: 4096,
+      capabilities: ['chat'],
       async chat(req: { messages: Array<{ role: string; content: string }> }) {
         calls.push(req.messages.find(m => m.role === 'user')?.content ?? '');
         return { content: JSON.stringify(verdict), done: true };
       },
-    };
+    } as unknown as LLMModel;
     return { model, calls };
   }
 
@@ -3065,14 +3047,13 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     });
     expect(a.id).not.toBe(b.id);
     const { model, calls } = mockLLM({ isSame: true, reason: '同一话题' });
-    // biome-ignore lint/suspicious/noExplicitAny: 访问 private _consolidateEventDuplicates 用于单测
-    const r = await (service as any)._consolidateEventDuplicates({
+    const r = await duplicateEvents(service, {
       llmModel: model,
       embedding: undefined,
       dryRun: false,
     });
     expect(calls.length).toBe(1);
-    expect(r).toMatchObject({ llmVerified: 1, merged: 1, candidateCount: 1, candidates: [] });
+    expect(r).toMatchObject({ verified: 1, merged: 1, candidateCount: 1 });
     // canonical 留下一个 event
     const remaining = await store.loadAll();
     expect(remaining.events.length).toBe(1);
@@ -3091,25 +3072,23 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       evidence: [ev({ sessionId: 'S1' })],
     });
     const { model: m1, calls: c1 } = mockLLM({ isSame: false, reason: '不同次发生' });
-    // biome-ignore lint/suspicious/noExplicitAny: private 调用
-    const r1 = await (service as any)._consolidateEventDuplicates({
+    const r1 = await duplicateEvents(service, {
       llmModel: m1,
       embedding: undefined,
       dryRun: false,
     });
     expect(c1.length).toBe(1);
-    expect(r1.llmRejected).toBe(1);
+    expect(r1.rejected).toBe(1);
     expect(r1.merged).toBe(0);
 
     const { model: m2, calls: c2 } = mockLLM({ isSame: true, reason: 'never called' });
-    // biome-ignore lint/suspicious/noExplicitAny: private
-    const r2 = await (service as any)._consolidateEventDuplicates({
+    const r2 = await duplicateEvents(service, {
       llmModel: m2,
       embedding: undefined,
       dryRun: false,
     });
     expect(c2.length).toBe(0); // 缓存命中，未调 LLM
-    expect(r2.llmRejectCacheHits).toBe(1);
+    expect(r2.cacheHits).toBe(1);
     expect(r2.merged).toBe(0);
     const report = await service.findEventDuplicates({ llm: { models: stubLLM('{"isSame":true}'), modelRef: {} } });
     expect(report.candidates).toMatchObject([{ cacheHit: true, llmVerdict: { isSame: false } }]);
@@ -3256,8 +3235,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       evidence: [ev({ sessionId: 'S2' })],
     });
     const { model, calls } = mockLLM({ isSame: true, reason: 'should not be called' });
-    // biome-ignore lint/suspicious/noExplicitAny: private
-    const r = await (service as any)._consolidateEventDuplicates({
+    const r = await duplicateEvents(service, {
       llmModel: model,
       embedding: undefined,
       dryRun: false,
@@ -3276,17 +3254,15 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       evidence: [ev({ sessionId: 'S1' })],
     });
     const { model, calls } = mockLLM({ isSame: false, reason: '不是同一次' });
-    // biome-ignore lint/suspicious/noExplicitAny: private
-    const r1 = await (service as any)._consolidateEventDuplicates({ llmModel: model, dryRun: false });
+    const r1 = await duplicateEvents(service, { llmModel: model, dryRun: false });
     expect(calls).toHaveLength(1);
-    expect([r1.llmRejected, r1.merged]).toEqual([1, 0]);
+    expect([r1.rejected, r1.merged]).toEqual([1, 0]);
     expect((await store.loadAll()).events.map(e => e.id).sort()).toEqual([hub.id, local.id].sort());
 
     const { model: again, calls: againCalls } = mockLLM({ isSame: true, reason: '不该问到' });
-    // biome-ignore lint/suspicious/noExplicitAny: private
-    const r2 = await (service as any)._consolidateEventDuplicates({ llmModel: again, dryRun: false });
+    const r2 = await duplicateEvents(service, { llmModel: again, dryRun: false });
     expect(againCalls).toEqual([]);
-    expect([r2.llmRejectCacheHits, r2.merged]).toEqual([1, 0]);
+    expect([r2.cacheHits, r2.merged]).toEqual([1, 0]);
   });
 
   it('会话事件与 global 事件标题规整后相同：模型判是同一件事时会话事件并进 global 事件', async () => {
@@ -3298,10 +3274,9 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       evidence: [ev({ sessionId: 'S1' }), ev({ sessionId: 'S1' }), ev({ sessionId: 'S1' })],
     });
     const { model, calls } = mockLLM({ isSame: true, reason: '同一件事' });
-    // biome-ignore lint/suspicious/noExplicitAny: private
-    const r = await (service as any)._consolidateEventDuplicates({ llmModel: model, dryRun: false });
+    const r = await duplicateEvents(service, { llmModel: model, dryRun: false });
     expect(calls).toHaveLength(1);
-    expect([r.llmVerified, r.merged]).toEqual([1, 1]);
+    expect([r.verified, r.merged]).toEqual([1, 1]);
     const remaining = (await store.loadAll()).events;
     expect(remaining.map(e => [e.id, e.sessionScope])).toEqual([[hub.id, 'global']]);
     expect(remaining[0].aliases).toContain('炎热 天气');
@@ -3320,14 +3295,13 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       evidence: [ev({ sessionId: 'S1' })],
     });
     const { model } = mockLLM({ isSame: true, reason: 'yes' });
-    // biome-ignore lint/suspicious/noExplicitAny: private
-    const r = await (service as any)._consolidateEventDuplicates({
+    const r = await duplicateEvents(service, {
       llmModel: model,
       embedding: undefined,
       dryRun: true,
     });
     expect(r.candidates).toMatchObject([{ cosineScore: null, fusedScore: null }]);
-    expect(r.llmVerified).toBe(1);
+    expect(r.verified).toBe(1);
     expect(r.merged).toBe(0);
     const remaining = await store.loadAll();
     expect(remaining.events.length).toBe(2);
@@ -3352,8 +3326,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       },
     };
     const { model, calls } = mockLLM({ isSame: true, reason: '同事件' });
-    // biome-ignore lint/suspicious/noExplicitAny: private
-    const r = await (service as any)._consolidateEventDuplicates({
+    const r = await duplicateEvents(service, {
       llmModel: model,
       embedding,
       dryRun: false,
@@ -3361,7 +3334,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     expect(calls.length).toBe(1);
     expect(calls[0]).toContain('cos 1.00');
     expect(calls[0]).toContain('fused 0.70');
-    expect(r.llmVerified).toBe(1);
+    expect(r.verified).toBe(1);
     expect(r.merged).toBe(1);
   });
 
@@ -3387,14 +3360,13 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       },
     };
     const { model, calls } = mockLLM({ isSame: true, reason: '同事件' });
-    // biome-ignore lint/suspicious/noExplicitAny: private
-    const r = await (service as any)._consolidateEventDuplicates({
+    const r = await duplicateEvents(service, {
       llmModel: model,
       embedding,
       dryRun: false,
     });
     expect(calls.length).toBe(1);
-    expect(r.llmVerified).toBe(1);
+    expect(r.verified).toBe(1);
     expect(r.merged).toBe(1);
   });
 });

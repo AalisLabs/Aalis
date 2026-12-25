@@ -444,7 +444,7 @@ export interface RelationGraphSnapshot {
 /** 一次 consolidate() 的各项计数；带 LLM 增强时另有 llm 一项 */
 export interface ConsolidateCounts {
   aliasCandidates: number;
-  aliasEdgesCreated: number;
+  entitiesMerged: number;
   eventEdgesNormalized: number;
   entityHierarchyCandidates: number;
   entityHierarchyEdgesCreated: number;

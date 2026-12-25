@@ -57,7 +57,7 @@ async function chatText(
   return content ?? '';
 }
 
-interface PairContext {
+export interface PairContext {
   /** A 节点 ≤3 条 evidence 文本片段（已截断） */
   aEvidenceQuotes?: string[];
   /** B 节点 ≤3 条 evidence 文本片段 */

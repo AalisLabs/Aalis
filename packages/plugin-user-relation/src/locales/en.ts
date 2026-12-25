@@ -271,7 +271,7 @@ export default defineLocale<Source>()({
   ackConsolidate: 'Consolidating the relation graph (autoLink={autoLink}, model={llm}), please wait…',
   consolidated: 'Relation graph consolidated:',
   consolidatedAliases:
-    '- Alias candidate pairs: {candidates, number} (auto-link={autoLink}, is-alias-of edges created: {edges, number})',
+    '- Alias candidate pairs: {candidates, number} (auto-link={autoLink}), entities merged: {merged, number}',
   consolidatedEventEdges:
     "- Edges tidied: {groups, number} groups (one person's roles on one event or entity, one event's relations to one entity)",
   consolidatedHierarchy:
@@ -313,7 +313,7 @@ export default defineLocale<Source>()({
     'Running a checkup on the relation graph: consolidating, then compressing (autoLink={autoLink}, model={llm}), please wait…',
   maintained: 'Relation graph checkup done:',
   maintainConsolidated:
-    '[1/2] Consolidate: people {persons0, number}→{persons1, number}, events {events0, number}→{events1, number}, entities {entities0, number}→{entities1, number}, edges {edges0, number}→{edges1, number}; aliases {aliasCandidates, plural, one {# candidate} other {# candidates}}/{aliasEdges, plural, one {# edge} other {# edges}}, edges tidied {eventEdges, number}, hierarchy {hierarchyCandidates, plural, one {# candidate} other {# candidates}}/{hierarchyEdges, plural, one {# edge} other {# edges}}, lateral parents {lateralCandidates, plural, one {# cluster} other {# clusters}}/{lateralParents, number} created/{lateralEdges, plural, one {# edge} other {# edges}}, duplicate events {duplicateCandidates, plural, one {# candidate} other {# candidates}}/{duplicatesMerged, number} merged',
+    '[1/2] Consolidate: people {persons0, number}→{persons1, number}, events {events0, number}→{events1, number}, entities {entities0, number}→{entities1, number}, edges {edges0, number}→{edges1, number}; aliases {aliasCandidates, plural, one {# candidate} other {# candidates}}/{entitiesMerged, number} merged, edges tidied {eventEdges, number}, hierarchy {hierarchyCandidates, plural, one {# candidate} other {# candidates}}/{hierarchyEdges, plural, one {# edge} other {# edges}}, lateral parents {lateralCandidates, plural, one {# cluster} other {# clusters}}/{lateralParents, number} created/{lateralEdges, plural, one {# edge} other {# edges}}, duplicate events {duplicateCandidates, plural, one {# candidate} other {# candidates}}/{duplicatesMerged, number} merged',
   maintainCompressed:
     '[2/2] Compress: people {persons1, number}→{persons2, number}, events {events1, number}→{events2, number}, entities {entities1, number}→{entities2, number}, edges {edges1, number}→{edges2, number}',
   maintainOrphansOnly:
@@ -325,7 +325,7 @@ export default defineLocale<Source>()({
   triggerEviction: 'automatic, before eviction',
   triggerApi: 'API call',
   consolidateCounts:
-    'Alias candidates {aliasCandidates, number}, alias edges created {aliasEdges, number}, edges tidied {eventEdges, number}, entity hierarchy candidates {hierarchyCandidates, number}, hierarchy edges {hierarchyEdges, number}, lateral parent candidates {lateralCandidates, number}, parents created {lateralParents, number}, lateral edges {lateralEdges, number}',
+    'Alias candidates {aliasCandidates, number}, entities merged {entitiesMerged, number}, edges tidied {eventEdges, number}, entity hierarchy candidates {hierarchyCandidates, number}, hierarchy edges {hierarchyEdges, number}, lateral parent candidates {lateralCandidates, number}, parents created {lateralParents, number}, lateral edges {lateralEdges, number}',
   consolidateDuplicates: 'duplicate event candidates {candidates, number} (merged {merged, number})',
   consolidateLlm:
     'model passed {verified, number}, rejected {rejected, number}, summaries rewritten {rewritten, number}',

@@ -292,14 +292,14 @@ describe('判了不从属的记进否决缓存', () => {
     expect(await rejects()).toEqual([]);
   });
 
-  it('问的期间改了类别的一对，这次的否决照旧类别记，下次再问', async () => {
+  it('问的期间改了类别的一对，这次判的不记，下次再问', async () => {
     const { service, rejects } = await world(childNames(1));
     const first = judging(async children => {
       await service.changeEntityKind({ entityId: childId(0), newKind: 'thing', reason: '类别认错了' });
       return deny(children);
     });
     await service.consolidate(first.options);
-    expect(await rejects()).toHaveLength(1);
+    expect(await rejects()).toEqual([]);
     const second = judging(deny);
     await service.consolidate(second.options);
     await service.consolidate(second.options);

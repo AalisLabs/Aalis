@@ -102,7 +102,7 @@ it.each([
   expect(report).toMatchObject({
     llmVerified: 0,
     llmRejected: 0,
-    aliasEdgesCreated: 0,
+    entitiesMerged: 0,
     entityHierarchyEdgesCreated: 0,
   });
 });
@@ -115,7 +115,7 @@ it.each([0, 1])('共享别名的实体在核验期间改名，两端都保留（
   const report = await done;
   const { entities } = await service.loadAll();
   await app.stop();
-  expect(report.aliasEdgesCreated).toBe(0);
+  expect(report.entitiesMerged).toBe(0);
   expect(entities.map(e => e.name)).toEqual(before.map((e, i) => (i === index ? '丙' : e.name)));
 });
 
@@ -141,23 +141,23 @@ it.each([
   expect(events.map(e => e.title)).toEqual(before.map((e, i) => (i === index ? '游泳比赛' : e.title)));
 });
 
-it('成簇前丢弃标题变化的配对，不能通过改名的中间事件合并另两场', async () => {
+it('并成一件之后再核验时改了标题的，那一对不合并：不能经改名的中间那件把另两场并到一起', async () => {
   const { app, service } = await setup();
-  const events: { id: string }[] = [];
   for (const title of ['春季读书', '春季读书活动', '读书活动'])
-    events.push(await createEvent(service, { title, sessionScope: 's', evidence: [] }));
+    await createEvent(service, { title, sessionScope: 's', evidence: [] });
   let calls = 0;
   const report = await service.consolidate(
     consolidationOptions(async () => {
-      if (++calls === 2) await service.renameNode({ kind: 'event', id: events[1].id, newName: '游泳比赛' });
+      const [kept] = (await service.loadAll()).events.filter(e => e.aliases?.length);
+      if (++calls === 2) await service.renameNode({ kind: 'event', id: kept.id, newName: '游泳比赛' });
       return { content: '{"isSame":true}' };
     }),
   );
   const graph = await service.loadAll();
   await app.stop();
   expect(calls).toBe(2);
-  expect(graph.events).toHaveLength(3);
-  expect(report.llmVerified).toBe(0);
+  expect(graph.events).toHaveLength(2);
+  expect(report.llmVerified).toBe(1);
 });
 
 it('核验期间改名的事件不记否决', async () => {
@@ -253,7 +253,7 @@ it.each([
   if (change === '删除端点') expect(graph.edges).toEqual([]);
 });
 
-it('传递合并保留有证据的层级边，已确认的配对清除失效的否决记录', async () => {
+it('有证据写明是上下级的不经别的并到一起，边改指后留着；判成同一个的清除失效的否决记录', async () => {
   const { app, service, store } = await setup();
   const [a, , c, d] = await Promise.all(
     ['北站', '北站南站', '南站', '南站码头'].map(name =>
@@ -287,13 +287,10 @@ it('传递合并保留有证据的层级边，已确认的配对清除失效的�
   const rejection = await getReject(store, c.id, d.id);
   await app.stop();
   expect(rejection).toBeUndefined();
-  expect(graph.entities.map(e => e.id).sort()).toEqual([a.id, c.id, d.id].sort());
-  expect(graph.edges).toHaveLength(2);
-  for (const child of [c, d]) {
-    expect(graph.edges).toContainEqual(
-      expect.objectContaining({ fromEntityId: a.id, toEntityId: child.id, relationType: 'part-of' }),
-    );
-  }
+  const [kept, ...rest] = graph.entities.filter(e => e.id !== a.id);
+  expect(rest).toEqual([]);
+  expect([kept.name, ...kept.aliases!]).toEqual(expect.arrayContaining(['南站', '南站码头']));
+  expect(graph.edges).toMatchObject([{ fromEntityId: a.id, toEntityId: kept.id, relationType: 'part-of' }]);
 });
 
 it('传递合并：与先并进来的那个有证据写明是上下位的不并，层级边改指后留着', async () => {
@@ -930,7 +927,7 @@ it.each([
   if (count) {
     expect(graph.entities.map(e => e.id).sort()).toEqual([a.id, b.id].sort());
     expect(graph.edges).toEqual([edge]);
-    expect(result.aliasEdgesCreated).toBe(0);
+    expect(result.entitiesMerged).toBe(0);
   } else {
     expect(graph.entities).toHaveLength(1);
     expect(graph.edges).toEqual([]);
@@ -940,7 +937,7 @@ it.each([
 it('核验同一实体且两端仍在时完成合并并计入新标记边', async () => {
   const { app, service, reply, done } = await pair();
   reply.resolve({ content: JSON.stringify({ verdict: 'same' }) });
-  expect(await done).toMatchObject({ aliasEdgesCreated: 1, summariesRewritten: 1 });
+  expect(await done).toMatchObject({ entitiesMerged: 1, summariesRewritten: 1 });
   expect((await service.loadAll()).entities).toMatchObject([{ summary: '合并摘要' }]);
   await app.stop();
 });

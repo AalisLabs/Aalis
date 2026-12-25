@@ -166,7 +166,6 @@ async function boot(opts: {
 const ABORTED = '指令 /relation.consolidate 已中止';
 
 const SAME = '{"verdict": "same", "reason": "同一对象"}';
-const DIFFERENT = '{"verdict": "different", "reason": "不同对象"}';
 
 describe('关系图整理随停用中止', () => {
   it.each([
@@ -182,7 +181,6 @@ describe('关系图整理随停用中止', () => {
       '层级推断',
       {
         hang: 'hierarchy' as const,
-        answers: { alias: DIFFERENT },
         entities: [entity('三角洲', 'work'), entity('三角洲行动', 'work')],
       },
     ],

@@ -74,7 +74,7 @@ function consolidateSummary(counts: ConsolidateCounts): TextRef {
   const parts = [
     t('consolidateCounts', {
       aliasCandidates: counts.aliasCandidates,
-      aliasEdges: counts.aliasEdgesCreated,
+      entitiesMerged: counts.entitiesMerged,
       eventEdges: counts.eventEdgesNormalized,
       hierarchyCandidates: counts.entityHierarchyCandidates,
       hierarchyEdges: counts.entityHierarchyEdgesCreated,
@@ -324,7 +324,7 @@ export function registerRelationCommands(
           t('consolidatedAliases', {
             candidates: r.aliasCandidates.length,
             autoLink: autoLink ? 'on' : 'off',
-            edges: r.aliasEdgesCreated,
+            merged: r.entitiesMerged,
           }),
           t('consolidatedEventEdges', { groups: r.eventEdgesNormalized }),
           t('consolidatedHierarchy', { candidates: r.entityHierarchyCandidates, edges: r.entityHierarchyEdgesCreated }),
@@ -531,7 +531,7 @@ export function registerRelationCommands(
           edges0: s0.edges.length,
           edges1: s1.edges.length,
           aliasCandidates: cr.aliasCandidates.length,
-          aliasEdges: cr.aliasEdgesCreated,
+          entitiesMerged: cr.entitiesMerged,
           eventEdges: cr.eventEdgesNormalized,
           hierarchyCandidates: cr.entityHierarchyCandidates,
           hierarchyEdges: cr.entityHierarchyEdgesCreated,

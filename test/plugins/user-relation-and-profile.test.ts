@@ -520,7 +520,6 @@ it('达到证据条数上限后新证据仍应触发重新核验', async () => {
   await reinforceEvent(service, b.id, { evidence: [proof(13)] });
   verdict.isSame = true;
   expect((await check()).llmVerified).toBe(1);
-  expect(await getReject(store, a.id, b.id)).toBeUndefined();
   expect(calls).toHaveLength(4);
 });
 it('合并后只读得到别名证据的会话仍能读到自己的关系', async () => {

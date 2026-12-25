@@ -1,5 +1,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { onTestFinished } from 'vitest';
+import type { EmbeddingService } from '../../packages/api-embedding/src/index.js';
+import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -144,3 +146,14 @@ export const findEventByTitle = async (target: Target, title: string, scope: str
   findEvent(await graphOf(target), title, scope);
 export const findEntityByKindAndName = async (target: Target, kind: EntityNode['entityKind'], name: string) =>
   findEntity(await graphOf(target), kind, name);
+
+type FoundEvents = Awaited<ReturnType<RelationService['findDuplicateEvents']>>;
+/** 直接跑查重复事件那一步：给向量服务与模型实例，不经服务选择 */
+export async function duplicateEvents(
+  service: RelationService,
+  { llmModel, embedding, dryRun }: { llmModel?: LLMModel; embedding?: unknown; dryRun: boolean },
+): Promise<Omit<FoundEvents, 'counts'> & Partial<NonNullable<FoundEvents['counts']>>> {
+  const { findDuplicateEvents } = service as unknown as { findDuplicateEvents: RelationService['findDuplicateEvents'] };
+  const { counts, ...found } = await findDuplicateEvents.call(service, llmModel, embedding as EmbeddingService, dryRun);
+  return { ...found, ...counts };
+}
