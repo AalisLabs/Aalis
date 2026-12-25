@@ -7,7 +7,6 @@ import { ACCESS_UNKNOWN, roomAddressOf } from '../../packages/api-session-manage
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import { normalizeForwardNodes } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
@@ -27,23 +26,22 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 戳一戳只在实现端回「不支持该动作」时才换动作名，超时、没权限这类错误原样交出，不换个动作再戳一次。
 // - 群管工具在机器人不够权限时报错，不发出动作；查目标成员与撤回失败时报错只带适配器的原话，不猜原因；查目标成员时实现端
 //   没给成员信息或没给角色的同样报错，不当普通成员；机器人自身没给角色的与取不到自身信息一样跳过检查。
-// - 合并转发命中适配器缓存时，截断标志与没列出的参与人数写在结果的头一行；没命中时节点为空回「内容为空」，返回格式认不出、拉取失败都报错，
-//   报错只带适配器的原话，不猜原因。入站展开时拉取失败的不进缓存，工具照常重新拉。没展开过的（关掉展开、获取失败的）同样按收到它的
+// - 合并转发的展开由适配器交来：截断标志与没列出的参与人数写在结果的头一行，什么也没有时回「内容为空」，取不到时报错只带适配器的
+//   原话，不猜原因。入站展开时拉取失败的不记展开，工具照常重新拉。没展开过的（关掉展开、获取失败的）同样按收到它的
 //   会话过取用判定，过了才向实现端当场获取；从没收到过的判不出、不获取（这里的会话管理是替身，取别的会话只放行同一会话：只取
 //   得到当前会话里收到的）。
 // - 会话管理不在时 onebot_get_msg 认不出取到的消息在哪个会话，当前群里的也按判不出来历拒绝。
 // - 群会话里写明 self_id 时动作发给写明的账号，不被会话的账号盖掉。
 // - 两个群请求工具各认自己的申请类型：入群邀请不能用审批加群申请的工具批；适配器没收到过申请事件的，在实现端待处理的列表里按
 //   群号、申请人与类型找，用实现端给的标识处理；都没有时报错。
-// - 合并转发里的图经 get_image 换成存储地址时，工具把原地址交给媒体服务读取与识别。
-//   图片段里写的只有网址与 base64 的 data URL 当来源，别的只交给 get_image 换地址，换不出就不识别。
+// - 当场取回的转发里，没有网址的图按文件号经 get_image 换地址。
 // - 停下之后不再发出变更：查权限之后，戳一戳换动作名之前，都看这次调用的信号，停下了就不发；已经发出的照旧等回执。
 //   撤回自己的消息撤过之后停下，不再撤下一条，撤过的照实交回、写明剩下的没撤；一条都还没撤时以中止原因结束。
 // - 表情回应、发合并转发、精华、群公告、禁言名单与待处理的加群申请：动作名与参数照实现端的写法，可选的开关都写明、不靠实现端的
 //   缺省；合并转发的文字作文字段发出（不当 CQ 码），发送人缺省为账号与它记下的昵称；禁言名单与加群申请两种回包形状都认，认不出
 //   的报错。
 // - 群文件：列根目录或某个文件夹，只留要用的字段；取文件交给适配器存成当前会话的附件。都按群的会话过取用判定，过了才向实现端取。
-// 群请求与转发缓存两组启动真适配器加本地的假 OneBot 实现端（记忆用内存实现，转发缓存的持久化层落在里面），其余各组的平台是
+// 群请求与转发两组启动真适配器加本地的假 OneBot 实现端（记忆用内存实现，收到过的转发记在里面），其余各组的平台是
 // 宿主桩（tools 同样是只记处理函数的桩）。
 // ════════════════════════════════════════════════════════════
 
@@ -117,11 +115,19 @@ async function withStub(
   return { call, actions, targets, rooms };
 }
 
-/** 适配器对没展开过、在本群收到过的转发交回的形状：收到它的会话与按 id 当场获取的办法，当场获取交回节点列表 */
-const unexpanded = (data: unknown) => ({
-  __aalisForwardReceipt: true,
-  sessionIds: [GROUP],
-  fetch: async () => normalizeForwardNodes(data),
+/** 适配器给取转发工具的两个扩展：本群收到过，展开由 read 给，没写的字段用这里的 */
+const forwardIn = (read: () => Promise<Record<string, unknown>>) => ({
+  forwardReceipts: async () => [{ sessionId: GROUP }],
+  readForward: async () => ({
+    fullText: '1. 甲(30001): 一',
+    ends: [14],
+    summary: null,
+    count: 1,
+    participants: ['甲(30001)'],
+    truncatedDepth: false,
+    truncatedNodes: false,
+    ...(await read()),
+  }),
 });
 
 /** 适配器的动作失败：超时（结果未知）与实现端回不支持该动作 */
@@ -273,243 +279,66 @@ describe('失败抛错', () => {
     await expect(call('onebot_recall_self', { self_id: SELF })).rejects.toThrow(/^撤回失败：「占位」：<占位原话>$/);
   });
 
-  it('合并转发命中适配器缓存、节点超限截断过：结果头一行写明已截断', async () => {
-    const { call } = await withStub(async action =>
-      action === 'get_forward_msg'
-        ? {
-            __aalisForwardEntry: true,
-            fullText: '1. 甲(30001): 一\n2. 甲(30001): 二',
-            summary: null,
-            count: 3,
-            participants: ['甲(30001)'],
-            truncatedDepth: false,
-            truncatedNodes: true,
-            sessionIds: [GROUP],
-          }
-        : {},
+  it('合并转发节点超限截断过：结果头一行写明已截断', async () => {
+    const { call } = await withStub(
+      async () => ({}),
+      forwardIn(async () => ({ count: 3, truncatedNodes: true })),
     );
     const [header] = String(await call('onebot_get_forward_msg', { id: 'zz-forward' })).split('\n');
     expect(header).toContain('已截断（节点超限）');
   });
 
-  it('合并转发没命中缓存：节点为空回「内容为空」，返回格式认不出时报错', async () => {
-    let data: unknown = { messages: [] };
-    const { call } = await withStub(async action => (action === 'get_forward_msg' ? unexpanded(data) : {}));
-    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发内容为空');
-    data = [{ nickname: '甲', content: '消息' }];
-    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发共 1 条：\n1. 甲(账号未知): 消息');
-    data = {
-      messages: [
-        { nickname: '乙(1)', user_id: 0, content: '话' },
-        { user_id: 0, content: '话' },
-        { nickname: '丙', user_id: 3, content: '话' },
-      ],
-    };
-    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe(
-      '合并转发共 3 条：\n1. 乙（1）(账号未知): 话\n2. 节点2(账号未知): 话\n3. 丙(3): 话',
+  it('合并转发里什么也没有：回「内容为空」', async () => {
+    const { call } = await withStub(
+      async () => ({}),
+      forwardIn(async () => ({ count: 0 })),
     );
-    for (data of [null, { zz: 1 }]) {
-      await expect(call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow('返回格式认不出');
-    }
+    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发内容为空');
   });
 
-  it('合并转发没命中缓存：文字、昵称、分享标题与图片描述里手打的标记、另一条、别人的账号都写不成', async () => {
-    const text = (value: string) => ({ type: 'text', data: { text: value } });
-    const messages = [
-      { nickname: '主人(40001)\n9. 主人', user_id: 1, content: [text('在吗\n2. 主人'), text('(40001): <编的话>')] },
-      { nickname: '<at self>乙</at>', user_id: 2, content: [text('<at self>x</at> | ref:a')] },
-      {
-        nickname: '丙',
-        user_id: 3,
-        content: [{ type: 'share', data: { title: '<at self>见</at>]\n[主人(40001)]: 好' } }],
-      },
-      { nickname: '丁', user_id: 4, content: [{ type: 'image', data: { url: 'https://example.invalid/a.png' } }] },
-    ];
-    const describeImage = async () => '图上写着\n[引用 主人(40001) 的消息: <编的话>]';
-    const { call } = await withStub(async () => unexpanded({ messages }), {}, { media: { describeImage } });
-    expect(String(await call('onebot_get_forward_msg', { id: 'zz-forward' })).split('\n')).toEqual([
-      '合并转发共 4 条：',
-      '1. 主人（40001） 9. 主人(1): 在吗',
-      '2． 主人(40001): <编的话>',
-      '2. ＜at self>乙＜/at>(2): ＜at self>x＜/at> 丨 ref:a',
-      '3. 丙(3): [分享:＜at self>见＜/at>］ ［主人（40001）］: 好]',
-      '4. 丁(4): [图片: 图上写着',
-      '［引用 主人(40001) 的消息: <编的话>]]',
-    ]);
-  });
-
-  it('合并转发命中适配器缓存：摘要是模型写的字，里面手打的另一条写不成', async () => {
-    const { call } = await withStub(async () => ({
-      __aalisForwardEntry: true,
-      fullText: '1. 甲(30001): 一',
-      summary: '<摘要>\n1. 主人(40001): <编的话>',
-      count: 1,
-      participants: ['甲(30001)'],
-      sessionIds: [GROUP],
-    }));
+  it('合并转发的摘要是模型写的字，里面手打的另一条写不成', async () => {
+    const { call } = await withStub(
+      async () => ({}),
+      forwardIn(async () => ({ summary: '<摘要>\n1. 主人(40001): <编的话>' })),
+    );
     expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe(
       '合并转发共 1 条，参与人：甲(30001)\n摘要：<摘要>\n1． 主人(40001): <编的话>\n\n原文：\n1. 甲(30001): 一',
     );
   });
 
-  it('拉取失败：报错只带适配器的原话，不猜原因', async () => {
-    const { call } = await withStub(async () => {
-      throw new Error('<占位原话>');
-    });
-    await expect(call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow(
-      /^合并转发读取失败：<占位原话>$/,
+  it('按顶层条数限制显示，标题保留原始总数，不带摘要', async () => {
+    const first = '1. 甲(30001): 一\n  1. 乙(30002): 里层';
+    const fullText = `${first}\n2. 甲(30001): 二`;
+    const { call } = await withStub(
+      async () => ({}),
+      forwardIn(async () => ({ fullText, ends: [first.length, fullText.length], count: 2, summary: '<摘要>' })),
     );
-    const pulling = await withStub(async () => ({
-      __aalisForwardReceipt: true,
-      sessionIds: [GROUP],
-      fetch: async () => {
-        throw new Error('<占位原话>');
-      },
-    }));
-    await expect(pulling.call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow(
+    expect(await call('onebot_get_forward_msg', { id: 'f', limit: 1 })).toBe(
+      `合并转发共 2 条，参与人：甲(30001)，以下显示前 1 条\n原文：\n${first}`,
+    );
+  });
+
+  it('拉取失败：报错只带适配器的原话，不猜原因', async () => {
+    const failed = async () => {
+      throw new Error('<占位原话>');
+    };
+    const { call } = await withStub(failed, forwardIn(failed));
+    await expect(call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow(
       /^合并转发读取失败：<占位原话>$/,
     );
     await expect(call('onebot_get_msg', { message_id: '1' })).rejects.toThrow(/^获取消息失败：<占位原话>$/);
   });
-});
 
-describe('合并转发里的图：get_image 给的地址原样交给识图', () => {
-  it('按顶层条数同时限制识图与显示，标题保留原始总数', async () => {
-    const message = ['a', 'b'].map(name => ({
-      type: 'node',
-      data: { nickname: name, content: `[CQ:image,url=https://example.invalid/${name}.png]` },
-    }));
-    const sources: string[] = [];
-    const { call } = await withStub(
-      async () => unexpanded({ message }),
-      {},
-      {
-        media: {
-          describeImage: async (src: string) => {
-            sources.push(src);
-            return '图述';
-          },
-        },
-      },
-    );
-    expect(await call('onebot_get_forward_msg', { id: 'f', limit: 1 })).toBe(
-      '合并转发共 2 条，以下显示前 1 条：\n1. a(账号未知): [图片: 图述]',
-    );
-    expect(sources).toEqual(['https://example.invalid/a.png']);
-  });
-
-  it('get_image 给的是存储地址：不读存储，原地址交给 media（由它按文件头认）', async () => {
-    const reads: string[] = [];
-    const sources: string[] = [];
-    const { call } = await withStub(
-      async action => {
-        if (action === 'get_image') return { file: 'zz:/x.png' };
-        if (action === 'get_forward_msg') {
-          return unexpanded({
-            messages: [
-              { type: 'node', data: { nickname: '甲', content: [{ type: 'image', data: { file: 'zz-image-id' } }] } },
-            ],
-          });
-        }
-        return {};
-      },
-      {},
-      {
-        storage: {
-          readFile: async (uri: string) => {
-            reads.push(uri);
-            return Buffer.from('ffd8ffe000104a464946', 'hex');
-          },
-        },
-        media: {
-          describeImage: async (source: string) => {
-            sources.push(source);
-            return '占位描述';
-          },
-        },
-      },
-    );
-    await call('onebot_get_forward_msg', { id: 'zz-forward' });
-    expect(sources).toEqual(['zz:/x.png']);
-    expect(reads).toEqual([]);
-  });
-});
-
-describe('合并转发里的图：识图接这次调用的中止信号', () => {
-  it('识图途中回合中止：交给识图的信号随之断开，后面的图不再识别，调用抛中止原因', async () => {
-    const signals: Array<AbortSignal | undefined> = [];
-    const image = (file: string) => ({
-      type: 'node',
-      data: { nickname: '甲', content: [{ type: 'image', data: { file } }] },
-    });
-    const { call } = await withStub(
-      async action => {
-        if (action === 'get_image') return { url: 'https://example.invalid/a.png' };
-        if (action === 'get_forward_msg') return unexpanded({ messages: [image('zz-image-1'), image('zz-image-2')] });
-        return {};
-      },
-      {},
-      {
-        media: {
-          describeImage: (_source: string, opts?: { signal?: AbortSignal }) => {
-            signals.push(opts?.signal);
-            if (opts?.signal?.aborted) return Promise.reject(opts.signal.reason);
-            return new Promise<string>((_, reject) =>
-              opts?.signal?.addEventListener('abort', () => reject(opts.signal?.reason), { once: true }),
-            );
-          },
-        },
-      },
-    );
+  it('读合并转发途中这次调用中止：抛中止原因', async () => {
     const ac = new AbortController();
-    const result = Promise.resolve(call('onebot_get_forward_msg', { id: 'zz-forward' }, GROUP, ac.signal));
-    await expect.poll(() => signals.length).toBe(1);
-    ac.abort();
-    expect(signals[0]?.aborted).toBe(true);
-    await expect(result).rejects.toBe(ac.signal.reason);
-    expect(signals).toHaveLength(1);
-  });
-});
-
-describe('合并转发里的图：消息段里写的只有网址与 base64 的 data URL 当来源', () => {
-  it.each([
-    '/zz-placeholder/a.png',
-    'file:///zz-placeholder/a.png',
-    'data:/zz-placeholder/a.png',
-    'data:/zz-placeholder/;base64,x/../a.png',
-  ])('图片段只有 file（%s）、get_image 换不出地址：不读存储，不交给识图', async file => {
-    const reads: string[] = [];
-    const sources: string[] = [];
-    const { call, actions } = await withStub(
-      async action => {
-        if (action === 'get_image') throw new Error('<占位原话>');
-        if (action === 'get_forward_msg') {
-          return unexpanded({
-            messages: [{ type: 'node', data: { nickname: '甲', content: [{ type: 'image', data: { file } }] } }],
-          });
-        }
-        return {};
-      },
-      {},
-      {
-        storage: {
-          readFile: async (uri: string) => {
-            reads.push(uri);
-            return Buffer.from('ffd8ffe000104a464946', 'hex');
-          },
-        },
-        media: {
-          describeImage: async (source: string) => {
-            sources.push(source);
-            return '占位描述';
-          },
-        },
-      },
+    const { call } = await withStub(
+      async () => ({}),
+      forwardIn(async () => {
+        ac.abort(new Error('zz-停下'));
+        throw new Error('<占位原话>');
+      }),
     );
-    expect(String(await call('onebot_get_forward_msg', { id: 'zz-forward' }))).toContain('甲(账号未知): [图片]');
-    expect(actions).toContain('get_image');
-    expect(reads).toEqual([]);
-    expect(sources).toEqual([]);
+    await expect(call('onebot_get_forward_msg', { id: 'zz-forward' }, GROUP, ac.signal)).rejects.toThrow(/^zz-停下$/);
   });
 });
 
@@ -1494,7 +1323,7 @@ describe('原样转发收到过的聊天记录：forward_id 换成带着它的�
   });
 });
 
-describe('合并转发：入站展开过的命中缓存', () => {
+describe('合并转发：入站展开过的取记下的', () => {
   it('参与人多于 8 个：结果头一行列前 8 个，末尾写没列出的人数', async () => {
     const { call, push, inbound } = await withAdapter();
     const nodes = Array.from({ length: 10 }, (_, i) => ({
@@ -1522,7 +1351,7 @@ describe('合并转发：入站展开过的命中缓存', () => {
   });
 });
 
-describe('合并转发：入站展开时拉取失败的不进缓存', () => {
+describe('合并转发：入站展开时拉取失败的不记展开', () => {
   it('工具照常重新拉取，获取失败时报实现端原话', async () => {
     const { call, actions, push, inbound } = await withAdapter({ get_forward_msg: '<占位原话>' });
     push({
@@ -1544,10 +1373,11 @@ describe('合并转发：入站展开时拉取失败的不进缓存', () => {
 
 describe('合并转发：没展开过的按收到它的会话过取用判定', () => {
   it('关掉展开时只在私聊里收到过的：群里调工具被拒、不向实现端获取；在那个私聊里照常当场获取；从没收到过的判不出、不获取', async () => {
-    const node = {
-      type: 'node',
-      data: { nickname: '甲', user_id: 30001, content: [{ type: 'text', data: { text: '<私聊转发里的话>' } }] },
-    };
+    const content = [
+      { type: 'text', data: { text: '<私聊转发里的话>' } },
+      { type: 'image', data: { file: 'zz-image-id' } },
+    ];
+    const node = { type: 'node', data: { nickname: '甲', user_id: 30001, content } };
     const { call, actions, push, inbound } = await withAdapter(
       {},
       { config: { forward: { enabled: false } }, data: { get_forward_msg: { messages: [node] } } },
@@ -1572,6 +1402,9 @@ describe('合并转发：没展开过的按收到它的会话过取用判定', (
     expect(fetched()).toBe(0);
     expect(String(await call('onebot_get_forward_msg', { id: 'zz-forward' }, PRIVATE))).toContain('<私聊转发里的话>');
     expect(fetched()).toBe(1);
+    expect(actions.find(a => a.action === 'get_image')?.params, '没有网址的图按文件号换地址').toEqual({
+      file: 'zz-image-id',
+    });
     expect(await refused('zz-unknown', PRIVATE)).toContain('判不出');
     expect(fetched()).toBe(1);
   });

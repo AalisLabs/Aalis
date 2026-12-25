@@ -475,7 +475,7 @@ describe('工具读到的消息里有闪传：写法与收到时的一样', () =
 
   it('没展开过、按 id 当场获取的合并转发，嵌套的一层也一样', async () => {
     const node = (content: unknown[]) => ({ type: 'node', data: { nickname: '甲', user_id: 30002, content } });
-    const nested = { type: 'forward', data: { content: [node([card()])] } };
+    const nested = { type: 'forward', data: { id: 'F2', content: [node([card()])] } };
     const { call, receive } = await start(
       [{ type: 'forward', data: { id: 'F1' } }],
       { get_forward_msg: () => ok({ messages: [node([card()]), node([nested])] }) },
@@ -485,7 +485,7 @@ describe('工具读到的消息里有闪传：写法与收到时的一样', () =
     const shown = await call('onebot_get_forward_msg', { id: 'F1' });
     expect(shown.split('\n').filter(line => line.includes('闪传'))).toEqual([
       `1. 甲(30002): ${CARD}`,
-      `1. 甲(30002): ${CARD}`,
+      `  1. 甲(30002): ${CARD}`,
     ]);
   });
 });

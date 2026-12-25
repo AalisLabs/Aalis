@@ -9,16 +9,16 @@ import {
   sessionAttachmentsUri,
   type TranscribeOptions,
 } from '../../packages/api-media/src/index.js';
-import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import type { StoreAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import type { ForwardMediaTask } from '../../packages/plugin-adapter-onebot/src/forward.js';
-import { expandForward, normalizeForwardNodes } from '../../packages/plugin-adapter-onebot/src/forward.js';
+import { expandForward } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import type { ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { createForwardExpander } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
+import { forwardMemory } from '../fixtures/forward-store.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
@@ -84,11 +84,11 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     expect(r.fullText).not.toContain('\u0000'); // token 不外泄
   });
 
-  it('媒体段只认网址与 base64 的 data URL 当来源：只有 file 的（本机路径、file://、存储地址）与 url 写成存储地址的不进任务，写占位', async () => {
+  it('媒体段只认网址与 base64 的 data URL 当来源：只有 file 的（本机路径、file://、存储地址）与 url 写成存储地址的不当来源，图片的 file 只当文件号', async () => {
     const seen: ForwardMediaTask[] = [];
     const resolveMedia = async (tasks: ForwardMediaTask[]) => {
       seen.push(...tasks);
-      return new Map(tasks.map(t => [t.token, { desc: 'D' }]));
+      return new Map(tasks.map(t => [t.token, t.src ? { desc: 'D' } : {}]));
     };
     const nodes = [
       node('甲', '1', [
@@ -100,7 +100,10 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
       ]),
     ];
     const r = await expandForward('F1', nodes, { ...baseOpts, resolveMedia });
-    expect(seen.map(t => t.src)).toEqual(['http://a/1.jpg']);
+    expect(seen.map(t => [t.src, t.fileId])).toEqual([
+      ['', '/zz-placeholder/a.png'],
+      ['http://a/1.jpg', undefined],
+    ]);
     expect(r.fullText).toBe('1. 甲(1): [图片][语音][视频][图片][图片: D]');
   });
 
@@ -323,6 +326,8 @@ function makeHarness(
     brokenDownload?: boolean;
     describe?: (src: string) => string;
     nodes?: unknown[];
+    /** 按文件号换得出的地址 */
+    fileUrls?: Record<string, string>;
     /** 媒体服务的识别上限，缺省 60 秒 */
     recognitionTimeoutMs?: number;
   } = {},
@@ -420,8 +425,8 @@ function makeHarness(
   };
   h.expander = createForwardExpander<object>({
     logger,
-    // 本文件测的是两阶段解析结构：原文持久化与摘要模型缺席，展开只走内存缓存
-    memory: fixedRef<MemoryService>(undefined),
+    // 本文件测的是两阶段解析结构：摘要模型缺席
+    memory: fixedRef(forwardMemory()),
     media: fixedRef(media as MediaService),
     llm: fixedRef<LLMModel>(undefined),
     i18n: fixedRef<I18nService>(undefined),
@@ -433,7 +438,7 @@ function makeHarness(
     forwardCfg,
     attachmentMaxBytes: 20 * 1024 * 1024,
     signal: new AbortController().signal,
-    fileUrl: async () => '',
+    fileUrl: async (_state, _session, id) => opts.fileUrls?.[id] ?? '',
     sendAction: async (_state, action) => {
       if (action !== 'get_forward_msg') throw new Error(`意外 action: ${action}`);
       return { messages: opts.nodes ?? HARNESS_NODES };
@@ -451,27 +456,24 @@ const FORWARD_TEXT = '<forward id="F1">[合并转发消息]</forward>';
 const FORWARD_SEGMENTS = [{ type: 'forward', data: { id: 'F1' } }];
 
 describe('forward-expand 两阶段解析器（下载先行、识别受限并发）', () => {
-  it.each(['文件已清掉', '原地址是目录'])('同一会话再次收件时复用有效引用，%s则重新落盘并更新正文', async reason => {
+  it('同一会话再次收件时重新展开：先前存的文件清掉了也不影响，正文与记下的原文写着这次存的', async () => {
     const h = makeHarness({}, { nodes: HARNESS_NODES.slice(0, 2) });
     h.releaseDescribe();
     const receive = async () => (await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store))[0].content;
-    const first = await receive();
-    const removed = h.writes[1];
-    expect(first).toContain(removed);
-    expect(await receive()).toBe(first);
-    expect(h.describeCalls).toHaveLength(2);
-    expect(h.files.delete(removed)).toBe(true);
-    if (reason === '原地址是目录') h.files.set(`${removed}/file`, '占位');
+    await receive();
+    const removed = h.writes.splice(0);
+    h.files.clear();
     const current = await receive();
-    expect(current).not.toContain(removed);
-    const latest = h.writes[h.writes.length - 1];
-    expect(current).toContain(latest);
-    expect(h.files.has(latest)).toBe(true);
+    expect(h.writes).toHaveLength(2);
+    const { fullText } = await h.expander.read({}, 'F1', SESSION, h.store, new AbortController().signal);
+    for (const text of [current, fullText]) {
+      for (const ref of h.writes) expect(text).toContain(ref);
+      for (const ref of removed) expect(text).not.toContain(ref);
+    }
     expect(h.warnLogs).toEqual([]);
-    expect((await h.expander.getOrLoadForward('F1'))?.views?.[SESSION].fullText).not.toContain(removed);
   });
 
-  it('引用失效后按本次收到的内嵌节点落盘，消息文字里的引用不参与核对', async () => {
+  it('同一会话再次收件时按本次收到的内嵌节点落盘，消息文字里的引用不当成已存下的', async () => {
     const h = makeHarness();
     h.releaseDescribe();
     const receive = (data: string) => {
@@ -480,12 +482,22 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
       return h.expander.expandForwards({}, segments, SESSION, h.store);
     };
     await receive('YWJj');
-    await receive('YWJj');
-    expect(h.writes).toHaveLength(1);
     h.files.clear();
     const [current] = await receive('ZGVm');
     expect(current.content).toContain(h.writes[1]);
     expect(h.files.get(h.writes[1])).toEqual(new Uint8Array(Buffer.from('def')));
+  });
+
+  it('没有网址的图按文件号换地址存下、识别；换不出的写占位，不交给识图', async () => {
+    const images = ['zz-image-1', 'zz-image-2'].map(file => ({ type: 'image', data: { file } }));
+    const h = makeHarness(
+      {},
+      { nodes: [node('甲', '1', images)], fileUrls: { 'zz-image-1': 'data:image/png;base64,YWJj' } },
+    );
+    h.releaseDescribe();
+    const [chat] = await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
+    expect(h.describeCalls).toEqual(h.writes);
+    expect(chat.facts?.text).toMatch(/\[图片: 图述<[^\]]*>\s\|\sref:attachments:[^\]]*\]\[图片\]$/);
   });
 
   it('转发中的语音按收件会话转写', async () => {
@@ -669,12 +681,11 @@ describe('CQ 字符串节点与段数组同一渲染', () => {
   });
 });
 
-// QQ 工具当场取回转发时只读节点数据上的 content（节点是 type 为 node、带 data 对象的读 data，否则读节点本身）
-describe('当场取回的转发节点交出前归一', () => {
-  it('各种写法的正文（CQ 串、纯文字、平铺的 message、认不出的值）在节点数据上都成了消息段数组，嵌套各层一样', () => {
+describe('实现端给的转发节点', () => {
+  it('各种写法的正文（CQ 串、纯文字、平铺的 message、认不出的值）都认，嵌套各层一样', async () => {
     const inner = { nickname: '辛', message: '内层[CQ:face,id=2]' };
     const nested = { type: 'forward', data: { id: 'F-in', content: [inner] } };
-    const nodes = [
+    const messages = [
       { type: 'node', data: { nickname: '甲', message: '[CQ:face,id=1]文字' } },
       { type: 'node', data: { nickname: '乙', content: '纯文字' } },
       { nickname: '丙', message: [txt('平铺的段'), null] },
@@ -682,16 +693,20 @@ describe('当场取回的转发节点交出前归一', () => {
       { type: 'node', data: { nickname: '戊', content: 42 } },
       { type: 'node', data: { nickname: '己', content: [nested] } },
     ];
-    expect(normalizeForwardNodes({ messages: nodes })).toBe(nodes);
-    const dataOf = (n: Record<string, unknown>) => (n.type === 'node' ? n.data : n) as Record<string, unknown>;
-    expect([...nodes, inner].map(n => dataOf(n).content)).toEqual([
-      [{ type: 'face', data: { id: '1' } }, txt('文字')],
-      [txt('纯文字')],
-      [txt('平铺的段')],
-      [txt('平铺的串')],
-      [],
-      [nested],
-      [txt('内层'), { type: 'face', data: { id: '2' } }],
+    const r = await expandForward('F1', null, {
+      fetchForward: async () => ({ messages }),
+      maxDepth: 3,
+      maxNodesPerLevel: 30,
+      resolveMedia: async () => new Map(),
+    });
+    expect(r.fullText.replaceAll('(账号未知)', '').split('\n')).toEqual([
+      '1. 甲: [表情:1]文字',
+      '2. 乙: 纯文字',
+      '3. 丙: 平铺的段',
+      '4. 丁: 平铺的串',
+      '5. 戊: [空消息]',
+      '6. 己: [展开见下]',
+      '  1. 辛: 内层[表情:2]',
     ]);
   });
 });

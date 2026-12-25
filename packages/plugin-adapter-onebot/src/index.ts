@@ -71,13 +71,11 @@ import {
 } from './attachments.js';
 import { type Backfill, createBackfills } from './backfill.js';
 import { FLASH_ACTIONS, type FlashCall, flashIn, flashUrl, listFlash } from './flash.js';
-import { normalizeForwardNodes } from './forward.js';
 import {
   createConcurrencyLimited,
   createForwardExpander,
   defaultForwardSummaryPrompt,
   type ForwardConfig,
-  fetchForward,
 } from './forward-expand.js';
 import { lookupDescriptionByUrl, rememberLandedAlias } from './media-alias.js';
 import { extractSentMessageId, SentMessageTracker } from './sent-messages.js';
@@ -1303,16 +1301,18 @@ function runAdapter(caps: Caps): void {
     attachmentMaxBytes,
     signal: lifecycle.use.signal,
     sendAction: ask,
-    fileUrl: (on, sessionId, id) => {
+    fileUrl: (on, sessionId, id, kind) => {
+      if (kind === 'image')
+        return ask(on, 'get_image', { file: id }).then(data => segmentSource((data as { url?: unknown } | null)?.url));
       const room = addressOf(sessionId);
       return receivedFileUrl(on, room?.type ?? '', room?.targetId, id);
     },
   });
-  const { getOrLoadForward, expandForwards } = forwardExpander;
+  const { expandForwards } = forwardExpander;
 
   // 参与 memory:clear。转发原文是聊天内容，归入 context：条目记下的会话只用于取用判定，只在全局清理时清，会话级清理不动它
-  // （靠持久化层的 7 天回收）。收发的附件是会话附件，由会话附件服务清。多实例共用同一命名空间、各有一份内存缓存：每个实例都清
-  // 一遍（重复删是空操作），回显按来源合成一行——已有成功项时不再追加，前一实例失败而本实例成功时改写那一行。
+  // （靠 7 天回收）。收发的附件是会话附件，由会话附件服务清。多实例共用同一命名空间，每个实例都清一遍（重复删是空操作、各自在展开的
+  // 都不再记下），回显按来源合成一行——已有成功项时不再追加，前一实例失败而本实例成功时改写那一行。
   caps.hooks.use.middleware('memory:clear', async (data, next) => {
     const report = (line: (typeof data.results)[number]) => {
       const prev = data.results.find(r => r.source === line.source);
@@ -1538,10 +1538,9 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 以账号 selfId 向实现端发一个动作：连接不可用时抛错。合并转发先查收到时记下的条目（展开结果与收到它的会话），没展开过的交给
-   * 工具过了取用判定再按 id 获取。取账号信息的应答同连上时取的一样经 takeAccount 认（发出之后换了号的不认）；取历史的应答里各条的
-   * 正文同当场获取的转发一样归一成消息段（实现端可能写成带 CQ 码的一串），形状不对的由工具认；发出的合并转发同发出的消息记进可撤回的
-   * 记录
+   * 以账号 selfId 向实现端发一个动作：连接不可用时抛错。取账号信息的应答同连上时取的一样经 takeAccount 认
+   * （发出之后换了号的不认）；取历史的应答里各条的正文归一成消息段（实现端可能写成带 CQ 码的一串），形状不对的由工具认；
+   * 发出的合并转发同发出的消息记进可撤回的记录
    */
   async function accountAction(
     selfId: string | undefined,
@@ -1556,27 +1555,6 @@ function runAdapter(caps: Caps): void {
       targetId: String(sending.type === 'group' ? params.group_id : params.user_id),
     };
     const state = target ? startSending(target) : connectionAs(selfId);
-    if (action === 'get_forward_msg') {
-      const check = accountGuard(state);
-      const id = String(params.id ?? '');
-      if (id) {
-        const entry = await getOrLoadForward(id);
-        // 没有媒体的展开结果各会话共用，工具核对收件会话后读取。
-        if (entry?.fullText !== undefined) return { __aalisForwardEntry: true, ...entry };
-        // 有媒体的按收件会话取各自的展开结果。工具通过取用判定后，没有本会话的展开结果才当场获取。
-        return {
-          __aalisForwardReceipt: true,
-          sessionIds: entry?.sessionIds ?? [],
-          messageIds: entry?.messageIds,
-          forSession: (id: string) => entry?.views?.[id],
-          fetch: () => {
-            check();
-            return fetchForward(sendAction, state, id).then(normalizeForwardNodes);
-          },
-        };
-      }
-    }
-
     if (sending && target) return sendInto(state, target, sending.preview, action, params);
     const epoch = state.accountEpoch;
     const history = action === 'get_group_msg_history' || action === 'get_friend_msg_history';
@@ -1796,6 +1774,25 @@ function runAdapter(caps: Caps): void {
       const source = await attachmentSource({ state }, event, att);
       const ref = await storeFetched(sessionId, att.kind, att.name, source, signal);
       return { ref, kind: att.kind, name: att.name ?? att.kind };
+    },
+
+    /** 非标准扩展：收到过这条合并转发的会话，各带着它的那条消息的 id。sessionId 自己收到过时只交它，没有时交别的各个 */
+    forwardReceipts(id: string, sessionId: string) {
+      return forwardExpander.receipts(id, sessionId);
+    },
+
+    /**
+     * 非标准扩展：已经过取用判定的合并转发在会话 sessionId 里的展开。没展开过的按账号 selfId 当前的连接当场取回展开，媒体存成这个会话的
+     * 附件；取不到原文的报错
+     */
+    readForward(selfId: string, sessionId: string, id: string, signal?: AbortSignal) {
+      const state = connectionAs(selfId);
+      const stop = signal ? AbortSignal.any([lifecycle.use.signal, signal]) : lifecycle.use.signal;
+      const store: StoreAttachment = input => {
+        stop.throwIfAborted();
+        return sessionFiles.write(sessionId, input, { from: PLATFORM });
+      };
+      return forwardExpander.read({ state, epoch: state.accountEpoch }, id, sessionId, store, stop);
     },
 
     /** 非标准扩展：经 fileUrl 换取群文件的地址，按 attachmentCache.fetchMaxBytes 的上限存成指定会话的附件。 */
@@ -3498,15 +3495,14 @@ function runAdapter(caps: Caps): void {
     states.length = 0;
   });
 
-  // 关闭时先把排着的入站交完，等补漏收停下，再等在后台写的转发原文落定。信号断了之后连接虽还开着，新收到的事不再排进来（见事件
-  // 分发），也不再开始新的原文写入。清理按登记的逆序执行：这一段登记在关连接那一段之后，先于它执行。
+  // 关闭时先把排着的入站交完，等补漏收停下。信号断了之后连接虽还开着，新收到的事不再排进来（见事件分发）。清理按登记的逆序
+  // 执行：这一段登记在关连接那一段之后，先于它执行。
   // 这时本插件对外的登记已经撤回；在途的下载（含域名解析）、转码、模型调用与向实现端查资料、取历史的请求随信号落定；本机的存储、
   // 记忆、存档读写不认信号，卡在它们上的等它们做完，不另设上限（停机的总上限由宿主管）
   lifecycle.use.onDispose(async () => {
     await Promise.all(inboundTails.values());
     await backfills.settled();
-    await forwardExpander.settled();
-  }, '等排着的入站交完、补漏收停下、转发原文与各房间收到到哪落盘');
+  }, '等排着的入站交完、补漏收停下、各房间收到到哪落盘');
 
   // 激活就连接，不等别的插件。建立连接时当场抛错（如凭据里有请求头放不下的字符）只挡住这一条：记下原因，别的连接与适配器照常
   for (const connConfig of connections) {

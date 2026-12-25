@@ -54,7 +54,6 @@
       "optional": [
         "tools",
         "platform",
-        "media",
         "session-history",
         "session-manager"
       ],

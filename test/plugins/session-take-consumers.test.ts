@@ -377,38 +377,18 @@ describe('onebot_recall_self 过规则', () => {
 });
 
 describe('onebot_get_forward_msg 过规则', () => {
-  /** 适配器缓存里的转发：收到它的会话与原文 */
-  const entry = (sessionIds: string[], fullText: string) => ({
-    __aalisForwardEntry: true,
-    fullText,
-    summary: null,
-    count: 1,
-    participants: ['甲(30002)'],
-    sessionIds,
-  });
-  /** 没展开过的转发：收到它的会话与按 id 当场获取的办法，当场获取的记下 id */
-  const pulled: string[] = [];
-  const receipt = (id: string, sessionIds: string[], text: string) => ({
-    __aalisForwardReceipt: true,
-    sessionIds,
-    fetch: async () => {
-      pulled.push(id);
-      return [{ type: 'node', data: { nickname: '甲', content: text } }];
-    },
-  });
-  const FORWARDS: Record<string, unknown> = {
-    'F-g2': entry([G2], '<别的群收到的>'),
-    'F-b': entry([PB], '<B 私聊里收到的>'),
-    'F-x': entry([X1], '<别的平台收到的>'),
-    'F-both': entry([X1, G2], '<两处都收到的>'),
-    'F-held': entry([X1, PB], '<别的平台与 B 私聊里都收到的>'),
-    'F-late': entry([P9, X1], '<会话表里没有的私聊与别的平台都收到的>'),
-    'F-none': entry([], '<没记会话的>'),
-    'R-b': receipt('R-b', [PB], '<B 私聊里现拉的>'),
-    'R-x': receipt('R-x', [X1], '<别的平台现拉的>'),
-    'R-none': receipt('R-none', [], '<没收到过的>'),
-    raw: { messages: [{ type: 'node', data: { nickname: '甲', content: '<原始数据>' } }] },
+  /** 适配器记着的转发：收到它的会话与原文 */
+  const FORWARDS: Record<string, [string[], string]> = {
+    'F-g2': [[G2], '<别的群收到的>'],
+    'F-b': [[PB], '<B 私聊里收到的>'],
+    'F-x': [[X1], '<别的平台收到的>'],
+    'F-both': [[X1, G2], '<两处都收到的>'],
+    'F-held': [[X1, PB], '<别的平台与 B 私聊里都收到的>'],
+    'F-late': [[P9, X1], '<会话表里没有的私聊与别的平台都收到的>'],
+    'F-none': [[], '<没收到过的>'],
   };
+  /** 向适配器要了展开的：收到它的会话与 id */
+  const read: string[][] = [];
 
   /** sessionScoped 里的会话本会话层的读范围与自动带进来的会话设成一项不勾；approveFor 给了时代替工具调用上下文的取用判定 */
   async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor']) {
@@ -420,9 +400,11 @@ describe('onebot_get_forward_msg 过规则', () => {
           platform: 'onebot',
           sessionTypes: ONEBOT_TYPES,
           getConnections: () => ACCOUNT,
-          callActionAs: async (_selfId: string, action: string, params: Record<string, unknown>) => {
-            if (action !== 'get_forward_msg') throw new Error(`没有动作 ${action}`);
-            return FORWARDS[String(params.id)];
+          forwardReceipts: async (id: string) => FORWARDS[id][0].map(sessionId => ({ sessionId })),
+          readForward: async (_selfId: string, sessionId: string, id: string) => {
+            read.push([sessionId, id]);
+            const fullText = FORWARDS[id][1];
+            return { fullText, ends: [fullText.length], summary: null, count: 1, participants: ['甲(30002)'] };
           },
         } as Partial<PlatformAdapter>,
       ],
@@ -432,12 +414,13 @@ describe('onebot_get_forward_msg 过规则', () => {
       plugins: [toolOnebot],
     });
     apps.push(started.app);
+    read.length = 0;
     await scopeToSession(started.admin, sessionScoped);
     const { callCtx, judged } = judgedContext(A.userId, approveFor);
     return { judged, get: (id: string) => recorder.call('onebot_get_forward_msg', { id }, callCtx) };
   }
 
-  it('几处里挑一处交：在范围内的优先，没有就交第一处；没记会话的判不出，报错不带原文', async () => {
+  it('几处里挑一处交：在范围内的优先，没有就交第一处；没收到过的判不出，不向适配器要展开', async () => {
     const { get, judged } = await setup();
     expect(await get('F-g2')).toContain('<别的群收到的>');
     expect(await get('F-b')).toContain('<B 私聊里收到的>');
@@ -450,26 +433,15 @@ describe('onebot_get_forward_msg 过规则', () => {
       (err: Error) => err.message,
     );
     expect(none).toContain('判不出');
-    expect(none).not.toContain('<没记会话的>');
     expect(judged).toEqual([[IN], [PRIVATE_OUT], [OUT], [IN], [OUT], [OUT]]);
-  });
-
-  it('没展开过、要按 id 当场获取的：交了判定、过了才获取；没收到过的与原始数据判不出，不拉', async () => {
-    const { get, judged } = await setup();
-    pulled.length = 0;
-    expect(await get('R-b')).toContain('<B 私聊里现拉的>');
-    expect(await get('R-x')).toContain('<别的平台现拉的>');
-    expect(judged).toEqual([[PRIVATE_OUT], [OUT]]);
-    const refused = (id: string) =>
-      get(id).then(
-        () => '',
-        (err: Error) => err.message,
-      );
-    expect(await refused('R-none')).toContain('判不出');
-    const raw = await refused('raw');
-    expect(raw).toContain('判不出');
-    expect(raw).not.toContain('<原始数据>');
-    expect(pulled).toEqual(['R-b', 'R-x']);
+    expect(read).toEqual([
+      [G2, 'F-g2'],
+      [PB, 'F-b'],
+      [X1, 'F-x'],
+      [G2, 'F-both'],
+      [X1, 'F-held'],
+      [X1, 'F-late'],
+    ]);
   });
 
   it('范围按取的一方判：群的本会话层一项不勾时别的群收到的交范围外的判定；只把那个群设成这样时在范围内', async () => {
@@ -481,12 +453,10 @@ describe('onebot_get_forward_msg 过规则', () => {
     expect(target.judged).toEqual([[IN]]);
   });
 
-  it('取用判定拒绝时照它拒绝：缓存里的不交原文，没展开过的不拉', async () => {
+  it('取用判定拒绝时照它拒绝，不向适配器要展开', async () => {
     const { get } = await setup([], async () => ({ ok: false, reason: '<取用判定给的原因>' }));
-    pulled.length = 0;
     await expect(get('F-g2')).rejects.toThrow('<取用判定给的原因>');
-    await expect(get('R-b')).rejects.toThrow('<取用判定给的原因>');
-    expect(pulled).toEqual([]);
+    expect(read).toEqual([]);
   });
 });
 

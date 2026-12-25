@@ -1,9 +1,7 @@
 import { fitEntries, fitPage } from '@aalis/api-llm';
-import { type AttachmentKind, media } from '@aalis/api-media';
+import type { AttachmentKind } from '@aalis/api-media';
 import {
   flashCardText,
-  forwardSender,
-  forwardSenderId,
   getPlatformAdapters,
   getPlatformNames,
   oneBotMessageId,
@@ -12,7 +10,6 @@ import {
   participantsForModel,
   platform as platformService,
   resolvePlatformBySession,
-  segmentSource,
 } from '@aalis/api-platform';
 import { type SessionHistoryReadResult, sessionHistory } from '@aalis/api-session-history';
 import { ACCESS_UNKNOWN, type AccessAction, accessOf, roomAddressOf, sessionManager } from '@aalis/api-session-manager';
@@ -117,7 +114,6 @@ const configSchema = defineConfig({
 const uses = {
   tools: optional(tools),
   platform: optional(platformService),
-  media: optional(media),
   sessionHistory: optional(sessionHistory),
   /**
    * 当前会话的账号与群、私聊按它记下的取；按群号或 QQ 号找会话（解析会话 id、读历史、撤回自己的消息、取消息、列精华与公告）查它的
@@ -141,10 +137,6 @@ type SessionRef = Caps['sessionManager'];
 type TargetCaps = Pick<Caps, 'platform' | 'sessionManager'>;
 /** 绝大多数工具要平台适配器、会话管理与日志 */
 type ToolCaps = TargetCaps & Pick<Caps, 'logger'>;
-/** 合并转发展开还要识别其中的图片 */
-type ForwardCaps = Pick<Caps, 'platform' | 'logger' | 'media'>;
-/** 群信息查询另有合并转发与按 id 取消息 */
-type GroupInfoCaps = ForwardCaps & Pick<Caps, 'sessionManager'>;
 
 // ===== 辅助函数 =====
 
@@ -338,36 +330,50 @@ async function locateMessage(caps: TargetCaps, callCtx: ToolCallContext, selfId:
   return { data, access: accessOf(sessionManager, callCtx.sessionId, target, 'read') };
 }
 
-const forwardReadFailed = (err: unknown) =>
-  new Error(`合并转发读取失败：${err instanceof Error ? err.message : String(err)}`);
+/** 记着收到过的合并转发、能把它展开的 OneBot 适配器（非标准扩展，不在平台契约内） */
+type ForwardAdapter = PlatformAdapter & {
+  forwardReceipts(id: string, sessionId: string): Promise<Array<{ sessionId: string; messageId?: string }>>;
+  readForward(
+    selfId: string,
+    sessionId: string,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    fullText: string;
+    /** 每个顶层节点（含其嵌套内容）在 fullText 里的结束位置 */
+    ends: number[];
+    summary: string | null;
+    count: number;
+    participants: string[];
+    unlisted?: number;
+    truncatedDepth: boolean;
+    truncatedNodes: boolean;
+  }>;
+};
 
 /**
- * 按 id 向适配器要收到过的合并转发，连同取它的判定（由调用方交 approveFor，过了才用）。适配器按账号调动作的那条路
- * （callActionAs）上记着收到它的会话：展开过的连同 ForwardEntry 形状（fullText / summary / 元信息与截断标志），没展开过的连同按 id
- * 当场获取的办法。优先当前会话收到的，其次范围内的，再次判得出来历的第一处；几处都判不出的与没记会话的（从没收到过的、别的
- * 适配器交回的原始数据）按判不出报错
+ * 收到过这条合并转发的会话（messageId 是带着它的那条消息的），连同取它的判定（由调用方交 approveFor，过了才用）与能展开它的适配器。当前
+ * 会话收到过时就是它，没有时取范围内的，再次判得出来历的第一处；几处都判不出的与从没收到过的按判不出报错
  */
 async function receivedForward(caps: TargetCaps, callCtx: ToolCallContext, selfId: string, forwardId: string) {
-  let data: unknown;
-  try {
-    data = await callAction(caps.platform, selfId, 'get_forward_msg', { id: forwardId });
-  } catch (err) {
-    throw forwardReadFailed(err);
+  const adapter = accountInstance(caps.platform, selfId) as PlatformAdapter & Partial<ForwardAdapter>;
+  if (typeof adapter.forwardReceipts !== 'function') {
+    throw new Error(
+      `账号 ${selfId} 所在的 OneBot 适配器不能取合并转发（forwardReceipts 不在平台契约内，第三方适配器可不提供）`,
+    );
   }
-  const reply = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
-  const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
-  const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
-  const verdicts = sessionIds.map(id => accessOf(caps.sessionManager, callCtx.sessionId, id, 'read'));
-  const own = verdicts[sessionIds.indexOf(callCtx.sessionId)];
-  const access = own ?? verdicts.find(v => v.ok && v.inRange) ?? verdicts.find(v => v.ok);
-  if (!access) throw new Error(toSource(ACCESS_UNKNOWN));
-  return { reply, access, sessionId: sessionIds[verdicts.indexOf(access)] };
+  const judged = (await adapter.forwardReceipts(forwardId, callCtx.sessionId)).map(receipt => ({
+    ...receipt,
+    access: accessOf(caps.sessionManager, callCtx.sessionId, receipt.sessionId, 'read'),
+  }));
+  const found = judged.find(({ access }) => access.ok && access.inRange) ?? judged.find(({ access }) => access.ok);
+  if (!found) throw new Error(toSource(ACCESS_UNKNOWN));
+  return { ...found, adapter: adapter as ForwardAdapter };
 }
 
 /** 带着这份合并转发的那条消息的 id，连同取它的判定 */
 async function carrierOf(caps: TargetCaps, callCtx: ToolCallContext, selfId: string, forwardId: string) {
-  const { reply, access, sessionId } = await receivedForward(caps, callCtx, selfId, forwardId);
-  const messageId = (reply.messageIds as Record<string, string> | undefined)?.[sessionId];
+  const { messageId, access } = await receivedForward(caps, callCtx, selfId, forwardId);
   if (messageId === undefined) {
     throw new Error(
       '没有记下带着这份聊天记录的是哪条消息：嵌在别的聊天记录里的转不了单独这一段，转外面那份；别的写 message_id 再试',
@@ -541,117 +547,7 @@ async function callFirstSupported(
   }
 }
 
-interface ForwardImageRef {
-  source: string;
-  segment: Record<string, unknown>;
-}
-
-function imageRefKey(ref: ForwardImageRef): string {
-  return `${ref.source}|${JSON.stringify(ref.segment)}`;
-}
-
-function imageSourceFromSegment(data: Record<string, unknown>): string {
-  const direct = data.url ?? data.file;
-  return direct == null ? '' : String(direct);
-}
-
-function nestedNodes(data: Record<string, unknown>): ForwardNode[] {
-  const nodes = [data.messages, data.message, data.content].find(Array.isArray);
-  return nodes?.map(unpackForwardNode) ?? [];
-}
-
-function extractImageRefsFromContent(content: unknown): ForwardImageRef[] {
-  const refs: ForwardImageRef[] = [];
-  if (!Array.isArray(content)) return refs;
-  for (const seg of content) {
-    const segment = seg as { type?: string; data?: Record<string, unknown> };
-    const data = segment.data ?? {};
-    if (segment.type === 'forward') {
-      for (const node of nestedNodes(data)) refs.push(...extractImageRefsFromContent(node.content));
-    }
-    if (segment.type !== 'image') continue;
-    const source = imageSourceFromSegment(data);
-    if (source) refs.push({ source, segment: data });
-  }
-  return refs;
-}
-
-/** 转发里的一个节点：正文只取节点数据上的 content，适配器交来之前已把各种写法归一成消息段数组 */
-function unpackForwardNode(item: unknown) {
-  const node = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
-  const nodeData =
-    node.type === 'node' && node.data && typeof node.data === 'object' ? (node.data as Record<string, unknown>) : node;
-  return { node, nodeData, content: nodeData.content };
-}
-
-type ForwardNode = ReturnType<typeof unpackForwardNode>;
-
-/**
- * 转发里一张图交给识图的来源。图片段里写的只认网址与 base64 的 data URL；别的（文件名、本机路径、像存储地址的串）只当
- * get_image 的 file 参数，读的是实现端交回的地址（自己发起的请求的应答），段里写的不读：群友能给文件起名。交回的地址原样
- * 交给识图，由 media 按文件头认；换不出地址的为 undefined，这张图不识别
- */
-async function resolveForwardImageSource(
-  caps: ForwardCaps,
-  selfId: string,
-  ref: ForwardImageRef,
-): Promise<string | undefined> {
-  if (segmentSource(ref.source)) return ref.source;
-  const { platform, logger } = caps;
-
-  try {
-    const imageData = (await callAction(platform, selfId, 'get_image', { file: ref.source })) as Record<
-      string,
-      unknown
-    >;
-    const resolvedSource = imageData.url ?? imageData.file;
-    return typeof resolvedSource === 'string' ? resolvedSource : undefined;
-  } catch (err) {
-    logger.use.debug(`get_image 解析转发图片失败 (${ref.source}): ${err}`);
-    return undefined;
-  }
-}
-
-/** signal 是这次工具调用的，交给识图 */
-async function recognizeForwardImages(
-  caps: ForwardCaps,
-  selfId: string,
-  nodes: ForwardNode[],
-  sessionId: string,
-  signal: AbortSignal | undefined,
-): Promise<Map<string, string>> {
-  const refs = nodes.flatMap(({ content }) => extractImageRefsFromContent(content));
-  const imageDescriptions = new Map<string, string>();
-  if (refs.length === 0) return imageDescriptions;
-
-  const { logger, media } = caps;
-  if (!media.present) {
-    logger.use.debug(`合并转发包含 ${refs.length} 张图片，但 media 服务不可用`);
-    return imageDescriptions;
-  }
-  const mediaService = media.use;
-
-  const seen = new Set<string>();
-  for (const ref of refs) {
-    const key = imageRefKey(ref);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    try {
-      const imageSource = await resolveForwardImageSource(caps, selfId, ref);
-      if (!imageSource) continue;
-      const description = await mediaService.describeImage(imageSource, { signal, sessionId, background: true });
-      if (description) imageDescriptions.set(key, description);
-    } catch (err) {
-      // 中止时后面的图不再识别，也不把缺了描述的正文当结果交出：抛中止原因
-      signal?.throwIfAborted();
-      logger.use.debug(`合并转发图片识别失败 (${ref.source}): ${err}`);
-    }
-  }
-
-  return imageDescriptions;
-}
-
-function formatMessageContent(content: unknown, images?: Map<string, string>): string {
+function formatMessageContent(content: unknown): string {
   if (!Array.isArray(content)) return content == null ? '' : JSON.stringify(content);
 
   return joinRendered(
@@ -667,22 +563,14 @@ function formatMessageContent(content: unknown, images?: Map<string, string>): s
         case 'mention_all':
         case 'at':
           return segment.type === 'mention_all' || data.qq === 'all' ? '@全体成员' : `@${String(data.qq ?? '')}`;
-        case 'image': {
-          const source = imageSourceFromSegment(data);
-          const desc = source ? images?.get(imageRefKey({ source, segment: data })) : undefined;
-          return desc ? `[图片: ${escapeMarkup(desc)}]` : '[图片]';
-        }
+        case 'image':
+          return '[图片]';
         case 'face':
           return `[表情:${String(data.id ?? '')}]`;
         case 'reply':
           return '';
-        case 'forward': {
-          if (images) {
-            const nested = nestedNodes(data);
-            if (nested.length) return `\n${formatForwardMessage(nested, nested.length, images)}`;
-          }
+        case 'forward':
           return data.id ? `[合并转发:${String(data.id)}]` : '[合并转发]';
-        }
         case 'voice':
         case 'audio':
         case 'record':
@@ -706,20 +594,6 @@ function formatMessageContent(content: unknown, images?: Map<string, string>): s
       }
     }),
   );
-}
-
-function formatForwardMessage(nodes: ForwardNode[], total: number, images: Map<string, string>): string {
-  const lines = nodes.map(({ node, nodeData, content: rawContent }, index) => {
-    const sender =
-      node.sender && typeof node.sender === 'object' ? (node.sender as Record<string, unknown>) : undefined;
-    const userId = forwardSenderId(nodeData.user_id, nodeData.uin, sender?.user_id);
-    const name = String(nodeData.nickname ?? sender?.nickname ?? nodeData.name ?? userId ?? `节点${index + 1}`);
-    const content = formatMessageContent(rawContent, images);
-    return `${index + 1}. ${escapeMarkup(forwardSender(name, userId))}: ${content || '[空消息]'}`;
-  });
-
-  const header = `合并转发共 ${total} 条${total > nodes.length ? `，以下显示前 ${nodes.length} 条` : ''}：`;
-  return `${header}\n${lines.join('\n')}`;
 }
 
 // ===== 权限检查辅助 =====
@@ -1379,7 +1253,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
 
 // ===== 群信息查询工具 =====
 
-function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): void {
+function registerGroupInfoTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
   const { platform, logger, sessionManager } = caps;
   const { daily } = bundle;
   /** 取一个会话里的附件，存成当前会话的附件：写附件的，不声明 parallel */
@@ -1416,51 +1290,29 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const { selfId } = resolveAccount(caps, callCtx, args);
       if (!args.id) throw new Error('参数错误：缺少 id（合并转发 ID）。请使用 <forward id="..."> 中的 id 字符串。');
       const limit = Math.max(1, Math.min(100, Math.floor((args.limit as number | undefined) ?? 30)));
-      const { reply, sessionId, access } = await receivedForward(caps, callCtx, selfId, args.id as string);
+      const { adapter, sessionId, access } = await receivedForward(caps, callCtx, selfId, args.id as string);
       const verdict = await callCtx.approveFor([access]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
-      // 展开过的直接返回原文给 LLM，无需再做协议端结构解析
-      const view =
-        reply.__aalisForwardEntry === true
-          ? reply
-          : typeof reply.forSession === 'function'
-            ? reply.forSession(sessionId)
-            : undefined;
-      if (view) {
-        const entry = view as {
-          ends?: number[];
-          fullText: string;
-          summary: string | null;
-          count: number;
-          participants: string[];
-          unlisted?: number;
-          truncatedDepth?: boolean;
-          truncatedNodes?: boolean;
-        };
-        const cut = [entry.truncatedDepth && '嵌套超深', entry.truncatedNodes && '节点超限'].filter(Boolean);
-        // 参与人与入站信封同一写法：条目只列前 8 个，没列出的人数另记
-        const header =
-          `合并转发共 ${entry.count} 条，参与人：${participantsForModel(entry) || '未知'}` +
-          (cut.length ? `，已截断（${cut.join('、')}）` : '');
-        const end = entry.ends?.[limit - 1];
-        if (end !== undefined && limit < entry.count)
-          return `${header}，以下显示前 ${limit} 条\n原文：\n${entry.fullText.slice(0, end)}`;
-        const summaryLine = entry.summary ? `\n摘要：${escapeMarkup(entry.summary)}\n` : '\n';
-        return `${header}${summaryLine}\n原文：\n${entry.fullText}`;
-      }
-      // 过了判定才按 id 当场获取，适配器从回执中取出节点列表。
-      let messages: unknown;
+      let forward: Awaited<ReturnType<typeof adapter.readForward>>;
       try {
-        messages = await (reply.fetch as () => Promise<unknown>)();
+        forward = await adapter.readForward(selfId, sessionId, args.id as string, callCtx.signal);
       } catch (err) {
-        throw forwardReadFailed(err);
+        callCtx.signal?.throwIfAborted();
+        throw new Error(`合并转发读取失败：${err instanceof Error ? err.message : String(err)}`);
       }
-      if (!Array.isArray(messages)) throw new Error('合并转发的返回格式认不出');
-      if (!messages.length) return '合并转发内容为空';
-      const nodes = messages.slice(0, limit).map(unpackForwardNode);
-      const images = await recognizeForwardImages(caps, selfId, nodes, sessionId, callCtx.signal);
-      return formatForwardMessage(nodes, messages.length, images);
+      const { count, ends, fullText, summary, truncatedDepth, truncatedNodes } = forward;
+      if (!count) return '合并转发内容为空';
+      const cut = [truncatedDepth && '嵌套超深', truncatedNodes && '节点超限'].filter(Boolean);
+      // 参与人与入站信封同一写法：条目只列前 8 个，没列出的人数另记
+      const header =
+        `合并转发共 ${count} 条，参与人：${participantsForModel(forward) || '未知'}` +
+        (cut.length ? `，已截断（${cut.join('、')}）` : '');
+      const end = ends[limit - 1];
+      if (end !== undefined && limit < count)
+        return `${header}，以下显示前 ${limit} 条\n原文：\n${fullText.slice(0, end)}`;
+      const summaryLine = summary ? `\n摘要：${escapeMarkup(summary)}\n` : '\n';
+      return `${header}${summaryLine}\n原文：\n${fullText}`;
     },
   });
 

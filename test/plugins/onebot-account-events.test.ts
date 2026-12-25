@@ -998,7 +998,7 @@ it('合并转发的展示上限不影响被截节点中更深的收件记录，�
   );
   await drain();
   for (const id of ['g', 'h']) {
-    expect((await host.memory.use.getMetadata('onebot:forward', id))?.sessionIds).toEqual([room]);
+    expect(await host.memory.use.getMetadata('onebot:forward', `${room} ${id}`)).toBeDefined();
   }
   expect(sent('get_forward_msg')).toEqual([]);
   expect(inbox[0].forwards?.[0].content).not.toContain('id=h');
@@ -1484,24 +1484,6 @@ it.each([true, false])('撤销管理员后，失效查询不影响新身份与�
   await drain();
   expect(inbox.map(m => m.selfRole)).toEqual([success ? 'member' : undefined, 'member', 'member']);
   expect(requests.filter(isIdentityQuery)).toHaveLength(2);
-});
-
-it('两个群先后收到同一带图转发，第二群只拿到外层编号也应登记已知的内层编号', async () => {
-  const { inbox, host } = await start();
-  const inner = forward('child', [{ content: '内层原文' }]);
-  const outer = forward('parent', [{ content: [inner, { type: 'image', data: { url: PNG_DATA_URL } }] }]);
-  push(frame(1, [outer]));
-  await expect.poll(() => inbox.length).toBe(1);
-  const normal = answer;
-  answer = req =>
-    req.action === 'get_forward_msg' ? { status: 'failed', retcode: 100, message: '已过期' } : normal(req);
-  push({ ...frame(2, [forward('parent', [])]), group_id: 20002 });
-  await expect.poll(() => inbox.length).toBe(2);
-  const sessions = async (id: string) =>
-    new Set((await host.memory.use.getMetadata('onebot:forward', id))?.sessionIds as string[]);
-  const expected = new Set([room, inbox[1].sessionId]);
-  expect(await sessions('parent')).toEqual(expected);
-  expect(await sessions('child')).toEqual(expected);
 });
 
 it('取群文件已经查明实现端不支持换地址，再取时也应说明不支持', async () => {

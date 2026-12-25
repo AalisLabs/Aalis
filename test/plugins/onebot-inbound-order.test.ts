@@ -6,7 +6,7 @@ import { llm } from '../../packages/api-llm/src/index.js';
 import { type MediaService, media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
-import { getPlatformAdapters, platform } from '../../packages/api-platform/src/index.js';
+import { platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, type AppOptions, type Logger, optional, provide } from '../../packages/core/src/index.js';
@@ -216,12 +216,6 @@ async function boot({
       return message.delivery;
     },
     send,
-    /** 向适配器按 id 取一条没展开过的转发：交回工具当场获取用的那个函数 */
-    async forwardFetch(groupId: number, id: string) {
-      const [adapter] = getPlatformAdapters(host.platform);
-      const receipt = await adapter.callAction?.(`onebot:${SELF}:group:${groupId}`, 'get_forward_msg', { id });
-      return (receipt as { fetch(): Promise<unknown> }).fetch;
-    },
     /** 推一条消息：给了群号是群消息，没给是这个人的私聊 */
     say(userId: number, message: unknown[], groupId?: number) {
       nextId += 1;
@@ -667,8 +661,9 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     });
     cleanups.push(async () => saved());
     t.say(FRIEND, [{ type: 'forward', data: { id: 'zz-forward', content: [FORWARDED] } }]);
-    await until(() => t.saves() > 0 && t.inbound.length === 1);
+    await until(() => t.saves() > 0);
     await disableWhileStuck(t, saved);
+    expect(t.inbound).toHaveLength(1);
     expect(log.errors).toEqual([]);
   });
 
@@ -732,18 +727,6 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     const [first, second] = t.inbound[0].forwards ?? [];
     expect(first.content).toContain('第一段的摘要');
     expect(second.content).toBe('<forward id="FB">[合并转发消息]</forward>');
-  });
-
-  it('工具当场取转发内容不随停用落定：收尾期间连接还开着，请求照常发给实现端、等到回执', async () => {
-    const t = await boot();
-    t.say(30001, [image], GROUP);
-    await until(() => t.writes() === 1);
-    const fetch = await t.forwardFetch(GROUP, 'zz-never-seen');
-    const disabling = t.app.plugins.disable(onebotPlugin.name);
-    await new Promise(r => setTimeout(r, 50));
-    expect(await fetch()).toEqual([FORWARDED]);
-    t.release();
-    await disabling;
   });
 
   it.each(

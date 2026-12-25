@@ -2,20 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import type { I18nService } from '../../packages/api-i18n/src/index.js';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import type { MediaService } from '../../packages/api-media/src/index.js';
-import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
-import { noForwardMedia } from '../fixtures/forward-store.js';
+import { forwardMemory, noForwardMedia } from '../fixtures/forward-store.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 合并转发展开途中适配器停用：转发里图片、语音、视频的识别与摘要的模型调用都收到展开器的中止信号（本插件这次激活的），
-// 随之停下；这一段转发留占位交回（别的段不受影响），不按识别失败写进展开、不记告警，也不把半截的展开记进缓存。
-// 到了媒体服务的识别上限：三种媒体的识别收到的信号同样断开，按识别失败写进展开、各记一条识别超时，这一段照常交出、进缓存。
+// 随之停下；这一段转发留占位交回（别的段不受影响），不按识别失败写进展开、不记告警，也不把半截的展开记下。
+// 到了媒体服务的识别上限：三种媒体的识别收到的信号同样断开，按识别失败写进展开、各记一条识别超时，这一段照常交出、记下。
 // 识别与摘要的替身默认等到中止时拒绝，也可在中止后交回结果。媒体都取不到、不落盘，直接拿原始地址识别。
 // ════════════════════════════════════════════════════════════
 
@@ -77,9 +76,10 @@ function harness(
     capabilities: ['chat'],
     chat: replies.chat ?? ((request: ChatModelRequest) => stall(signals.summary, request.signal)),
   };
+  const memory = forwardMemory();
   const expander = createForwardExpander<null>({
     logger,
-    memory: fixedRef<MemoryService>(undefined),
+    memory: fixedRef(memory),
     media: fixedRef(media as MediaService),
     llm: fixedRef(model as unknown as LLMModel),
     i18n: fixedRef<I18nService>(undefined),
@@ -103,11 +103,15 @@ function harness(
     sendAction: async () => (replies.fetch ? replies.fetch(controller.signal) : { messages: nodes }),
   });
   const run = expander.expandForwards(null, [{ type: 'forward', data: { id: 'F1' } }], 's', noForwardMedia);
-  return { controller, signals, warns, expander, run };
+  /** 记下的展开出的原文，没记的为空 */
+  const kept = async (sessionId = 's') =>
+    ((await memory.getMetadata('onebot:forward', `${sessionId} F1`))?.expansion as { fullText: string } | undefined)
+      ?.fullText;
+  return { controller, signals, warns, expander, run, kept };
 }
 
 describe('合并转发展开途中停用', () => {
-  it('查询缓存期间停用，只交占位，不再向实现端拉取原文', async () => {
+  it('记下收件途中停用，只交占位，不再向实现端拉取原文', async () => {
     const fetch = vi.fn();
     const h = harness([], {}, { fetch });
     h.controller.abort();
@@ -115,7 +119,7 @@ describe('合并转发展开途中停用', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('新会话展开时识图中止，只让含图转发留占位，同批已展开的文字照常交出', async () => {
+  it('识图中止只让含图转发留占位，同一条消息里已展开的文字照常交出', async () => {
     const entered = deferred();
     const reply = deferred<string>();
     const chat = vi.fn(async () => ({ content: '' }));
@@ -145,42 +149,29 @@ describe('合并转发展开途中停用', () => {
     h.controller.abort();
     reply.resolve('迟到的描述');
     expect(ready[0].content).toContain('hello');
-    expect(await batch).toEqual([{ ...ready[0], expansion: expect.objectContaining({ reused: true }) }, PENDING]);
+    expect(await batch).toEqual([ready[0], PENDING]);
     expect(chat).not.toHaveBeenCalled();
-    expect((await h.expander.getOrLoadForward('F1'))?.views?.other).toBeUndefined();
+    expect(await h.kept('other')).toBeUndefined();
     expect(h.warns).toEqual([]);
   });
 
-  it.each([
-    false,
-    true,
-  ])('摘要在停用后成功返回，当前转发只留占位，缓存不收迟到结果（已有其他会话的展开 %s）', async cached => {
+  it('摘要在停用后成功返回：这一段只留占位，不记下迟到的结果', async () => {
     const entered = deferred();
     const reply = deferred<{ content: string }>();
-    const chat = vi.fn(() => {
+    const chat = () => {
       entered.resolve();
       return reply.promise;
-    });
-    if (cached) chat.mockResolvedValueOnce({ content: '首个会话的摘要' });
-    const h = harness(cached ? [node([IMAGE])] : TEXT_NODES, { summarize: true }, { image: async () => '图片', chat });
-    const result = cached
-      ? h.run.then(() =>
-          h.expander.expandForwards(null, [{ type: 'forward', data: { id: 'F1' } }], 'other', noForwardMedia),
-        )
-      : h.run;
+    };
+    const h = harness(TEXT_NODES, { summarize: true }, { chat });
     await entered.promise;
     h.controller.abort();
     reply.resolve({ content: '迟到摘要' });
-    expect(await result).toEqual([PENDING]);
-    const entry = await h.expander.getOrLoadForward('F1');
-    if (cached) {
-      expect(entry?.views?.s.summary).toBe('首个会话的摘要');
-      expect(entry?.views?.other).toBeUndefined();
-    } else expect(entry?.fullText).toBeUndefined();
+    expect(await h.run).toEqual([PENDING]);
+    expect(await h.kept()).toBeUndefined();
     expect(h.warns).toEqual([]);
   });
 
-  it('图片、语音、视频的识别收到的中止信号随之断开；这一段留占位交回，不记告警，缓存里没有半截的展开', async () => {
+  it('图片、语音、视频的识别收到的中止信号随之断开；这一段留占位交回，不记告警，不记下半截的展开', async () => {
     const h = harness(MEDIA_NODES, {});
     await vi.waitFor(() =>
       expect([h.signals.image, h.signals.audio, h.signals.video].map(s => s.length)).toEqual([1, 1, 1]),
@@ -193,7 +184,20 @@ describe('合并转发展开途中停用', () => {
     ]);
     expect(await h.run).toEqual([PENDING]);
     expect(h.warns).toEqual([]);
-    expect((await h.expander.getOrLoadForward('F1'))?.views?.s).toBeUndefined();
+    expect(await h.kept()).toBeUndefined();
+  });
+
+  it('工具当场展开时这次调用停下：识别收到的信号随之断开，抛中止原因，不记下半截的展开', async () => {
+    const h = harness(MEDIA_NODES, {});
+    const call = new AbortController();
+    const reading = h.expander.read(null, 'F1', 'other', noForwardMedia, call.signal);
+    await vi.waitFor(() => expect(h.signals.image).toHaveLength(2));
+    call.abort(new Error('zz-停下'));
+    await expect(reading).rejects.toThrow('zz-停下');
+    expect(h.signals.image.map(s => s?.aborted).sort()).toEqual([false, true]);
+    expect(await h.kept('other')).toBeUndefined();
+    h.controller.abort();
+    await h.run;
   });
 
   it('向实现端取转发内容的请求随停用落定：这一段留占位交回，不记「获取失败」的告警', async () => {
@@ -205,19 +209,19 @@ describe('合并转发展开途中停用', () => {
     expect(h.warns).toEqual([]);
   });
 
-  it('摘要的模型调用收到的中止信号随之断开；这一段留占位交回，不记「摘要生成失败」，缓存里没有半截的展开', async () => {
+  it('摘要的模型调用收到的中止信号随之断开；这一段留占位交回，不记「摘要生成失败」，不记下半截的展开', async () => {
     const h = harness(TEXT_NODES, { summarize: true });
     await vi.waitFor(() => expect(h.signals.summary).toHaveLength(1));
     h.controller.abort();
     expect(h.signals.summary[0]?.aborted).toBe(true);
     expect(await h.run).toEqual([PENDING]);
     expect(h.warns).toEqual([]);
-    expect((await h.expander.getOrLoadForward('F1'))?.fullText).toBeUndefined();
+    expect(await h.kept()).toBeUndefined();
   });
 });
 
 describe('合并转发展开途中到了识别上限', () => {
-  it('图片、语音、视频的识别收到的信号到时断开；没识别出来的写占位、各记一条识别超时，这一段照常展开、进缓存', async () => {
+  it('图片、语音、视频的识别收到的信号到时断开；没识别出来的写占位、各记一条识别超时，这一段照常展开、记下', async () => {
     const h = harness(MEDIA_NODES, {}, { recognitionTimeoutMs: 100 });
     const [chat] = await h.run;
     expect([...h.signals.image, ...h.signals.audio, ...h.signals.video].map(s => s?.aborted)).toEqual([
@@ -227,6 +231,6 @@ describe('合并转发展开途中到了识别上限', () => {
     ]);
     expect(chat?.content).toContain('1. 甲(1): [图片][语音][视频]');
     expect(h.warns.filter(w => w.includes('识别超时（0.1 秒）'))).toHaveLength(3);
-    expect((await h.expander.getOrLoadForward('F1'))?.views?.s.fullText).toBe('1. 甲(1): [图片][语音][视频]');
+    expect(await h.kept()).toBe('1. 甲(1): [图片][语音][视频]');
   });
 });

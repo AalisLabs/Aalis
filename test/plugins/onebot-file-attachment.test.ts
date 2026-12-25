@@ -10,7 +10,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { media, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
-import { callPlatformAction, platform } from '../../packages/api-platform/src/index.js';
+import { callPlatformAction, getPlatformAdapters, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { ACCESS_UNKNOWN, type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
@@ -32,6 +32,7 @@ import {
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
+import { forwardMemory } from '../fixtures/forward-store.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -324,13 +325,13 @@ async function boot(
   // 存档用真的：送达之后的快照由它记进会话历史，记忆是只记写入的替身
   const notes: Array<{ sessionId: string; message: Message }> = [];
   host.provide.use(memory, {
+    ...forwardMemory(),
     async saveMessage(sessionId: string, message: Message) {
       notes.push({ sessionId, message });
     },
     getHistory: async (sessionId: string) => notes.filter(n => n.sessionId === sessionId).map(n => n.message),
     getFullHistory: async (sessionId: string) => notes.filter(n => n.sessionId === sessionId).map(n => n.message),
     clearSession: async () => {},
-    listMetadata: async () => [],
     commitMetadata: async () => {},
   } as unknown as MemoryService);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
@@ -435,6 +436,12 @@ async function boot(
     send,
     post,
     callAction,
+    /** 适配器实例，带它给取转发工具的两个扩展 */
+    adapter: () =>
+      getPlatformAdapters(host.platform)[0] as unknown as {
+        forwardReceipts(id: string, sessionId: string): Promise<unknown[]>;
+        readForward(selfId: string, sessionId: string, id: string): Promise<unknown>;
+      },
     drop,
     connections: () => connections,
     stop: () => app.plugins.disable(onebotPlugin.name),
@@ -1007,7 +1014,7 @@ describe('onebot 动作：失败带返回码，合并转发只按 id 拉', () =>
     expect(String((refused as Error).message)).toContain('retcode=200）：<占位原话>');
   });
 
-  it('收到时没获取到的转发：get_forward_msg 交回收到它的会话与当场获取的办法、不先获取；当场获取只按 id 获取，获取失败时抛出实现端原话；从没收到过的会话为空', async () => {
+  it('收到时没获取到的转发：记着收到它的会话；读它时按 id 再取一次，取不到时抛出实现端原话；从没收到过的会话为空', async () => {
     const t = await boot({ failActions: { get_forward_msg: { retcode: 100, message: '<占位原话>' } } });
     t.post({
       post_type: 'message',
@@ -1022,19 +1029,15 @@ describe('onebot 动作：失败带返回码，合并转发只按 id 拉', () =>
     await until(() => t.inbound.length > 0);
     const pulls = () => t.actions.filter(a => a.action === 'get_forward_msg').map(a => a.params);
     expect(pulls()).toEqual([{ id: 'zz-forward' }]);
-    const receipt = (await t.callAction('get_forward_msg', { id: 'zz-forward' })) as {
-      sessionIds: string[];
-      fetch: () => Promise<unknown>;
-    };
-    expect(receipt).toMatchObject({ __aalisForwardReceipt: true, sessionIds: [GROUP] });
+    const adapter = t.adapter();
+    expect(await adapter.forwardReceipts('zz-forward', GROUP)).toMatchObject([{ sessionId: GROUP, messageId: '803' }]);
     expect(pulls()).toHaveLength(1);
-    await expect(receipt.fetch()).rejects.toThrow('<占位原话>');
+    await expect(adapter.readForward(SELF, GROUP, 'zz-forward')).rejects.toThrow('<占位原话>');
     expect(pulls()).toEqual([{ id: 'zz-forward' }, { id: 'zz-forward' }]);
-    expect(await t.callAction('get_forward_msg', { id: 'zz-unknown' })).toMatchObject({ sessionIds: [] });
-    expect(pulls()).toHaveLength(2);
+    expect(await adapter.forwardReceipts('zz-unknown', GROUP)).toEqual([]);
   });
 
-  it('入站展开过的转发：get_forward_msg 命中缓存时带截断标志与收到它的会话', async () => {
+  it('入站展开过的转发：读它时不再取，带截断标志', async () => {
     const t = await boot({ config: { forward: { maxNodesPerLevel: 2, summarize: false } } });
     const node = (text: string) => ({ type: 'node', data: { nickname: '甲', user_id: 30002, content: text } });
     t.post({
@@ -1048,11 +1051,12 @@ describe('onebot 动作：失败带返回码，合并转发只按 id 拉', () =>
       message: [{ type: 'forward', data: { id: 'zz-forward', content: [node('一'), node('二'), node('三')] } }],
     });
     await until(() => t.inbound.length > 0);
-    expect(await t.callAction('get_forward_msg', { id: 'zz-forward' })).toMatchObject({
+    expect(await t.adapter().readForward(SELF, GROUP, 'zz-forward')).toMatchObject({
+      count: 3,
       truncatedNodes: true,
       truncatedDepth: false,
-      sessionIds: [GROUP],
     });
+    expect(t.actions.map(a => a.action)).not.toContain('get_forward_msg');
   });
 });
 

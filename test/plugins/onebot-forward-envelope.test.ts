@@ -1,8 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import type { ChatModelRequest, ChatResponse, LLMModel } from '../../packages/api-llm/src/index.js';
 import type { MediaService } from '../../packages/api-media/src/index.js';
-import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { App, type ServiceSelection } from '../../packages/core/src/index.js';
@@ -12,7 +11,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
-import { noForwardMedia, summaryConfig, textNode } from '../fixtures/forward-store.js';
+import { forwardMemory, noForwardMedia, summaryConfig, textNode } from '../fixtures/forward-store.js';
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
@@ -30,6 +29,7 @@ const expanded = (fullText: string): ExpandedForward => ({
   count: 1,
   participants: ['甲(10001)'],
   fullText,
+  ends: [fullText.length],
   truncatedDepth: false,
   truncatedNodes: false,
   nested: [],
@@ -160,9 +160,10 @@ async function expand(
       return typeof finishReason === 'function' ? finishReason(request) : { content: '甲和乙在打招呼', finishReason };
     },
   };
+  const memory = forwardMemory();
   const expander = createForwardExpander<null>({
     logger,
-    memory: fixedRef<MemoryService>(undefined),
+    memory: fixedRef(memory),
     media: fixedRef<MediaService>(undefined),
     llm: fixedRef(stub as unknown as LLMModel),
     i18n: i18nSelection,
@@ -178,7 +179,9 @@ async function expand(
   const id = `F-${typeof finishReason === 'function' ? 'computed' : finishReason}`;
   const forwards = await expander.expandForwards(null, [{ type: 'forward', data: { id } }], 's', noForwardMedia);
   const envelope = withForwards(`<forward id="${id}">[合并转发消息]</forward>`, forwards);
-  return { forwards, envelope, requests, cached: await expander.getOrLoadForward(id) };
+  const record = await memory.getMetadata('onebot:forward', `s ${id}`);
+  const kept = await expander.read(null, id, 's', noForwardMedia, new AbortController().signal);
+  return { envelope, forwards, kept, record, requests };
 }
 
 describe('合并转发摘要没写完就停下', () => {
@@ -207,10 +210,10 @@ describe('合并转发摘要没写完就停下', () => {
   it.each([
     ['length', '甲和乙在打招呼（已在长度上限处截断）'],
     ['content_filter', '甲和乙在打招呼（已被服务商的内容审查截断）'],
-  ] as const)('报 %s：信封与缓存里的摘要末尾带标记', async (finishReason, summary) => {
-    const { envelope, cached } = await expand(finishReason, fixedRef<I18nService>(undefined));
+  ] as const)('报 %s：信封与记下的摘要末尾带标记', async (finishReason, summary) => {
+    const { envelope, kept } = await expand(finishReason, fixedRef<I18nService>(undefined));
     expect(envelope).toContain(`${summary}\n</forward>`);
-    expect(cached?.summary).toBe(summary);
+    expect(kept.summary).toBe(summary);
   });
 
   it('思考算在输出上限里的模型：不另设上限，按模型自己的上限，思考用掉几千 token 照样写得出摘要', async () => {
@@ -257,23 +260,13 @@ describe('合并转发摘要没写完就停下', () => {
 
 // ════════════════════════════════════════════════════════════
 // 摘要请求里的参与人与给模型的信封同一写法（前 8 个，多的写没列出的人数）。顶层转发什么也没展开出来（实现端回成功，数据却为空
-// 或没有节点）与拉取失败同一条规则：不带给界面的事实、不进缓存、不拿那一行去调摘要，信封照常写出那一行
+// 或没有节点）与拉取失败同一条规则：不带给界面的事实、不记下展开、不拿那一行去调摘要，信封照常写出那一行
 // ════════════════════════════════════════════════════════════
 
 describe('合并转发的摘要请求与什么也没展开出来的转发', () => {
-  it('摘要的请求写明会话与用途，等它的时间算在这一次展开里', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      const startedAt = Date.now();
-      const { forwards, requests } = await expand(() => {
-        vi.setSystemTime(startedAt + 48_000);
-        return { content: '甲和乙在打招呼', finishReason: 'stop' };
-      }, fixedRef<I18nService>(undefined));
-      expect(requests).toEqual([expect.objectContaining({ sessionId: 's', purpose: '转发摘要' })]);
-      expect(forwards[0].expansion).toEqual({ startedAt, endedAt: startedAt + 48_000 });
-    } finally {
-      vi.useRealTimers();
-    }
+  it('摘要的请求写明会话与用途', async () => {
+    const { requests } = await expand('stop', fixedRef<I18nService>(undefined));
+    expect(requests).toEqual([expect.objectContaining({ sessionId: 's', purpose: '转发摘要' })]);
   });
 
   it('参与者多于 8 个：摘要请求照旧写前 8 个与没列出的人数', async () => {
@@ -290,16 +283,15 @@ describe('合并转发的摘要请求与什么也没展开出来的转发', () =
     ['数据为空', null, '拉取失败'],
     ['没有节点列表', { unknown: true }, '内容为空'],
     ['没有节点', { messages: [] }, '内容为空'],
-  ])('实现端回成功但%s：不带事实、缓存里只记收到它的会话（没有展开结果）、不调摘要，信封写出那一行', async (_, reply, line) => {
-    const { forwards, requests, cached } = await expand('stop', fixedRef<I18nService>(undefined), {}, reply);
+  ])('实现端回成功但%s：不带事实、只记收件（没有展开结果）、不调摘要，信封写出那一行', async (_, reply, line) => {
+    const { forwards, requests, record } = await expand('stop', fixedRef<I18nService>(undefined), {}, reply);
     expect(forwards).toEqual([
       {
         id: 'F-stop',
         content: `<forward id="F-stop" count=0 participants="">\n0. 系统: [嵌套合并转发 id=F-stop ${line}]\n</forward>`,
-        expansion: { startedAt: expect.any(Number), endedAt: expect.any(Number) },
       },
     ]);
-    expect(cached).toEqual({ sessionIds: ['s'] });
+    expect(record).toEqual({ id: 'F-stop', sessionId: 's' });
     expect(requests).toEqual([]);
   });
 });

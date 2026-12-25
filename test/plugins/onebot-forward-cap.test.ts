@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { forwardSender } from '../../packages/api-platform/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { isAddressed } from '../../packages/api-trigger/src/index.js';
@@ -227,33 +227,24 @@ describe('合并转发的 id 只认 forward 段', () => {
 });
 
 describe('合并转发的拉取与缓存', () => {
-  afterEach(() => void vi.useRealTimers());
-
-  it('每条记下这一次展开的起止：拉取失败的、展开不出内容的、展开出错的也记，用了上一次的记这一次的时刻并标明，关掉展开的不记', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const T0 = Date.now();
-    const { expander } = setup(async ({ id }) => {
-      vi.setSystemTime(Date.now() + 3_000);
-      if (id === 'bad') throw new Error('取不到');
-      if (id === 'broken')
-        return {
-          get messages(): never {
-            throw new Error('读不了');
-          },
-        };
-      return { messages: id === 'empty' ? [] : [node('一')] };
+  it('实现端交回的内容读不了：写明原因，同一条消息里别的段照常展开', async () => {
+    const { expander } = setup(async ({ id }) => ({
+      get messages() {
+        if (id === 'broken') throw new Error('读不了');
+        return [node('一')];
+      },
+    }));
+    const [broken, f1] = await expander.expandForwards(
+      null,
+      [forwardSeg('broken'), forwardSeg('f1')],
+      'onebot:1:group:2',
+      noForwardMedia,
+    );
+    expect(broken).toEqual({
+      id: 'broken',
+      content: '<forward id="broken">[合并转发消息：拉取失败：读不了]</forward>',
     });
-    const receive = async (id: string) =>
-      (await expander.expandForwards(null, [forwardSeg(id)], 'onebot:1:group:2', noForwardMedia))[0].expansion;
-    expect(await receive('f1')).toEqual({ startedAt: T0, endedAt: T0 + 3_000 });
-    expect(await receive('bad')).toEqual({ startedAt: T0 + 3_000, endedAt: T0 + 6_000 });
-    expect(await receive('empty')).toEqual({ startedAt: T0 + 6_000, endedAt: T0 + 9_000 });
-    expect(await receive('f1')).toEqual({ startedAt: T0 + 9_000, endedAt: T0 + 9_000, reused: true });
-    expect(await receive('broken')).toEqual({ startedAt: T0 + 9_000, endedAt: T0 + 12_000 });
-
-    const off = setup(undefined, { enabled: false });
-    const [chat] = await off.expander.expandForwards(null, [forwardSeg('f1')], 's', noForwardMedia);
-    expect(chat).toEqual({ id: 'f1', content: marker('f1') });
+    expect(f1.facts?.count).toBe(1);
   });
 
   it('拉取失败时只按标准参数名 id 拉一次，不换参数键重试', async () => {
@@ -268,25 +259,14 @@ describe('合并转发的拉取与缓存', () => {
     expect(out).toBe('<forward id="f1">[合并转发消息：拉取失败：<占位原话>]</forward>');
   });
 
-  it('节点超限的转发：内存缓存命中时重建的信封照样带截断标志，给界面的事实与第一次相同', async () => {
-    const { expander, params } = setup(async () => ({ messages: [node('一'), node('二'), node('三')] }), {
+  it('节点超限的转发：信封带截断标志，再收到时信封与给界面的事实都与第一次相同', async () => {
+    const { expander } = setup(async () => ({ messages: [node('一'), node('二'), node('三')] }), {
       maxNodesPerLevel: 2,
     });
     const [first] = await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2', noForwardMedia);
     const [second] = await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2', noForwardMedia);
-    expect(params, '第二次走内存缓存').toHaveLength(1);
     expect(withForwards(marker('f1'), [first])).toContain('truncatedNodes');
-    expect(withForwards(marker('f1'), [second])).toContain('truncatedNodes');
     expect(first.facts).toBeDefined();
-    expect(second.facts).toEqual(first.facts);
-  });
-
-  it('用上一次的展开时记一行：转发 id 与会话，不写正文；第一次展开不记', async () => {
-    const { expander, logs } = setup(async () => ({ messages: [node('<占位原话>')] }));
-    const reused = () => logs.filter(line => line.includes('命中缓存'));
-    await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2', noForwardMedia);
-    expect(reused()).toEqual([]);
-    await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2', noForwardMedia);
-    expect(reused()).toEqual(['合并转发命中缓存 id=f1 | session=onebot:1:group:2']);
+    expect(second).toEqual(first);
   });
 });

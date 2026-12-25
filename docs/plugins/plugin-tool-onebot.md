@@ -17,7 +17,6 @@ export default definePlugin({
   uses: {
     tools: optional(tools),
     platform: optional(platform),
-    media: optional(media),
     sessionHistory: optional(sessionHistory),
     sessionManager: optional(sessionManager),
     logger,
@@ -85,7 +84,7 @@ export default definePlugin({
 | `onebot_get_group_member_info` | 单个成员信息 |
 | `onebot_get_group_member_list` | 群成员列表，支持关键词、角色筛选与分页 |
 | `onebot_get_group_honor_info` | 群荣誉（龙王、群聊之火等） |
-| `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话判：工具优先选收到它且允许读取的当前会话，其次选范围内的会话，再选能判定的其他会话，把选中会话的读判定经 `approveFor` 交给权限守卫：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
+| `onebot_get_forward_msg` | 读合并转发消息的原文，其中的媒体由适配器存下、识别；取的转发按收到它的会话判：工具优先选收到它且允许读取的当前会话，其次选范围内的会话，再选能判定的其他会话，把选中会话的读判定经 `approveFor` 交给权限守卫，过了才向适配器要展开；从没收到过的按判不出拒绝 |
 | `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话的读的判定经工具调用上下文的 `approveFor` 交给权限守卫，过不了时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）与那里没有会话的拒绝，报错不带号码 |
 | `onebot_get_recent_msgs` | 看当前会话那个群或私聊在平台上最近的几条，她自己发的也在内；`limit` 缺省 10，至多 20，不翻更早的。见[行为说明](#行为说明)的「核实发没发出去」 |
 | `onebot_download_attachment` | 按历史消息或事件里的 `message_id`（必填）取回图片、语音、视频、文件或 QQ 闪传里的文件。`index` 按附件出现的顺序从 1 起，默认 1；闪传里的文件接在附件后面数，写正文里列出的序号；没列的（如引用里的），接在那条消息的附件后面数。工具按 `onebot_get_msg` 的规则判定，放行后只下载选中的附件，存入调用所在会话，交回 `{ ref, kind, name }` |
@@ -169,8 +168,7 @@ export default definePlugin({
 - **按需取回附件**适用于历史里只有占位或网址、没有 `attachments:/` 地址，或网址已过期的消息，以及到达时不下载的 QQ 闪传（见 [plugin-adapter-onebot](./plugin-adapter-onebot.md#qq-闪传)）。`onebot_download_attachment` 只查一次消息，把判过的原始消息交给适配器的 `fetchMessageAttachment`。`onebot_download_group_file` 用 `fetchGroupFile` 取列表里的群文件。两者都按账号找实例，缺少扩展时报错。适配器经网络服务下载，单文件上限为 `attachmentCache.fetchMaxBytes`（默认 100 MiB），与到达时的自动保存上限分开。两个工具都声明可转后台：下载不另设时限，等多久由[工具执行器](./plugin-tools.md#转后台与后台任务)的让出时限管，停只认这次调用的中止信号与适配器停用（见 [plugin-adapter-onebot](./plugin-adapter-onebot.md#按需取回附件)）。模型在同一步里取几个的，取完一个再取下一个，再列、再读会话附件的等它们取完；要同时取的各带 `runInBackground`。取回后可用 `read_uploaded_file` 读文档、`analyze_image` 看图，或用 `file_take` 取进本机目录。
 - **群请求认申请类型**：`onebot_approve_join_request` 只处理加群申请，`onebot_handle_group_invite` 只处理入群邀请，账号与类型一起交给适配器，对不上或没有这条申请时报错（可能已处理）。调用在查询期间中止或连接换号时，适配器不发审批动作。适配器没收到过申请事件的（如机器人离线时提交的、适配器重启之前收到的），按群号、申请人与类型在实现端待处理的列表里找，`onebot_get_group_join_requests` 列出的照样处理得了（见 [plugin-adapter-onebot](./plugin-adapter-onebot.md) 的请求事件一节）。平铺的待处理列表不分类型，没写入群者（`target_uin`）的条目分不出是加群申请还是入群邀请，不按这一类处理，对得上的只有这种条目时报返回格式认不出。工具只收申请人与群号，不收申请的标识，用的标识只取适配器记下的与实现端列出的。
 - **换动作名只看不支持**：戳一戳的动作名各实现端不同，只在实现端回不支持该动作时才改用另一个动作名（群里 `group_poke` 之后 `send_group_poke`，私聊 `friend_poke` 之后 `send_poke`）；超时、没权限等别的错误原样报出，不换个动作再戳一次。
-- **图像识别联动**：没展开过、按 id 当场获取的转发，`onebot_get_forward_msg` 会把转发消息中的图片交给 `media` 服务的 `describeImage`（带选中会话、后台识别选项和调用的中止信号。`get_image` 给的地址原样交过去，由 media 读出来按文件头认），识别结果以 `[图片: 描述]` 的形式嵌入返回文本；文字、昵称、分享标题、闪传卡片与图片描述的写法、转义同[适配器展开的原文](./plugin-adapter-onebot.md)；缓存命中时工具读取选中会话的附件引用与描述。`limit` 按顶层节点计数，工具截取部分节点时保留节点内的嵌套内容，省去整篇摘要，展开时截断过的在头一行注明「已截断（嵌套超深、节点超限）」中的对应项。
-- **转发里的图从哪读**：图片段里写的只有网址与 base64 的 data URL 直接交给识图；别的（文件名、本机路径、像存储地址的串）只当 `get_image` 的 `file` 参数，读的是实现端交回的地址，换不出地址的不识别、写 `[图片]`。
+- **合并转发的原文**：`onebot_get_forward_msg` 交回适配器的展开，写法与转义见[适配器的合并转发原文](./plugin-adapter-onebot.md#合并转发原文)：收到时展开过的交记下的那一份，没展开过的由适配器当场取、连同里面的媒体与嵌套的转发展开。`limit` 按顶层节点计数，工具截取部分节点时保留节点内的嵌套内容，省去整篇摘要；展开时截断过的在头一行注明「已截断（嵌套超深、节点超限）」中的对应项。
 - **可选的开关都写明**：调可选开关的动作时写明取值，不靠实现端的缺省（各实现端的缺省不同）：贴表情带 `set`（工具没写时为 `true`）；发公告带 `pinned`、`confirm_required`（工具没写时都为 0）与固定的 `type: 1`（普通公告）、`tip_window_type: 1`（不弹窗）、`is_show_edit_card: 0`（不引导改群名片）；查加群申请带 `group_id`、`only_pending: true` 与 `count: 100`。设精华、取消精华只按 message_id，不预检权限，同 `onebot_delete_msg`。
 - **合并转发的节点**：照 NapCat 的写法发 `node` 段。每条写 `content`（作一个文字段发出，不当 CQ 码解析，写进去的 `[CQ:…]` 原样显示）或嵌套的 `messages`（这一条是一个合并转发，写法同外层，可多层），二选一。每一条的发送人都是机器人自己：`user_id` 用机器人账号、`nickname` 用该账号任一连接已取得的昵称（都没取到时写账号），不能指定成别人（0 级工具，指定别人就能以别人的名义与头像伪造聊天记录）。没有节点、任一节点两样都写或都没写、文字为空时，工具报错，整条不发。空字符串也算写了 `content`。转别人发过的话用 `onebot_forward_single_msg`。结果里带实现端给的 `message_id`。
 - **原样转发**：调实现端的 `forward_group_single_msg`（`message_id`、`group_id`）或 `forward_friend_single_msg`（`message_id`、`user_id`），同在 QQ 里点「转发」：内容由实现端照原消息转，工具不经手，不能借它改写别人的话。聊天记录里的发送人、图片与条数照原来的；单独一条转出去，发送人是机器人自己。给 `message_id` 的先取一次消息，看它在哪个会话；给 `forward_id` 的由适配器按收件记录换成带着它的那条消息（同一份收到过几次时是最后一次的），没收到过的判不出、拒绝，嵌在别的聊天记录里的没有自己的消息、报错说明。实现端不支持、转不了时报它的原话，不改成抄文字重发。结果带实现端给的新消息 id（NapCat 不给，这样的撤不了）。实现端回的私聊消息里没有对方是谁，她自己在私聊里发的那些判不出在哪个会话，转不了，要重新发一次。

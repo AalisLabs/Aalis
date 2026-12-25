@@ -571,7 +571,7 @@ it('第二页响应缺 messages 时不写较新的一段，也不登记其中的
   answer(historyAction, {});
   await tick();
   expect(await s.ids()).toEqual(['1']);
-  expect(await s.host.memory.use.getMetadata('onebot:forward', 'f')).toBeUndefined();
+  expect(await s.host.memory.use.listMetadata('onebot:forward')).toEqual([]);
 });
 
 it('重连握手期间停用适配器应释放握手定时器', async () => {
@@ -672,7 +672,7 @@ const forward = (content?: unknown[]) => [{ type: 'forward', data: { id: 'f', co
 const imageNode = (url = PNG_DATA_URL) => ({ user_id: 3, content: [{ type: 'image', data: { url } }] });
 const imageForward = (url?: string) => forward([imageNode(url)]);
 
-it('缓存命中的合并转发也要遵守节点条数上限', async () => {
+it('展开过的合并转发取的时候也要遵守节点条数上限', async () => {
   const s = await boot();
   const call = await recordTools(s.app);
   push(
@@ -711,8 +711,8 @@ it('两会话同时收到同一条转发，收件记录要同时保留', async (
   push({ ...raw(3, forward()), user_id: 30000 });
   await tick();
   expect(s.inbound).toHaveLength(2);
-  const entry = await s.host.memory.use.getMetadata('onebot:forward', 'f');
-  expect(entry?.sessionIds).toEqual(expect.arrayContaining([room, other]));
+  const kept = await s.host.memory.use.listMetadata('onebot:forward');
+  expect(kept.map(({ data }) => data.sessionId)).toEqual(expect.arrayContaining([room, other]));
 });
 
 it('第二个会话收到同一条带图转发，不能复用第一会话的附件引用和识别结果', async () => {
@@ -1228,7 +1228,7 @@ it('同一转发在另一会话使用本次收到的图片地址，原地址过�
   await vi.waitFor(() => expect(s.inbound).toHaveLength(2));
   expect(downloads).toEqual([old, fresh]);
   for (const msg of s.inbound) expect(msg.forwards?.[0].content).toContain('ref:attachments:/');
-  expect(JSON.stringify(await s.host.memory.use.getMetadata('onebot:forward', 'f'))).not.toContain('rkey=');
+  expect(JSON.stringify(await s.host.memory.use.listMetadata('onebot:forward'))).not.toContain('rkey=');
 });
 
 const inner = { type: 'forward', data: { id: 'inner', content: [{ user_id: 8, content: '内层原文' }] } };
@@ -1269,12 +1269,11 @@ it('工具即时读取 content 节点列表和内层转发，保留 v12 提及�
     { type: 'voice', data: { file_id: 'voice' } },
     { type: 'audio', data: {} },
   ];
-  replies.set('get_forward_msg', { messages: [{ content }] });
-  expect(await call('onebot_get_forward_msg', { id: 'f' }, room)).toContain('@30002@全体成员[语音][语音]');
   replies.set('get_forward_msg', {
-    content: [{ content: [inner, { type: 'image', data: { url: 'https://example.org/a' } }] }],
+    content: [{ content }, { content: [inner, { type: 'image', data: { url: 'https://example.org/a' } }] }],
   });
   const text = await call('onebot_get_forward_msg', { id: 'f' }, room);
+  expect(text).toContain('<at id="30002">30002</at><at>all</at>[语音][语音]');
   expect(text).toContain('内层原文');
   expect(text).toContain('[图片]');
 });
@@ -1297,16 +1296,19 @@ it('工具即时取转发只截顶层，保留第一条中的内层原文和图�
   const call = await recordTools(s.app);
   push(raw(2, forward()));
   await tick();
-  s.host.provide.use(media, { describeImage: async () => '猫' } as never);
+  s.host.provide.use(media, { recognitionTimeoutMs: 5000, describeImage: async () => '猫' } as never);
   replies.set('get_forward_msg', {
     messages: [
-      { ...outer, data: { ...outer.data, content: [inner, { type: 'forward', data: { messages: [imageNode()] } }] } },
+      {
+        ...outer,
+        data: { ...outer.data, content: [inner, { type: 'forward', data: { id: 'images', messages: [imageNode()] } }] },
+      },
       { content: '次条' },
     ],
   });
   const result = await call('onebot_get_forward_msg', { id: 'f', limit: 1 }, room);
   expect(result).toContain('内层原文');
-  expect(result).toContain('[图片: 猫]');
+  expect(result).toContain('[图片: 猫 | ref:');
   expect(result).not.toContain('次条');
 });
 
@@ -1352,18 +1354,6 @@ it('含图转发没有内嵌节点时新会话重新拉取，没有展开结果�
   await vi.waitFor(() => expect(s.inbound).toHaveLength(3));
   expect(await call('onebot_get_forward_msg', { id: 'f' }, other)).toContain('纯文字节点');
   expect(await call('onebot_get_forward_msg', { id: 'f' }, room)).toContain('ref:attachments:/');
-});
-
-it('无媒体转发跨会话复用文字，工具按当前会话读取原文', async () => {
-  const s = await boot('v11', [room, other]);
-  push(raw(2, forward([{ content: '共享文字' }])));
-  await tick();
-  push({ ...raw(3, forward()), user_id: 30000 });
-  await tick();
-  expect(s.inbound[1].forwards?.[0].content).toContain('共享文字');
-  const call = await recordTools(s.app);
-  expect(await call('onebot_get_forward_msg', { id: 'f' }, other)).toContain('共享文字');
-  expect(actions.some(a => a.action === 'get_forward_msg')).toBe(false);
 });
 
 it('离线前的末页晚回，不能写入或让恢复后收到的实时消息挡住历史缺口', async () => {

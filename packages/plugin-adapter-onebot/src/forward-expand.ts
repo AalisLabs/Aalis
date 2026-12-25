@@ -1,4 +1,3 @@
-import { inOrder, type Tails } from '@aalis/api-gateway';
 import { type I18nService, localizeFor, outputLanguageFor } from '@aalis/api-i18n';
 import { type ChatResponse, chatModelPicker, type LLMModel } from '@aalis/api-llm';
 import { type MediaService, settleBy } from '@aalis/api-media';
@@ -6,7 +5,7 @@ import { clearMetadataNamespaces, type MemoryService } from '@aalis/api-memory';
 import type { Network } from '@aalis/api-network';
 import { participantsForModel } from '@aalis/api-platform';
 import type { ProcessService } from '@aalis/api-process';
-import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
+import type { StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { escapeMarkup, type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
 import { cacheOneAttachment, type StoreAttachment, warnNotStored } from './attachment-cache.js';
@@ -41,19 +40,20 @@ const CUT_SHORT: ReadonlyMap<ChatResponse['finishReason'], 'summaryCutOff' | 'su
 ]);
 
 /** 一条合并转发的展开结果（完整原文、元信息、两个截断标志与嵌套转发的 id）与摘要 */
-type ForwardExpansion = Omit<ExpandedForward, 'id'> & { summary: string | null };
+type ForwardExpansion = ExpandedForward & { summary: string | null };
 
 /**
- * 收到过的一条合并转发：收到它的会话（同一会话只记一次）。不论展开没展开、获取成功与否都记——关掉展开的、顶层获取失败
- * 的、什么也没展开出来的、展开出错的与嵌套在里面的同样记；工具按 id 取原文（命中展开结果或向实现端当场获取）时按它们过取别的会话的
- * 规则，从没收到过的判不出。messageIds 是带着它的那条消息在各会话里的平台 id（几条都带着它时是最后收到的），嵌套在里面的没有。
- * 展开了的另带展开结果与摘要
+ * 一个会话收到过的一条合并转发。不论展开没展开、获取成功与否都记——关掉展开的、顶层获取失败的、展开出错的与嵌套在里面的同样记；工具按 id
+ * 取原文时按收到它的会话过取别的会话的规则，从没收到过的判不出
  */
-type ForwardEntry = {
-  sessionIds: string[];
-  messageIds?: Record<string, string>;
-  views?: Record<string, ForwardExpansion>;
-} & (ForwardExpansion | { [K in keyof ForwardExpansion]?: undefined });
+type ForwardRecord = {
+  id: string;
+  sessionId: string;
+  /** 带着它的那条消息的平台 id（几条都带着它时是最后收到的），嵌套在里面的没有 */
+  messageId?: string;
+  /** 展开了的才有 */
+  expansion?: ForwardExpansion;
+};
 
 export interface ForwardConfig {
   enabled: boolean;
@@ -81,7 +81,7 @@ export interface ForwardConfig {
  */
 interface ForwardExpanderDeps<TState> {
   logger: Logger;
-  /** 原文持久化 */
+  /** 收到过的转发与展开出的原文存在它的元数据里 */
   memory: ServiceSelection<MemoryService>;
   /** 转发内媒体识别（缺席时仍保存附件和引用） */
   media: ServiceSelection<MediaService>;
@@ -102,15 +102,25 @@ interface ForwardExpanderDeps<TState> {
   attachmentMaxBytes: number;
   /** 本插件这次激活的中止信号：停用、停机时转发内媒体的下载、转码、识别与摘要的模型调用随之停下 */
   signal: AbortSignal;
-  /** 没有网址的文件节点按文件号换下载地址，用收件会话换。 */
-  fileUrl: (state: TState, sessionId: string, fileId: string) => Promise<string>;
+  /** 没有网址的文件与图片按文件号换下载地址，文件用收件会话换 */
+  fileUrl: (state: TState, sessionId: string, fileId: string, kind: ForwardMediaTask['kind']) => Promise<string>;
   /** 调用 OneBot action 的回调（已绑定到具体的连接状态） */
   sendAction: (state: TState, action: string, params: Record<string, unknown>) => Promise<unknown>;
 }
 
 interface ForwardExpander<TState> {
-  /** 取收到过的转发条目（展开了的带展开结果）：按持久化条目查各实例的收件会话；没收到过的没有 */
-  getOrLoadForward(id: string): Promise<ForwardEntry | undefined>;
+  /** 收到过它的会话，各带着它的那条消息的 id：sessionId 自己收到过时只交它，没有时交别的各个 */
+  receipts(id: string, sessionId: string): Promise<Array<Pick<ForwardRecord, 'sessionId' | 'messageId'>>>;
+  /**
+   * 会话 sessionId 收到过的一条的展开；还没展开过的当场展开（媒体经 store 存，不写摘要）并记下，取不到原文时抛错。stop 断开时停下
+   */
+  read(
+    state: TState,
+    id: string,
+    sessionId: string,
+    store: StoreAttachment,
+    stop: AbortSignal,
+  ): Promise<ForwardExpansion>;
   /**
    * 展开消息段里的各段转发，按出现先后交出（同一 id 只交一次），各项是给模型的信封加给界面的事实；正文里它们的占位由归档文本
    * 换回展开。各段（连同嵌套在里面的）都记下这个会话收到了它。转发里的媒体经 store 存：收消息时是这一条消息的附件的存法，
@@ -124,32 +134,16 @@ interface ForwardExpander<TState> {
     store?: StoreAttachment,
     messageId?: string,
   ): Promise<ForwardedChat[]>;
-  /**
-   * 清空转发原文：本展开器的内存缓存与持久化层（/clear all 用），返回持久化层删除的条数。
-   * 会话级清理不清除转发条目。
-   */
+  /** 清空各会话收到过的转发与原文（/clear all 用），返回删除的条数；在展开的不再记下。会话级清理不清除 */
   clearAll(): Promise<number>;
-  /** 等在后台写的转发原文（持久化与过期清理）都落定：本插件关闭时调 */
-  settled(): Promise<void>;
 }
 
-const FORWARD_CACHE_TTL_MS = 60 * 60 * 1000;
 /** 转发条目的保留期为七天。 */
-const FORWARD_PERSIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-/**
- * 两次回收之间的最小间隔。保留期是 7 天，每小时扫一次已经比需要的密 168 倍；
- * 而每次扫的代价是把整表连完整原文读回来（见 sweepPersisted）。
- */
+const FORWARD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** 两次回收之间的最小间隔：保留期是 7 天，每次扫要把整个命名空间连完整原文读回来 */
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 const FORWARD_METADATA_NS = 'onebot:forward';
-/**
- * 多个实例可写同一份记忆。按提供者排队，回收扫描与删除之间不能插入同一 id 的新收件。进程内本模块的各份共用（经全局符号表取同一个
- * 对象）：从市场更新本插件时换上的新代码是另起的一份模块，先换好的实例与还在收尾的照样排同一队
- */
-const FORWARD_WRITES = Symbol.for('@aalis/plugin-adapter-onebot.forwardWrites');
-const kept = globalThis as Record<symbol, Tails | undefined>;
-kept[FORWARD_WRITES] ??= new Map();
-const forwardWrites = kept[FORWARD_WRITES];
+const recordKey = (id: string, sessionId: string) => `${sessionId} ${id}`;
 
 /**
  * 把一个异步函数包成"同时最多 N 路"的并发受限版本，排队的按调用先后。
@@ -188,18 +182,6 @@ export function createConcurrencyLimited<TArg, TRet>(
   };
 }
 
-/**
- * 向实现端取一条合并转发的内容：按 OneBot v11 标准的参数名 id 调 get_forward_msg（NapCat 也收它），失败原样抛出。send 是发请求的
- * 函数，随不随停用落定由它定
- */
-export function fetchForward<TState>(
-  send: (state: TState, action: string, params: Record<string, unknown>) => Promise<unknown>,
-  state: TState,
-  id: string,
-): Promise<unknown> {
-  return send(state, 'get_forward_msg', { id });
-}
-
 function pendingForward(id: string): ForwardedChat {
   return { id, content: forwardPlaceholder(id) };
 }
@@ -207,15 +189,10 @@ function pendingForward(id: string): ForwardedChat {
 /**
  * 合并转发展开器工厂。
  *
- * 收到一条带 forward 段的消息时，立即递归拉取原文、做图像识别、生成摘要，
- * 并把完整原文写入此缓存（也会同步到 MemoryService.saveMetadata 做持久化），
- * 这样：
+ * 收到一条带 forward 段的消息时，立即递归拉取原文、做图像识别、生成摘要，并把完整原文按会话与转发 id 写进 memory 元数据：
  *   1) LLM 在对话上下文里看到的是"信封 + 摘要"，不被超长原文淹没；
- *   2) 想看细节时调 onebot_get_forward_msg 工具直接命中缓存/持久化层；
+ *   2) 想看细节时调 onebot_get_forward_msg 工具取回原文；
  *   3) 展开随 inbound:message 的 forwards 交出，存档拼回正文里占位的位置，随历史归档进入向量库，被语义召回。
- * 每个收到的转发 id（不论展开没展开）都在同一份缓存里记下收到它的会话，工具取原文时按它们过取用判定。
- *
- * 展开结果在内存缓存 1 小时，按编号查收件时读取 memory 元数据。
  */
 export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>): ForwardExpander<TState> {
   const {
@@ -232,155 +209,42 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     attachmentMaxBytes,
     signal,
   } = deps;
-  type Cached = { entry: ForwardEntry; expiresAt: number; writing?: Promise<void> };
-  const forwardCache = new Map<string, Cached>();
-  /** 在后台写的转发原文（持久化与过期清理）：本插件关闭时等它们落定 */
-  const persisting = new Set<Promise<void>>();
-  let generation = 0;
-  let clearing: Promise<number> | undefined;
-  const obsolete = (started: number) => started !== generation || signal.aborted;
-  /** 上次回收过期持久化条目的时刻。0 = 本次启动还没扫过，首条消息即扫一次。 */
+  /** 清空过几次：清空之前开始展开的不再记下 */
+  let clears = 0;
+  /** 上次回收过期条目的时刻。0 = 本次启动还没扫过 */
   let lastSweepAt = 0;
 
-  function getCachedForward(id: string): ForwardEntry | undefined {
-    const c = forwardCache.get(id);
-    if (!c) return undefined;
-    if (c.expiresAt < Date.now()) {
-      forwardCache.delete(id);
-      return undefined;
-    }
-    return c.entry;
+  async function recordOf(id: string, sessionId: string): Promise<ForwardRecord | undefined> {
+    return (await memory.use.getMetadata(FORWARD_METADATA_NS, recordKey(id, sessionId))) as ForwardRecord | undefined;
   }
 
-  function setCachedForward(id: string, entry: ForwardEntry, expiresAt = Infinity) {
-    const now = Date.now();
-    const cached: Cached = { entry, expiresAt: Math.min(now + FORWARD_CACHE_TTL_MS, expiresAt) };
-    forwardCache.set(id, cached);
-    for (const [k, v] of forwardCache) if (v.expiresAt < now) forwardCache.delete(k);
-    return cached;
+  /** 记下这个会话收到了它，已记着的别的字段照留，交回先前记着的。写不进的只记日志，消息照常交出；停用、清空之后不写 */
+  async function remember(record: ForwardRecord, started: number): Promise<ForwardRecord | undefined> {
+    const { id, sessionId } = record;
+    try {
+      const known = await recordOf(id, sessionId);
+      if (started !== clears || signal.aborted) return undefined;
+      await memory.use.saveMetadata(FORWARD_METADATA_NS, recordKey(id, sessionId), { ...known, ...record });
+      await sweep(memory.use).catch(err => logger.debug(`合并转发的过期原文没能回收: ${err}`));
+      return known;
+    } catch (err) {
+      logger.warn(`合并转发没能记下 id=${id}: ${err}`);
+      return undefined;
+    }
   }
 
   /**
-   * 回收过期的持久化条目。**惰性触发 + 限频**。
-   *
-   * 惰性：跟在写入之后跑，不另设定时器——没有消息进来就没有增长，也就不需要清理。
-   *
-   * 限频是必须的，不是优化。`listMetadata` 没有投影，一次调用会把整表连**完整原文**
-   * 一起读回来并逐条 JSON.parse；实测库内 2000 条时每次约 5.69 MB / 41 ms。跟在每条
-   * 合并转发之后跑，就是拿一个 O(全表) 的读换删 0 条——保留期是 7 天，绝大多数调用什么
-   * 也删不掉。按 `SWEEP_INTERVAL_MS` 限频后，同样的清理效果只需 1/N 的代价。
-   *
-   * 单次 `commitMetadata` 批量删除而非逐条 delete。原子性**按后端分档**（见 api-memory
-   * 契约）：sqlite/inmemory 真原子，mongodb 只保证按序执行遇错即停。对本场景够用——
-   * 回收是幂等的，这次没删干净下次还会再扫。
+   * 回收过期的条目：跟在写入之后跑，不另设定时器，没有消息进来就没有增长。必须限频：`listMetadata` 没有投影，一次把整个命名空间连完整原文
+   * 读回来逐条解析，实测 2000 条时每次约 5.69 MB、41 毫秒，而绝大多数时候什么也删不掉
    */
-  async function sweepPersisted(store: MemoryService): Promise<void> {
+  async function sweep(store: MemoryService): Promise<void> {
     const now = Date.now();
     if (now - lastSweepAt < SWEEP_INTERVAL_MS) return;
     lastSweepAt = now;
-    try {
-      const cutoff = Date.now() - FORWARD_PERSIST_TTL_MS;
-      const stale = (await store.listMetadata(FORWARD_METADATA_NS)).filter(e => e.updatedAt < cutoff);
-      if (stale.length === 0) return;
-      await store.commitMetadata(stale.map(e => ({ op: 'del', namespace: FORWARD_METADATA_NS, key: e.key })));
-      logger.debug(`forward metadata 已回收 ${stale.length} 条过期原文`);
-    } catch (err) {
-      logger.debug(`forward metadata 回收失败: ${err}`);
-    }
-  }
-
-  function clearAll(): Promise<number> {
-    if (clearing) return clearing;
-    generation++;
-    forwardCache.clear();
-    // 已排队的写入先落定，清理期间来的读取等删除完成再查。
-    clearing = Promise.all(persisting)
-      .then(async () => {
-        const store = memory.list()[0]?.use ?? memory.use;
-        const [keys] = await clearMetadataNamespaces(store, [FORWARD_METADATA_NS], logger);
-        return keys.length;
-      })
-      .finally(() => {
-        clearing = undefined;
-      });
-    return clearing;
-  }
-
-  /** 只读有效期内的条目。缺少收件会话时，展开结果按空会话列表判定取用，纯收件记录按没收到过处理。 */
-  async function loadPersistedForward(store: MemoryService, id: string) {
-    const strings = (value: unknown) =>
-      Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
-    // 按 id 读取拿不到元数据的更新时间，在条目里记下保存时刻，避免为查一条而读全部原文。
-    const { savedAt, ...data } = (await store.getMetadata(FORWARD_METADATA_NS, id)) ?? {};
-    if (!Number.isSafeInteger(savedAt)) return undefined;
-    const expiresAt = (savedAt as number) + FORWARD_PERSIST_TTL_MS;
-    if (expiresAt < Date.now()) return undefined;
-    const sessionIds = strings(data.sessionIds);
-    if (typeof data.fullText === 'string') {
-      const entry: ForwardEntry = {
-        ...(data as unknown as ForwardExpansion),
-        nested: strings(data.nested),
-        sessionIds,
-      };
-      return { entry, expiresAt };
-    }
-    if (!sessionIds.length) return undefined;
-    const { messageIds, views } = data as ForwardEntry;
-    const entry: ForwardEntry = { sessionIds, ...(messageIds && { messageIds }), ...(views && { views }) };
-    return { entry, expiresAt };
-  }
-
-  async function getOrLoadForward(id: string): Promise<ForwardEntry | undefined> {
-    if (clearing) await clearing;
-    const started = generation;
-    await forwardCache.get(id)?.writing;
-    const cached = getCachedForward(id);
-    if (obsolete(started) || !memory.present) return cached;
-    const persisted = await loadPersistedForward(memory.use, id).catch((err: unknown) => {
-      logger.debug(`forward metadata 读取失败 id=${id}: ${err}`);
-      return undefined;
-    });
-    if (obsolete(started)) return undefined;
-    const current = getCachedForward(id);
-    if (current !== cached) return current;
-    // 没存成的只在内存里有
-    return persisted ? setCachedForward(id, persisted.entry, persisted.expiresAt).entry : cached;
-  }
-
-  /** 只把本次收件与本会话的展开合入各自的最新记录，其他会话的视图以各自存储里的为准。 */
-  function remember(
-    id: string,
-    sessionId: string,
-    { messageId, expansion }: { messageId?: string; expansion?: ForwardExpansion },
-  ): void {
-    const entry = getCachedForward(id);
-    const known = messageId === undefined || entry?.messageIds?.[sessionId] === messageId;
-    if (!expansion && known && entry?.sessionIds.includes(sessionId)) return;
-    function merge(base?: ForwardEntry): ForwardEntry {
-      const messageIds = messageId === undefined ? base?.messageIds : { ...base?.messageIds, [sessionId]: messageId };
-      const received = {
-        sessionIds: [...new Set([...(base?.sessionIds ?? []), sessionId])],
-        ...(messageIds && { messageIds }),
-      };
-      if (!expansion) return { ...base, ...received };
-      if (expansion.refs || base?.views) return { ...received, views: { ...base?.views, [sessionId]: expansion } };
-      return { ...expansion, ...received };
-    }
-    const local = setCachedForward(id, merge(entry));
-    const provider = memory.list()[0];
-    if (!provider) return;
-    const store = provider.use;
-    // 读取失败时不能用本地副本覆盖记忆。
-    const work = inOrder(forwardWrites, provider.id, async () => async () => {
-      const saved = merge((await loadPersistedForward(store, id))?.entry);
-      await store.saveMetadata(FORWARD_METADATA_NS, id, { ...saved, savedAt: Date.now() });
-      // 后续收件或清理会替换或移除这个缓存项，迟到的写入不能把它放回去。
-      local.entry = saved;
-      await sweepPersisted(store);
-    }).catch((err: unknown) => logger.debug(`forward metadata 持久化失败 id=${id}: ${err}`));
-    local.writing = work;
-    persisting.add(work);
-    void work.then(() => persisting.delete(work));
+    const stale = (await store.listMetadata(FORWARD_METADATA_NS)).filter(e => e.updatedAt < now - FORWARD_TTL_MS);
+    if (stale.length === 0) return;
+    await store.commitMetadata(stale.map(e => ({ op: 'del', namespace: FORWARD_METADATA_NS, key: e.key })));
+    logger.debug(`合并转发已回收 ${stale.length} 条过期原文`);
   }
 
   const pickChatModel = chatModelPicker(llm, () => logger.warn('没有可用的对话模型，转发摘要跳过'));
@@ -389,23 +253,25 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 用 LLM 给一段 forward 原文生成摘要；失败/没有能对话的模型则返回 null。模型取 llm 服务给本插件挑的能对话的那一个
    * （见 chatModelPicker）。输出上限不另设、用模型自己的：会思考的模型把思考也算在上限里，思考多长由模型定，写死的小上限会被
    * 思考用光、正文为空；摘要的长度由提示里的目标字数管。模型没写完就停下（见 CUT_SHORT）时末尾标出截断，标记与摘要的输出语言按
-   * 同一读者（host），带标记的摘要照常进缓存
+   * 同一读者（host）。这个会话先前收到它时写过的（written）直接用，不再叫模型
    */
   async function summarizeForward(
     sessionId: string,
-    text: string,
-    hint: Pick<ExpandedForward, 'count' | 'participants' | 'unlisted'>,
+    expanded: ExpandedForward,
+    written: string | null | undefined,
   ): Promise<string | null> {
     if (!forwardCfg.summarize) return null;
+    if (written) return written;
 
     const entry = pickChatModel();
     if (!entry) return null;
     const model = entry.use;
 
     const inputLimit = forwardCfg.summaryInputLimit;
-    const trimmedInput = inputLimit > 0 ? truncateCodePoints(text, inputLimit, '\n…（原文已截断）') : text;
+    const trimmedInput =
+      inputLimit > 0 ? truncateCodePoints(expanded.fullText, inputLimit, '\n…（原文已截断）') : expanded.fullText;
 
-    const userPrompt = `合并转发包含 ${hint.count} 条消息，主要参与人：${participantsForModel(hint) || '未知'}。\n目标字数：≤${forwardCfg.summaryMaxChars} 个字符（可超出 10% 以完整保留互动结构）。\n\n原文：\n${trimmedInput}`;
+    const userPrompt = `合并转发包含 ${expanded.count} 条消息，主要参与人：${participantsForModel(expanded) || '未知'}。\n目标字数：≤${forwardCfg.summaryMaxChars} 个字符（可超出 10% 以完整保留互动结构）。\n\n原文：\n${trimmedInput}`;
 
     try {
       // 摘要 prompt：用户可通过 forward.summaryPrompt 覆盖默认值，默认 prompt
@@ -451,7 +317,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
   const MEDIA_DOWNLOAD_CONCURRENCY = 4;
 
   /**
-   * 转发媒体两阶段解析器工厂（每条消息一个，识别信号量在同消息的多条转发间共享）。
+   * 转发媒体两阶段解析器工厂（每条消息、每次当场展开一个，识别信号量在同消息的多条转发间共享）。
    *
    * 阶段一：全部任务并发落盘（下载信号量），趁展开瞬间 URL 尚新鲜——QQ 媒体 URL 的
    * rkey 短时效，识别队列可能排几分钟到几小时，排到时地址可能已经失效。
@@ -459,7 +325,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 阶段二：模型识别（识别信号量 = imageRecognitionConcurrency，本机视觉产能有限，
    * 转发批量识别是后台工作，靠低并发给实时入站识别让行）。图片按会话的后台识图设置处理，视频按视频识别模式和
    * 可用模型处理。识别失败的只写引用、记一条 warn。
-   * 识别共用 media 的一条消息的识别上限（recognitionTimeoutMs，从造这个解析器算，一次 expandForwards 一个）：这条消息交出之前
+   * 识别共用 media 的一条消息的识别上限（recognitionTimeoutMs，从造这个解析器算）：这条消息交出之前
    * 同一会话后到的都等它，识别卡住不能一直挡着。到时还在识别的不再等（不理会中止信号的也不等）、交给它的信号随之断开，还没轮到的不再开始，都按
    * 识别失败处理，warn 写识别超时。
    * 单条转发识别数量受 recognitionMaxItems 截断，超出项保持占位符。
@@ -467,13 +333,14 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
   function createMediaResolver(
     state: TState,
     store: StoreAttachment,
-    mediaSvc: MediaService | undefined,
     sessionId: string,
+    stop: AbortSignal,
   ): (tasks: ForwardMediaTask[]) => Promise<Map<string, ResolvedForwardMedia>> {
+    const mediaSvc = media.present ? media.use : undefined;
     // 全身 try：任何单点异常（含服务解析）都只降级本项为原始 src，绝不让整批 Promise.all 崩掉
     const download = createConcurrencyLimited(async (task: ForwardMediaTask): Promise<string | null> => {
       try {
-        const src = task.src || (await deps.fileUrl(state, sessionId, task.fileId!));
+        const src = task.src || (await deps.fileUrl(state, sessionId, task.fileId!, task.kind));
         if (!src) return null;
         const proc = processService.use;
         const local = await cacheOneAttachment(
@@ -485,7 +352,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           task.name,
           store,
           attachmentMaxBytes,
-          signal,
+          stop,
           warnNotStored(logger, task.kind),
         );
         // 落盘成功即登记「原始 URL → 落盘 ref」描述缓存别名：识别阶段按落盘 ref 写入的
@@ -497,7 +364,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       }
     }, MEDIA_DOWNLOAD_CONCURRENCY);
 
-    const within = mediaSvc ? AbortSignal.any([signal, AbortSignal.timeout(mediaSvc.recognitionTimeoutMs)]) : signal;
+    const within = mediaSvc ? AbortSignal.any([stop, AbortSignal.timeout(mediaSvc.recognitionTimeoutMs)]) : stop;
     const recognize = createConcurrencyLimited(
       async (input: { kind: ForwardMediaTask['kind']; src: string }): Promise<string | undefined> => {
         if (!mediaSvc) return;
@@ -513,8 +380,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
             within,
           );
         } catch (err) {
-          // 随停用中止的不是识别失败：不告警
-          if (!signal.aborted) {
+          // 随停用、调用停下中止的不是识别失败：不告警
+          if (!stop.aborted) {
             const reason = within.aborted
               ? `识别超时（${mediaSvc.recognitionTimeoutMs / 1000} 秒）`
               : err instanceof Error
@@ -538,7 +405,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       await Promise.all(
         active.map(async task => {
           const ref = (await download(task)) ?? undefined;
-          const desc = task.kind === 'file' ? undefined : await recognize({ kind: task.kind, src: ref ?? task.src });
+          const src = ref ?? task.src;
+          const desc = src && task.kind !== 'file' ? await recognize({ kind: task.kind, src }) : undefined;
           results.set(task.token, { desc, ref });
         }),
       );
@@ -546,25 +414,37 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     };
   }
 
-  async function attachmentsPresent(refs: string[]): Promise<boolean> {
-    if (!refs.length) return false;
-    for (const ref of refs) {
-      try {
-        if ((await storage.stat(ref)).isDirectory) return false;
-      } catch (err) {
-        if (!isStorageNotFound(err)) logger.warn(`核对转发附件失败 ${ref}: ${err}`);
-        return false;
-      }
-    }
-    return true;
+  /** 取原文，连同里面的媒体与嵌套的转发展开；取不到原文、停下时抛错 */
+  async function expand(
+    state: TState,
+    id: string,
+    nodes: unknown[] | null,
+    resolveMedia: ReturnType<typeof createMediaResolver>,
+    stop: AbortSignal,
+    maxNodesPerLevel = forwardCfg.maxNodesPerLevel,
+  ): Promise<ExpandedForward> {
+    stop.throwIfAborted();
+    let failure: unknown;
+    const expanded = await expandForward(id, nodes, {
+      // 按 OneBot v11 标准的参数名 id 调（NapCat 也收它）
+      fetchForward: childId =>
+        sendAction(state, 'get_forward_msg', { id: childId }).catch((err: unknown) => {
+          if (childId === id) failure = err;
+          else if (!stop.aborted) logger.warn(`get_forward_msg 失败 id=${childId}: ${err}`);
+          return null;
+        }),
+      resolveMedia,
+      maxDepth: forwardCfg.maxDepth,
+      maxNodesPerLevel,
+    });
+    stop.throwIfAborted();
+    if (failure !== undefined) throw failure;
+    return expanded;
   }
 
   /**
-   * 完整原文写入 forwardCache 与 memory metadata。顶层拉取失败、什么也没展开出来与展开出错时不带事实、条目里不带展开结果（只记
-   * 收到它的会话），展开写明原因；关掉展开时各项的展开就是占位本身（归档正文因此带占位），同样只记会话。
-   *
-   * 优先使用消息段里随帧带来的 inline content（部分 NapCat 版本会内嵌），
-   * 这种情况下顶层无需走网络。
+   * 先把收到的各段与随消息带来的内层都记下（关掉展开的、没展开的各层也记）。消息段里随帧带来 inline content 的（部分 NapCat 版本会内嵌），
+   * 顶层不走网络。取不到原文的展开写明原因；关掉展开时各项的展开就是占位本身（归档正文因此带占位）
    */
   async function expandForwards(
     state: TState,
@@ -573,110 +453,78 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     store?: StoreAttachment,
     messageId?: string,
   ): Promise<ForwardedChat[]> {
-    const started = generation;
-    const stopped = () => obsolete(started);
+    const started = clears;
     const forwards = collectForwardSegments(segments);
-    const ids = new Set(forwards.map(f => f.id));
-    if (ids.size === 0) return [];
-    const own = new Set(ids);
-    // 先登记收件。
-    async function receive(id: string) {
-      const entry = getCachedForward(id) ?? (await getOrLoadForward(id));
-      if (!stopped()) remember(id, sessionId, own.has(id) ? { messageId } : {});
-      return entry;
-    }
+    const inline = new Map(forwards.map(f => [f.id, f.inlineNodes]));
+    if (inline.size === 0) return [];
+    const receive = (id: string) =>
+      remember({ id, sessionId, ...(inline.has(id) && messageId !== undefined && { messageId }) }, started);
+    const known = new Map(await Promise.all(Array.from(inline.keys(), async id => [id, await receive(id)] as const)));
+    const inner = (ids: Iterable<string>) =>
+      Promise.all(
+        Array.from(ids)
+          .filter(id => !inline.has(id))
+          .map(receive),
+      );
     if (!store || !forwardCfg.enabled) {
-      const placeholders = store ? Array.from(ids, pendingForward) : [];
-      // 只登记随消息收到的转发。即使 id 相同，也要遍历每份节点里的内层转发。
+      // 即使 id 相同，也要遍历每份节点里的内层转发
+      const ids = new Set<string>();
       collectInlineIds(
         forwards.flatMap(f => f.inlineNodes ?? []),
         ids,
       );
-      await Promise.all(Array.from(ids, receive));
-      return placeholders;
+      await inner(ids);
+      return store ? Array.from(inline.keys(), pendingForward) : [];
     }
-    const inlineMap = new Map<string, unknown[]>();
-    for (const f of forwards) if (f.inlineNodes) inlineMap.set(f.id, f.inlineNodes);
 
-    const resolveMedia = createMediaResolver(state, store, media.present ? media.use : undefined, sessionId);
-
+    const resolveMedia = createMediaResolver(state, store, sessionId, signal);
     // 各条转发并行取源、落盘，共享识别并发上限，后面的下载不等前面的识别。
     return Promise.all(
-      Array.from(ids, async (id): Promise<ForwardedChat> => {
-        const startedAt = Date.now();
-        const settled = (chat: ForwardedChat, reused?: true): ForwardedChat => ({
-          ...chat,
-          expansion: { startedAt, endedAt: Date.now(), ...(reused ? { reused } : {}) },
-        });
+      Array.from(inline, async ([id, nodes]): Promise<ForwardedChat> => {
         try {
-          const entry = await receive(id);
-          const view = entry?.views?.[sessionId] ?? entry;
-          const cached = view?.fullText !== undefined && (!view.refs || (await attachmentsPresent(view.refs)));
-          if (stopped()) return pendingForward(id);
-          let expanded: ExpandedForward;
-          if (cached) expanded = { id, ...view };
-          else {
-            // 别的会话的附件不能复用，但已知的内层编号同样属于本次收件。
-            if (entry?.views) {
-              const known = new Set(Object.values(entry.views).flatMap(v => v.nested));
-              await Promise.all(Array.from(known, receive));
-              if (stopped()) return pendingForward(id);
-            }
-            let fetchFailure: unknown;
-            expanded = await expandForward(id, inlineMap.get(id) ?? null, {
-              fetchForward: (childId: string) =>
-                fetchForward(sendAction, state, childId).catch((err: unknown) => {
-                  if (stopped()) return null;
-                  logger.warn(`get_forward_msg 失败 id=${childId}: ${err}`);
-                  if (childId === id) fetchFailure = err;
-                  return null;
-                }),
-              resolveMedia,
-              maxDepth: forwardCfg.maxDepth,
-              maxNodesPerLevel: forwardCfg.maxNodesPerLevel,
-            });
-            if (stopped()) return pendingForward(id);
-            if (fetchFailure !== undefined) {
-              const reason = escapeMarkup(fetchFailure instanceof Error ? fetchFailure.message : String(fetchFailure));
-              return settled({ id, content: `<forward id="${id}">[合并转发消息：拉取失败：${reason}]</forward>` });
-            }
-            if (expanded.count === 0) return settled({ id, content: forwardedChat(expanded, null).content });
-          }
-          await Promise.all(expanded.nested.map(receive));
-          if (stopped()) return pendingForward(id);
-          if (cached) {
-            logger.debug(`合并转发命中缓存 id=${id} | session=${sessionId}`);
-            return settled(forwardedChat(expanded, view.summary), true);
-          }
-          const summary = await summarizeForward(sessionId, expanded.fullText, expanded);
-          if (stopped()) return pendingForward(id);
-          const { id: _id, ...forward } = expanded;
-          remember(id, sessionId, { expansion: { ...forward, summary } });
-
-          const truncFlag = expanded.truncatedDepth || expanded.truncatedNodes ? ' [truncated]' : '';
-          const fullPreview = (summary ?? expanded.fullText).replace(/\n/g, ' ');
-          logger.debug(
-            `forward 展开完成 id=${id} count=${expanded.count} participants=[${participantsForModel(expanded)}]` +
-              ` summary=${summary ? `${summary.length}字` : 'null'}${truncFlag} content="${fullPreview}"`,
-          );
-
-          return settled(forwardedChat(expanded, summary));
+          const expanded = await expand(state, id, nodes ?? null, resolveMedia, signal);
+          await inner(expanded.nested);
+          if (expanded.count === 0) return { id, content: forwardedChat(expanded, null).content };
+          const summary = await summarizeForward(sessionId, expanded, known.get(id)?.expansion?.summary);
+          signal.throwIfAborted();
+          await remember({ id, sessionId, expansion: { ...expanded, summary } }, started);
+          return forwardedChat(expanded, summary);
         } catch (err) {
           // 被停用打断的这一段留占位，同一条消息里别的段照常交出
-          if (stopped()) return pendingForward(id);
-          logger.warn(`forward 展开失败 id=${id}: ${err}`);
-          return settled({ id, content: `<forward id="${id}">[合并转发消息：展开过程出错]</forward>` });
+          if (signal.aborted) return pendingForward(id);
+          logger.warn(`合并转发展开失败 id=${id}: ${err}`);
+          const reason = escapeMarkup(err instanceof Error ? err.message : String(err));
+          return { id, content: `<forward id="${id}">[合并转发消息：拉取失败：${reason}]</forward>` };
         }
       }),
     );
   }
 
   return {
-    getOrLoadForward,
     expandForwards,
-    clearAll,
-    async settled() {
-      while (persisting.size > 0) await Promise.all(persisting);
+    async receipts(id, sessionId) {
+      const own = await recordOf(id, sessionId);
+      if (own) return [own];
+      const all = await memory.use.listMetadata(FORWARD_METADATA_NS);
+      return all.map(({ data }) => data as ForwardRecord).filter(record => record.id === id);
+    },
+    async read(state, id, sessionId, store, stop) {
+      const known = await recordOf(id, sessionId);
+      if (known?.expansion) return known.expansion;
+      const started = clears;
+      // 工具一次最多要 100 条：条数上限设得更小的是给自动展开的
+      const nodes = Math.max(forwardCfg.maxNodesPerLevel, 100);
+      const resolveMedia = createMediaResolver(state, store, sessionId, stop);
+      const expanded = await expand(state, id, null, resolveMedia, stop, nodes);
+      const expansion = { ...expanded, summary: null };
+      await Promise.all(expanded.nested.map(child => remember({ id: child, sessionId }, started)));
+      if (expanded.count) await remember({ id, sessionId, expansion }, started);
+      return expansion;
+    },
+    async clearAll() {
+      clears++;
+      const [keys] = await clearMetadataNamespaces(memory.use, [FORWARD_METADATA_NS], logger);
+      return keys.length;
     },
   };
 }

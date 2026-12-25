@@ -9,8 +9,7 @@ import { forwardSender, forwardSenderId, participantsForModel, segmentSource } f
  *   不在摘要里丢失、事后可按引用回看；
  * - 嵌套转发递归展开（带深度上限与已访问 id 集合防环），让摘要能反映
  *   多层结构；
- * - 完整原文仍保留在缓存与 memory metadata 中，agent 想看细节时通过
- *   onebot_get_forward_msg 工具 / 缓存命中拿回。
+ * - 完整原文记在 memory metadata 里，agent 想看细节时通过 onebot_get_forward_msg 工具取。
  *
  * 本模块仅做"纯逻辑"，不碰任何服务；适配器通过依赖注入提供
  * fetchForward / resolveMedia 两个能力函数。
@@ -61,9 +60,7 @@ export interface ExpandedForward {
   /** 完整渲染文本（用于缓存 / 工具回看 / 摘要输入） */
   fullText: string;
   /** 每个顶层节点（含其嵌套内容）的结束偏移，供原文查询按条截取。 */
-  ends?: number[];
-  /** 无媒体时省略。有媒体但没存齐时为空数组，不能复用。 */
-  refs?: string[];
+  ends: number[];
   /** 嵌套转发是否被截断（命中深度上限） */
   truncatedDepth: boolean;
   /** 是否有节点被截断（命中 maxNodesPerLevel） */
@@ -85,7 +82,7 @@ export interface ForwardMediaTask {
   kind: keyof typeof ATTACHMENT_LABELS;
   fileId?: string;
   name?: string;
-  /** 段里的网址或 base64 的 data URL。文件只有 fileId 时为空串。 */
+  /** 段里的网址或 base64 的 data URL。文件、图片只有 fileId 时为空串。 */
   src: string;
 }
 
@@ -148,7 +145,7 @@ function renderNodeContent(segments: OneBotMessageSegment[], collect: MediaColle
         parts.push(`[表情:${stripNul(String(data.id ?? ''))}]`);
         break;
       case 'image':
-        parts.push(collect('image', segmentSource(data.url)));
+        parts.push(collect('image', segmentSource(data.url), idOf(data.file)));
         break;
       case 'reply':
         break;
@@ -207,21 +204,6 @@ function nodeParts(item: unknown) {
   return { node, data, segments };
 }
 
-/** 当场取回的节点只把正文交成消息段，随帧带来的各层转发也一样。 */
-export function normalizeForwardNodes(response: unknown): unknown[] | undefined {
-  const nodes = getForwardNodes(response);
-  if (!nodes) return;
-  const pending = [...nodes];
-  for (const item of pending) {
-    const { data, segments } = nodeParts(item);
-    data.content = segments;
-    for (const seg of segments) {
-      if (seg.type === 'forward') for (const child of getForwardNodes(seg.data) ?? []) pending.push(child);
-    }
-  }
-  return nodes;
-}
-
 function extractNodeMeta(item: unknown): NodeMeta {
   const { node, data, segments } = nodeParts(item);
   const sender = (node.sender && typeof node.sender === 'object' ? node.sender : undefined) as
@@ -245,7 +227,7 @@ export function collectInlineIds(nodes: unknown[], ids: Set<string>): void {
 }
 
 /**
- * 递归展开转发，返回渲染后的全文、顶层节点边界、参与者、截断标记、嵌套编号和附件引用。
+ * 递归展开转发，返回渲染后的全文、顶层节点边界、参与者、截断标记与嵌套编号。
  *
  * @param topId 顶层 forward id
  * @param topNodes 顶层节点数组（如果调用方已抓到了，可直接传入；否则将通过 fetchForward 抓取）
@@ -264,10 +246,8 @@ export async function expandForward(
   let truncatedNodes = false;
   let topCount = 0;
 
-  let mediaCount = 0;
   const tasks: ForwardMediaTask[] = [];
   const collect: MediaCollector = (kind, src, fileId, name) => {
-    mediaCount++;
     if (!src && !fileId) return `[${ATTACHMENT_LABELS[kind]}]`;
     const token = `\u0000M${tasks.length}\u0000`;
     tasks.push({ token, kind, src, fileId, name });
@@ -345,7 +325,6 @@ export async function expandForward(
   // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL 是刻意选的 token 哨兵；输入文本已在渲染时剥 NUL，仅我方 token 含之
   const tokenRe = /\u0000M(\d+)\u0000/g;
   const ends: number[] = [];
-  const refs: string[] = [];
   let offset = 0;
   const fullLines = lines.map(ln => {
     if (ln.depth === 1 && offset) ends.push(offset - 1);
@@ -355,10 +334,7 @@ export async function expandForward(
       const { desc, ref } = resolved?.get(tok) ?? {};
       const trimmed = desc?.trim();
       const text = trimmed && escapeMarkup(trimmed);
-      if (ref) {
-        refs.push(ref);
-        return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
-      }
+      if (ref) return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
       const label = ATTACHMENT_LABELS[task.kind];
       return text ? `[${label}: ${text}]` : `[${label}]`;
     });
@@ -374,7 +350,6 @@ export async function expandForward(
     ...(unlisted > 0 ? { unlisted } : {}),
     fullText: fullLines.join('\n'),
     ends,
-    ...(mediaCount ? { refs: refs.length === mediaCount ? refs : [] } : {}),
     truncatedDepth,
     truncatedNodes,
     nested: [...nested],
