@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 
 // ════════════════════════════════════════════════════════════
 // 按时间排的各种查询：同毫秒消息必须按插入序稳定返回，限条数时取最近插入的。
@@ -11,8 +12,7 @@ const SESSION = 'test:order:session';
 
 function makeService(crossSessionMaxLimit = 1000): SQLiteMemoryService {
   return new SQLiteMemoryService(new DatabaseSync(':memory:'), {
-    rangeQueryLimit: 500,
-    crossSessionMaxLimit,
+    limits: fixedLimits({ crossSessionMaxLimit }),
     logger: { warn() {} },
   });
 }
@@ -87,10 +87,8 @@ it.each(['rangeQueryLimit', 'crossSessionMaxLimit'])('配置 %s 只取完整条�
   const db = new DatabaseSync(':memory:');
   try {
     const svc = new SQLiteMemoryService(db, {
-      rangeQueryLimit: 500,
-      crossSessionMaxLimit: 1000,
+      limits: fixedLimits({ [key]: 1.5 }),
       logger: { warn() {} },
-      [key]: 1.5,
     });
     await seedSameMsToolPair(svc);
     if (key === 'rangeQueryLimit')
@@ -114,8 +112,7 @@ it.each([
   const db = new DatabaseSync(':memory:');
   try {
     const svc = new SQLiteMemoryService(db, {
-      rangeQueryLimit: 500,
-      crossSessionMaxLimit: 1000,
+      limits: fixedLimits(),
       logger: { warn() {} },
     });
     await svc.saveMessage(SESSION, { role: 'user', content: '正文', timestamp: 1 });

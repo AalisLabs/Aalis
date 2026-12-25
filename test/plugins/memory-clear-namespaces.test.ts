@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { clearMetadataNamespaces, type MemoryService } from '../../packages/api-memory/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import { openFilesMemory } from '../fixtures/files-memory.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 
 // ════════════════════════════════════════════════════════════
 // clearMetadataNamespaces：按命名空间整体清理，按 listMetadataKeys 列键，读不出的条目一并删除并记一条 info 点名
@@ -15,7 +16,7 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
 function world() {
   const db = new DatabaseSync(':memory:');
-  const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger: { warn() {} } });
+  const svc = new SQLiteMemoryService(db, { limits: fixedLimits(), logger: { warn() {} } });
   const infos: string[] = [];
   const logger = { info: (message: string) => void infos.push(message) };
   const insertRaw = (namespace: string, key: string, data: string) =>

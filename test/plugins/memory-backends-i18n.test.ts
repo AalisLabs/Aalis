@@ -17,6 +17,7 @@ import { openAndProvide } from '../../packages/plugin-memory-mongodb/src/index.j
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
 import { isTextError } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
@@ -106,7 +107,7 @@ describe('记忆后端的插件失败原因：带文字对象，en 是英文，z
         mongoFailure(
           openAndProvide(
             mongoClient(() => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:1'))),
-            { uri: 'mongodb://zz.invalid', database: '', collection: 'messages' },
+            { uri: 'mongodb://zz.invalid', database: '', collection: 'messages', limits: fixedLimits() },
             mongoCaps(MONGO),
           ),
         ),
@@ -120,7 +121,7 @@ describe('记忆后端的插件失败原因：带文字对象，en 是英文，z
         mongoFailure(
           openAndProvide(
             mongoClient(),
-            { uri: 'mongodb://zz.invalid', database: 'z'.repeat(64), collection: 'messages' },
+            { uri: 'mongodb://zz.invalid', database: 'z'.repeat(64), collection: 'messages', limits: fixedLimits() },
             mongoCaps(MONGO),
           ),
         ),

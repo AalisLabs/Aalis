@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
+import { fixedLimits, type Limits } from './memory-limits.js';
 
 /** 插件自己用的那份驱动里的 BSON */
 const { BSON } = createRequire(new URL('../../packages/plugin-memory-mongodb/package.json', import.meta.url))(
@@ -79,7 +80,7 @@ const upserted = (filter: Filter, update: Update) => ({
  * 认不了的写法：投影（project）只支持列出要取的顶层字段；不建索引、不查唯一约束；批量写只认 updateOne（可带 upsert）与 deleteOne；
  * 不模拟写入出错（文档过大、连接断开），insertMany、bulkWrite 有序与无序的分别看不出。这些在真库上的表现由真库核对
  */
-function fakeCollection() {
+export function fakeCollection() {
   const docs: Doc[] = [];
   let next = 0;
   const insert = (doc: Record<string, unknown>) => {
@@ -190,11 +191,11 @@ function fakeCollection() {
 type Ctor = ConstructorParameters<typeof MongoMemoryService>;
 
 /** 用两个集合替身（消息与元数据）直接构造 mongodb 的记忆服务，不经 apply（apply 会连真实的 mongod） */
-export function fakeMongoMemory(opts: { rangeQueryLimit?: number; crossSessionMaxLimit?: number } = {}) {
+export function fakeMongoMemory(limits?: Limits) {
   const messages = fakeCollection();
   const metadata = fakeCollection();
   const mem = new MongoMemoryService(messages as unknown as Ctor[0], metadata as unknown as Ctor[1], {
-    ...opts,
+    limits: fixedLimits(limits),
     logger: { warn() {} },
   });
   return { mem, messages, metadata };

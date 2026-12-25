@@ -2,6 +2,7 @@ import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import type { LifecycleCap, Logger, Provide } from '../../packages/core/src/index.js';
 import { openAndProvide } from '../../packages/plugin-memory-mongodb/src/index.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -79,7 +80,7 @@ function harness() {
   };
 }
 
-const CONFIG = { uri: 'mongodb://fake.invalid', database: 'aalis', collection: 'messages' };
+const CONFIG = { uri: 'mongodb://fake.invalid', database: 'aalis', collection: 'messages', limits: fixedLimits() };
 
 /** 在 ms 内落定则交回结果（拒绝也算落定），否则抛错 */
 async function settle(promise: Promise<unknown>, ms = 500): Promise<{ error?: unknown }> {

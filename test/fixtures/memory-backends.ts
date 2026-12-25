@@ -5,13 +5,14 @@ import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/ind
 import { silentLogger } from '../helpers/silent-logger.js';
 import { fakeMongoMemory } from './fake-mongo.js';
 import { openFilesMemory } from './files-memory.js';
+import { fixedLimits, type Limits } from './memory-limits.js';
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
-/** 两个上限：各家按自己的方式配（inmemory 与 files 经插件配置，另两家经构造参数） */
-type Limits = { rangeQueryLimit?: number; crossSessionMaxLimit?: number };
-
-/** 开一份空的记忆后端；stop 关掉它（files 另删掉临时目录） */
+/**
+ * 开一份空的记忆后端；stop 关掉它（files 另删掉临时目录）。两个上限各家按自己的方式配：inmemory 与 files 经插件配置，
+ * 另两家经构造参数
+ */
 export type OpenMemory = (limits?: Limits) => Promise<{ mem: MemoryService; stop: () => Promise<void> }>;
 
 /**
@@ -33,9 +34,7 @@ export const MEMORY_BACKENDS: ReadonlyArray<readonly [string, OpenMemory]> = [
     'sqlite',
     async limits => ({
       mem: new SQLiteMemoryService(new DatabaseSync(':memory:'), {
-        rangeQueryLimit: 500,
-        crossSessionMaxLimit: 1000,
-        ...limits,
+        limits: fixedLimits(limits),
         logger: { warn() {} },
       }),
       stop: async () => {},

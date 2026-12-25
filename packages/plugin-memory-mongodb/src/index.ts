@@ -25,11 +25,20 @@ import {
   type LifecycleCap,
   type Logger,
   lifecycle,
+  liveConfig,
   logger,
   optional,
+  ownHostConfig,
   provide,
 } from '@aalis/core';
-import { type ConfigOf, configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
+import {
+  type ConfigOf,
+  configError,
+  defineConfig,
+  type LiveConfigOf,
+  parseConfig,
+  parseInstanceId,
+} from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type Collection, type Db, type FindCursor, MongoClient, type ObjectId } from 'mongodb';
@@ -76,20 +85,25 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('rangeQueryLimitLabel'),
     default: 500,
+    live: true,
     description: t('rangeQueryLimitDescription'),
   },
   crossSessionMaxLimit: {
     type: 'number',
     label: t('crossSessionMaxLimitLabel'),
     default: 1000,
+    live: true,
     description: t('crossSessionMaxLimitDescription'),
   },
 });
 
 // ===== 配置 =====
 
+/** 交回此刻的两个条数上限：每次查询开头读一次，配置改了，下一次查询就用新值 */
+type Limits = () => LiveConfigOf<typeof configSchema>;
+
 type MongoMemoryConfig = Pick<ConfigOf<typeof configSchema>, 'uri' | 'database'> &
-  Partial<Omit<ConfigOf<typeof configSchema>, 'uri' | 'database'>>;
+  Partial<Omit<ConfigOf<typeof configSchema>, 'uri' | 'database'>> & { limits: Limits };
 
 /** 库的归属记录：元数据集合里的一条，命名空间专用，不与插件的元数据混在一起（不算插件的命名空间，listMetadataNamespaces 不列） */
 const OWNER_NAMESPACE = 'aalis.data';
@@ -151,21 +165,19 @@ const isMetadataObject = (data: unknown): data is Record<string, unknown> =>
 export class MongoMemoryService implements MemoryService {
   private collection: Collection<MessageDocument>;
   private meta: Collection<MetadataDocument>;
-  private readonly rangeQueryLimit: number;
-  private readonly crossSessionMaxLimit: number;
+  private readonly limits: Limits;
   /** listMetadata 跳过读不出的文档时由它点名 */
   private readonly logger: Pick<Logger, 'warn'>;
 
   constructor(
     collection: Collection<MessageDocument>,
     meta: Collection<MetadataDocument>,
-    opts: { rangeQueryLimit?: number; crossSessionMaxLimit?: number; logger: Pick<Logger, 'warn'> },
+    opts: { limits: Limits; logger: Pick<Logger, 'warn'> },
   ) {
     this.collection = collection;
     this.meta = meta;
     this.logger = opts.logger;
-    this.rangeQueryLimit = Math.max(1, opts.rangeQueryLimit ?? 500);
-    this.crossSessionMaxLimit = Math.max(1, opts.crossSessionMaxLimit ?? 1000);
+    this.limits = opts.limits;
   }
 
   /** 一条消息的文档：消息照存的规则（见 saveMessage）存，没有的字段不写；归档的带 archived: true */
@@ -279,13 +291,13 @@ export class MongoMemoryService implements MemoryService {
     const docs = await this.collection
       .find({ sessionId, timestamp: { $gte: fromTs, $lte: toTs } })
       .sort({ timestamp: 1, _id: 1 })
-      .limit(this.rangeQueryLimit)
+      .limit(Math.max(1, this.limits().rangeQueryLimit))
       .toArray();
     return docs.map(doc => this.docToMessage(doc));
   }
 
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
-    const limit = Math.max(0, Math.min(query.limit, this.crossSessionMaxLimit));
+    const limit = Math.max(0, Math.min(query.limit, Math.max(1, this.limits().crossSessionMaxLimit)));
     const filter: Record<string, unknown> = {
       archived: { $ne: true },
       role: { $in: query.roles },
@@ -509,7 +521,16 @@ export function redactMongoUri(uri: string): string {
   return uri.replace(/^(mongodb(?:\+srv)?:\/\/[^:@/]+:)[^@]*(@)/i, '$1***$2');
 }
 
-const uses = { logger, config, lifecycle, provide, network, paths: optional(hostPaths) };
+const uses = {
+  logger,
+  config,
+  lifecycle,
+  provide,
+  network,
+  paths: optional(hostPaths),
+  /** 写了 live 的配置（改了当场生效）从这里现读：宿主配置文档里本实例的那一段 */
+  document: optional(ownHostConfig),
+};
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -525,7 +546,12 @@ export default definePlugin({
 async function connectAndProvide(caps: Caps): Promise<void> {
   const { logger, lifecycle, provide } = caps;
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
-  const mongoConfig: MongoMemoryConfig = { ...cfg, database: cfg.database.trim(), claimFrom: cfg.claimFrom.trim() };
+  const mongoConfig: MongoMemoryConfig = {
+    ...cfg,
+    database: cfg.database.trim(),
+    claimFrom: cfg.claimFrom.trim(),
+    limits: liveConfig(configSchema, caps),
+  };
 
   logger.use.info(`正在连接 MongoDB: ${redactMongoUri(mongoConfig.uri)} (超时: ${mongoConfig.connectTimeoutMs}ms)`);
 
@@ -563,7 +589,7 @@ const openedBy = new Map<string, LifecycleCap>();
 export async function openAndProvide(
   client: MongoClient,
   mongoConfig: MongoMemoryConfig,
-  { logger, lifecycle, provide }: Omit<Caps, 'config' | 'paths' | 'network'>,
+  { logger, lifecycle, provide }: Pick<Caps, 'logger' | 'lifecycle' | 'provide'>,
   /** 本次激活所在的应用与数据目录（宿主经 host-paths 给出；宿主不提供时按缺省的应用名，不做归属检查） */
   owner?: Pick<HostPaths, 'name' | 'data' | 'profile'>,
 ): Promise<void> {
@@ -611,8 +637,7 @@ export async function openAndProvide(
     lifecycle.use.signal.throwIfAborted();
 
     const service = new MongoMemoryService(collection, metaCollection, {
-      rangeQueryLimit: mongoConfig.rangeQueryLimit,
-      crossSessionMaxLimit: mongoConfig.crossSessionMaxLimit,
+      limits: mongoConfig.limits,
       logger: logger.use,
     });
     provide.use(memory, service, {

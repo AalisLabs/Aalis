@@ -52,6 +52,9 @@
         "config",
         "logger",
         "provide"
+      ],
+      "optional": [
+        "host-config"
       ]
     }
   }

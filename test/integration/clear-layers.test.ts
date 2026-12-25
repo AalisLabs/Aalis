@@ -23,6 +23,7 @@ import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { idleGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -292,7 +293,7 @@ describe('/clear 按层清理', () => {
       if (e.level === 'info' && e.message.includes('读不出')) infos.push(e.message);
     });
     const { run } = await world({
-      memory: new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger: { warn() {} } }),
+      memory: new SQLiteMemoryService(db, { limits: fixedLimits(), logger: { warn() {} } }),
       logHub,
     });
     const insertBad = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES (?, 'bad', '{not json')");
@@ -341,7 +342,7 @@ describe('/clear 按层清理', () => {
       if (e.level === 'info' && e.message.includes('读不出')) infos.push(e.message);
     });
     const { run, snapshot } = await world({
-      memory: new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger: { warn() {} } }),
+      memory: new SQLiteMemoryService(db, { limits: fixedLimits(), logger: { warn() {} } }),
       logHub,
     });
     db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('user:profile', 'bad', '{not json')").run();

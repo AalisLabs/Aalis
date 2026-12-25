@@ -53,6 +53,9 @@
         "provide",
         "storage"
       ],
+      "optional": [
+        "host-config"
+      ],
       "provides": [
         "memory"
       ]

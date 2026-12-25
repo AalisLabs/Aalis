@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
 import { MEMORY_BACKENDS } from '../fixtures/memory-backends.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 
 // ════════════════════════════════════════════════════════════
 // clearAll 只清消息（含归档），不碰元数据。
@@ -62,6 +63,7 @@ describe('clearAll 只清消息与归档', () => {
       );
     type Ctor = ConstructorParameters<typeof MongoMemoryService>;
     const mem = new MongoMemoryService(recorder('messages') as Ctor[0], recorder('meta') as Ctor[1], {
+      limits: fixedLimits(),
       logger: { warn() {} },
     });
     await mem.clearAll();

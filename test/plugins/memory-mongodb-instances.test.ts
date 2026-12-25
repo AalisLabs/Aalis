@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LifecycleCap, Logger, Provide } from '../../packages/core/src/index.js';
 import { openAndProvide } from '../../packages/plugin-memory-mongodb/src/index.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -50,7 +51,7 @@ function activation(id: string) {
   };
 }
 
-const config = (uri: string, database = '') => ({ uri, database, collection: 'messages' });
+const config = (uri: string, database = '') => ({ uri, database, collection: 'messages', limits: fixedLimits() });
 
 describe('plugin-memory-mongodb 多实例的库', () => {
   it('database 留空按实例派生：主实例 aalis，带后缀的实例 aalis-<后缀>；写明的库名照用', async () => {

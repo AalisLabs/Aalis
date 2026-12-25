@@ -8,6 +8,7 @@ import { type StorageService, storage } from '../../packages/api-storage/src/ind
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memorySqlite, { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -152,8 +153,7 @@ describe('SQLiteMemoryService 写入', () => {
   function service() {
     const db = new sqlite.DatabaseSync(':memory:');
     const svc = new SQLiteMemoryService(db, {
-      rangeQueryLimit: 500,
-      crossSessionMaxLimit: 1000,
+      limits: fixedLimits(),
       logger: { warn() {} },
     });
     const keys = () =>

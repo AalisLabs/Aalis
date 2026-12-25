@@ -21,8 +21,18 @@ import {
 } from '@aalis/api-memory';
 import { storage, toStorageUri } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import {
+  config,
+  definePlugin,
+  type Logger,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
+import { defineConfig, type LiveConfigOf, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
 import { t } from './texts.js';
@@ -39,12 +49,14 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('rangeQueryLimitLabel'),
     default: 500,
+    live: true,
     description: t('rangeQueryLimitDescription'),
   },
   crossSessionMaxLimit: {
     type: 'number',
     label: t('crossSessionMaxLimitLabel'),
     default: 1000,
+    live: true,
     description: t('crossSessionMaxLimitDescription'),
   },
 });
@@ -595,23 +607,21 @@ function entryOf(
 
 // ===== MemoryService 实现 =====
 
+/** 交回此刻的两个条数上限：每次查询开头读一次，配置改了，下一次查询就用新值 */
+type Limits = () => LiveConfigOf<typeof configSchema>;
+
 class FilesMemoryService implements MemoryService {
   /** 存放位置的本机目录：消息在 messages/ 与 archive/ 下，元数据在 metadata/ 下 */
   private readonly dir: string;
-  private readonly rangeQueryLimit: number;
-  private readonly crossSessionMaxLimit: number;
+  private readonly limits: Limits;
   /** listMetadata 跳过读不出的条目时由它点名 */
   private readonly logger: Pick<Logger, 'warn'>;
   /** 各会话的位置表 */
   private readonly sessions = new Map<string, Session>();
 
-  constructor(
-    dir: string,
-    opts: { rangeQueryLimit: number; crossSessionMaxLimit: number; logger: Pick<Logger, 'warn'> },
-  ) {
+  constructor(dir: string, opts: { limits: Limits; logger: Pick<Logger, 'warn'> }) {
     this.dir = dir;
-    this.rangeQueryLimit = queryLimit(opts.rangeQueryLimit);
-    this.crossSessionMaxLimit = queryLimit(opts.crossSessionMaxLimit);
+    this.limits = opts.limits;
     this.logger = opts.logger;
   }
 
@@ -913,12 +923,13 @@ class FilesMemoryService implements MemoryService {
   }
 
   async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]> {
+    const limit = queryLimit(this.limits().rangeQueryLimit);
     return this.queued(sessionId, async session => {
       const active = await this.active(sessionId, session);
       const archive = await this.archive(sessionId, session);
       const next = readInOrder(archive, active, archive.search(fromTs), active.search(fromTs));
       const rows: Row[] = [];
-      while (rows.length < this.rangeQueryLimit) {
+      while (rows.length < limit) {
         const row = next();
         if (!row || row.ts > toTs) break;
         rows.push(row);
@@ -929,7 +940,7 @@ class FilesMemoryService implements MemoryService {
 
   getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery) {
     return this.track(async () => {
-      const limit = Math.min(query.limit, this.crossSessionMaxLimit);
+      const limit = Math.min(query.limit, queryLimit(this.limits().crossSessionMaxLimit));
       const { roles, excludeKinds, sinceTs } = query;
       // excludeKinds 排除这些 kind 的，没有 kind 的不排除：与另几家后端一致
       const matches = (m: Stored) =>
@@ -1157,6 +1168,8 @@ export default definePlugin({
     logger,
     lifecycle,
     config,
+    /** 写了 live 的配置（改了当场生效）从这里现读：宿主配置文档里本实例的那一段 */
+    document: optional(ownHostConfig),
   },
   async apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
@@ -1174,8 +1187,7 @@ export default definePlugin({
     });
 
     const service = new FilesMemoryService(dir, {
-      rangeQueryLimit: cfg.rangeQueryLimit,
-      crossSessionMaxLimit: cfg.crossSessionMaxLimit,
+      limits: liveConfig(configSchema, caps),
       logger: caps.logger.use,
     });
     // 低于 sqlite 的 10 与 mongodb 的 5，高于 inmemory 的 -100：记忆后端同一时间只启用一个，与 sqlite 同时启用时选中 sqlite

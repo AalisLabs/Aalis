@@ -19,6 +19,7 @@ export default definePlugin({
     logger,
     lifecycle,
     config,
+    document: optional(ownHostConfig),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -31,8 +32,8 @@ export default definePlugin({
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `path` | string | `'data:/memory'` | 存放位置：消息与元数据文件所在目录的存储地址（storage URI），如 `data:/memory`。留空时用 `data:/memory` |
-| `rangeQueryLimit` | number | `500` | `getMessagesBySessionRange` 单次返回的最大条数。命中上限会静默截断。`readEntries` 按整毫秒翻页，不受此项限制 |
-| `crossSessionMaxLimit` | number | `1000` | 跨会话查询返回上限：跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限 |
+| `rangeQueryLimit` | number | `500` | `getMessagesBySessionRange` 单次返回的最大条数。命中上限会静默截断。`readEntries` 按整毫秒翻页，不受此项限制。改了当场生效 |
+| `crossSessionMaxLimit` | number | `1000` | 跨会话查询返回上限：跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限。改了当场生效 |
 
 两项查询上限都向下取整，最小为 1，最大为 `Number.MAX_SAFE_INTEGER`。
 

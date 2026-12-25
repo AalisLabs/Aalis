@@ -23,8 +23,19 @@ import {
 } from '@aalis/api-memory';
 import { storage, toStorageUri } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { config, definePlugin, type LifecycleCap, type Logger, lifecycle, logger, provide } from '@aalis/core';
-import { configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
+import {
+  config,
+  definePlugin,
+  type LifecycleCap,
+  type Logger,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
+import { configError, defineConfig, type LiveConfigOf, parseConfig, parseInstanceId } from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';
@@ -100,33 +111,33 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('rangeQueryLimitLabel'),
     default: 500,
+    live: true,
     description: t('rangeQueryLimitDescription'),
   },
   crossSessionMaxLimit: {
     type: 'number',
     label: t('crossSessionMaxLimitLabel'),
     default: 1000,
+    live: true,
     description: t('crossSessionMaxLimitDescription'),
   },
 });
 
 // ===== SQLite MemoryService 实现 =====
 
+/** 交回此刻的两个条数上限：每次查询开头读一次，配置改了，下一次查询就用新值 */
+type Limits = () => LiveConfigOf<typeof configSchema>;
+
 export class SQLiteMemoryService implements MemoryService {
   private db: DatabaseSync;
-  private readonly rangeQueryLimit: number;
-  private readonly crossSessionMaxLimit: number;
+  private readonly limits: Limits;
   /** listMetadata 跳过读不出的行时由它点名 */
   private readonly logger: Pick<Logger, 'warn'>;
 
-  constructor(
-    db: DatabaseSync,
-    opts: { rangeQueryLimit: number; crossSessionMaxLimit: number; logger: Pick<Logger, 'warn'> },
-  ) {
+  constructor(db: DatabaseSync, opts: { limits: Limits; logger: Pick<Logger, 'warn'> }) {
     this.db = db;
     this.logger = opts.logger;
-    this.rangeQueryLimit = queryLimit(opts.rangeQueryLimit);
-    this.crossSessionMaxLimit = queryLimit(opts.crossSessionMaxLimit);
+    this.limits = opts.limits;
 
     // 创建表（如果不存在）
     this.db.exec(`
@@ -310,7 +321,7 @@ export class SQLiteMemoryService implements MemoryService {
                FROM messages
                WHERE sessionId = ? AND timestamp BETWEEN ? AND ?
                ORDER BY timestamp ASC, id ASC LIMIT ?`);
-    const rows = stmt.all(sessionId, fromTs, toTs, this.rangeQueryLimit) as Array<
+    const rows = stmt.all(sessionId, fromTs, toTs, queryLimit(this.limits().rangeQueryLimit)) as Array<
       Parameters<typeof SQLiteMemoryService.rowToMessage>[0]
     >;
     return rows.map(SQLiteMemoryService.rowToMessage);
@@ -336,7 +347,9 @@ export class SQLiteMemoryService implements MemoryService {
       params.push(JSON.stringify(query.excludeSessionIds));
     }
     sql += ' ORDER BY timestamp DESC, id DESC LIMIT ?';
-    const rows = this.db.prepare(sql).all(...params, Math.min(query.limit, this.crossSessionMaxLimit)) as Array<
+    const rows = this.db
+      .prepare(sql)
+      .all(...params, Math.min(query.limit, queryLimit(this.limits().crossSessionMaxLimit))) as Array<
       Parameters<typeof SQLiteMemoryService.rowToMessage>[0] & { sessionId: string }
     >;
     return rows.reverse().map(row => ({ sessionId: row.sessionId, message: SQLiteMemoryService.rowToMessage(row) }));
@@ -578,6 +591,8 @@ export default definePlugin({
     logger,
     lifecycle,
     config,
+    /** 写了 live 的配置（改了当场生效）从这里现读：宿主配置文档里本实例的那一段 */
+    document: optional(ownHostConfig),
   },
   async apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
@@ -631,8 +646,7 @@ export default definePlugin({
         db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL');
 
         const service = new SQLiteMemoryService(db, {
-          rangeQueryLimit: cfg.rangeQueryLimit,
-          crossSessionMaxLimit: cfg.crossSessionMaxLimit,
+          limits: liveConfig(configSchema, caps),
           logger: caps.logger.use,
         });
 

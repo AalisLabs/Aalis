@@ -6,6 +6,7 @@ import type { Logger } from '../../packages/core/src/index.js';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import { openFilesMemory } from '../fixtures/files-memory.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 
 // ════════════════════════════════════════════════════════════
 // listMetadata 遇到读不出的条目（手改、损坏或外部写入）时逐条跳过并 warn 点名键，同一命名空间的其余条目照常返回；
@@ -87,7 +88,7 @@ describe('listMetadata 跳过读不出的条目', () => {
   it('sqlite：data 不是 JSON 对象的行跳过并点名，其余照常返回', async () => {
     const db = new DatabaseSync(':memory:');
     const { warns, logger } = recordingWarn();
-    const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger });
+    const svc = new SQLiteMemoryService(db, { limits: fixedLimits(), logger });
     await svc.saveMetadata('sessions', 'good', { id: 'good' });
     const insert = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('sessions', ?, ?)");
     insert.run('broken', '{not json');
@@ -108,7 +109,7 @@ describe('listMetadata 跳过读不出的条目', () => {
   it('sqlite：写入时间读不出（别的文本、BLOB）的行照常返回，updatedAt 为 0', async () => {
     const db = new DatabaseSync(':memory:');
     const { warns, logger } = recordingWarn();
-    const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger });
+    const svc = new SQLiteMemoryService(db, { limits: fixedLimits(), logger });
     for (const key of ['good', 'text', 'blob']) await svc.saveMetadata('sessions', key, { id: key });
     db.prepare("UPDATE metadata SET updatedAt = 'bogus' WHERE key = 'text'").run();
     db.prepare("UPDATE metadata SET updatedAt = x'00' WHERE key = 'blob'").run();
@@ -132,7 +133,7 @@ describe('listMetadata 跳过读不出的条目', () => {
     const meta = { find: () => ({ toArray: async () => docs }) };
     const { warns, logger } = recordingWarn();
     type Ctor = ConstructorParameters<typeof MongoMemoryService>;
-    const svc = new MongoMemoryService({} as Ctor[0], meta as unknown as Ctor[1], { logger });
+    const svc = new MongoMemoryService({} as Ctor[0], meta as unknown as Ctor[1], { limits: fixedLimits(), logger });
 
     expect(await svc.listMetadata('sessions')).toEqual([
       { key: 'no-time', data: { id: 'no-time' }, updatedAt: 0 },
@@ -164,7 +165,7 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
   it('sqlite：只列本命名空间的键，data 不是 JSON 对象的行也列出，不记 warn', async () => {
     const db = new DatabaseSync(':memory:');
     const { warns, logger } = recordingWarn();
-    const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger });
+    const svc = new SQLiteMemoryService(db, { limits: fixedLimits(), logger });
     await svc.saveMetadata('sessions', 'good', { id: 'good' });
     await svc.saveMetadata('other', 'elsewhere', { id: 'elsewhere' });
     const insert = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('sessions', ?, ?)");
@@ -192,7 +193,7 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
     };
     const { warns, logger } = recordingWarn();
     type Ctor = ConstructorParameters<typeof MongoMemoryService>;
-    const svc = new MongoMemoryService({} as Ctor[0], meta as unknown as Ctor[1], { logger });
+    const svc = new MongoMemoryService({} as Ctor[0], meta as unknown as Ctor[1], { limits: fixedLimits(), logger });
 
     expect(await svc.listMetadataKeys('sessions')).toEqual(['null', 'good']);
     expect(calls).toEqual([
@@ -217,7 +218,7 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
 describe('getMetadata 读到读不出的条目时报错点名', () => {
   it('sqlite：data 不是 JSON 对象的行报错点名；读得出的照常返回，没有的为 undefined', async () => {
     const db = new DatabaseSync(':memory:');
-    const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, ...recordingWarn() });
+    const svc = new SQLiteMemoryService(db, { limits: fixedLimits(), ...recordingWarn() });
     await svc.saveMetadata('sessions', 'good', { id: 'good' });
     const insert = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('sessions', ?, ?)");
     insert.run('broken', '{not json');
@@ -240,7 +241,10 @@ describe('getMetadata 读到读不出的条目时报错点名', () => {
     };
     const meta = { findOne: async ({ key }: { key: string }) => docs[key] ?? null };
     type Ctor = ConstructorParameters<typeof MongoMemoryService>;
-    const svc = new MongoMemoryService({} as Ctor[0], meta as unknown as Ctor[1], recordingWarn());
+    const svc = new MongoMemoryService({} as Ctor[0], meta as unknown as Ctor[1], {
+      limits: fixedLimits(),
+      ...recordingWarn(),
+    });
 
     for (const key of ['null', 'array', 'missing']) {
       await expect(svc.getMetadata('sessions', key)).rejects.toThrow(`元数据 sessions/${key} 的 data 不是对象`);

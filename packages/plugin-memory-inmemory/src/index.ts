@@ -17,8 +17,8 @@ import {
   storedValue,
 } from '@aalis/api-memory';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { config, definePlugin, logger, provide } from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { config, definePlugin, liveConfig, logger, optional, ownHostConfig, provide } from '@aalis/core';
+import { defineConfig, type LiveConfigOf } from '@aalis/schema-config';
 import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
 import { t } from './texts.js';
 
@@ -47,6 +47,9 @@ function newest(found: { sessionId: string; entry: StoredEntry }[], limit: numbe
   return structuredClone(last(found, limit).map(({ sessionId, entry }) => ({ sessionId, message: entry.message })));
 }
 
+/** 交回此刻的两个条数上限：每次查询开头读一次，配置改了，下一次查询就用新值 */
+type Limits = () => LiveConfigOf<typeof configSchema>;
+
 class InMemoryFallbackService implements MemoryService {
   /**
    * 每个会话一个按时间排（同毫秒按写入序）的数组：留下的原文早于之后归档的消息，活跃与归档分两个数组就只能表达「归档的都在
@@ -57,12 +60,10 @@ class InMemoryFallbackService implements MemoryService {
   private nextOrder = 0;
   /** namespace → key → { data, updatedAt }。 */
   private metadata = new Map<string, Map<string, { data: Record<string, unknown>; updatedAt: number }>>();
-  private readonly rangeQueryLimit: number;
-  private readonly crossSessionMaxLimit: number;
+  private readonly limits: Limits;
 
-  constructor(opts: { rangeQueryLimit: number; crossSessionMaxLimit: number }) {
-    this.rangeQueryLimit = queryLimit(opts.rangeQueryLimit);
-    this.crossSessionMaxLimit = queryLimit(opts.crossSessionMaxLimit);
+  constructor(limits: Limits) {
+    this.limits = limits;
   }
 
   /** 这个会话的条目，没有时建一个空的 */
@@ -177,9 +178,10 @@ class InMemoryFallbackService implements MemoryService {
   }
 
   async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]> {
+    const limit = queryLimit(this.limits().rangeQueryLimit);
     const history = this.sessions.get(sessionId) ?? [];
     const result: Message[] = [];
-    for (let i = lowerBound(history, fromTs); i < history.length && result.length < this.rangeQueryLimit; i++) {
+    for (let i = lowerBound(history, fromTs); i < history.length && result.length < limit; i++) {
       const m = history[i].message;
       if (m.timestamp > toTs) break;
       result.push(m);
@@ -188,7 +190,7 @@ class InMemoryFallbackService implements MemoryService {
   }
 
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
-    const limit = Math.min(query.limit, this.crossSessionMaxLimit);
+    const limit = Math.min(query.limit, queryLimit(this.limits().crossSessionMaxLimit));
     const roleSet = new Set(query.roles);
     const excludeSet =
       query.excludeSessionIds && query.excludeSessionIds.length > 0 ? new Set(query.excludeSessionIds) : null;
@@ -337,12 +339,14 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('rangeQueryLimitLabel'),
     default: 500,
+    live: true,
     description: t('rangeQueryLimitDescription'),
   },
   crossSessionMaxLimit: {
     type: 'number',
     label: t('crossSessionMaxLimitLabel'),
     default: 1000,
+    live: true,
     description: t('crossSessionMaxLimitDescription'),
   },
 });
@@ -352,10 +356,15 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'memory',
   configSchema,
-  uses: { config, logger, provide },
+  uses: {
+    config,
+    logger,
+    /** 写了 live 的配置（改了当场生效）从这里现读：宿主配置文档里本实例的那一段 */
+    document: optional(ownHostConfig),
+    provide,
+  },
   apply(caps) {
-    const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    const service = new InMemoryFallbackService(cfg);
+    const service = new InMemoryFallbackService(liveConfig(configSchema, caps));
     // 负优先级：本后端是兜底，任何持久化后端在场都该压过它
     caps.provide.use(memory, service, { priority: -100 });
     caps.logger.use.info('内存记忆服务已启用 (数据不会持久化)');

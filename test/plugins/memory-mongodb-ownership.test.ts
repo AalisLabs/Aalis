@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LifecycleCap, Logger } from '../../packages/core/src/index.js';
 import { openAndProvide } from '../../packages/plugin-memory-mongodb/src/index.js';
+import { fixedLimits } from '../fixtures/memory-limits.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -106,6 +107,7 @@ const config = (claimFrom = '', database = '') => ({
   database,
   claimFrom,
   collection: 'messages',
+  limits: fixedLimits(),
 });
 const failure = (p: Promise<unknown>) =>
   p.then(
