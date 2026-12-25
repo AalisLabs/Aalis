@@ -365,7 +365,8 @@ export function registerVersionTools(tools: BoundTools, { service, local, sessio
       const call = await begin(args.path, callCtx);
       // 存不下的先回，不为做不成的事出卡
       service.savable(call.path);
-      const { version } = await take(args.version, call, callCtx, [{ effect: 'write', path: call.path }]);
+      // 整个换掉：那里现在是链接的按链接本身判，卡上不写它指到哪，视图不写链接
+      const { version } = await take(args.version, call, callCtx, [{ effect: 'write', path: call.path, whole: true }]);
       const { path, written, before, changed } = await service.restore(call.credential, call.path, version);
       if (!written) return { path, message: '现在就是这一份，没有改动' };
       return {

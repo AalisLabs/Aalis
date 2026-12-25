@@ -1275,7 +1275,7 @@ describe('恢复', () => {
     expect(read('a')).toBe('x'.repeat(2048));
   });
 
-  it('现在是链接的恢复不了：出卡之前就回，不写它指到哪', async () => {
+  it('现在是链接的恢复不了：按链接本身判，不为它指到的范围外的地方出卡', async () => {
     const { session, files, turn, cards, at, put, call, versions } = await ready();
     const outside = join(dir(join(dirs.base, 'outside')), '清单.md');
     writeFileSync(outside, '外面的');
@@ -1286,7 +1286,7 @@ describe('恢复', () => {
     const [{ version }] = (await versions('清单.md')).versions;
     cards.length = 0;
     expect(await call('file_restore', { path: '清单.md', version })).toEqual({ error: '不允许写入符号链接' });
-    expect(cards).toEqual([]);
+    expect(asks(cards.flat())).toEqual([]);
     expect(readFileSync(outside, 'utf-8')).toBe('外面的');
   });
 

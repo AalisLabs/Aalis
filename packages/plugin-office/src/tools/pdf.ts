@@ -2,7 +2,6 @@ import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ProcessService } from '@aalis/api-process';
 import { prepareCommand, type SandboxService } from '@aalis/api-sandbox';
-import { refuseLinks } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { detectDocumentFormat } from '@aalis/util-file-signature';
@@ -285,14 +284,18 @@ export function registerPdfTools(
       const outDir = outputDir ? credential.at(outputDir) : dirname(input);
       const pdfName = (path: string) => `${parse(path).name}.pdf`;
       const targetName = pdfName(input);
-      const requests = await refuseLinks(credential, local.storage.local(credential), [
-        { effect: 'read', path: input },
-        { effect: 'write', path: outDir, dir: true },
-        { effect: 'write', path: join(outDir, targetName) },
-      ]);
       const start = await prepareCommand(
         { sandbox, proc: proc.use },
-        { credential, approve: ctx.approveFor, escape: ctx.escape, requests },
+        {
+          credential,
+          approve: ctx.approveFor,
+          escape: ctx.escape,
+          requests: [
+            { effect: 'read', path: input },
+            { effect: 'write', path: outDir },
+            { effect: 'write', path: join(outDir, targetName) },
+          ],
+        },
       );
       const files = local.storage.local(credential);
       const inputLocal = (await files.stat(input)).path;

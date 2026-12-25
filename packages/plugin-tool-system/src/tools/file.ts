@@ -683,7 +683,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       try {
         const local = await localCall(config, callCtx);
         const path = local.credential.at(args.path as string);
-        const files = await local.open([{ effect: 'write', path, dir: true }]);
+        const files = await local.open([{ effect: 'write', path }]);
         return JSON.stringify({ path: await files.mkdir(path), message: '目录已创建' });
       } catch (err) {
         return jsonError(err);

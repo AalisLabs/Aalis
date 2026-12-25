@@ -142,28 +142,18 @@ export default definePlugin({
 ## 碰本机的一次调用
 
 ```ts
-type LocalRequest = ReachRequest & { readonly dir?: true }; // 写的一项里，dir 为要建的是目录
-
 interface LocalCall {
   readonly credential: ReachCredential;                        // 模型给的路径经它的 at 取绝对路径
-  open(requests: readonly LocalRequest[]): Promise<LocalFiles>; // 一起交判定，过了开视图
+  open(requests: readonly ReachRequest[]): Promise<LocalFiles>; // 一起交判定，过了开视图
 }
 
 function localCall(
   deps: { reach: Pick<ReachService, 'forCall'>; storage: Pick<BoundStorage, 'local'> },
   call: Parameters<ReachService['forCall']>[0] & { approveFor: ... }, // 工具的调用上下文
 ): Promise<LocalCall>;
-
-function refuseLinks(
-  credential: Pick<ReachCredential, 'permitted'>,
-  files: Pick<LocalFiles, 'lstat' | 'stat'>,
-  requests: readonly LocalRequest[],
-): Promise<ReachRequest[]>; // 交回要交判定的各项
 ```
 
 碰本机的第一方工具按一次调用用它：触及按这次调用签发凭据，模型给的路径经凭据的 `at` 取绝对路径（见 [api-reach](./api-reach.md)）；`open` 把这次要碰的全部目标一起交凭据的 `require`（调用上下文的 `approveFor` 出卡），过了交回本机文件视图，不许时抛错，消息是回给模型的话。不在工具调用里的（如回复里的媒体标记）没有可挂审批的调用，给一个自己判、不出卡的 `approveFor`。
-
-交判定之前，`open` 先经 `refuseLinks` 看要写的文件、要建的目录（带 `dir`，用 `mkdir` 建的）那里现在是不是链接，是的抛「不允许写入符号链接」：视图不写链接，批了也做不成；判定跟随链接，审批卡上与拒的话里会写出它指到哪。要建目录、链接指到目录的照常：算已经在了；指到的地方读不得的，看不出是不是目录，照跟随链接的判，卡上写它指到的地方，是目录的批了就成。按整个换掉判的（`whole`）动的是链接本身，不看。这个路径自己读不得的，不说那里是不是链接：要写的文件改按这个路径本身判（`whole`），同一次里读它的那一项也是，卡上不写它指到哪，批了视图不写链接；要建的目录照跟随链接的判，卡上写它指到的地方，那里是目录的批了就算已经在了，别的批了也建不成。写文件与命令一起交判定的（经 `prepareCommand`）不经 `open`，自己先调 `refuseLinks`，把交回的各项交出去。
 
 ## URI 规范
 

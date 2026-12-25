@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { Judgment, Verdict } from '../../packages/api-authority/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -22,7 +22,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 整个换掉一个路径（删除、移动的两端）判的就是要动的那个路径：上级的真实路径接上最后一段，最后一段是链接时不跟随，与存储动的
 // 是同一个，审批卡上写的也是它。工作区里指到外面的链接删、挪都不问；范围外或受保护的目录里指进围栏的链接，删、挪它按它所在的
 // 地方问；断掉的链接同样按它本身判。经 file_delete、file_move 走完判定（凭据的 require）与存储兜底（凭据的 permitted）。
-// 写文件写不了链接，出卡之前就回，不写它指到哪；链接自己所在的地方读不得的，照常问，不说那里是链接。
+// 写文件的跟随链接判，存储不写链接：批了也写不成
 // ════════════════════════════════════════════════════════════
 
 let dirs: ReachDirs;
@@ -167,82 +167,16 @@ it('批过之后照判过的那个路径动：挪走的是围栏外的链接本�
   expect({ from: isLink(link), to: isLink(moved) }).toEqual({ from: false, to: true });
 });
 
-describe('写到链接', () => {
-  const REFUSED = JSON.stringify({ error: '不允许写入符号链接' });
-  /** 各个写文件的工具，写 path */
-  const writes = (path: string): Array<[string, Record<string, string>]> => [
+it('写到链接：批了也写不成，链接指到的文件不动', async () => {
+  const { project, call } = await setup();
+  const target = join(outsideDir(), 'keep.txt');
+  const path = join(project, 'file');
+  symlinkSync(target, path);
+  for (const [name, args] of [
     ['file_write', { path, content: '新' }],
     ['file_edit', { path, oldText: 'keep', newText: '新' }],
     ['file_append', { path, content: '新' }],
-    ['http_download', { url: 'https://example.com/a', savePath: path }],
-  ];
-
-  it('出卡之前就回，不写它指到哪：指到文件、目录、不在了的地方，经别的链接到的，链接自己在可写的范围外的', async () => {
-    const { project, call } = await setup();
-    const outside = outsideDir();
-    const target = join(outside, 'keep.txt');
-    symlinkSync(target, join(project, 'file'));
-    symlinkSync(outside, join(project, 'dir'));
-    symlinkSync(join(outside, 'none'), join(project, 'broken'));
-    mkdirSync(join(project, 'real'));
-    symlinkSync(target, join(project, 'real', 'file'));
-    symlinkSync('real', join(project, 'via'));
-    symlinkSync(join(project, 'plain'), join(outside, 'back'));
-    for (const path of ['file', 'dir', 'broken', 'via/file', '../elsewhere/back'])
-      for (const [name, args] of writes(join(project, path)))
-        expect(await call(name, args, true), `${name} ${path}`).toEqual({
-          asked: [],
-          out: name === 'http_download' ? REFUSED.replace('不允许', '下载失败：不允许') : REFUSED,
-        });
-    expect(readFileSync(target, 'utf-8')).toBe('keep');
-  });
-
-  it('链接自己所在的地方读不得的照常问，读写各项的话与不是链接的一样，不写它指到哪；批了写不成，不是链接的写得成', async () => {
-    const { project, call } = await setup();
-    const target = join(outsideDir(), 'keep.txt');
-    const link = join(project, '.env');
-    const plain = join(project, '.env.local');
-    symlinkSync(target, link);
-    for (const [i, [name, args]] of writes(link).entries()) {
-      writeFileSync(plain, 'keep');
-      // 批了就真的去下载的，只看卡上的话
-      const approved = name !== 'http_download';
-      const { asked, out } = await call(name, args, approved);
-      const same = await call(name, writes(plain)[i][1], approved);
-      expect(asked, name).toEqual(same.asked.map(each => each.replace(plain, link)));
-      expect(asked, name).not.toEqual([]);
-      if (!approved) continue;
-      expect(out, name).toContain('不允许写入符号链接');
-      expect(same.out, name).not.toContain('error');
-    }
-    expect(readFileSync(target, 'utf-8')).toBe('keep');
-  });
-
-  it('要建的目录自己所在的地方读不得的，照跟随链接的判：卡上写真的落点，批了就算已经在了', async () => {
-    const { project, call } = await setup();
-    const outside = outsideDir();
-    const link = join(project, '.env.d');
-    symlinkSync(outside, link);
-    const { asked, out } = await call('file_mkdir', { path: link }, true);
-    expect(asked).toEqual([`写 ${outside}：超出了可写范围`]);
-    expect(JSON.parse(out)).toMatchObject({ path: outside });
-  });
-
-  it('建目录：指到目录的算已经在了，读不得的照常问；看得到指到的不是目录、不在了的，不出卡就回', async () => {
-    const { project, call } = await setup();
-    const outside = outsideDir();
-    symlinkSync(outside, join(project, 'dir'));
-    const made = await call('file_mkdir', { path: join(project, 'dir') }, true);
-    expect(JSON.parse(made.out)).toMatchObject({ path: outside });
-    const hidden = join(dirs.user, '.ssh');
-    mkdirSync(hidden);
-    symlinkSync(hidden, join(project, 'hidden'));
-    const { asked, out } = await call('file_mkdir', { path: join(project, 'hidden') }, true);
-    expect(asked).toEqual([expect.stringMatching(`^写 ${hidden}：`)]);
-    expect(JSON.parse(out)).toMatchObject({ path: hidden });
-    symlinkSync(join(outside, 'keep.txt'), join(project, 'file'));
-    symlinkSync(join(outside, 'none'), join(project, 'broken'));
-    for (const name of ['file', 'broken'])
-      expect(await call('file_mkdir', { path: join(project, name) }, true), name).toEqual({ asked: [], out: REFUSED });
-  });
+  ] as const)
+    expect((await call(name, args, true)).out, name).toBe(JSON.stringify({ error: '不允许写入符号链接' }));
+  expect({ still: isLink(path), kept: readFileSync(target, 'utf-8') }).toEqual({ still: true, kept: 'keep' });
 });

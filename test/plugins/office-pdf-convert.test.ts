@@ -40,12 +40,9 @@ function localDouble(
       return verdict;
     },
     processEnv: async () => ({ ZZ_ENV: '1' }),
-    permitted: async (_: string, path: string, _whole?: boolean): Promise<string | undefined> => path,
+    permitted: async (_: string, path: string) => path,
   };
   const files = {
-    lstat: async (path: string): Promise<{ link?: string }> => {
-      throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
-    },
     stat: async (path: string) => ({ path: `/real${path}`, isDirectory: false }),
     mkdir: async (path: string) => `/real${path}`,
     readFile: async (path: string) => {
@@ -316,39 +313,6 @@ describe('pdf_convert 起转换', () => {
     await register(proc, local).handler({ inputPath: 'link.docx' }, toolContext({ sessionId: 's' }));
     expect([...outputs]).toEqual([['/real/w/link.pdf', textPdf(['sample'])]]);
     expect(requests[0]).toContainEqual({ effect: 'write', path: '/w/link.pdf' });
-  });
-
-  it('要写的 PDF 现在是链接的：不交判定就报，不转换', async () => {
-    const { proc, calls } = fakeProcess('ok');
-    const { local, files, requests } = localDouble();
-    files.lstat = async path => (path === '/w/a.pdf' ? { link: '/别处/a.pdf' } : {});
-    const convert = register(proc, local);
-    await expect(convert.handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' }))).rejects.toThrow(
-      '不允许写入符号链接',
-    );
-    expect([requests, calls]).toEqual([[], []]);
-  });
-
-  it.each([
-    '指到目录的链接',
-    '指到读不得的目录的链接',
-    '读不得',
-  ])('输出目录是%s：照常；要写的 PDF 自己读不得的，看不到是不是链接，按它本身交判定', async out => {
-    const { proc, outputs } = fakeProcess('ok');
-    const { local, files, requests, credential } = localDouble(undefined, undefined, outputs);
-    files.lstat = async path => (path === '/w/out' ? { link: '/别处' } : {});
-    files.stat = async path => ({ path: `/real${path}`, isDirectory: path === '/w/out' && !out.includes('读不得') });
-    credential.permitted = async (_, path, whole) =>
-      path === '/w/out' && out.includes('链接') && (whole || !out.includes('读不得')) ? path : undefined;
-    await register(proc, local).handler({ inputPath: 'a.docx', outputDir: 'out' }, toolContext({ sessionId: 's' }));
-    expect(requests).toEqual([
-      [
-        { effect: 'exec', host: true },
-        { effect: 'read', path: '/w/a.docx' },
-        { effect: 'write', path: '/w/out' },
-        { effect: 'write', path: '/w/out/a.pdf', whole: true },
-      ],
-    ]);
   });
 
   it('判定不许：抛回给模型的话，不转换', async () => {
