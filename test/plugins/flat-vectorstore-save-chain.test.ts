@@ -72,6 +72,20 @@ it.each([0, 1, 2, 3, 4, 5, 6])('写盘当场被拒，第二次保存晚 %i 个�
   expect(await Promise.all([first, save()])).toEqual(['写不进', '写不进']);
 });
 
+it('写不进之后没有新加的：再保存一次照样写盘，写进了不再抛', async () => {
+  const { storage, writes } = recordingStorage();
+  const { writeFile } = storage;
+  storage.writeFile = async () => {
+    throw new Error('写不进');
+  };
+  const store = new FlatVectorStore(storage, 'ws:/vectors.json');
+  await store.add([1, 0], { tag: '甲' });
+  await expect(store.save()).rejects.toThrow('写不进');
+  storage.writeFile = writeFile;
+  await store.save();
+  expect(writes).toHaveLength(1);
+});
+
 it('同时在等的几次保存各按自己等的那次写盘报：前一次写不进的抛出，随后写进了的不抛', async () => {
   const { storage } = recordingStorage();
   const writes: ReturnType<typeof deferred<void>>[] = [];
