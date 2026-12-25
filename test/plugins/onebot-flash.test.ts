@@ -436,15 +436,6 @@ describe('引用一条存档里没有的闪传：写明叫什么、多大与消�
     );
   });
 
-  it.each([LIST, URL_OF])('已知实现端没有 %s 时写它还不支持闪传，不叫她去取', async action => {
-    const { receive, fetch } = await start([card()], { [LIST]: page([file(1)]), [action]: failed(1404) });
-    await expect(fetch(1)).rejects.toThrow('还不支持闪传');
-    answers.get_msg = from(30002, '乙', [card()]);
-    expect((await receive({ message: [replyTo('41'), said] })).replyTo?.content).toBe(
-      `${CARD}\n[闪传里的文件（msg=41）没有列出来：这个 OneBot 实现端还不支持闪传，看不到里面的文件，也取不下来]`,
-    );
-  });
-
   it('引用的不是闪传时不写', async () => {
     const { receive } = await start([replyTo('41'), said], { get_msg: from(30002, '乙', [text('在吗')]) });
     expect((await receive()).replyTo?.content).toBe('在吗');
@@ -506,13 +497,7 @@ describe('取回闪传里的文件：存成当前会话的附件', () => {
     expect(requests(LIST)).toEqual([{ share_link: LINK }, { fileset_id: 'set', cursor: 'c1' }]);
   });
 
-  it('游标重复时停下，报列得出几个', async () => {
-    const { fetch } = await start([card()], { [LIST]: page(files(1, 18), 'same') });
-    await expect(fetch(100)).rejects.toThrow('附件序号超出范围，这条消息列得出 36 个附件（含闪传里的文件）');
-    expect(requests(LIST)).toHaveLength(2);
-  });
-
-  it('游标一直不重复时至多翻 20 页', async () => {
+  it('一直有下一页时至多翻 20 页', async () => {
     let n = 0;
     const { fetch } = await start([card()], { [LIST]: () => page([file(++n)], `c${n}`)() });
     await expect(fetch(1000)).rejects.toThrow('列得出 20 个附件');
@@ -563,18 +548,6 @@ describe('取回闪传里的文件：存成当前会话的附件', () => {
     await expect(fetch(1)).rejects.toThrow(new Error(`实现端的 ${URL_OF} 没有给出下载地址，文件可能已经过期`));
     expect(download).not.toHaveBeenCalled();
     expect(logs.join('\n')).not.toContain(KEY);
-  });
-
-  it.each([
-    ['少了', 'ab', 2],
-    ['空的', '', 0],
-    ['报错页', '<html>链接已过期</html>', 28],
-  ])('下到的内容与列出的大小对不上（%s）：算失败，不存', async (_, body, got) => {
-    const { fetch, stored } = await start([card()], { [LIST]: page([file(1)]) }, { body: () => new Response(body) });
-    await expect(fetch(1)).rejects.toThrow(
-      new Error(`下到 ${got} 字节，闪传里列的是 3 字节，没有存：没下全，或链接过期、给回的是报错页`),
-    );
-    expect([...stored.keys()]).toEqual([]);
   });
 
   it('状态码不是 2xx：算失败，不存', async () => {

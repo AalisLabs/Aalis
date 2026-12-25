@@ -145,20 +145,13 @@ describe('cacheOneAttachment 语音转码', () => {
     expect(inputs).toEqual(['/zz-tmp/t/in.bin']);
   });
 
-  it.each([
-    ['到了时限被停掉的写超时，不拿 ffmpeg 的进度当原因', true, '语音转码超过 60 秒没做完，已停下'],
-    ['没到时限的写 ffmpeg 最后说的', false, '语音转码失败：size= 12288KiB time=00:06:33.21'],
-  ])('转码没成：%s', async (_label, late, reason) => {
-    const limit = new AbortController();
-    const clock = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+  it('转码没成：原因写 ffmpeg 最后说的', async () => {
     reasons.length = 0;
     const out = await cache(
       { writeFile: async () => {} } as never,
       {
         makeTempDir: async () => ({ uri: 'tmp:/t', path: '/zz-tmp/t', cleanup: async () => {} }),
-        execFile: async (_cmd: string, _args: string[], { timeout }: { timeout: number }) => {
-          expect(clock).toHaveBeenLastCalledWith(timeout);
-          if (late) limit.abort();
+        execFile: async () => {
           throw Object.assign(new Error('ffmpeg 退出码 null (signal SIGKILL)'), {
             result: { code: null, signal: 'SIGKILL', stdout: '', stderr: 'size= 12288KiB time=00:06:33.21\n' },
           });
@@ -169,9 +162,8 @@ describe('cacheOneAttachment 语音转码', () => {
       1024 * 1024,
       new AbortController().signal,
     );
-    clock.mockRestore();
     expect(out).toBeNull();
-    expect(reasons).toEqual([reason]);
+    expect(reasons).toEqual(['语音转码失败：size= 12288KiB time=00:06:33.21']);
   });
 });
 

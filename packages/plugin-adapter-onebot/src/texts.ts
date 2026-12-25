@@ -159,7 +159,6 @@ const SOURCE = {
   noAttachmentUrl: '实现端没有给出附件的下载地址，附件可能已经过期',
   silkUnsupported: '不支持 SILK 语音转码',
   audioTranscodeFailed: '语音转码失败：{error}',
-  audioTranscodeTimedOut: '语音转码超过 {seconds} 秒没做完，已停下',
   attachmentNotFetched: '附件下载失败：{error}',
   attachmentNotSaved: '附件保存失败：{error}',
   attachmentTooLarge: '附件超过单文件上限 {max, number} 字节',
@@ -169,8 +168,6 @@ const SOURCE = {
   flashUnrecognized: '实现端的 {action} 交回的内容认不出',
   flashOutOfRange: '附件序号超出范围，这条消息列得出 {count, number} 个附件（含闪传里的文件）',
   flashNotGiven: 'QQ 没给{name}的下载，取不了',
-  flashSizeMismatch:
-    '下到 {got, number} 字节，闪传里列的是 {size, number} 字节，没有存：没下全，或链接过期、给回的是报错页',
   notSentFrom: '从第 {from} 条起没发出',
   unconfirmedMessage: '消息（第 {n} 条）',
   unconfirmedFile: '文件 {name}',

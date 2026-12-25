@@ -72,7 +72,7 @@ import {
   type UploadFile,
 } from './attachments.js';
 import { type Backfill, createBackfills } from './backfill.js';
-import { FLASH_ACTIONS, type FlashCall, flashIn, flashUrl, listFlash } from './flash.js';
+import { type FlashCall, flashIn, flashUrl, listFlash } from './flash.js';
 import {
   createConcurrencyLimited,
   createForwardExpander,
@@ -1283,10 +1283,7 @@ function runAdapter(caps: Caps): void {
 
       // 3. 闪传只写消息号，不去列里面的文件：列一次最多等 FLASH_LIST_WAIT，这条消息与同一会话后到的都得跟着等
       if (flashIn(segments)) {
-        const why = FLASH_ACTIONS.some(action => on.state.unsupported.has(action))
-          ? `没有列出来：${toSource(t('flashUnsupported'))}`
-          : '没有列，要看时用 onebot_download_attachment 取';
-        content += `\n[闪传里的文件（msg=${messageId}）${why}]`;
+        content += `\n[闪传里的文件（msg=${messageId}）没有列，要看时用 onebot_download_attachment 取]`;
       }
 
       const nestedReplyId = replyIdOf(segments, version);
@@ -1545,13 +1542,13 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 按需取回消息附件、群文件或闪传里的文件。下载不另设时限，停只认这次调用的中止信号与本插件停用。换出地址后、写入前都检查中止，
-   * 内联来源和迟到的下载结果也不能在停下后写入。给了 size 的下到的字节数要与它相同
+   * 内联来源和迟到的下载结果也不能在停下后写入
    */
   async function storeFetched(
     sessionId: string,
     kind: MessageAttachment['kind'],
     name: string | undefined,
-    { url, error, size }: { url: string; error?: Error; size?: number },
+    { url, error }: { url: string; error?: Error },
     signal?: AbortSignal,
   ): Promise<string> {
     const stop = signal ? AbortSignal.any([lifecycle.use.signal, signal]) : lifecycle.use.signal;
@@ -1574,7 +1571,6 @@ function runAdapter(caps: Caps): void {
         error ??= new TextError(reason);
       },
       stop,
-      size,
     );
     if (!ref) throw error;
     return ref;
@@ -1737,7 +1733,7 @@ function runAdapter(caps: Caps): void {
         const { id, name, size } = file;
         if (!id) throw new TextError(t('flashNotGiven', { name: quoted(escapeMarkup(name)) }));
         if (size > fetchMaxBytes) throw new TextError(t('attachmentTooLarge', { max: fetchMaxBytes }));
-        const ref = await storeFetched(sessionId, 'file', name, { url: await flashUrl(call, id), size }, signal);
+        const ref = await storeFetched(sessionId, 'file', name, { url: await flashUrl(call, id) }, signal);
         return { ref, kind: 'file' as const, name };
       }
       if (!event?.attachments) throw new TextError(t('noMessageAttachments'));

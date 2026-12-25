@@ -162,7 +162,6 @@ export default defineLocale<Source>()({
   noAttachmentUrl: 'The OneBot implementation gave no download URL. The attachment may have expired.',
   silkUnsupported: 'SILK audio transcoding is not supported',
   audioTranscodeFailed: 'Audio transcoding failed: {error}',
-  audioTranscodeTimedOut: 'Audio transcoding did not finish within {seconds} s and was stopped',
   attachmentNotFetched: 'The attachment could not be downloaded: {error}',
   attachmentNotSaved: 'The attachment could not be saved: {error}',
   attachmentTooLarge: 'The attachment exceeds the limit of {max, number} bytes per file',
@@ -174,8 +173,6 @@ export default defineLocale<Source>()({
   flashOutOfRange:
     'Attachment index out of range. The number of attachments that could be listed, Flash Transfer files included, is {count, number}.',
   flashNotGiven: 'QQ gave no download for {name}, so it cannot be fetched',
-  flashSizeMismatch:
-    'Got {got, number} bytes while the Flash Transfer lists {size, number}, so it was not stored: the download is incomplete, or the link has expired and an error page came back',
   notSentFrom: 'Not sent from message {from} onward',
   unconfirmedMessage: 'message {n}',
   unconfirmedFile: 'file {name}',

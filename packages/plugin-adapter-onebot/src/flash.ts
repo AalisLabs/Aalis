@@ -15,10 +15,8 @@ import type { OneBotMessageSegment } from './types.js';
 
 const LIST = 'get_flash_file_list';
 const URL_OF = 'get_flash_file_url';
-/** 取回闪传里的文件要用的动作：实现端缺一个就取不成 */
-export const FLASH_ACTIONS = [LIST, URL_OF];
 const SHARE_LINK = /https:\/\/qfile\.qq\.com\/q\/[\w-]+/;
-/** 一次至多翻几页：不重复的游标也有个头 */
+/** 一次至多翻几页：游标绕圈或翻不完的到此为止 */
 const MAX_PAGES = 20;
 /** 文件名至多几个字，与常见文件系统的上限相同；超过的留住开头与末尾的扩展名 */
 const MAX_NAME = 255;
@@ -66,8 +64,8 @@ function flashFile(item: unknown): FlashFile {
 }
 
 /**
- * 列出闪传里的前 need 个文件，够了就不再翻页；more 是后面还有。翻页用应答里的文件集号与游标：游标空了是最后一页，重复的再翻
- * 也没有新的，都到此为止；至多翻 MAX_PAGES 页
+ * 列出闪传里的前 need 个文件，够了就不再翻页；more 是后面还有。翻页用应答里的文件集号与游标：游标空了是最后一页；至多翻
+ * MAX_PAGES 页
  */
 export async function listFlash(
   call: FlashCall,
@@ -75,7 +73,6 @@ export async function listFlash(
   need: number,
 ): Promise<{ files: FlashFile[]; more: boolean }> {
   const files: FlashFile[] = [];
-  const cursors = new Set<string>();
   let params: Record<string, string> = flash;
   let more = true;
   for (let page = 0; more && files.length < need && page < MAX_PAGES; page++) {
@@ -84,8 +81,7 @@ export async function listFlash(
     if (typeof fileset_id !== 'string' || !Array.isArray(items) || typeof cursor !== 'string') throw unrecognized();
     const taken = items.slice(0, need - files.length);
     for (const item of taken) files.push(flashFile(item));
-    more = taken.length < items.length || (cursor !== '' && !cursors.has(cursor));
-    cursors.add(cursor);
+    more = taken.length < items.length || cursor !== '';
     params = { fileset_id, cursor };
   }
   return { files, more };
