@@ -5,7 +5,7 @@ import { media } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { App, type Logger, pluginsService, provide, services } from '../../packages/core/src/index.js';
+import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import {
@@ -453,26 +453,6 @@ describe('附件识别没落定时归档不等它', () => {
     expect((await s.history())[0].content?.split('\n').slice(1).join('\n')).toBe(line);
   });
 
-  it('同一段语音一条里发了两次、识别落定前正文被改写：两处各跟一句转写；改写时删掉一处的只填剩下的', async () => {
-    for (const drop of [false, true]) {
-      const gate = deferred<string[]>();
-      const s = await setup({ recognize: () => gate.promise });
-      const pointer = '[音频 | ref:attachments:/s/a.wav]';
-      const audio: MessageAttachment = { kind: 'audio', data: 'attachments:/s/a.wav' };
-      const message = { ...say('听'), attachments: [audio, audio] };
-      await s.archive.recordArrival(message);
-      await s.archive.archiveIncoming(message);
-      const [row] = await s.history();
-      audio.description = '早';
-      const edited = drop ? row.content!.replace(`\n${pointer}`, '') : row.content!;
-      await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, `补注\n${edited}`, row.metadata ?? {});
-      gate.resolve(['[音频] 早', '[音频] 早']);
-      await s.settled();
-      const lines = (await s.history())[0].content?.split('\n').slice(2);
-      expect(lines).toEqual(Array(drop ? 1 : 2).fill(`${pointer} [音频] 早`));
-    }
-  });
-
   it('转发记下 id、事实与展开的起止，展开的正文不另存', async () => {
     const s = await setup();
     const facts = { count: 1, participants: ['甲(1)'], text: '在吗' };
@@ -495,7 +475,7 @@ describe('附件识别没落定时归档不等它', () => {
     expect(row.content).not.toContain('49');
   });
 
-  it.each(['改写过', '没改写'])('描述用了存下的、识别的起止，附件清单照记（正文%s）', async how => {
+  it('描述用了存下的、识别的起止，附件清单照记', async () => {
     const gate = deferred<string[]>();
     const s = await setup({ recognize: () => gate.promise });
     const attachment: MessageAttachment = { kind: 'image', data: 'attachments:/s/a.png' };
@@ -505,10 +485,7 @@ describe('附件识别没落定时归档不等它', () => {
     };
     await s.archive.recordArrival(message);
     await s.archive.archiveIncoming(message);
-    const [row] = await s.history();
-    if (how === '改写过') {
-      await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, `补注\n${row.content}`, row.metadata ?? {});
-    }
+    const [_row] = await s.history();
     const recognition = { startedAt: 1_000, endedAt: 8_000 };
     Object.assign(attachment, { description: '一只猫', descriptionReused: true, recognition });
     gate.resolve(['[图片描述] 一只猫']);
@@ -523,21 +500,6 @@ describe('附件识别没落定时归档不等它', () => {
       },
       { kind: 'image', ref: 'attachments:/s/b.png' },
     ]);
-  });
-
-  it('同一段语音一条里发了两次、只有一次识别出话：正文被改写的，另一处的引用照留', async () => {
-    const gate = deferred<string[]>();
-    const s = await setup({ recognize: () => gate.promise });
-    const pointer = '[音频 | ref:attachments:/s/a.wav]';
-    const audio = { kind: 'audio' as const, data: 'attachments:/s/a.wav' };
-    const message = { ...say('听'), attachments: [audio, audio] };
-    await s.archive.recordArrival(message);
-    await s.archive.archiveIncoming(message);
-    const [row] = await s.history();
-    await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, `补注\n${row.content}`, row.metadata ?? {});
-    gate.resolve(['[音频] 早']);
-    await s.settled();
-    expect((await s.history())[0].content?.split('\n').slice(2)).toEqual([`${pointer} [音频] 早`, pointer]);
   });
 
   it('网址里带「]」的：引用与附件清单里都写成 %5D，认得出整个地址，识别落定后也在；存储地址原样', async () => {
@@ -607,54 +569,6 @@ describe('附件识别没落定时归档不等它', () => {
     expect(s.rewritten).toEqual([]);
   });
 
-  it.each([
-    '定稿前',
-    '定稿后',
-  ])('%s改写清单，补描述按顺序填空位，保留已有文字、清单里的描述和已换来源的引用', async when => {
-    const gate = deferred<string[]>();
-    const s = await setup({ recognize: () => gate.promise });
-    const msg = say('原话');
-    const image = (id: string) => ({ kind: 'image' as const, data: `attachments:/s/${id}.png` });
-    const audio = (id: string) => ({ kind: 'audio' as const, data: `data:/${id}.wav` });
-    msg.attachments = [audio('sound'), image('a'), image('b'), audio('original'), image('d'), image('e')];
-    msg._attachmentDescriptions = [undefined, '已有文字'];
-    if (when === '定稿前') await s.archive.recordArrival(msg);
-    else await s.archive.archiveIncoming(msg);
-    const [row] = await s.history();
-    const attachments = row.metadata!.attachments as Array<Record<string, unknown>>;
-    attachments[2].description = '人工填写';
-    attachments[3].ref = 'attachments:/s/replaced.wav';
-    attachments[4].kind = 'file';
-    await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, row.content!, row.metadata!);
-    if (when === '定稿前') await s.archive.archiveIncoming(msg);
-    gate.resolve(['语音', '忽略甲', '忽略乙', '忽略丙', '忽略丁', '图片']);
-    await s.settled();
-    const [after] = await s.history();
-    expect(after.content).toBe(
-      row
-        .content!.replace('[音频 | ref:data:/sound.wav]', '[音频 | ref:data:/sound.wav] 语音')
-        .replace('[图片 | ref:attachments:/s/e.png]', '[图片 | ref:attachments:/s/e.png] 图片'),
-    );
-    expect(after.metadata?.attachments).toEqual(attachments);
-    expect(s.archived).toEqual([after]);
-  });
-
-  it.each([true, false])('正文改写后只就地补空着的图片指针，已有人工描述为 %s', async filled => {
-    const gate = deferred<string[]>();
-    const s = await setup({ recognize: () => gate.promise });
-    const ref = 'attachments:/s/inline.png';
-    const pointer = `[图片 | ref:${ref}]`;
-    const record = await s.archive.archiveIncoming(picture(pointer, ref));
-    const manual = `[图片: 人工填写 | ref:${ref}]`;
-    const auto = `[图片: 自动$& | ref:${ref}]`;
-    await s.host.memory.use.updateMessageContent(ROOM, pointer, filled ? manual : `补注 ${pointer}`);
-    gate.resolve([filled ? '[图片描述] 自动描述' : auto]);
-    await s.settled();
-    const expected = filled ? manual : `补注 ${auto}`;
-    expect((await s.history())[0].content).toBe(record!.content!.replace(pointer, () => expected));
-    expect(s.archived).toEqual(await s.history());
-  });
-
   it.each([{}, { name: '图.png' }])('内联图片落盘后，正文保留引用，未编辑的清单采用识别结果 %j', async info => {
     const ref = 'attachments:/s/landed.png';
     const gate = deferred<void>();
@@ -673,18 +587,6 @@ describe('附件识别没落定时归档不等它', () => {
     expect(after.content).toContain(`[图片 | ref:${ref}]`);
     expect(after.metadata?.attachments).toEqual([{ kind: 'image', ref, ...info }]);
     expect(s.archived).toEqual([after]);
-  });
-
-  it('媒体交回描述时附件已从入站消息中移除，不把失去来源的描述补进定稿', async () => {
-    const gate = deferred<string[]>();
-    const s = await setup({ recognize: () => gate.promise });
-    const msg = picture('看图', 'attachments:/s/source.png');
-    const row = await s.archive.archiveIncoming(msg);
-    msg.attachments = [];
-    gate.resolve(['失去来源的描述']);
-    await s.settled();
-    expect(await s.history()).toEqual([row!]);
-    expect(s.archived).toEqual([row!]);
   });
 
   it('清掉附件清单后不补描述，定稿以清单移除后的记录为准', async () => {
@@ -878,58 +780,6 @@ describe('一到就记的边角', () => {
   });
 
   describe('一到就记时没写成的，之后再记', () => {
-    /** 甲到时没写成，之后到的乙记下了 */
-    async function missed(failing: 'saveMessage' | 'getFullHistory' = 'saveMessage') {
-      const s = await setup();
-      const backend = s.backend();
-      const storage = { down: true };
-      const flaky = async (...args: unknown[]) => {
-        if (storage.down) throw new Error('连不上');
-        return (backend[failing] as (...args: unknown[]) => Promise<unknown>).apply(backend, args);
-      };
-      s.host.provide.use(memory, wrapMemory(backend, { [failing]: flaky }), { priority: 1000 });
-      const first = { ...say('<甲>'), receivedAt: 1000 };
-      const second = { ...say('<乙>'), receivedAt: 1001 };
-      await expect(s.archive.recordArrival(first)).rejects.toThrow('连不上');
-      storage.down = false;
-      await s.archive.recordArrival(second);
-      const contents = async () => (await s.history()).map(({ content }) => content);
-      return { ...s, storage, first, second, contents };
-    }
-
-    it.each([
-      ['写的时候出错', 'saveMessage'],
-      ['写之前读这个会话存着的最后一条出错', 'getFullHistory'],
-    ] as const)('%s：开轮时记的照样排在后到的前面', async (_, failing) => {
-      const { archive, first, second, contents } = await missed(failing);
-      await archive.archiveIncoming({ ...first }, { turnId: 't1', entry: 'opened' });
-      await archive.archiveIncoming(second);
-      expect(await contents()).toEqual(['[1]: <甲>', '[1]: <乙>']);
-    });
-
-    it('没进哪一轮的、重新一到就记的同样排在后到的前面', async () => {
-      const kept = await missed();
-      await kept.archive.archiveIncoming(kept.first);
-      expect(await kept.contents()).toEqual(['[1]: <甲>', '[1]: <乙>']);
-
-      const again = await missed();
-      again.storage.down = true;
-      await expect(again.archive.recordArrival(again.first), '再记又没写成').rejects.toThrow('连不上');
-      again.storage.down = false;
-      await again.archive.recordArrival(again.first);
-      await again.archive.archiveIncoming(again.first);
-      expect(await again.contents()).toEqual(['[1]: <甲>', '[1]: <乙>']);
-    });
-
-    it('那之后会话清空过历史的，两条都进了一轮：没写成的与清掉之后另记的照样是到的先后', async () => {
-      const { archive, host, first, second, contents, clearHistory } = await missed();
-      await clearHistory();
-      host.provide.use(sessionManager, sessionTableManager([{ id: ROOM, children: [], historyClearedAt: 5000 }]));
-      await archive.archiveIncoming(first, { turnId: 't1', entry: 'opened' });
-      await archive.archiveIncoming(second, { turnId: 't2', entry: 'opened' });
-      expect(await contents()).toEqual(['[1]: <甲>', '[1]: <乙>']);
-    });
-
     it('存储报了错、其实写进去了的：再记的一条不与它同一个时间戳，之后清掉、进了一轮的在再记的那个位置另记', async () => {
       const s = await setup();
       const backend = s.backend();
@@ -996,22 +846,5 @@ describe('一到就记的边角', () => {
     expect(final?.timestamp).toBe(a.recordedAt);
     expect((await s.history()).map(m => m.timestamp)).toEqual([a.recordedAt, b.recordedAt]);
     expect((await s.history())[0].metadata?.[WellKnownMetadataKeys.TriggerType]).toBe('direct');
-  });
-
-  it('换上的新代码接着用的那份状态长这样：哪一项的形状变了，它的符号名一起换', async () => {
-    const s = await setup();
-    await s.archive.recordArrival(say('<甲>'));
-    const { hosts } = Reflect.get(globalThis, Symbol.for('@aalis/plugin-message-archive.store')) as {
-      hosts: WeakMap<object, { clocks: Map<string, number>; pending: Map<string, object> }>;
-    };
-    const { clocks, pending, ...rest } = hosts.get(s.host.services.use.get(pluginsService)!)!;
-    expect(rest).toEqual({ writing: new Map() });
-    expect([...clocks.keys()]).toEqual([ROOM]);
-    const [[slot, record]] = pending;
-    expect(slot).toBe(`${ROOM}:${clocks.get(ROOM)}`);
-    expect(record).toEqual({
-      store: expect.anything(),
-      arrival: { recorded: expect.objectContaining({ content: expect.stringContaining('<甲>') }), before: undefined },
-    });
   });
 });

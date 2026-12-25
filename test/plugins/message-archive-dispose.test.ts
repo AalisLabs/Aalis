@@ -89,14 +89,6 @@ describe('消息归档停用时等在途的后台写', () => {
     expect(t.order.at(-1)).toBe('停用落定');
   });
 
-  it('出站补描述读取当前记录期间停用，保留未补描述的引用', async () => {
-    const t = await boot('getMessagesBySessionRange');
-    await t.host.events.use.emit('outbound:delivered', delivered());
-    await t.disableWhileGated();
-    const [saved] = await t.app.bind({ memory }).memory.use.getFullHistory(ROOM);
-    expect(saved.content).toBe(`[图片 | ref:${URL}]`);
-  });
-
   it('补描述已开始写回时停用，停用等写完才落定，之后不再有写入', async () => {
     const t = await boot('replaceMessageAt');
     await t.host.events.use.emit('outbound:delivered', delivered());
@@ -133,4 +125,37 @@ it.each([false, true])('停用存档等已认领的子会话出站写完全部�
   const files = ['[文件: a.txt | ref:attachments:/s/a.txt]', '[文件: b.txt | ref:attachments:/s/b.txt]'];
   expect((await stopped).map(row => row.content)).toEqual(fails ? files : ['正文', ...files]);
   expect(await msg.delivery).toMatchObject({ ok: !fails });
+});
+
+it('停用存档等已认领的子会话出站通知完再落定，照样算送达', async () => {
+  const app = new App({ logger: silentLogger() });
+  apps.push(app);
+  await registerHubs(app);
+  await app.plugins.register(memoryInMemoryPlugin);
+  const host = app.bind({ provide, events });
+  host.provide.use(sessionManager, sessionTableManager([{ id: ROOM, parentId: 'parent' }]));
+  await app.plugins.register(messageArchivePlugin);
+  const [heard, gate] = [deferred(), deferred()];
+  host.events.use.on('assistant:message:archived', () => {
+    heard.resolve();
+    return gate.promise;
+  });
+  const msg: OutgoingMessage = {
+    sessionId: ROOM,
+    platform: 'onebot',
+    source: 'agent',
+    content: '',
+    attachments: [{ kind: 'file', data: 'attachments:/s/a.txt', name: 'a.txt' }],
+  };
+  await host.events.use.emit('outbound:message', msg);
+  await heard.promise;
+  let stopped = false;
+  const disabled = accepted(app.plugins.disable(messageArchivePlugin.name)).then(() => {
+    stopped = true;
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(stopped).toBe(false);
+  gate.resolve();
+  await disabled;
+  expect(await msg.delivery).toMatchObject({ ok: true });
 });

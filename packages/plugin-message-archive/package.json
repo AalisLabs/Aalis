@@ -57,8 +57,7 @@
         "lifecycle",
         "logger",
         "memory",
-        "provide",
-        "services"
+        "provide"
       ],
       "optional": [
         "authority",

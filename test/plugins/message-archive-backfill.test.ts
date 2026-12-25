@@ -216,7 +216,7 @@ describe('补记漏掉的入站消息', () => {
     expect(inserted).toEqual([{ sessionId: ROOM, timestamps: [100] }]);
   });
 
-  it('写进了的在交来的那条消息上写下时间戳；写到一半出错时，没写进的不写', async () => {
+  it('写到一半出错：以原因拒绝，前面写进了的照留', async () => {
     const { store, host, backfill, history } = await setup();
     host.provide.use(
       memory,
@@ -238,7 +238,6 @@ describe('补记漏掉的入站消息', () => {
     ).rejects.toThrow('盘满了');
     // 通知占着 999
     expect((await history()).map(m => m.timestamp)).toEqual([999, 1000, 1001]);
-    expect(messages.map(m => m.recordedAt)).toEqual([1000, 1001, undefined, undefined]);
   });
 
   it('给了通知时记在补进的最早一条之前，记法同平台通知入档，不带补记的标记', async () => {
@@ -392,5 +391,5 @@ it.each(['撤回登记', '写入失败'])('补记第二条时%s，通知历史�
   await new Promise(resolve => setImmediate(resolve));
   recognize.gates[1]?.resolve();
   expect(recognize.calls).toHaveLength(1);
-  expect(rewritten).toHaveLength(reason === '撤回登记' ? 0 : 1);
+  expect(rewritten).toHaveLength(1);
 });

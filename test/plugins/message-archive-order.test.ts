@@ -1,6 +1,4 @@
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
@@ -12,6 +10,7 @@ import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -94,11 +93,16 @@ it.each([
   const notice = (content: string) => ({ sessionId: room, content, noticeType: 'zz' });
   const first = archive.archiveNotice!(notice('先'));
   await entered.promise;
-  await app.plugins.reload(archivePlugin.name);
-  const second = host.messageArchive.use.archiveNotice!(notice('后'));
-  await new Promise(resolve => setImmediate(resolve));
+  // 重载等在写的这一条写完才回来：先回来的话，之后写的会抢在它前面
+  let back = false;
+  const reloaded = accepted(app.plugins.reload(archivePlugin.name)).then(() => {
+    back = true;
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(back).toBe(false);
   gate.resolve();
-  await Promise.all([first, second]);
+  await Promise.all([first, reloaded]);
+  await host.messageArchive.use.archiveNotice!(notice('后'));
   expect([await history(), seen]).toEqual([
     ['先', '后'],
     ['先', '后'],
@@ -180,7 +184,7 @@ it('入站定稿后清除历史，补记仍可占用原时间戳', async () => {
   expect((await inner.getFullHistory(room)).map(m => m.timestamp)).toEqual([incoming.recordedAt]);
 });
 
-it.each(['本次激活', '重载存档后'])('%s 清掉历史再补记，仍避开待定稿的时间戳', async when => {
+it.each(['本次激活', '重载存档后'])('%s 清掉历史再补记占了那一刻的：定稿另记一条，不动补来的', async when => {
   const { app, inner, host, archive, history } = await setup();
   const old = msg('原消息');
   await archive.recordArrival(old);
@@ -188,81 +192,10 @@ it.each(['本次激活', '重载存档后'])('%s 清掉历史再补记，仍避�
   if (when === '重载存档后') expect(await app.plugins.reload(archivePlugin.name)).toBe(true);
   await host.messageArchive.use.backfillIncoming!(room, [{ message: msg('补来的消息'), at: old.recordedAt! }]);
   await host.messageArchive.use.archiveIncoming(old, { turnId: 't1', entry: 'opened' });
-  expect(await history()).toEqual(['原消息', '补来的消息']);
-});
-
-it.each([
-  ['重载', async () => archivePlugin],
-  [
-    '换上新代码（模块另起一份）',
-    async () => {
-      const updated = '../../packages/plugin-message-archive/src/index.js?updated';
-      return (await vi.importActual<{ default: typeof archivePlugin }>(updated)).default;
-    },
-  ],
-])('一到就记下的在存档%s之后定了稿：那条消息被回收时，不放掉后来占着同一个时间戳的补记', async (_how, code) => {
-  const { app, inner, host } = await setup();
-  const gate = deferred();
-  const started = deferred();
-  // 消息只在这个函数里引用着：留在用例的帧上会被当成仍可达
-  const settle = async () => {
-    const incoming = msg('实时');
-    await host.messageArchive.use.recordArrival(incoming);
-    expect(await app.plugins.reload(archivePlugin.name, { definition: await code() })).toBe(true);
-    await host.messageArchive.use.archiveIncoming(incoming);
-    return incoming.recordedAt!;
-  };
-  const at = await settle();
-  await inner.clearSession(room);
-  host.provide.use(media, {
-    processMessage: async (message: IncomingMessage) => {
-      started.resolve();
-      await gate.promise;
-      message._attachmentDescriptions = ['<图片描述>'];
-      return { total: 1, successCount: 1 };
-    },
-  } as never);
-  await host.messageArchive.use.backfillIncoming!(room, [
-    { message: { ...msg('补记'), attachments: [{ kind: 'image', data: 'data:/a.png' }] }, at },
-  ]);
-  await started.promise;
-  setFlagsFromString('--expose_gc');
-  const gc = runInNewContext('gc') as () => void;
-  for (let i = 0; i < 3; i++) {
-    await new Promise(resolve => setTimeout(resolve, 0));
-    gc();
-  }
-  await new Promise(resolve => setTimeout(resolve, 10));
-  gate.resolve();
-  await vi.waitFor(async () => {
-    const [stored] = await inner.getFullHistory(room);
-    expect(stored).toMatchObject({ timestamp: at, content: expect.stringContaining('<图片描述>') });
-  });
-});
-
-it('补记识别在途时换了记忆提供者，不能按相同时间戳改另一家的历史', async () => {
-  const a = await setup();
-  const b = await setup();
-  const gate = deferred();
-  const started = deferred();
-  a.host.provide.use(media, {
-    processMessage: async (message: IncomingMessage) => {
-      started.resolve();
-      await gate.promise;
-      message._attachmentDescriptions = ['图片描述'];
-      return { total: 1, successCount: 1 };
-    },
-  } as never);
-  await b.inner.saveMessage(room, { role: 'user', timestamp: 1000, content: '乙的旧消息' });
-  await a.archive.backfillIncoming!(room, [
-    { message: { ...msg('甲的图片'), attachments: [{ kind: 'image', data: 'data:/a.png' }] }, at: 1000 },
-  ]);
-  await started.promise;
-  a.host.provide.use(memory, b.inner, { priority: 100 });
-  gate.resolve();
-  await new Promise(resolve => setImmediate(resolve));
-  expect(await b.history()).toEqual(['乙的旧消息']);
-  expect(await a.history()).toEqual(['甲的图片\n[图片 | ref:data:/a.png] 图片描述']);
+  expect(await history()).toEqual(['补来的消息', '原消息']);
+  // 占着的那一刻不共用：按时间戳认的一方分得开两条
+  const [filled, own] = await inner.getFullHistory(room);
+  expect(own.timestamp).toBeGreaterThan(filled.timestamp!);
 });
 
 it('存档停用后不等无视信号的识别，也不采纳过期描述', async () => {
@@ -308,79 +241,15 @@ it('存档停用后不等无视信号的识别，也不采纳过期描述', asyn
   expect({ ...before, rewrites }).toEqual({ stopped: true, aborted: true, rewrites: [] });
 });
 
-it('部分补记失败后，没有排入识别的条目不再占住时间戳', async () => {
-  const { host, archive, inner } = await setup();
-  const off = host.provide.use(
-    memory,
-    wrapMemory(inner, {
-      saveMessage: async (...[session, row]: Parameters<MemoryService['saveMessage']>) => {
-        if (row.timestamp === 1001) throw new Error('写入失败');
-        return inner.saveMessage(session, row);
-      },
-    }),
-    { priority: 100 },
-  );
-  const image = { ...msg('图片'), attachments: [{ kind: 'image' as const, data: 'data:/a.png' }] };
-  await expect(
-    archive.backfillIncoming!(room, [
-      { message: image, at: 1000 },
-      { message: msg('另一条'), at: 1001 },
-    ]),
-  ).rejects.toThrow('写入失败');
-  off();
-  await inner.clearSession(room);
-  await archive.backfillIncoming!(room, [{ message: msg('补记'), at: 1000 }]);
-  expect((await inner.getFullHistory(room)).map(row => row.timestamp)).toEqual([1000]);
-});
-
-it.each(['原位定稿', '清空后原位补记'])('%s和补描述都用到达时的记忆提供者', async mode => {
+it('换了一家记忆、那一刻记着别的一条：进了一轮的另记一条，不动那一条', async () => {
   const a = await setup();
   const b = await setup();
-  const gate = deferred();
-  a.host.provide.use(media, {
-    processMessage: async (message: IncomingMessage) => {
-      await gate.promise;
-      message._attachmentDescriptions = ['花'];
-      return { total: 1, successCount: 1 };
-    },
-  } as never);
   const incoming = msg('到达');
-  incoming.attachments = [{ kind: 'image', data: 'data:/flower.png' }];
   await a.archive.recordArrival(incoming);
-  const timestamp = incoming.recordedAt;
-  if (mode === '清空后原位补记') await a.inner.clearSession(room);
-  await b.inner.saveMessage(room, { timestamp, role: 'assistant', content: '乙' });
+  await b.inner.saveMessage(room, { timestamp: incoming.recordedAt, role: 'assistant', content: '乙' });
   a.host.provide.use(memory, b.inner, { priority: 100 });
-  try {
-    await a.archive.archiveIncoming({ ...incoming, content: '定稿' }, { turnId: 't1', entry: 'opened' });
-    expect(await b.history()).toEqual(['乙']);
-    expect(await a.history()).toEqual(['定稿\n[图片 | ref:data:/flower.png]']);
-  } finally {
-    gate.resolve();
-  }
-  await new Promise(resolve => setImmediate(resolve));
-  expect(await b.history()).toEqual(['乙']);
-  expect(await a.inner.getFullHistory(room)).toMatchObject([
-    { content: '定稿\n[图片 | ref:data:/flower.png] 花', timestamp },
-  ]);
-});
-
-it('写下到达记录的登记还在、读那一条时出错：定稿报错，不换到此刻选中的另一家', async () => {
-  const a = await setup();
-  const b = await setup();
-  const failing = wrapMemory(b.inner, {
-    getMessagesBySessionRange: async () => {
-      throw new Error('库连不上');
-    },
-  });
-  a.host.provide.use(memory, failing, { priority: 100 });
-  const incoming = msg('到达');
-  await a.archive.recordArrival(incoming);
-  a.host.provide.use(memory, a.inner, { priority: 200 });
-  await expect(
-    a.archive.archiveIncoming({ ...incoming, content: '定稿' }, { turnId: 't1', entry: 'opened' }),
-  ).rejects.toThrow('库连不上');
-  expect([await a.history(), await b.history()]).toEqual([[], ['到达']]);
+  await a.archive.archiveIncoming({ ...incoming, content: '定稿' }, { turnId: 't1', entry: 'opened' });
+  expect(await b.history()).toEqual(['乙', '定稿']);
 });
 
 describe('写下到达记录的那次登记撤回之后', () => {
@@ -440,16 +309,5 @@ describe('写下到达记录的那次登记撤回之后', () => {
     next(a.inner);
     expect(await a.archive.archiveIncoming({ ...incoming, content: '定稿' })).toBeUndefined();
     expect([await a.history(), await b.history(), archived]).toEqual([[], ['到达'], []]);
-  });
-
-  it('真的换了一家，同一时刻记着别的一条：定稿报错，两家都不动', async () => {
-    const { b, a, incoming, next, at } = await withdrawn();
-    await a.inner.saveMessage(room, { timestamp: at, role: 'user', content: '别的一条', metadata: { arrived: true } });
-    next(a.inner);
-    await expect(a.archive.archiveIncoming({ ...incoming, content: '定稿' }, TURN)).rejects.toThrow('别的一条');
-    expect(await a.inner.getFullHistory(room)).toMatchObject([
-      { content: '别的一条', timestamp: at, metadata: { arrived: true } },
-    ]);
-    expect(await b.history()).toEqual(['到达']);
   });
 });
