@@ -41,6 +41,13 @@ const name = '@aalis/plugin-media';
 /** /clear 回执里描述缓存类型的称呼（字典键） */
 const DESCRIPTION_KIND_NOUNS = { image: 'kindImage', audio: 'kindAudio', video: 'kindVideo' } as const;
 
+/**
+ * agent:llm:before 变换过的 images 数组：那个钩子在工具循环的每轮迭代与插进输入之后都会重跑（轮数默认不限），消息也可能被浅拷贝
+ * （带着同一个数组）。按数组认，变换过的不再解码、抽帧，已交给她、交不出的说明也不再写一遍；同一条消息换上新的图照样变换。成败都
+ * 不重来。一轮进行到一半时本插件可能重载，所以不随激活另起一份；数组随回合结束被回收
+ */
+const transformed = new WeakSet<string[]>();
+
 const configSchema = defineConfig({
   // ----- 按会话字段：各层可覆盖，按消息所在的会话读 -----
   visionMode: {
@@ -389,12 +396,7 @@ function run(caps: Caps): void {
   // 工具交回的图挂在 tool 消息上（agent 只在主模型能看图时挂，下一次请求之前经过这里，之后由 agent 剥掉），
   // 固定按原图变换：挂不挂 agent 已按主模型能不能看图定了，不看看图方式。这一轮输入附的图交出了的，在正文后面另起一行写明已交给
   // 她：不写的话她常会再调看图工具看一遍，一轮多出两次请求；工具结果里的图由工具自己的结果说。交不出的图（网址没取到、格式、体积、
-  // 完整或边长不收、动图抽不出帧）再另起一行写明几张、为什么，记一条 error。
-  //
-  // WeakSet 记变换过的 images 数组：本钩子在工具循环的每轮迭代与插进输入之后都会重跑（轮数默认不限），消息也可能被浅拷贝
-  // （带着同一个数组）。按数组认，变换过的不再解码、抽帧，交不出的原因也不再写一遍；同一条消息换上新的图照样变换。成败都不
-  // 重来；数组随回合结束被回收，无生命周期管理。
-  const transformed = new WeakSet<string[]>();
+  // 完整或边长不收、动图抽不出帧）再另起一行写明几张、为什么，记一条 error；以前识别过的接着写上描述，这一轮的正文里只有引用。
   caps.hooks.use.middleware('agent:llm:before', async (data, next) => {
     // 不交原图的也要进来清空：agent 放入 message.images 的附件引用不清掉会一路畅通到 provider，
     // 被当成 base64 送出去，整轮请求被拒（400 illegal base64 data）。
@@ -404,17 +406,28 @@ function run(caps: Caps): void {
         if ((m.role !== 'user' && m.role !== 'tool') || !m.images?.length || transformed.has(m.images)) continue;
         try {
           if (m.role === 'tool' || delivers) {
-            const sources = m.images.length;
-            const { images, failures } = await svc.transformModelImages(m.images, data.signal);
-            m.images = images;
-            const notes: string[] = [];
-            if (m.role === 'user' && sources > failures.length) {
-              notes.push(toSource(t('deliveredNote', { count: sources - failures.length })));
+            const sources = m.images;
+            const given: string[] = [];
+            const failed: string[] = [];
+            const described: string[] = [];
+            for (const source of sources) {
+              const { images, failures } = await svc.transformModelImages([source], data.signal);
+              given.push(...images);
+              if (failures.length === 0) continue;
+              failed.push(...failures);
+              const pointer = svc.describedPointer(source, data.sessionId, data.platform);
+              if (pointer) described.push(pointer);
             }
-            if (failures.length > 0) {
-              const reasons = failures.join('；');
-              notes.push(toSource(t('undeliverableNote', { count: failures.length, reasons })));
-              logger.error(`这一轮有 ${failures.length} 张图交不出（session=${data.sessionId}）：${reasons}`);
+            m.images = given;
+            const notes: string[] = [];
+            if (m.role === 'user' && sources.length > failed.length) {
+              notes.push(toSource(t('deliveredNote', { count: sources.length - failed.length })));
+            }
+            if (failed.length > 0) {
+              const params = { count: failed.length, reasons: failed.join('；') };
+              const note = described.length > 0 ? 'undeliverableDescribedNote' : 'undeliverableNote';
+              notes.push(toSource(t(note, params)), ...described);
+              logger.error(`这一轮有 ${failed.length} 张图交不出（session=${data.sessionId}）：${params.reasons}`);
             }
             if (notes.length > 0) {
               const note = notes.join('\n');

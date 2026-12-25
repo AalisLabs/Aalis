@@ -81,7 +81,8 @@ export interface MediaService {
 
   /**
    * 这一轮（主模型能不能看图是 acceptsImages）怎么看这条消息带的图，同步交回，按这条消息所在的会话的看图方式：
-   * - 原图交给主模型（看图方式交图）：都不给；
+   * - 原图交给主模型（看图方式交图）：originals 为真，不等描述，这一轮也不把描述交给它（已写回的也是）；原图交不出的，提供者交图时
+   *   写明原因、接上以前存下的描述；
    * - 交给它的是识图模型写的描述：wait 为真时描述还没写回这条消息，带 turn 的 processMessage 等它；关了生成描述时不等（她看到的是
    *   引用，要看用看图工具）；
    * - 看不了（看图方式不识别、识图模型用不了、看图方式是主模型而这一轮的主模型看不了）：note 是写给主模型的一行原因，写明怎么改、
@@ -169,6 +170,8 @@ export interface ProcessMessageOptions {
 
 /** {@link MediaService.turnImages} 的结果 */
 export interface TurnImages {
+  /** 原图交给主模型 */
+  originals?: boolean;
   /** 交给主模型的是识图模型写的描述，还没写回这条消息 */
   wait?: boolean;
   /** 看不了：写给主模型的一行原因 */

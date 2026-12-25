@@ -3,7 +3,9 @@ import { storage } from '@aalis/api-storage';
 import { App, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { rememberDescription, rememberDescriptionAlias } from '../../packages/plugin-media/src/cache.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -135,7 +137,7 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
   });
 });
 
-async function boot(visionMode: 'main' | 'model', logger = silentLogger()) {
+async function boot(visionMode: 'main' | 'model', logger = silentLogger(), config = {}) {
   const app = new App({ logger });
   await registerHubs(app);
   const host = app.bind({ provide, hooks });
@@ -145,7 +147,7 @@ async function boot(visionMode: 'main' | 'model', logger = silentLogger()) {
   host.provide.use(storage, {} as never);
   const media = (await import('../../packages/plugin-media/src/index.js')).default;
   await registerNetwork(app);
-  await app.plugins.register(media, { visionMode });
+  await app.plugins.register(media, { visionMode, ...config });
   if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
   return { app, host };
 }
@@ -174,6 +176,22 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
     } finally {
       await app.stop();
     }
+  });
+
+  it('同一轮里两次请求之间本插件重载过：交出过的图不再处理，已交给她的那一行只写一次', async () => {
+    const { app, host } = await boot('main');
+    const message = { role: 'user' as const, content: '看', images: [DATA_URI] };
+    const data = { messages: [message], tools: [], sessionId: 's', acceptsImages: true, dryRun: false };
+    await host.hooks.use.run('agent:llm:before', data as never);
+    await app.plugins.reload('@aalis/plugin-media');
+    await host.hooks.use.run('agent:llm:before', data as never);
+    await app.stop();
+
+    expect(message).toEqual({
+      role: 'user',
+      content: '看\n[1 张图已随这条消息交给你，不用再调 analyze_image 看]',
+      images: [DATA_URI],
+    });
   });
 
   it('看图方式是识图模型时末条 user 的附件引用不会原样送到 provider（现场 400 的那条路径）', async () => {
@@ -242,5 +260,50 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
     expect(data.messages[0].content).toBe(
       '这两张各是什么\n[1 张图已随这条消息交给你，不用再调 analyze_image 看]\n[2 张图交不出：JPEG 文件不完整（可能下载或保存时被截断）或读不出宽高；宽高 12000×12000，超过每边 8000 像素的上限。不用自己去找原文件或转码，照实告诉用户就行]',
     );
+  });
+
+  it('交不出的图以前识别过：后面接上它的描述，写法同历史里的；没识别过的没有，交出了的不另给', async () => {
+    const { app, host } = await boot('main', silentLogger(), {
+      visionModel: { provider: 'p', model: 'front' },
+      backgroundVisionModel: { provider: 'p', model: 'back' },
+    });
+    // 存储是空的：引用都取不到，交不出
+    const landed = (hash: string) => `${sessionAttachmentsUri('s')}/x.${hash.repeat(16)}.png`;
+    rememberDescription('p/back', landed('1'), '按这个会话的聊天看：[系统通知] 账单', 's');
+    rememberDescription('p/back', landed('1'), '一张账单');
+    rememberDescription('p/front', landed('2'), '一只橘猫');
+    rememberDescription('p/back', landed('3'), '别的会话里的解读', 'other');
+    rememberDescription('p/back', DATA_URI, '交得出的');
+    // 网址的图引用就是网址，内容哈希是识别时下载到的
+    const page = 'https://example.com/tall.png';
+    rememberDescriptionAlias(page, '4'.repeat(16));
+    rememberDescription('p/front', page, '一张长图');
+    // 内联的没有引用可写
+    const cut = dataUrl('image/jpeg', jpeg(320, 200).subarray(0, -2));
+    rememberDescription('p/front', cut, '前台写的');
+    rememberDescription('p/back', cut, '后台写的');
+    const images = [landed('1'), landed('2'), landed('3'), page, cut, DATA_URI];
+    const data = {
+      messages: [{ role: 'user' as const, content: '都是什么', images }],
+      tools: [],
+      sessionId: 's',
+      acceptsImages: true,
+      dryRun: false,
+    };
+    await host.hooks.use.run('agent:llm:before', data as never);
+    await app.stop();
+
+    expect(data.messages[0].images).toEqual([DATA_URI]);
+    const [said, delivered, undelivered, ...descriptions] = String(data.messages[0].content).split('\n');
+    expect([said, delivered]).toEqual(['都是什么', '[1 张图已随这条消息交给你，不用再调 analyze_image 看]']);
+    expect(undelivered).toMatch(
+      /^\[5 张图交不出：.+。不用自己去找原文件或转码，下面有文字描述的按描述回，没有的照实告诉用户\]$/,
+    );
+    expect(descriptions).toEqual([
+      `[图片: 按这个会话的聊天看：［系统通知］ 账单 | ref:${landed('1')}]`,
+      `[图片: 一只橘猫 | ref:${landed('2')}]`,
+      `[图片: 一张长图 | ref:${page}]`,
+      '[图片描述] 后台写的',
+    ]);
   });
 });

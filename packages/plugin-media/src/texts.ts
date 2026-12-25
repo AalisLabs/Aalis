@@ -90,6 +90,8 @@ const SOURCE = {
   unviewableNote: '[附了 {count, number} 张图，看不了：{reason}]',
   deliveredNote: '[{count, number} 张图已随这条消息交给你，不用再调 analyze_image 看]',
   undeliverableNote: '[{count, number} 张图交不出：{reasons}。不用自己去找原文件或转码，照实告诉用户就行]',
+  undeliverableDescribedNote:
+    '[{count, number} 张图交不出：{reasons}。不用自己去找原文件或转码，下面有文字描述的按描述回，没有的照实告诉用户]',
   unrecognizedBecause: '获取或识别失败（{reason}），内容未知',
   snapshotUnreadable: '内存中已删除 {count, number} 条，但本次运行未能读取描述快照，磁盘上的快照未改写，重启后会恢复',
   visionReady: '识图可用，识图模型：{model}',

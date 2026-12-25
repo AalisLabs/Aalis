@@ -118,6 +118,7 @@ import {
   stoppedNote,
   tokenPrefixLength,
   unseenImagesNote,
+  withoutImageDescriptions,
 } from './helpers.js';
 import { AIM_INJECTOR, assemblePromptContributions, FEEDBACK_INJECTOR, VOLATILE_INJECTOR } from './prompt-assembly.js';
 import { SessionQueues, type StopOptions, type Turn } from './session-queue.js';
@@ -2254,8 +2255,8 @@ class DefaultAgent implements AgentService {
     const said = await this.inputMessages(inputs, acceptsImages);
     messages.push(...said.messages);
 
-    // 本轮附件有描述正文（媒体识别的描述、文件说明）时，引导 LLM 综合作答而非逐项转述
-    if (inputs.some(input => hasAttachmentDescriptions(input.message))) {
+    // 正文里有附件的描述（媒体识别的描述、文件说明）时，引导 LLM 综合作答而非逐项转述
+    if (said.described) {
       messages.push({
         role: 'system',
         content:
@@ -2285,29 +2286,38 @@ class DefaultAgent implements AgentService {
     return { messages, historyMessages, history, readThrough, unsettled, readReply };
   }
 
-  /** 这几条输入发给模型的写法，与说明其中哪几张图没交给它的那一块 */
+  /** 这几条输入发给模型的写法，正文里有没有附件的描述，与说明其中哪几张图没交给它的那一块 */
   private async inputMessages(inputs: readonly TurnInput[], acceptsImages: boolean) {
     const messages: Message[] = [];
     const unseen: Array<{ who: string; note: string }> = [];
+    let described = false;
     for (const input of inputs) {
-      const { message, note } = await this.inputMessage(input, acceptsImages);
+      const { message, described: hasText, note } = await this.inputMessage(input, acceptsImages);
       messages.push(message);
+      described ||= hasText;
       if (note) unseen.push({ who: this.labelOf(input), note });
     }
-    return { messages, unseen: unseenImagesNote(unseen) };
+    return { messages, described, unseen: unseenImagesNote(unseen) };
   }
 
   /**
    * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；没有归档的
-   * （空闲开话题的提示不落档、归档失败）按同一份拼法自己拼（api-message-archive 的 incomingContent）。时间戳取会话历史里记着这条的那一条的（收到它的时刻）：归档交回的那一条，归档出错时一到就
-   * 记下的那一条；两样都没有的不带（followUp 的 history 只收出自存档的），时间标注取此刻。跨年后标注带上年份。带图的挂上它自己的图，
-   * 没交给模型的图由 note 写明原因。空闲开话题的提示以 system 交出
+   * （空闲开话题的提示不落档、归档失败）按同一份拼法自己拼（api-message-archive 的 incomingContent），原图交给主模型的也自己拼：
+   * 图的描述不另给它，只留引用，不管写好没有；存进历史的带着，之后的几轮靠它。described 是正文里有没有附件的描述。时间戳取
+   * 会话历史里记着这条的那一条的（收到它的时刻）：归档交回的那一条，归档出错时一到就记下的那一条；两样都没有的不带（followUp 的
+   * history 只收出自存档的），时间标注取此刻。跨年后标注带上年份。带图的挂上它自己的图，没交给模型的图由 note 写明原因。空闲开话题
+   * 的提示以 system 交出
    */
   private async inputMessage(
     { message, archived }: TurnInput,
     acceptsImages: boolean,
-  ): Promise<{ message: Message; note?: string }> {
-    const body = archived?.content ?? incomingContent(message, this.speakerDeps());
+  ): Promise<{ message: Message; described: boolean; note?: string }> {
+    const imageAtts = message.attachments?.filter(a => a.kind === 'image') ?? [];
+    const { media } = this.caps;
+    const view = imageAtts.length > 0 && media.present ? media.use.turnImages(message, acceptsImages) : undefined;
+    const given = view?.originals ? withoutImageDescriptions(message) : message;
+    const described = hasAttachmentDescriptions(given);
+    const body = (given === message ? archived?.content : undefined) ?? incomingContent(given, this.speakerDeps());
     const at = archived?.timestamp ?? message.recordedAt;
     const content = modelContent(
       { role: 'user', content: body, timestamp: at ?? Date.now(), metadata: archived?.metadata },
@@ -2315,7 +2325,7 @@ class DefaultAgent implements AgentService {
     );
     // 空闲提示是宿主写给模型的指令，不是谁的发言：标成本轮的指令块，锚位与裁剪都按它认
     if (message.triggerType === 'idle') {
-      return { message: { role: 'system', content, metadata: { injector: WellKnownKinds.IdlePrompt } } };
+      return { message: { role: 'system', content, metadata: { injector: WellKnownKinds.IdlePrompt } }, described };
     }
     const userMessage: Message = {
       role: 'user',
@@ -2326,14 +2336,13 @@ class DefaultAgent implements AgentService {
 
     // 多模态：把 attachments 中的 image 项传递给 LLM（视觉模型多模态字段）。这一轮看不了的图，原因只交给这一次、不进归档，记一条
     // error
-    const imageAtts = message.attachments?.filter(a => a.kind === 'image') ?? [];
     let note: string | undefined;
     if (imageAtts.length > 0) {
-      if (this.caps.media.present) {
+      if (view) {
         // media 在场：原样透传。交不交原图与形态由 media 的 agent:llm:before 中间件按看图方式定（交原图的规范化，别的剥掉），
         // 此处不做任何转换——它的描述缓存键与动图提示都按 attachment.data 原串命中，改形态会打散。看不了的原因由它给出
         userMessage.images = imageAtts.map(a => a.data);
-        note = this.caps.media.use.turnImages(message, acceptsImages).note;
+        note = view.note;
       } else if (acceptsImages) {
         // media 缺席兜底：存储地址（适配器落盘的附件引用）provider 解不了（当 base64 校验，整轮请求被拒，见
         // test/plugins/media-model-images.test.ts 抬头的 400 事故），经 storage 读出转 data URI，保住「视觉主模型
@@ -2353,7 +2362,7 @@ class DefaultAgent implements AgentService {
       }
     }
     if (note) this.logger.error(`这一轮的图看不了${arrivalTag(message)} session=${message.sessionId}：${note}`);
-    return { message: userMessage, note };
+    return { message: userMessage, described, note };
   }
 
   /** 一条输入的说话人：与存档的发送者前缀同一条规则（api-message-archive 的 speakerOf） */

@@ -165,6 +165,15 @@ function stopMarker(prefix: string, turnId: string): Message {
   };
 }
 
+/** 这条输入去掉图的描述，正文里只留图的引用，与识别还没落定时相同；语音、视频与文件的照旧 */
+export function withoutImageDescriptions(incoming: IncomingMessage): IncomingMessage {
+  const { attachments, _attachmentDescriptions: descriptions } = incoming;
+  return {
+    ...incoming,
+    _attachmentDescriptions: descriptions?.map((text, i) => (attachments?.[i]?.kind === 'image' ? undefined : text)),
+  };
+}
+
 /**
  * 本轮附件有没有描述正文：附件描述里有一项去掉不带描述的附件引用（只是指针，如关了到达识别时的 `[图片 | ref:…]`）之后
  * 还有文字。媒体识别的描述（带引用的、没落盘的、视频与音频）与文件说明都算

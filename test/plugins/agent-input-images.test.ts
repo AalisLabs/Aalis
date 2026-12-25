@@ -220,6 +220,98 @@ describe('交原图给主模型：进这一轮之前不等图的描述', () => {
   });
 });
 
+describe('交原图给主模型：这一轮的正文只留图的引用，不另给识图模型的描述，不管描述写好没有', () => {
+  const HINT = '系统预处理的附件描述';
+  const hinted = (request: ChatModelRequest) => request.messages.some(m => m.content?.includes(HINT));
+  /** 发给模型的这一条去掉前面标的时间与发送者 */
+  const said = (request: ChatModelRequest, content: string) =>
+    userTurn(request, content)?.content?.replace(/^\(.+?\) \[owner\]: /, '');
+
+  it('判定时先等过识别、描述写好了才开轮：只有引用，没有怎么用描述的说明；存进历史的带描述，下一轮看得到', async () => {
+    const s = await boot({ sees: true });
+    s.recognition.vision.resolve();
+    const message = input('看看这个', [image('ready-1')]);
+    await s.svc.processMessage(message);
+    expect(message._attachmentDescriptions?.[0]).toContain('一只橘猫');
+    await s.send(message);
+    await s.send(input('嗯', []));
+
+    const [now, later] = s.model.requests;
+    expect(userTurn(now, '看看这个')?.images).toEqual(['data:/images/webui-local-1/ready-1.jpg']);
+    expect(said(now, '看看这个')).toBe('看看这个\n[图片 | ref:data:/images/webui-local-1/ready-1.jpg]');
+    expect(hinted(now)).toBe(false);
+    expect((await s.history()).find(m => m.role === 'user')?.content).toContain('一只橘猫');
+    expect(userTurn(later, '看看这个')?.content).toContain('一只橘猫');
+  });
+
+  it('途中插进来的、开轮时排着的几条同样', async () => {
+    const s = await boot({
+      sees: true,
+      decide: (_request, n) => (n === 2 ? callTool('no_such_tool', {}, 'call-1') : { content: `回${n}` }),
+    });
+    s.recognition.vision.resolve();
+    const ready = async (content: string, name: string) => {
+      const message = input(content, [image(name)]);
+      await s.svc.processMessage(message);
+      return message;
+    };
+    const [first, second] = [s.model.hold(1), s.model.hold(2)];
+    void s.send(input('先说一句', []));
+    await first.entered;
+    void s.send(await ready('看看这个', 'ready-2'));
+    void s.send(await ready('还有这张', 'ready-3'));
+    first.release();
+    await second.entered;
+    void s.send(await ready('再看这张', 'ready-4'));
+    second.release();
+    expect(await eventually(() => s.model.requests.length === 3)).toBe(true);
+    const last = s.model.requests[2];
+    expect(['看看这个', '还有这张', '再看这张'].map(content => said(last, content))).toEqual([
+      '看看这个\n[图片 | ref:data:/images/webui-local-1/ready-2.jpg]',
+      '还有这张\n[图片 | ref:data:/images/webui-local-1/ready-3.jpg]',
+      '再看这张\n[图片 | ref:data:/images/webui-local-1/ready-4.jpg]',
+    ]);
+    expect(hinted(last)).toBe(false);
+  });
+
+  it('排着的几条里只有前面一条的语音有转写：怎么用描述的说明照样给', async () => {
+    const s = await boot({ sees: true });
+    s.recognition.vision.resolve();
+    s.recognition.hearing.resolve();
+    const first = s.model.hold(1);
+    void s.send(input('先说一句', []));
+    await first.entered;
+    void s.send(input('听听这个', [voice('ready-6')]));
+    void s.send(input('看看这个', [image('ready-6')]));
+    await new Promise(r => setTimeout(r, 50));
+    first.release();
+    expect(await eventually(() => s.model.requests.length === 2)).toBe(true);
+    expect(said(s.model.requests[1], '听听这个')).toContain('早上好');
+    expect(said(s.model.requests[1], '看看这个')).not.toContain('一只橘猫');
+    expect(hinted(s.model.requests[1])).toBe(true);
+  });
+
+  it('同一条里语音的转写、引用的那条里的图的描述照旧给', async () => {
+    const s = await boot({ sees: true });
+    s.recognition.vision.resolve();
+    s.recognition.hearing.resolve();
+    const message = input('看看这个', [image('ready-5'), voice('ready-5')]);
+    message.replyTo = { messageId: '1', content: '[图片: 一只狗 | ref:data:/images/webui-local-1/old.jpg]' };
+    await s.svc.processMessage(message);
+    await s.send(message);
+    const [request] = s.model.requests;
+    expect(said(request, '看看这个')).toBe(
+      [
+        '看看这个',
+        '[引用 ? 的消息: [图片: 一只狗 | ref:data:/images/webui-local-1/old.jpg]]',
+        '[图片 | ref:data:/images/webui-local-1/ready-5.jpg]',
+        '[音频 | ref:data:/audio/webui-local-1/ready-5.ogg] [音频] 早上好',
+      ].join('\n'),
+    );
+    expect(hinted(request)).toBe(true);
+  });
+});
+
 describe('等描述写进正文再交给她', () => {
   it('主模型不能看图：识别落定之前不开轮；交给主模型的正文带描述', async () => {
     const s = await boot({ sees: false });

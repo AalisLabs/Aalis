@@ -183,7 +183,7 @@ describe('看图方式四档', () => {
     const a = eyes('p/a');
     const svc = service([a], { visionMode: 'auto' });
     const msg = message(png('auto'));
-    expect(svc.turnImages(msg, true)).toEqual({});
+    expect(svc.turnImages(msg, true)).toEqual({ originals: true });
     expect(svc.turnImages(msg, false)).toEqual({ wait: true });
     expect(svc.route('s1', 'test', true)).toBe('images');
     expect(svc.route('s1', 'test', false)).toBe('describe');
@@ -196,7 +196,7 @@ describe('看图方式四档', () => {
     const a = eyes('p/a');
     const svc = service([a], { visionMode: 'main' }, { background: false });
     const msg = message(png('main'));
-    expect(svc.turnImages(msg, true)).toEqual({});
+    expect(svc.turnImages(msg, true)).toEqual({ originals: true });
     expect(svc.turnImages(msg, false).note).toContain(
       '看图方式是「主模型」，但这一轮的主模型没有登记看图能力：它能看图的话，在提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 vision；不能、或那里没有这一栏，就把「看图方式」改成「自动」或「识图模型」',
     );

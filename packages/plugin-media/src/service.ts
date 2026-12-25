@@ -452,7 +452,7 @@ export class MediaServiceImpl implements MediaService {
     if (count === 0) return {};
     const settings = this.caps.visionSettings(msg.sessionId, msg.platform);
     const route = this.routeOf(settings, acceptsImages);
-    if (route === 'images') return {};
+    if (route === 'images') return { originals: true };
     let reason: TextRef;
     if (route === 'describe') {
       // 关了生成描述：不识别，她看到的是引用
@@ -1275,12 +1275,34 @@ export class MediaServiceImpl implements MediaService {
   // ===== 单图、单视频识别与描述缓存 =====
 
   lookupDescription(imageUrl: string, sessionId?: string): string | null {
-    const settings = this.caps.visionSettings(sessionId);
+    return this.storedDescription(imageUrl, this.caps.visionSettings(sessionId), sessionId, [undefined]);
+  }
+
+  /**
+   * 交不出原图的一张，以前识别过的写成历史里的样子（描述与引用）：先取按本会话的语境识别的，没有再取没带语境的。没识别过的没有。
+   * 不为它现去识别
+   */
+  describedPointer(image: string, sessionId?: string, platform?: string): string | undefined {
+    const settings = this.caps.visionSettings(sessionId, platform);
+    const stored = this.storedDescription(image, settings, sessionId, [sessionId, undefined]);
+    if (stored === null) return undefined;
+    return imageDescription(escapeMarkup(stored), isWebUrl(image) || isStorageUri(image) ? image : null);
+  }
+
+  /** 存下的图片描述，不识别、不取来源：先后台识图模型写的、再识图模型写的，各按 contexts（描述里掺了哪个会话的语境）的先后找 */
+  private storedDescription(
+    image: string,
+    settings: VisionSettings,
+    sessionId: string | undefined,
+    contexts: Array<string | undefined>,
+  ): string | null {
     for (const ref of [settings.backgroundVisionModel, settings.visionModel]) {
-      const hit = ref && lookupCachedDescription(entryIdOf(ref), imageUrl);
-      if (!hit) continue;
-      this.logger.debug(`${RECOGNITION.image}命中缓存${logWhere(sessionId)}`);
-      return hit;
+      for (const context of contexts) {
+        const hit = ref && lookupCachedDescription(entryIdOf(ref), image, context);
+        if (!hit) continue;
+        this.logger.debug(`${RECOGNITION.image}命中缓存${logWhere(sessionId)}`);
+        return hit;
+      }
     }
     return null;
   }
