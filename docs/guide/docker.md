@@ -46,7 +46,7 @@ docker compose exec aalis cat data/state/webui/access.txt
 
 网络它不拦：容器里跑的命令能上外网、连局域网，也能经 `host.docker.internal` 连这台机器上监听着的服务。没有登录的数据库、管理界面都在内，批命令时一并考虑。
 
-容器里面的东西，它不替你分开：她跑的命令与 Aalis 是同一个用户，容器分不出「Aalis 自己要读密钥」和「她跑的命令不该读密钥」。这由 Aalis 的[命令沙箱](../plugins/plugin-sandbox-os.md)管：会话的档位是只读、隔离或工作区时，她跑的命令读不到密钥和 `.env`，写不出工作区，不联网；设成全权的不经沙箱。
+容器里面的东西，它不替你分开：她跑的命令与 Aalis 是同一个用户，容器分不出「Aalis 自己要读密钥」和「她跑的命令不该读密钥」。这由 Aalis 的[命令沙箱](../plugins/plugin-sandbox-os.md)管：会话的档位是只读、隔离或工作区时，她跑的命令读不到密钥和 `.env`，写不出工作区，连不上这台机器与局域网里的服务，只读、隔离两档缺省连公网也不行；设成全机的不经沙箱。
 
 命令沙箱在 Linux 上靠 bubblewrap，它要建自己的命名空间、在里面挂载，Docker 的缺省设置不许。`compose.yaml` 里有三行为它放开：
 
