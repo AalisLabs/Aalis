@@ -122,7 +122,7 @@ const reply = typeof parsed.response === 'string' ? parsed.response : '';
 
 ### 5.2 修复是「尽力而为」，不是保证正确
 
-- 修复策略基于启发式（裸引号闭合判断靠「下一个非空白字符像不像 JSON 分隔符」，见 `index.ts`）。极端嵌套或对抗性输入下，补出来的对象可能在语法上合法、语义上却错位。**拿到 `parsed` 后务必按你的 schema 校验字段类型**（参考 persona 的 `persistStateFromParsed` 按 `fieldType` 强转，`index.ts`）。
+- 修复策略基于启发式（裸引号闭合判断靠「下一个非空白字符像不像 JSON 分隔符」，见 `index.ts`）。极端嵌套或对抗性输入下，补出来的对象可能在语法上合法、语义上却错位。**拿到 `parsed` 后务必按你的 schema 校验字段类型**（参考 persona 的 `saveState` 按声明的类型转换，`packages/plugin-persona/src/index.ts`）。
 - `repairsApplied` 非空意味着模型这次输出不规范。建议像消费者那样落 debug/warn 日志，长期可作为「需要调整 prompt」的信号。
 
 ### 5.3 与 `@aalis/util-text-normalize` 的分工

@@ -171,7 +171,7 @@ export default definePlugin({
 1. 在 `uses required` 声明 `'cron-engine'`，让运行时保证服务就绪后才 `apply`（scheduler / 工作流的 `uses required`）。
 2. 经业务句柄 `cronEngine.use` 调用。句柄是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
 3. 创建前先 `validate` 或捕获 `subscribe` 的抛错——参考实现两个消费方都用 `try/catch` 包住 subscribe 并 `logger.warn`，避免一条坏表达式中断整批注册（scheduler `initJob`、工作流 `triggers.ts`）。
-4. 保存好 `subscribe` 返回的 dispose，在任务删除/停用/插件卸载时调用（scheduler 存 `rt.cronDispose`、工作流存 `cronDisposers` Map）。
+4. 保存好 `subscribe` 返回的 dispose，在任务删除/停用/插件卸载时调用（scheduler 存 `rt.cronDispose`、工作流存 `disposers` Map）。
 5. 可选依赖：若你的插件在没有 cron-engine 时仍能降级运行，则不要放进 `required`，改为运行时先看 `cronEngine.present` 再调用。
 
 `@every Ns` 与 5 字段 cron 都可直接交给 `subscribe`——无需自己预 normalize（scheduler `initJob` 注释）。`interval` 语义统一委托 `@every Ns` 表达式，不必再自行 `setInterval`（工作流 `triggers.ts` 注释）。
