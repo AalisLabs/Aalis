@@ -115,13 +115,8 @@ describe('draw 动画（真浏览器 + 真 ffmpeg）', () => {
       }
 
       const proc = app.bind({ processService }).processService.use;
-      const gif = await framesToGif(
-        proc,
-        files,
-        a.frames.map(f => Buffer.from(f)),
-        opts.fps,
-      );
-      expect(gif.subarray(0, 6).toString('ascii')).toBe('GIF89a');
+      const gif = await framesToGif(proc, files, a.frames, opts.fps);
+      expect(new TextDecoder().decode(gif.subarray(0, 6))).toBe('GIF89a');
       expect(gif.byteLength).toBeGreaterThan(5000);
       expect(existsSync(join(base, 'tmp'))).toBe(true); // 临时目录已清（目录在、内容清）
     } finally {

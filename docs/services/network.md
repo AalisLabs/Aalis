@@ -61,7 +61,7 @@ type NetworkProvider = {
 
 `fetchUntrusted` 的 `init` 正文要可重放（字符串、`ArrayBuffer`、视图、`Blob`、`URLSearchParams`、`FormData`）：307、308 跟随时原样重发。
 
-两道 fetch 都不限正文的体积，下载方用契约包导出的 `readCapped(response, maxBytes)` 读：边读边计，读完交回字节（`Buffer`），没有正文时是零字节；超过上限就断开，交回 `undefined`，断开失败（对方的流已经坏了）也一样；读的途中出错的原样抛出。它不看 `Content-Length` 与状态码：先报超限的不读、错误状态怎么报由下载方定，不读的正文要取消（`response.body?.cancel()`），不让它占着连接。
+两道 fetch 都不限正文的体积，下载方用契约包导出的 `readCapped(response, maxBytes)` 读：边读边计，读完交回字节（`Uint8Array`），没有正文时是零字节；超过上限就断开，交回 `undefined`，断开失败（对方的流已经坏了）也一样；读的途中出错的原样抛出。它不看 `Content-Length` 与状态码：先报超限的不读、错误状态怎么报由下载方定，不读的正文要取消（`response.body?.cancel()`），不让它占着连接。
 
 经代理出口时，代理连不上、断开、对 `CONNECT` 答的不是 200 的，隧道没建成，当场失败、不再连，报错写明出口、目标与原因：`fetchUntrusted` 的就是报错的话，`fetchFixed` 的在 `cause` 里。
 

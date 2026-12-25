@@ -201,9 +201,9 @@ afterEach(async () => {
 });
 
 /** 读完一个流 */
-async function text(stream: NodeJS.ReadableStream): Promise<string> {
+async function text(stream: ReadableStream<Uint8Array>): Promise<string> {
   let out = '';
-  for await (const chunk of stream) out += String(chunk);
+  for await (const chunk of stream) out += Buffer.from(chunk).toString();
   return out;
 }
 
@@ -286,6 +286,7 @@ describe('本机文件视图', () => {
     expect(await files.readFile(join(project, 'a.md'), 'utf8')).toBe('hello');
     expect(stillOpen()).toEqual([]);
     expect(await text(await files.createReadStream(join(project, 'a.md')))).toBe('hello');
+    expect(stillOpen()).toEqual([]);
     expect(await files.mkdir(join(raw, 'u', 'proj', 'd'))).toBe(join(project, 'd'));
     expect(await files.move(join(raw, 'u', 'proj', 'a.md'), join(raw, 'u', 'proj', 'd', 'b.md'))).toEqual({
       from: join(project, 'a.md'),
@@ -299,6 +300,37 @@ describe('本机文件视图', () => {
     });
     expect(await files.delete(join(raw, 'u', 'proj', 'd', 'b.md'))).toBe(join(project, 'd', 'b.md'));
     await expect(files.readFile('a.md')).rejects.toThrow(/绝对路径/);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    '读流是标准流，读到一半取消就关掉文件：本机文件视图、交给检查点的只读者与存储地址都一样',
+    async () => {
+      const files = storage.local!(credentialOf('isolated'));
+      const path = await files.writeFile(join(project, 'big.bin'), new Uint8Array(1024 * 1024));
+      await storage.writeFile('data:/big.bin', new Uint8Array(1024 * 1024));
+      const openFiles = () => readdirSync('/dev/fd').length;
+      const before = openFiles();
+      for (const stream of [
+        await files.createReadStream(path),
+        await readers[0].createReadStream(path),
+        (await storage.createReadStream('data:/big.bin')).stream,
+      ]) {
+        const reader = stream.getReader();
+        const { value } = await reader.read();
+        expect(value).toBeInstanceOf(Uint8Array);
+        expect(value!.byteLength, '一块一块读，不整份读进内存').toBeLessThan(1024 * 1024);
+        await reader.cancel();
+      }
+      await vi.waitFor(() => expect(openFiles()).toBe(before));
+    },
+  );
+
+  it('读到一半读不出：以那个原因失败，文件关掉', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    const stream = await files.createReadStream(await files.writeFile(join(project, 'a.md'), 'hello'));
+    fsCalls.opened.at(-1)!.read = async () => Promise.reject(new Error('EIO'));
+    await expect(text(stream)).rejects.toThrow('EIO');
+    expect(stillOpen()).toEqual([]);
   });
 
   // 命名管道打开时要等写入方，等不到就一直挂着

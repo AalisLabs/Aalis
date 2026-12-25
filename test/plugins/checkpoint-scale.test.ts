@@ -1,9 +1,9 @@
 import { dirname } from 'node:path';
-import { Readable } from 'node:stream';
 import { expect, it } from 'vitest';
 import type { LocalFiles, LocalItem } from '../../packages/api-storage/src/index.js';
 import { type Item, Ledger } from '../../packages/plugin-checkpoint/src/ledger.js';
 import { revert } from '../../packages/plugin-checkpoint/src/revert.js';
+import { webStream } from '../fixtures/web-stream.js';
 
 // ════════════════════════════════════════════════════════════
 // 一轮里动很多样不同的东西：记录、收尾与回滚的耗时随个数线性地涨。磁盘是内存里的一张表，量到的只有记账自己的计算。个数到 8 倍，
@@ -37,7 +37,7 @@ function world(n: number) {
       return { ...same, path, id, isDirectory: !data, size: data?.length ?? 0 } as LocalItem;
     },
     readFile: async (path: string) => disk.get(path)!.data!,
-    createReadStream: async (path: string) => Readable.from([disk.get(path)!.data!]),
+    createReadStream: async (path: string) => webStream([disk.get(path)!.data!]),
     writeFile: async (path: string, data: Buffer) => put(path, data),
     mkdir: async (path: string) => put(path),
     delete: async (path: string) => remove(path),

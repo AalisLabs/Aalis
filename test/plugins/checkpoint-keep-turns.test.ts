@@ -61,6 +61,19 @@ describe('checkpoint 按会话保留的回合数', () => {
   });
 });
 
+it('范围回滚的撤销记录里有删掉的对话：它靠的回合清掉了就一并删掉，还在的留着', async () => {
+  const { svc, disk, files, warns } = makeCheckpointService({ keepTurns: 1 });
+  const uri = (name: string) => `${ROOT}/s/range-undo-${name}.json`;
+  for (const id of ['t1', 't2']) {
+    // 按开始的时刻排新旧：晚一毫秒以上
+    await new Promise(resolve => setTimeout(resolve, 2));
+    disk.set(uri(id), JSON.stringify({ turnIds: [id] }));
+    await svc.runTurn(id, 's', async () => void (await files.writeFile('/w/a.txt', id)));
+  }
+  await vi.waitFor(() => expect([uri('t1'), uri('t2')].map(key => disk.has(key))).toEqual([false, true]));
+  expect(warns).toEqual([]);
+});
+
 describe('检查点的目录正好在回滚、撤销途中要删，或正在删', () => {
   type Service = ReturnType<typeof makeCheckpointService>['svc'];
 

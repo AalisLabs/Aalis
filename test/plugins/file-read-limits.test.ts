@@ -18,6 +18,7 @@ import {
   removeDirs,
   startReach,
 } from '../fixtures/reach-host.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -64,7 +65,7 @@ function oneFile(content: string, grown?: number) {
     createReadStream: async () => {
       const stream = Readable.from(chunks(), { objectMode: false, highWaterMark: CHUNK });
       state.streams.push(stream);
-      return stream;
+      return webStream(stream);
     },
     writeFile: async (path, written) => {
       state.writes.push(String(typeof written === 'function' ? await written(path) : written));
@@ -149,6 +150,9 @@ describe('file_read：整份读只读到 maxReadSize', () => {
     expect(await call('file_read', {})).toMatchObject({
       totalLines: 2,
       content: `1\t${'x'.repeat(LIMIT - 4)}\n2\tend`,
+    });
+    expect(await call('file_read', { encoding: 'base64' })).toMatchObject({
+      content: Buffer.from(`${'x'.repeat(LIMIT - 4)}\nend`).toString('base64'),
     });
   });
 

@@ -111,7 +111,11 @@ async function streamToImplementation(
     };
     const streamId = crypto.randomUUID();
     for (let i = 0; i < total; i++) {
-      const params = { stream_id: streamId, chunk_data: (await chunk(i)).toString('base64'), chunk_index: i };
+      const params = {
+        stream_id: streamId,
+        chunk_data: Buffer.from(await chunk(i)).toString('base64'),
+        chunk_index: i,
+      };
       try {
         await upload.send(i === 0 ? { ...params, ...first } : params);
       } catch (err) {
@@ -168,10 +172,10 @@ export async function downloadForInline(
   }
 }
 
-function fromBytes(kind: MessageAttachment['kind'], buf: Buffer): OneBotFile {
+function fromBytes(kind: MessageAttachment['kind'], bytes: Uint8Array): OneBotFile {
   return {
-    uploadExt: kind === 'file' ? undefined : routeByHead(kind, buf),
-    file: `base64://${buf.toString('base64')}`,
+    uploadExt: kind === 'file' ? undefined : routeByHead(kind, bytes),
+    file: `base64://${Buffer.from(bytes).toString('base64')}`,
   };
 }
 
@@ -217,8 +221,7 @@ async function attachmentToOneBotFile(
         throw new TextError(t('hostPathFailed', { size, error: textOf(err) }));
       }
     }
-    const raw = (await storage.readFile(data)) as Uint8Array;
-    return fromBytes(att.kind, Buffer.from(raw));
+    return fromBytes(att.kind, (await storage.readFile(data)) as Uint8Array);
   }
 
   // file:// 或裸路径：直接交给 daemon 处理（依赖 daemon 与文件系统共享）。上传不收：实现端在容器里时读不到

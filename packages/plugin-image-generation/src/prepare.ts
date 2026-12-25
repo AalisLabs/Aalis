@@ -5,7 +5,6 @@
 // 出去。走 api-process 的 makeTempDir 加 execFile，图经临时文件进出（标准输出按 UTF-8 解码，会把二进制解坏）。
 // ============================================================
 
-import { Buffer } from 'node:buffer';
 import type { SourceImage } from '@aalis/api-media';
 import type { ProcessService } from '@aalis/api-process';
 import type { BoundStorage } from '@aalis/api-storage';
@@ -13,7 +12,7 @@ import { displayedOrientation } from '@aalis/util-file-signature';
 
 /** 重编码好的一张：文件名按次序起，扩展名与内容一致 */
 export interface PreparedImage {
-  body: Buffer<ArrayBuffer>;
+  body: Uint8Array<ArrayBuffer>;
   contentType: string;
   name: string;
 }
@@ -51,7 +50,7 @@ export async function prepareImages(
     for (const [i, image] of images.entries()) {
       const jpeg = image.contentType === 'image/jpeg';
       const name = `${i + 1}.${jpeg ? 'jpg' : 'png'}`;
-      await storage.writeFile(`${tmp.uri}/source`, Buffer.from(image.body));
+      await storage.writeFile(`${tmp.uri}/source`, image.body);
       const filters = `${jpeg ? FIT : TO_PNG},${TURNS[displayedOrientation(image.body) - 1]}`;
       const args = ['-v', 'error', '-y', '-noautorotate', '-i', `${tmp.path}/source`, '-frames:v', '1'];
       args.push('-vf', filters, ...(jpeg ? ['-q:v', '3'] : []), '-update', '1', `${tmp.path}/${name}`);
@@ -64,7 +63,7 @@ export async function prepareImages(
         }
         throw new Error(`第 ${i + 1} 张转不了（${(err as Error).message}）`, { cause: err });
       }
-      const body = Buffer.from((await storage.readFile(`${tmp.uri}/${name}`)) as Uint8Array);
+      const body = (await storage.readFile(`${tmp.uri}/${name}`)) as Uint8Array<ArrayBuffer>;
       prepared.push({ body, contentType: jpeg ? 'image/jpeg' : 'image/png', name });
     }
     return prepared;

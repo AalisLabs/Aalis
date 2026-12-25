@@ -169,7 +169,9 @@ describe('回滚结果里的原因按全局层的语言', () => {
     ]).toEqual(reasonsIn(paths.workspace)[language]);
     const manifests = await store.list('data:/checkpoints');
     const [sessionDir] = manifests.entries.map(e => e.name);
-    const manifest = JSON.parse(String(await store.readFile(`data:/checkpoints/${sessionDir}/zz-turn/manifest.json`)));
+    const manifest = JSON.parse(
+      String(await store.readFile(`data:/checkpoints/${sessionDir}/zz-turn/manifest.json`, 'utf-8')),
+    );
     const big = join(paths.workspace, 'big.bin');
     expect(manifest.items.find((item: { at: string }) => item.at === big).skipped).toMatchObject({
       i18n: '@aalis/plugin-checkpoint',

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { type BigIntStats, constants, createReadStream, existsSync, type Stats } from 'node:fs';
+import { type BigIntStats, constants, existsSync, type Stats } from 'node:fs';
 import {
   chmod,
   type FileHandle,
@@ -343,10 +343,10 @@ class ScopedStorageService implements StorageService {
     const fileStat = await this.statFromAbs(abs, relPath);
     if (fileStat.isDirectory) throw new TextError(t('downloadDirectory'));
     this.logger.info(`storage.download ${toUri(this.root.name, relPath)} size=${fileStat.size}`);
-    return { stream: createReadStream(abs), stat: fileStat };
+    return { stream: webStream(await open(abs)), stat: fileStat };
   }
 
-  async writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions): Promise<void> {
+  async writeFile(uri: string, data: string | Uint8Array, options?: StorageWriteOptions): Promise<void> {
     const relPath = this.parseSelfUri(uri);
     this.requireWritable();
     if (!relPath) throw new TextError(t('overwriteRoot'));
@@ -572,7 +572,7 @@ async function removeTree(top: string): Promise<void> {
  */
 async function atomicWrite(
   abs: string,
-  data: string | Buffer | Readable,
+  data: string | Uint8Array | Readable,
   mode: number | undefined,
   { signal, ready }: { signal?: AbortSignal; ready?: (tmp: string) => Promise<void> } = {},
 ): Promise<void> {
@@ -654,6 +654,31 @@ async function openRegular(real: string): Promise<FileHandle> {
     await file.close();
     throw err;
   }
+}
+
+/** 读流一块多少字节：大文件边读边算摘要，64 KiB 比这样慢一成多；再大一倍只再快一成，下载时多占的内存却翻倍 */
+const STREAM_BLOCK_BYTES = 128 * 1024;
+
+/**
+ * 契约收的读流，file 归它管：有人读才读下一块，读完、读出错与取消时都关掉文件。不用 `Readable.toWeb`：读了一块随即取消时，它之后往
+ * 关了的流里放数据，抛出的错没有人接，进程退出
+ */
+function webStream(file: FileHandle): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { bytesRead, buffer } = await file.read(new Uint8Array(STREAM_BLOCK_BYTES)).catch(async err => {
+          await file.close();
+          throw err;
+        });
+        if (bytesRead > 0) return controller.enqueue(buffer.subarray(0, bytesRead));
+        await file.close();
+        controller.close();
+      },
+      cancel: () => file.close(),
+    },
+    { highWaterMark: 0 },
+  );
 }
 
 /** 判过的真实路径的属性，s 是它的信息 */
@@ -840,12 +865,12 @@ class LocalView implements LocalFiles {
   }
 
   async createReadStream(path: string) {
-    return (await openRegular(await this.readable(path))).createReadStream();
+    return webStream(await openRegular(await this.readable(path)));
   }
 
   async writeFile(
     path: string,
-    data: string | Buffer | ((target: string) => Promise<string | Buffer>),
+    data: string | Uint8Array | ((target: string) => Promise<string | Uint8Array>),
     options?: { readonly exclusive?: true; readonly mode?: number },
   ): Promise<string> {
     return inOrder([path], async at => {
@@ -1105,7 +1130,7 @@ class LocalView implements LocalFiles {
   private readerFor(paths: readonly string[]): MutationReader {
     return {
       lstat: path => this.itemOf(path, paths),
-      createReadStream: async path => (await openRegular(await this.readable(path, paths))).createReadStream(),
+      createReadStream: async path => webStream(await openRegular(await this.readable(path, paths))),
     };
   }
 }
@@ -1165,7 +1190,7 @@ class LocalStorage implements StorageService {
   createReadStream(uri: string) {
     return this.route(uri).createReadStream(uri);
   }
-  writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions) {
+  writeFile(uri: string, data: string | Uint8Array, options?: StorageWriteOptions) {
     return this.route(uri).writeFile(uri, data, options);
   }
   mkdir(uri: string) {

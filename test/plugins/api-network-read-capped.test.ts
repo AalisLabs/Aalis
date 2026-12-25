@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import { expect, it } from 'vitest';
 import { readCapped } from '../../packages/api-network/src/index.js';
 
@@ -27,7 +26,7 @@ it('正好等于上限：按先后拼好交回，不断开', async () => {
   const res = answer([new Uint8Array([1, 2]), new Uint8Array([3, 4])], () => {
     cancelled = true;
   });
-  expect(await readCapped(res, 4)).toEqual(Buffer.from([1, 2, 3, 4]));
+  expect(await readCapped(res, 4)).toEqual(new Uint8Array([1, 2, 3, 4]));
   expect(cancelled).toBe(false);
 });
 
@@ -42,7 +41,7 @@ it('多一个字节：断开，交回 undefined', async () => {
 });
 
 it('没有正文：零字节', async () => {
-  expect(await readCapped(new Response(null, { status: 204 }), 4)).toEqual(Buffer.alloc(0));
+  expect(await readCapped(new Response(null, { status: 204 }), 4)).toEqual(new Uint8Array(0));
 });
 
 it('读到一半对方断开：抛出断开的原因，不把读到的一截当成全部', async () => {

@@ -1,4 +1,3 @@
-import { addAbortSignal } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { authority } from '@aalis/api-authority';
@@ -117,7 +116,7 @@ type Extraction = { text: string } | { unreadable: string };
  */
 type Content = { extraction: Extraction } | { parse(signal: AbortSignal | undefined): Promise<Extraction> };
 
-type FileBytes = { bytes: Buffer } | { tooLarge: number | undefined };
+type FileBytes = { bytes: Uint8Array } | { tooLarge: number | undefined };
 /** 取附件字节的结果：字节，超过大小上限（知道多大时带上），或读不出的原因 */
 type Source = FileBytes | { unreadable: string };
 
@@ -313,7 +312,8 @@ async function run(caps: Caps): Promise<void> {
     signal.throwIfAborted();
     const bytes = await readLocalFileWithin(
       {
-        createReadStream: async path => addAbortSignal(signal, (await storage.createReadStream(path)).stream),
+        createReadStream: async path =>
+          (await storage.createReadStream(path)).stream.pipeThrough(new TransformStream(), { signal }),
       },
       uri,
       maxFileSize,
@@ -365,7 +365,7 @@ async function run(caps: Caps): Promise<void> {
    * 按内容判格式，只读字节（文件头与 UTF-8 校验）：PDF、DOCX 给解析的做法，旧版 Office 文档与不是 UTF-8 文本的写明读不出的
    * 原因，其余是正文。只认 UTF-8：GBK 等编码的文本判成读不出，不硬解出乱码
    */
-  function detectFormat(data: Buffer): Content {
+  function detectFormat(data: Uint8Array): Content {
     const doc = detectDocumentFormat(data);
     if (doc === 'PDF') return { parse: signal => extractPdf(data, signal) };
     if (doc === 'DOCX') return { parse: signal => extractDocx(data, signal) };
@@ -413,7 +413,7 @@ async function run(caps: Caps): Promise<void> {
   async function parseInChild<T extends { text: string }>(
     format: 'PDF' | 'DOCX',
     child: { script: string; args: string[]; heapMb: number; timeoutMs: number; maxBuffer: number },
-    input: Buffer,
+    input: Uint8Array,
     signal: AbortSignal | undefined,
   ): Promise<T | { unreadable: string }> {
     const proc = caps.processService;
@@ -461,7 +461,7 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /** 在子进程里取 PDF 的文字（见 pdf-child）：取出的文字超过读取上限时子进程停下，交回 tooLarge */
-  async function extractPdf(buffer: Buffer, signal: AbortSignal | undefined): Promise<Extraction> {
+  async function extractPdf(buffer: Uint8Array, signal: AbortSignal | undefined): Promise<Extraction> {
     const out = await parseInChild<Extract<PdfText, { text: string }>>(
       'PDF',
       {
@@ -490,7 +490,7 @@ async function run(caps: Caps): Promise<void> {
    * 在子进程里取 DOCX 的正文与要识别的内嵌图片（见 docx-child）：解压后超过读取上限的不交给 mammoth，交回 tooLarge。图片在
    * 宿主里经 media 服务识别，描述接在正文后面；两样都没有的读不出。识图随 signal 中止时抛中止原因，不按解析失败报
    */
-  async function extractDocx(buffer: Buffer, signal: AbortSignal | undefined): Promise<Extraction> {
+  async function extractDocx(buffer: Uint8Array, signal: AbortSignal | undefined): Promise<Extraction> {
     const maxImages = recognizeDocImages && media.present ? maxDocImages : 0;
     const out = await parseInChild<Extract<DocxContent, { text: string }>>(
       'DOCX',

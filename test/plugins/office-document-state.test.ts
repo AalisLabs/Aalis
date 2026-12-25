@@ -1,4 +1,3 @@
-import { Readable } from 'node:stream';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
@@ -12,6 +11,7 @@ import { png, sizedPng } from '../fixtures/file-heads.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { callWithin, toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { readZipBuffers, readZipEntries } from '../fixtures/zip-entries.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -40,7 +40,7 @@ async function start(
     },
     storage: {
       local: () => ({
-        createReadStream: async () => Readable.from([await readImage()]),
+        createReadStream: async () => webStream([await readImage()]),
         writeFile: async (path: string, data: Buffer) => {
           await beforeWrite();
           saved = data;

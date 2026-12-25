@@ -18,7 +18,7 @@
     "noEmit": true,
     "rootDir": ".",
     // DOM/jsx：test/webui-client 测的是 webui-client 的 React 组件
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": { "@aalis/*": ["packages/*/src/index.ts"] }

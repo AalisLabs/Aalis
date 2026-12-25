@@ -767,7 +767,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const view = await openLocal(callCtx, [{ effect: 'read', path }]);
       const yaml = await readLocalFileWithin(view, path, cfg.maxFileBytes);
       if (typeof yaml === 'number') throw tooLarge(FILE, yaml);
-      const text = yaml.toString();
+      const text = Buffer.from(yaml).toString();
       const current = parseTool(text);
       if (isRecord(current) && current.name !== entry.name) throw new Error('工具定义已变化，请重新查看');
       return JSON.stringify({ name: entry.name, path: folder, files: await listFiles(folder), yaml: text });

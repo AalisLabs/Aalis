@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CheckpointChange } from '../../packages/api-checkpoint/src/index.js';
 import { CREDENTIAL, makeCheckpointService, CHECKPOINT_ROOT as ROOT } from '../fixtures/checkpoint-disk.js';
@@ -24,6 +23,8 @@ function gate() {
   });
   return { passed, open };
 }
+
+const bytes = (text: string) => new TextEncoder().encode(text);
 
 const shape = (changes: CheckpointChange[]) =>
   changes.map(({ path, action, toPath }) => ({ path, action, ...(toPath === undefined ? {} : { toPath }) }));
@@ -65,10 +66,10 @@ describe('checkpoint 的改动清单', () => {
       { path: '/w/c.txt', action: 'rename', toPath: '/w/d.txt' },
     ]);
     expect(await Promise.all(changes.map(change => change.original()))).toEqual([
-      Buffer.from('a0'),
+      bytes('a0'),
       null,
-      Buffer.from('b0'),
-      Buffer.from('c0'),
+      bytes('b0'),
+      bytes('c0'),
     ]);
     expect(await svc.changes('s0')).toEqual([]);
   });
@@ -85,7 +86,7 @@ describe('checkpoint 的改动清单', () => {
       await files.writeFile('/w/a.txt', 'a1');
     });
     const [change] = await svc.changes('s1');
-    expect(await change.original()).toEqual(Buffer.from('a2'));
+    expect(await change.original()).toEqual(bytes('a2'));
   });
 
   it('没留备份的（改动前读不出）original 为 undefined；备份读不出时抛出', async () => {
@@ -125,7 +126,7 @@ describe('checkpoint 的改动清单', () => {
       await files.writeFile('/w/a.txt', 'a1');
       const changes = await svc.changes('s1');
       expect(shape(changes)).toEqual([{ path: '/w/a.txt', action: 'write' }]);
-      expect(await changes[0].original()).toEqual(Buffer.from('a0'));
+      expect(await changes[0].original()).toEqual(bytes('a0'));
     });
     await writing.passed;
     expect(shape(await svc.changes('s1')), '清单还在落盘').toEqual([{ path: '/w/a.txt', action: 'write' }]);
@@ -149,12 +150,12 @@ describe('checkpoint 的改动清单', () => {
       await wrote.passed;
       await svc.runTurn('t2', 's1', () => files.writeFile('/w/b.txt', 'b1'));
       const { readFile } = storage;
-      storage.readFile = async (uri: string) => {
+      storage.readFile = async (uri, encoding) => {
         if (uri.endsWith('/t2/manifest.json')) {
           reading.open();
           await held.passed;
         }
-        return readFile(uri);
+        return readFile(uri, encoding);
       };
       const listed = read === 'changes' ? svc.changes('s1') : svc.history();
       await reading.passed;
@@ -172,11 +173,11 @@ describe('checkpoint 的改动清单', () => {
     const [reading, held] = [gate(), gate()];
     await svc.runTurn('t1', 's1', async () => {
       await files.writeFile('/w/a.txt', 'a1');
-      storage.readFile = async (uri: string) => {
+      storage.readFile = async (uri, encoding) => {
         storage.readFile = readFile;
         reading.open();
         await held.passed;
-        return readFile(uri);
+        return readFile(uri, encoding);
       };
       listed = svc.history();
       await reading.passed;
@@ -196,6 +197,6 @@ describe('checkpoint 的改动清单', () => {
     expect(disk.get('/w/a.txt')).toBe('a0');
     const changes = await svc.changes('s1');
     expect(shape(changes)).toEqual([{ path: '/w/a.txt', action: 'write' }]);
-    expect(await changes[0].original()).toEqual(Buffer.from('a0'));
+    expect(await changes[0].original()).toEqual(bytes('a0'));
   });
 });

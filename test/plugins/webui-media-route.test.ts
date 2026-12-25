@@ -13,6 +13,7 @@ import { registerMediaRoutes } from '../../packages/plugin-webui-server/src/rout
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { freePort, webuiCookie } from '../helpers/net.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -188,7 +189,7 @@ describe('WebUI 媒体路由的读流', () => {
       { get: (path: string, ...handlers: never[]) => void routes.set(path, handlers[handlers.length - 1]) } as never,
       {
         readFileRange: async () => PNG,
-        createReadStream: async () => ({ stream, stat: { size: 1024 * 1024 } }),
+        createReadStream: async () => ({ stream: webStream(stream), stat: { size: 1024 * 1024 } }),
       } as never,
       { warn: (msg: string) => void warns.push(msg) } as never,
     );

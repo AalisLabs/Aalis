@@ -594,7 +594,7 @@ export function registerPptTools(
 
       sessions.addImage(docId, 'pptx', buffer.length);
       slide.addImage({
-        data: `${format.mime};base64,${buffer.toString('base64')}`,
+        data: `${format.mime};base64,${Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString('base64')}`,
         ...bounds,
       });
 

@@ -113,7 +113,7 @@ describe('tool-system：storage、process 晚于本插件上线', () => {
       local: () => ({
         ...fakeStorage(1).local(),
         writeFile: async (path: string, data: Buffer) => {
-          written.set(path, data.toString('utf-8'));
+          written.set(path, Buffer.from(data).toString());
           return path;
         },
       }),

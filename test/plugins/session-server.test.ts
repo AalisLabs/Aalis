@@ -158,7 +158,7 @@ async function setup({
   host.provide.use(memory, mem as never);
   const disk = memoryStorage(files, home);
   const readFile = disk.readFile.bind(disk);
-  disk.readFile = (async (uri: string, encoding?: BufferEncoding) => {
+  disk.readFile = (async (uri: string, encoding?: 'utf-8' | 'utf8') => {
     if (unreadable.includes(uri)) throw Object.assign(new Error(`EACCES: ${uri}`), { code: 'EACCES' });
     return readFile(uri, encoding);
   }) as typeof disk.readFile;

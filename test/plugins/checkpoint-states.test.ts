@@ -78,12 +78,12 @@ function world(...specs: Array<Partial<CheckpointState> & { id: string }>) {
   function stopMidway(then = () => {}) {
     const stopped: typeof handles = [];
     const { readFile } = env.storage;
-    env.storage.readFile = async uri => {
+    env.storage.readFile = async (uri, encoding) => {
       if (uri.endsWith('/states.json')) {
         stopped.push(...handles.splice(0));
         then();
       }
-      return readFile(uri);
+      return readFile(uri, encoding);
     };
     return () => void handles.push(...stopped);
   }

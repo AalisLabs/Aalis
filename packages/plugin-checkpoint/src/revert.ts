@@ -312,7 +312,7 @@ export async function revert(
     const now = await look(view, path);
     if (now && late(path, now)) return false;
     const like = now && kindOf(now) === 'file' && now.mode === mode && now.size === content.length;
-    const same = like && content.equals((await view.readFile(path)) as Buffer);
+    const same = like && content.equals((await view.readFile(path)) as Uint8Array);
     if (!same) {
       touch(path);
       await view.writeFile(path, content, { mode });

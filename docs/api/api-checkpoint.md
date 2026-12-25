@@ -119,7 +119,7 @@ interface CheckpointChange {
   /** rename 的目标路径；别的动作没有 */
   toPath?: string;
   /** 改动前的内容：null 是改动前不存在，undefined 是没留备份（超过大小上限、读不出、是目录或链接）；备份读不出时抛出 */
-  original(): Promise<Buffer | null | undefined>;
+  original(): Promise<Uint8Array | null | undefined>;
 }
 ```
 

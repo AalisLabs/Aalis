@@ -1,6 +1,5 @@
 // 看图与转写共用附件判据和本机读判定。更新图片描述只改调用所在会话的历史。
 
-import { addAbortSignal } from 'node:stream';
 import type { Events } from '@aalis/api-events';
 import { attachmentArg, attachmentRef, type DescribeImageOptions, takeAttachments } from '@aalis/api-media';
 import { type MemoryService, replaceLiteral } from '@aalis/api-memory';
@@ -97,7 +96,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     signal.throwIfAborted();
     const createReadStream = async (target: string) => {
       const opened = await files.createReadStream(target);
-      return addAbortSignal(signal, 'stream' in opened ? opened.stream : opened);
+      return ('stream' in opened ? opened.stream : opened).pipeThrough(new TransformStream(), { signal });
     };
     const bytes =
       size > MAX_TRANSCRIBE_BYTES ? size : await readLocalFileWithin({ createReadStream }, path, MAX_TRANSCRIBE_BYTES);

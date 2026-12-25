@@ -40,7 +40,7 @@
 - **基础设施插件**（提供上述服务的实现，或本身就是宿主服务，例如 HTTP 入站）通常需要直接使用对应的 `node:*`，这是它们的本职。每个例外在 `biome.json` 的 `overrides` 例外清单中显式列出，**并在本文件登记原因**——新增例外时建议同步更新两处，方便审阅者理解。
 
 - 插件与宿主**几乎总是可以直接用**的 `node:*` 模块（详见 § 1.5 边界说明）：
-  - `node:buffer` —— Web 标准 `Uint8Array` 不能完全覆盖二进制 API（`Buffer.from(x,'base64')` / `Buffer.concat` / `Buffer.toString('hex')` 一行即可），且 `StorageService.writeFile` 签名 `string | Buffer` 等 API 直接要求 Buffer。
+  - `node:buffer` —— Web 标准 `Uint8Array` 不能完全覆盖二进制 API（`Buffer.from(x,'base64')` / `Buffer.concat` / `Buffer.toString('hex')` 一行即可）。
   - `node:path` —— 纯函数路径运算（join/resolve/dirname/extname/posix），无 I/O，无 Web 等价替代。
   - `node:url` —— `fileURLToPath` / `pathToFileURL` 推荐使用；`URL` 本身建议用全局 `URL`，避免 `import { URL } from 'node:url'` 这种冗余写法。
 
@@ -50,7 +50,6 @@
 ## 1.5 Buffer / URL / Crypto 边界
 
 - **Buffer**：新代码默认用 `Uint8Array`；插件与宿主在以下场景显式 `import { Buffer } from 'node:buffer'` 更合适：
-  - 调用 `StorageService.writeFile` 等强制要求 Buffer 签名的 API；
   - 需要 `base64` / `hex` 编解码一行完成（`Buffer.from(s,'base64')` / `.toString('base64')`）；
   - 需要 `Buffer.concat([...])` 拼接多个二进制片段。
 - **URL**：`new URL(...)` 直接用全局；只有把 `file://` URI 换成本地路径或反向操作时才 `import { fileURLToPath, pathToFileURL } from 'node:url'`。
@@ -104,7 +103,7 @@
 
 ### 基础设施（服务实现）
 
-- **`plugin-storage-local`** — `node:fs`（`createReadStream` / `existsSync` / `statSync` / `watch`）+ `node:fs/promises`（CRUD）+ `node:crypto`（`randomBytes`）
+- **`plugin-storage-local`** — `node:fs`（`existsSync` / `statSync` / `watch`）+ `node:fs/promises`（CRUD）+ `node:crypto`（`randomBytes`）
   本地文件系统后端，实现 `StorageService` 接口。其它插件落盘走 `caps.storage.use` 即可，无需绕过它。`randomBytes` 为原子写的临时文件名生成随机段，避免同进程同一毫秒并发写同一路径时临时文件重名。
 
 - **`plugin-process-local`** — `node:child_process`（`spawn`）+ `node:fs/promises`（`readFile`）

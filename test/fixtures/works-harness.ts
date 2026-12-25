@@ -24,6 +24,7 @@ import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { type FakePages, startFakePages } from './fake-pages.js';
 import { type MemoryFiles, memoryStorage } from './memory-files.js';
 import { type PageHost, pageHost } from './page-host.js';
+import { webStream } from './web-stream.js';
 
 // ════════════════════════════════════════════════════════════
 // 起作品站与发布审核两个插件：作品站连本机的 Pages 替身，网络服务直接用 fetch；工具表记下登记，处理函数直接调，approveFor
@@ -54,7 +55,7 @@ function fsView(listed: string[]): Pick<LocalFiles, 'list' | 'stat' | 'createRea
       return { ...entry(realpathSync(path), ''), birthtime: '', mode: 0 };
     },
     async createReadStream(path) {
-      return createReadStream(realpathSync(path));
+      return webStream(createReadStream(realpathSync(path)));
     },
   };
 }

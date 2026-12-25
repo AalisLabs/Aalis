@@ -7,7 +7,6 @@
 // 调色板，paletteuse 带抖动回贴——文字清晰、体积小（调研实测 2s@20fps≈133KB）。
 // ============================================================
 
-import type { Buffer } from 'node:buffer';
 import type { ProcessService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
 
@@ -46,10 +45,10 @@ export function ffmpegEncodeArgs(fps: number, framePattern: string, palettePath:
 export async function framesToGif(
   proc: ProcessService,
   storage: StorageService,
-  frames: Buffer[],
+  frames: Uint8Array[],
   fps: number,
   signal?: AbortSignal,
-): Promise<Buffer<ArrayBuffer>> {
+): Promise<Uint8Array> {
   if (frames.length === 0) throw new Error('无帧可编码');
   const tmp = await proc.makeTempDir('draw-gif');
   try {
@@ -61,9 +60,7 @@ export async function framesToGif(
     const outPath = `${tmp.path}/out.gif`;
     await proc.execFile('ffmpeg', ffmpegPaletteArgs(fps, framePattern, palettePath), { signal });
     await proc.execFile('ffmpeg', ffmpegEncodeArgs(fps, framePattern, palettePath, outPath), { signal });
-    const raw = (await storage.readFile(`${tmp.uri}/out.gif`)) as Uint8Array;
-    const { Buffer: NodeBuffer } = await import('node:buffer');
-    return NodeBuffer.from(raw);
+    return (await storage.readFile(`${tmp.uri}/out.gif`)) as Uint8Array;
   } finally {
     await tmp.cleanup();
   }

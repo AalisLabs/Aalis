@@ -11,6 +11,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { fixedRef, recognitionCaps, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 每例的内容各不相同：转写按内容缓存，缓存是模块级的 */
@@ -52,7 +53,7 @@ function setup(mode: 'enabled' | 'passthrough' | 'disabled' | 'absent' | 'model'
     video: { mode: 'disabled' },
   } as MediaConfigResolved);
   const stat = vi.fn(async (_path: string) => ({ size: MP3.length }));
-  const open = vi.fn(async (path: string) => Readable.from([path === VIDEO ? MP4 : MP3]));
+  const open = vi.fn(async (path: string) => webStream([path === VIDEO ? MP4 : MP3]));
   const tempFiles = new Map<string, Buffer>();
   const readFile = vi.fn(async (uri: string) => tempFiles.get(uri));
   const writeFile = vi.fn(async (uri: string, bytes: Buffer) => {
@@ -192,7 +193,7 @@ describe('按需转写音频和视频', () => {
       return TEXT;
     });
     expect(await call({ audio: `[视频 | ref:${VIDEO}]`, language: 'ja' })).toEqual(RESULT);
-    expect(ffmpegInputs).toEqual([MP4]);
+    expect(ffmpegInputs).toEqual([new Uint8Array(MP4)]);
     expect(execFile).toHaveBeenCalledWith('ffmpeg', expect.arrayContaining(['-i', '-vn']), expect.anything());
     expect(cleanup).toHaveBeenCalledTimes(2);
     expect(remaining).toEqual([]);
@@ -264,7 +265,7 @@ describe('按需转写音频和视频', () => {
     const { call, open, hear } = setup();
     const chunks = Array(101).fill(Buffer.alloc(1024 * 1024));
     const stream = Readable.from(chunks);
-    open.mockResolvedValueOnce(stream);
+    open.mockResolvedValueOnce(webStream(stream));
     expect(await call({ audio: AUDIO })).toEqual({ error: expect.stringMatching(/105906176.*100 MiB/) });
     expect(stream.destroyed).toBe(true);
     expect(hear).not.toHaveBeenCalled();
@@ -313,7 +314,7 @@ describe('按需转写音频和视频', () => {
 
   it('扩展名是音频，文件头不支持时拒绝', async () => {
     const { call, open, hear } = setup();
-    open.mockResolvedValueOnce(Readable.from([Buffer.from('文本')]));
+    open.mockResolvedValueOnce(webStream([Buffer.from('文本')]));
     expect(await call({ audio: AUDIO })).toEqual({ error: '目标不是音频或视频（文件内容不是受支持的格式）' });
     expect(hear).not.toHaveBeenCalled();
   });
@@ -379,16 +380,15 @@ describe('转写失败与中止', () => {
     const { call, open, hear } = setup();
     const ac = new AbortController();
     const reason = new Error('停止读取');
+    // 自己不会读完：关掉它的只有中止
     const stream = new Readable({
-      autoDestroy: false,
       read() {
         ac.abort(reason);
-        this.push(null);
       },
     });
-    open.mockResolvedValueOnce(stream);
+    open.mockResolvedValueOnce(webStream(stream));
     await expect(call({ audio: AUDIO }, ac.signal)).rejects.toBe(reason);
-    expect(stream.closed).toBe(true);
+    await vi.waitFor(() => expect(stream.closed).toBe(true));
     expect(hear).not.toHaveBeenCalled();
   });
 

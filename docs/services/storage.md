@@ -19,10 +19,10 @@
 export interface StorageService {
   list(uri: string): Promise<StorageListResult>;
   stat(uri: string): Promise<StorageStat>;
-  readFile(uri: string, encoding?: BufferEncoding): Promise<string | Buffer>;
-  readFileRange?(uri: string, start: number, end: number): Promise<Buffer>;
+  readFile(uri: string, encoding?: 'utf-8' | 'utf8'): Promise<string | Uint8Array>;
+  readFileRange?(uri: string, start: number, end: number): Promise<Uint8Array>;
   createReadStream(uri: string): Promise<StorageReadStreamResult>;
-  writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions): Promise<void>;
+  writeFile(uri: string, data: string | Uint8Array, options?: StorageWriteOptions): Promise<void>;
   mkdir(uri: string): Promise<string>;
   delete(uri: string): Promise<void>;
   resolveLocalPath?(uri: string, access?: 'read' | 'write'): Promise<string>;
@@ -161,13 +161,13 @@ class MyStorage implements StorageService {
   async stat(_uri: string): Promise<StorageStat> {
     throw new Error('todo');
   }
-  async readFile(_uri: string, _enc?: BufferEncoding): Promise<string | Buffer> {
+  async readFile(_uri: string, _enc?: 'utf-8' | 'utf8'): Promise<string | Uint8Array> {
     throw new Error('todo');
   }
   async createReadStream(_uri: string): Promise<StorageReadStreamResult> {
     throw new Error('todo');
   }
-  async writeFile(_uri: string, _data: string | Buffer): Promise<void> {}
+  async writeFile(_uri: string, _data: string | Uint8Array): Promise<void> {}
   async mkdir(_uri: string): Promise<string> {
     throw new Error('todo');
   }
@@ -182,6 +182,8 @@ export default definePlugin({
   },
 });
 ```
+
+> 读流交标准的 `ReadableStream`：有人读才向后端要下一块，读完、出错与取消时放开后端的连接或文件。手上是 Node 读流时别用 `Readable.toWeb` 换（Node 24.21.0 上实测）：读了一块随即取消时，它之后抛出没有人接的错，进程退出。
 
 > provider 内部务必自己做 `..` 穿越 / symlink 越界校验——契约对 URI 只规定文法，不保证安全。
 

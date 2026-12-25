@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pipeToResponse } from '../../packages/plugin-webui-server/src/routes/pipe-to-response.js';
+import { webStream } from '../fixtures/web-stream.js';
 
 // ════════════════════════════════════════════════════════════
 // 下载与媒体路由此前是裸 `stream.pipe(res)`：读流出错时没有监听的 'error' 让进程退出；客户端中断下载（取消/关标签页/
@@ -35,7 +36,7 @@ describe('pipeToResponse', () => {
       },
     });
     const url = await listen(res =>
-      pipeToResponse(stream, res, { warn: (msg: string) => void warns.push(msg) } as never, '下载 zz-label'),
+      pipeToResponse(webStream(stream), res, { warn: (msg: string) => void warns.push(msg) } as never, '下载 zz-label'),
     );
     await new Promise<void>((resolve, reject) => {
       const req = request(url, res => {

@@ -3246,7 +3246,7 @@ function runAdapter(caps: Caps): void {
       logger.use.debug(`OneBot 出站附件缓存异常 [${att.kind}]: ${err}`);
     }
     if (typeof source === 'string') return att;
-    return { ...att, ref, data: `data:application/octet-stream;base64,${source.toString('base64')}` };
+    return { ...att, ref, data: `data:application/octet-stream;base64,${Buffer.from(source).toString('base64')}` };
   }
 
   /**

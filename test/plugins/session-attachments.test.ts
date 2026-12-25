@@ -122,7 +122,7 @@ function metaReads(files: MemoryFiles, before: (uri: string) => Promise<void>) {
   const stats = { reads: 0, inFlight: 0, peak: 0 };
   const storage = {
     ...base,
-    readFile: async (uri: string, encoding?: BufferEncoding) => {
+    readFile: async (uri: string, encoding?: 'utf-8' | 'utf8') => {
       if (!uri.endsWith('.json')) return base.readFile(uri, encoding);
       stats.reads++;
       stats.peak = Math.max(stats.peak, ++stats.inFlight);

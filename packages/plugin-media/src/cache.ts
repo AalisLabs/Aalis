@@ -13,7 +13,6 @@
 
 // biome-ignore lint/style/noRestrictedImports: 媒体服务的 lookupDescription 是同步的，哈希要当场算，Web Crypto 只有异步接口
 import { createHash, type Hash } from 'node:crypto';
-import { addAbortSignal } from 'node:stream';
 import { contentHashOf, inlineBase64, sessionAttachmentsUri } from '@aalis/api-media';
 import { isStorageNotFound, isStorageUri, isWebUrl } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
@@ -138,7 +137,7 @@ export class DescriptionCache {
     try {
       const { stream } = await getMediaRuntime().storage.createReadStream(source);
       const hash = createHash('sha256');
-      for await (const chunk of addAbortSignal(signal, stream)) hash.update(chunk);
+      for await (const chunk of stream.pipeThrough(new TransformStream(), { signal })) hash.update(chunk);
       return { data: source, hash: short(hash) };
     } catch (err) {
       signal.throwIfAborted();

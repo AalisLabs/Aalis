@@ -274,7 +274,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       };
       // 先写元信息：写不下时附件不落下（没有元信息的附件列不出、保留期删不到）；附件写不下时留下的元信息不算附件
       await store.writeFile(`${uri}.json`, `${JSON.stringify(meta, null, 2)}\n`);
-      await store.writeFile(uri, Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength));
+      await store.writeFile(uri, file.bytes);
       dir.readme ||= '';
       // 说明写不下不拦附件：下一次写进这个目录时再写
       await writeReadme(name, dir, sessionId).catch(err => logger.warn(`会话附件的说明没能写下 (${name}):`, err));

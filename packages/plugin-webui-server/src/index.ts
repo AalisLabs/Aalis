@@ -394,7 +394,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   let tokenPersisted = false;
   if (tokenMode === 'persist') {
     const existing = await storage.readFile(tokenFileUri, 'utf-8').then(
-      raw => (typeof raw === 'string' ? raw : raw.toString('utf-8')).trim(),
+      raw => String(raw).trim(),
       () => '', // 不存在或读不了
     );
     if (existing) {

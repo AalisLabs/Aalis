@@ -21,6 +21,7 @@ import { sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -104,7 +105,10 @@ it('存储文件在 stat 后增长，不能把超过 1 MiB 的内容存为附件
   const data = 'data:/input.txt';
   await store.writeFile(data, 'A');
   const stream = Readable.from([Buffer.alloc(1024 * 1024), Buffer.from('A'), Buffer.from('B')], { highWaterMark: 0 });
-  store.createReadStream = async uri => ({ stat: { ...(await store.stat(uri)), size: 1024 * 1024 + 2 }, stream });
+  store.createReadStream = async uri => ({
+    stat: { ...(await store.stat(uri)), size: 1024 * 1024 + 2 },
+    stream: webStream(stream),
+  });
   const message = {
     sessionId,
     platform: 'test',
@@ -143,7 +147,7 @@ it('本机文件在 stat 后增长，不得拷贝或发送超过 100 MiB 的内�
   );
   store.local = (() => ({
     stat: async () => ({ size: 1 }),
-    createReadStream: async () => stream,
+    createReadStream: async () => webStream(stream),
   })) as never;
   const sent = await handlers.get('send_attachment')!({ kind: 'file', path: 'sample.bin' }, toolContext({ sessionId }));
   expect(JSON.parse(sent).error).toContain('100 MiB');
@@ -157,7 +161,7 @@ it('本机文件读完前取消，既不复制也不发送', async () => {
   store.local = (() => ({
     stat: async () => ({ size: 1 }),
     createReadStream: async () =>
-      Readable.from(
+      webStream(
         (function* () {
           yield Buffer.from('x');
           stop.abort();
@@ -203,6 +207,22 @@ it('本机文件已知超限时不打开读流', async () => {
   const out = await handlers.get('send_attachment')!({ kind: 'file', path: 'sample.txt' }, toolContext({ sessionId }));
   expect(JSON.parse(out).error).toContain('100 MiB');
   expect(createReadStream).not.toHaveBeenCalled();
+});
+it('读附件读到一半时取消：关掉读流，以取消的原因失败', async () => {
+  const { store, handlers, add } = await setup();
+  const ref = await add(10);
+  const stop = new AbortController();
+  // 自己不会读完：不理会取消就一直等着
+  const stream = new Readable({
+    read() {
+      stop.abort(new Error('停止读取'));
+    },
+  });
+  store.createReadStream = async uri => ({ stat: await store.stat(uri), stream: webStream(stream) });
+  await expect(
+    handlers.get('read_uploaded_file')!({ ref }, toolContext({ sessionId, signal: stop.signal })),
+  ).rejects.toThrow('停止读取');
+  await vi.waitFor(() => expect(stream.closed).toBe(true));
 });
 it('读附件时在大小预检期间取消，不打开读流', async () => {
   const { store, handlers, add } = await setup();

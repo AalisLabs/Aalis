@@ -1,4 +1,3 @@
-import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { LocalEntry, LocalFiles, LocalStat } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
@@ -6,6 +5,7 @@ import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/f
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
@@ -65,7 +65,7 @@ describe('file_search 理会停下', () => {
         opened.push(path);
         // 扫第一个文件时停下
         ac.abort(new Error('zz-停下'));
-        return Readable.from(['zz-line\n']);
+        return webStream([Buffer.from('zz-line\n')]);
       },
     });
 
@@ -87,15 +87,14 @@ describe('file_search 理会停下', () => {
         list: at => later([entry(at, 'a.txt', false)]),
         // 读到第 3 行时停下，之后还有 1000 行
         createReadStream: async () =>
-          Readable.from(
+          webStream(
             (function* () {
               for (let line = 1; line <= 1003; line++) {
                 read = line;
                 if (line === 3) ac.abort(new Error('zz-停下'));
-                yield `zz-${line}\n`;
+                yield Buffer.from(`zz-${line}\n`);
               }
             })(),
-            { highWaterMark: 1 },
           ),
       },
     );

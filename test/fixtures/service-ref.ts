@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { Readable } from 'node:stream';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
 
 import type { Events } from '../../packages/api-events/src/index.js';
@@ -13,6 +12,7 @@ import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/sr
 import type { MediaConfigResolved, MediaServiceCaps, VisionSettings } from '../../packages/plugin-media/src/service.js';
 import { detectMediaFormat } from '../../packages/util-file-signature/src/index.js';
 import { memoryStorage } from './memory-files.js';
+import { webStream } from './web-stream.js';
 
 /** 缺席的业务句柄：访问成员即抛错，与真实句柄选不到提供者时一样（then 不转发，可以 await） */
 function absent<P>(): P {
@@ -162,7 +162,7 @@ export function pngMediaRuntime(written: string[] = []): string[] {
     proc: {} as never,
     storage: {
       readFile,
-      createReadStream: async (uri: string) => ({ stream: Readable.from([await readFile(uri)]) }),
+      createReadStream: async (uri: string) => ({ stream: webStream([await readFile(uri)]) }),
       writeFile: async (uri: string) => void written.push(uri),
     } as never,
     network: {} as never,

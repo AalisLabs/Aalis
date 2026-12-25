@@ -13,6 +13,7 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -117,7 +118,7 @@ describe('office loadImage：远程图片下载', () => {
     };
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
     const r = await loadImage(netOnly, watched, `${base}/ok.png`, CTX);
-    expect(r.buffer.equals(PNG)).toBe(true);
+    expect(PNG.equals(r.buffer)).toBe(true);
     expect(r.format.format).toBe('PNG');
     expect(signal, '下载未带 AbortSignal，慢速对端会让整轮工具调用一直阻塞').toBeInstanceOf(AbortSignal);
     const i = timeoutSpy.mock.results.findIndex(res => res.value === signal);
@@ -127,7 +128,7 @@ describe('office loadImage：远程图片下载', () => {
 
   it('协议名大写的网址同样按网址下载（协议名不分大小写），不当成相对路径去读存储', async () => {
     const r = await loadImage(netOnly, network, `${base.replace('http://', 'HTTP://')}/ok.png`, CTX);
-    expect(r.buffer.equals(PNG)).toBe(true);
+    expect(PNG.equals(r.buffer)).toBe(true);
   });
 
   it('非 2xx 响应先取消响应体再报错，不占着连接', async () => {
@@ -152,7 +153,7 @@ function localWith(files: Record<string, Buffer>) {
       reads.push(path);
       const data = files[path];
       if (!data) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
-      return Readable.from([data]);
+      return webStream([data]);
     },
   });
   return { local, reads };
@@ -168,7 +169,7 @@ describe('office loadImage：本机来源限量读', () => {
         return Buffer.from('<1 GiB 的内容>');
       },
       createReadStream: async () =>
-        Readable.from(
+        webStream(
           (function* () {
             for (let i = 0; i < 1024; i++) {
               served += MIB;

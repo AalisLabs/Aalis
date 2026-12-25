@@ -1,10 +1,10 @@
-import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { LocalFiles, LocalStat } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
+import { webStream } from '../fixtures/web-stream.js';
 
 // ════════════════════════════════════════════════════════════
 // file_edit / file_read 的两类静默改坏与死胡同：
@@ -34,7 +34,7 @@ function memoryFiles(files: Record<string, string>): Partial<LocalFiles> {
       files[path] = String(typeof data === 'function' ? await data(path) : data);
       return path;
     },
-    createReadStream: async path => Readable.from([Buffer.from(content(path), 'utf-8')]),
+    createReadStream: async path => webStream([Buffer.from(content(path), 'utf-8')]),
   };
 }
 

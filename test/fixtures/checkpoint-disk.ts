@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
-import { Readable } from 'node:stream';
 import { expect } from 'vitest';
 import type { CheckpointState } from '../../packages/api-checkpoint/src/index.js';
 import type { ContributionHandle } from '../../packages/api-contributions/src/index.js';
@@ -8,6 +7,7 @@ import type { ReachCredential } from '../../packages/api-reach/src/index.js';
 import type { LocalItem, MutationRecorder } from '../../packages/api-storage/src/index.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
 import { readEntriesOf } from './memory-entries.js';
+import { webStream } from './web-stream.js';
 
 /** checkpoint 自己的备份与清单所在的存储地址 */
 export const CHECKPOINT_ROOT = 'ws:/checkpoints';
@@ -42,11 +42,12 @@ export function makeCheckpointService({
   const opened: ReachCredential[] = [];
   let svc: CheckpointServiceImpl;
 
-  const read = async (key: string) => {
+  // 不给编码时交回纯 Uint8Array（存储契约只承诺它），不交 Buffer
+  const read = async (key: string, encoding?: 'utf-8' | 'utf8') => {
     if (unreadable.has(key)) throw new Error('EACCES: permission denied');
     const cur = disk.get(key);
     if (cur === undefined) throw Object.assign(new Error(`ENOENT: ${key}`), { code: 'ENOENT' });
-    return Buffer.from(cur);
+    return encoding ? cur : new Uint8Array(Buffer.from(cur));
   };
   /** 删目录连同其下全部文件（GC 删回合与会话目录、视图删目录） */
   const remove = (key: string) => {
@@ -116,7 +117,7 @@ export function makeCheckpointService({
     /** 内存磁盘没有空目录：文件的上级随它有、随它没 */
     mkdir: async (path: string) => path,
     readFile: read,
-    createReadStream: async (path: string) => Readable.from([await read(path)]),
+    createReadStream: async (path: string) => webStream([await read(path)]),
     delete: async (path: string) => {
       await recorded(path, 'delete', () => remove(path));
     },

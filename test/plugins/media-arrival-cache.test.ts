@@ -18,6 +18,7 @@ import {
   visionLLM,
   visionMediaCaps,
 } from '../fixtures/service-ref.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -228,7 +229,7 @@ describe('存储地址里的视频算摘要', () => {
     const bytes = fresh('video');
     // 替身的读流从 readFile 取字节：换成自己的，好分清是谁读的
     streamed.mockImplementation(
-      async () => ({ stream: Readable.from([bytes.subarray(0, 9), bytes.subarray(9)]) }) as never,
+      async () => ({ stream: webStream([bytes.subarray(0, 9), bytes.subarray(9)]) }) as never,
     );
     await receive(svc, 'video', uri);
     await receive(svc, 'video', inline('video', bytes));
@@ -241,7 +242,7 @@ describe('存储地址里的视频算摘要', () => {
     const { svc, calls, stop } = service({ config: { ...base, recognitionTimeoutMs: how === '停用' ? 60_000 : 30 } });
     const stream = new Readable({ read() {} });
     stream.push('开头');
-    getMediaRuntime().storage.createReadStream = async () => ({ stream }) as never;
+    getMediaRuntime().storage.createReadStream = async () => ({ stream: webStream(stream) }) as never;
     const receiving = receive(svc, 'video', 'workspace:/slow.mp4');
     if (how === '停用') {
       await vi.waitFor(() => expect(stream.readableFlowing).not.toBeNull());

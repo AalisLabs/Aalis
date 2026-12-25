@@ -859,7 +859,7 @@ describe('按需取回 QQ 附件', () => {
     expect(actions.find(a => a.action === 'get_record')?.params).toEqual({ file: 'v.amr', out_format: 'mp3' });
     expect(fetchUntrusted.mock.calls.map(([, source]) => source)).toEqual([url]);
     expect(audio).toMatchObject({ kind: 'audio', name: 'v.amr' });
-    expect(await store.readFile(audio.ref)).toEqual(Buffer.alloc(300, 1));
+    expect(await store.readFile(audio.ref)).toEqual(new Uint8Array(300).fill(1));
   });
 
   it.each([
@@ -873,7 +873,7 @@ describe('按需取回 QQ 附件', () => {
     });
     const call = await recorder();
     const audio = JSON.parse(await call(tool, args));
-    expect(await store.readFile(audio.ref)).toEqual(Buffer.alloc(300, 1));
+    expect(await store.readFile(audio.ref)).toEqual(new Uint8Array(300).fill(1));
     expect(fetchUntrusted.mock.calls.map(([, source]) => source)).toEqual(downloads);
   });
 

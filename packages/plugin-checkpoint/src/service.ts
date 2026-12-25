@@ -454,7 +454,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     const { path, size, mtime } = there;
     // 移走的没有备份也回得去：原路移回。记下此刻的大小与修改时间，这一轮结束时据此看它移走之后改过没有
     const without = (skipped: TextRef): Partial<Item> => (op === 'rename' ? { size, mtime } : { skipped });
-    let data: Buffer | number;
+    let data: Uint8Array | number;
     try {
       data = await this.load(files, there);
     } catch (err) {
@@ -469,13 +469,13 @@ export class CheckpointServiceImpl implements CheckpointService {
    * there 这个文件此刻的内容，经存储给的只读者读。超过上限的不读内容，交回大小；判过大小之后文件变大的，读到超过上限就停下，同样交回
    * 大小
    */
-  private async load(files: MutationReader, { path, size }: LocalItem): Promise<Buffer | number> {
+  private async load(files: MutationReader, { path, size }: LocalItem): Promise<Uint8Array | number> {
     const max = this.cfg.maxFileSize;
     return size > max ? size : readLocalFileWithin(files, path, max);
   }
 
   /** data 存成 rec 的一份备份，交回文件名；存不下的抛错，要备份的那次改动不做。存储给的原因里有备份在数据目录里的位置，只写进日志 */
-  private async store(rec: Recording, data: Buffer): Promise<string> {
+  private async store(rec: Recording, data: Uint8Array): Promise<string> {
     const blob = `${rec.blobIndex++}.bin`;
     await this.storage.writeFile(joinUri(rec.dir, `blobs/${blob}`), data).catch(err => {
       this.logger.warn(`checkpoint 备份没存下: ${(err as Error).message}`);
@@ -582,7 +582,7 @@ export class CheckpointServiceImpl implements CheckpointService {
         const original = async () => {
           if (created) return null;
           if (blob === undefined) return undefined;
-          return Buffer.from((await this.storage.readFile(joinUri(turnDir, `blobs/${blob}`))) as Uint8Array);
+          return (await this.storage.readFile(joinUri(turnDir, `blobs/${blob}`))) as Uint8Array;
         };
         changes.set(key, { path, action, ...(toPath === undefined ? {} : { toPath }), original });
       }
@@ -628,7 +628,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   /** 一份旧版本的内容；清理掉了的、读不出的抛错 */
   async read({ record, saved }: Backup): Promise<Buffer> {
     try {
-      return (await this.storage.readFile(joinUri(record.dir, `blobs/${saved.blob}`))) as Buffer;
+      return Buffer.from((await this.storage.readFile(joinUri(record.dir, `blobs/${saved.blob}`))) as Uint8Array);
     } catch (err) {
       if (isStorageNotFound(err)) throw new Error(NO_VERSION);
       throw new Error(this.logged('这一份旧版本的备份读不出', err));
@@ -704,7 +704,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       assertListed(known, version);
       const data = await this.read(version);
       const now = await look(view, at);
-      same = now?.mode === mode && now.size === data.length && data.equals((await view.readFile(at)) as Buffer);
+      same = now?.mode === mode && now.size === data.length && data.equals((await view.readFile(at)) as Uint8Array);
       if (same) throw new Error('现在就是这一份');
       changed = await isChanged(view, at, now, known.after);
       return data;
@@ -867,7 +867,7 @@ export class CheckpointServiceImpl implements CheckpointService {
               states?: Array<{ key: string; value?: unknown }>;
             }
           | undefined = await this.storage
-          .readFile(uri)
+          .readFile(uri, 'utf-8')
           .then(text => JSON.parse(String(text)))
           .catch(() => undefined);
         const turns = await this.manifests(sessionId);
@@ -1376,7 +1376,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       );
       for (const entry of entries.filter(isRangeUndo)) {
         try {
-          const record = JSON.parse(String(await this.storage.readFile(entry.uri))) as { turnIds?: string[] };
+          const record = JSON.parse(String(await this.storage.readFile(entry.uri, 'utf-8'))) as { turnIds?: string[] };
           if (record.turnIds?.every(id => remaining.has(encodeSegment(id)))) continue;
           await this.storage.delete(entry.uri);
         } catch (err) {

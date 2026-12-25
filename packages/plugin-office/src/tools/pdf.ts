@@ -236,7 +236,7 @@ export function registerPdfTools(
       using session = sessions.beginSave(docId, 'pdf');
       const state = session.doc as PdfState;
       const pdfBytes = await state.pdfDoc.save();
-      const path = await write(Buffer.from(pdfBytes));
+      const path = await write(pdfBytes);
       sessions.remove(docId);
       return JSON.stringify({
         success: true,
@@ -316,7 +316,7 @@ export function registerPdfTools(
           throw new Error(`退出码 ${result.code ?? result.signal}：${result.stderr.trim() || result.stdout.trim()}`);
         }
         const bytes = await files.readFile(join(staging, pdfName(inputLocal)));
-        if (!Buffer.isBuffer(bytes) || detectDocumentFormat(bytes.subarray(0, 5)) !== 'PDF')
+        if (typeof bytes === 'string' || detectDocumentFormat(bytes.subarray(0, 5)) !== 'PDF')
           throw new Error('未生成 PDF');
         ctx.signal?.throwIfAborted();
         const pdf = await files.writeFile(join(outDirLocal, targetName), bytes);

@@ -42,7 +42,7 @@ interface TakeDeps extends LocalDeps {
 async function readOriginal(files: LocalFiles, path: string, maxWriteSize: number): Promise<Buffer | undefined> {
   const { size } = await files.stat(path);
   const data = size > maxWriteSize ? size : await readLocalFileWithin(files, path, maxWriteSize);
-  return typeof data === 'number' ? undefined : data;
+  return typeof data === 'number' ? undefined : Buffer.from(data);
 }
 
 function jsonError(err: unknown): string {
@@ -208,7 +208,7 @@ function resolveLineRange(
  * `crlfDelay: Infinity` 同义——按一个换行处理。
  */
 async function* iterLines(
-  stream: NodeJS.ReadableStream,
+  stream: ReadableStream<Uint8Array>,
   maxLineBytes: number,
 ): AsyncGenerator<{ text: string; cut: boolean }> {
   const cap = Math.max(1, maxLineBytes);
@@ -223,7 +223,7 @@ async function* iterLines(
   };
 
   for await (const chunk of stream) {
-    let buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+    let buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     while (buf.length > 0) {
       const nl = buf.indexOf(0x0a);
       if (nl === -1) {
@@ -556,12 +556,12 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             path: info.path,
             encoding: 'base64',
             size: info.size,
-            content: data.toString('base64'),
+            content: Buffer.from(data).toString('base64'),
           });
         }
 
         // 与 readLineRange（iterLines）同口径：\n / \r\n 都算换行、行内容不带 \r，结尾换行不算多一行
-        const lines = data.toString('utf-8').split(/\r?\n/);
+        const lines = Buffer.from(data).toString('utf-8').split(/\r?\n/);
         if (lines[lines.length - 1] === '') lines.pop();
         return JSON.stringify({
           path: info.path,

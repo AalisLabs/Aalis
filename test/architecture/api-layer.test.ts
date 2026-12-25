@@ -21,7 +21,6 @@ const MISNAMED = ['util-chromium', 'util-content-dirs', 'util-net-address'];
 
 /** 还没去掉的 Node 用法：包 → 名字 → 处数，只减不增。只出现在声明文件里的，名字前面写声明文件名 */
 const DEBTS: Record<string, Record<string, number>> = {
-  'api-checkpoint': { Buffer: 1 },
   'api-network': {
     '"http".Agent': 2,
     '"http".IncomingMessage': 3,
@@ -30,9 +29,7 @@ const DEBTS: Record<string, Record<string, number>> = {
     '"node:buffer"': 1,
     '"node:http"': 1,
     '"node:stream"': 1,
-    Buffer: 5,
-    'BufferConstructor.alloc': 1,
-    'BufferConstructor.concat': 1,
+    Buffer: 2,
     'Stream.Duplex': 2,
   },
   'api-process': { '"node:stream"': 1, NodeJS: 2, 'NodeJS.Signals': 2, 'Stream.Readable': 3 },
@@ -41,13 +38,6 @@ const DEBTS: Record<string, Record<string, number>> = {
     'NodeJS.Process.platform': 2,
     'Stream.Readable.on': 1,
     process: 2,
-  },
-  'api-storage': {
-    '"node:stream"': 1,
-    Buffer: 11,
-    'BufferConstructor.concat': 1,
-    BufferEncoding: 2,
-    'Stream.Readable': 3,
   },
 };
 

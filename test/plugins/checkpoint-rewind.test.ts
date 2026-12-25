@@ -836,12 +836,12 @@ describe('checkpoint 撤销回滚', () => {
     const read = storage.readFile;
     const reading = deferred();
     const proceed = deferred();
-    storage.readFile = async (uri: string) => {
+    storage.readFile = async (uri, encoding) => {
       if (uri.endsWith('/blobs/0.bin')) {
         reading.resolve();
         await proceed.promise;
       }
-      return read(uri);
+      return read(uri, encoding);
     };
 
     const first = svc.rollback('s', 't1', 'code', CREDENTIAL);

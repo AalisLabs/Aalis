@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import type { LocalItem } from '../../packages/api-storage/src/index.js';
 import { t } from '../../packages/plugin-checkpoint/src/texts.js';
 import { blobOf, CREDENTIAL, makeCheckpointService } from '../fixtures/checkpoint-disk.js';
+import { webStream } from '../fixtures/web-stream.js';
 
 // 写前快照读原文件只读到 maxFileSize：判过大小之后文件变大的（同一轮里并行的命令一直在写），读到超过上限就停下，照「过大」只记为
 // 跳过，不把整份读进内存
@@ -52,7 +53,7 @@ it('判过大小之后原文件变大：读到超过 maxFileSize 就停下、关
     createReadStream: async () => {
       const stream = Readable.from(chunks(), { objectMode: false, highWaterMark: CHUNK });
       streams.push(stream);
-      return stream;
+      return webStream(stream);
     },
   };
 

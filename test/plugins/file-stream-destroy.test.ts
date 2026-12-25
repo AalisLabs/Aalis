@@ -9,6 +9,7 @@ import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
+import { webStream } from '../fixtures/web-stream.js';
 
 // file_search 与按行范围的 file_read 读到末尾、提前停下或中途抛错时，读流都关掉：按行切分的生成器用 for await 读，读完、
 // 提前退出与抛错时 for await 都关掉读流。file_search 按批匹配，一批到行数上限或够上扫描预算就交给匹配，停下之后不再往下读。
@@ -28,7 +29,7 @@ beforeEach(() => {
     createReadStream: async path => {
       const stream = createReadStream(path, { highWaterMark: 64 });
       opened.push(stream);
-      return stream;
+      return webStream(stream);
     },
   };
   const tools: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};

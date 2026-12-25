@@ -170,7 +170,7 @@ function memStorage(
     async readFileRange(uri: string, start: number, end: number) {
       reads.ranges++;
       if (reads.delayMs) await new Promise(r => setTimeout(r, reads.delayMs));
-      const range = get(uri).subarray(start, end);
+      const range = new Uint8Array(get(uri).subarray(start, end));
       reads.largest = Math.max(reads.largest, range.byteLength);
       return range;
     },
@@ -653,6 +653,15 @@ describe('onebot 出站：文件附件', () => {
     expect(decode(byType('record')).equals(WAV)).toBe(true);
     expect(String(byType('video')).startsWith('base64://')).toBe(true);
     expect(decode(byType('video')).equals(MP4)).toBe(true);
+  });
+
+  it('网址的图下载到了、存不下（超过缓存上限）：照样发，用下载到的字节', async () => {
+    const t = await boot({ config: { attachmentCache: { maxBytes: 8 } } });
+    await t.send({ sessionId: GROUP, content: '', attachments: [{ kind: 'image', data: `${httpBase}/ok.png` }] });
+    await t.flush();
+    const [segment] = t.sent()[0].params.message as Array<{ type: string; data: { file: string } }>;
+    expect(segment.type).toBe('image');
+    expect(decode(segment.data.file).equals(PNG)).toBe(true);
   });
 
   it('附件的消息段各自单独成一条发出：语音与视频不同条', async () => {

@@ -8,6 +8,7 @@ import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerFileTake, registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
+import { webStream } from '../fixtures/web-stream.js';
 
 // ════════════════════════════════════════════════════════════
 // file_* 三处「成功回执下的破坏」：
@@ -49,7 +50,7 @@ function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound
     // 读内容都走这个口子（file_read、file_search 与 file_edit、file_append 读原文），「存在但读不出来」在这里抛
     createReadStream: async path => {
       readable(path);
-      return createReadStream(path);
+      return webStream(createReadStream(path));
     },
     // 照本机文件视图的约定先目录后文件、各按名字排：目录搜索的遍历次序与续搜的断点按它
     list: async path => {

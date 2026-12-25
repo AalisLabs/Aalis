@@ -336,11 +336,10 @@ function registerDraw(caps: Caps): void {
         const request = renderRequest(plan, cfg.scale, cssPixelBudget, callCtx.signal, images);
         const r = await renderer.renderPng(request);
         const unused = checkImages(request, r.requested);
-        const png = Buffer.from(r.png);
-        const { width, height } = cssSize(png, cfg.scale);
+        const { width, height } = cssSize(r.png, cfg.scale);
         const warnings = [...clipWarnings({ width, height }, r, cfg.maxWidth), ...unused];
 
-        const uri = await land(callCtx.sessionId, png, 'draw');
+        const uri = await land(callCtx.sessionId, r.png, 'draw');
         logger.info(`draw_image 渲染完成 mode=${plan.mode} ${width}x${height}@${cfg.scale}x → ${uri}`);
         return JSON.stringify({
           ref: uri,
@@ -416,7 +415,7 @@ function registerDraw(caps: Caps): void {
           maxFrames: cfg.animMaxFrames,
         });
         const unused = checkImages(request, r.requested);
-        const frames = r.frames.map(f => Buffer.from(f));
+        const { frames } = r;
         const { width, height } = cssSize(frames[0], 1);
 
         const gif = await framesToGif(proc, storage, frames, fps, callCtx.signal);

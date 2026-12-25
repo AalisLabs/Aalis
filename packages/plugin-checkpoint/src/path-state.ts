@@ -48,7 +48,7 @@ export const isSame = (was: LocalItem | undefined, now: LocalItem | undefined): 
 
 async function sha256(files: MutationReader, path: string): Promise<string> {
   const hash = createHash('sha256');
-  for await (const chunk of await files.createReadStream(path)) hash.update(chunk as Uint8Array);
+  for await (const chunk of await files.createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
 }
 

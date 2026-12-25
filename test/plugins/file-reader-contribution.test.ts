@@ -106,7 +106,7 @@ async function setup(
   const files = memoryStorage(new Map());
   const store = {
     ...files,
-    readFile: (async (uri: string, encoding?: BufferEncoding) => {
+    readFile: (async (uri: string, encoding?: 'utf-8' | 'utf8') => {
       reads.push(uri);
       return encoding ? files.readFile(uri, encoding) : files.readFile(uri);
     }) as typeof files.readFile,
@@ -1637,7 +1637,7 @@ describe('plugin-file-reader: 读与删按附件地址', () => {
       expect(other.content).toContain('文件不存在或已被删除');
       const notFile = await toolService.execute('delete_uploaded_file', { ref: image }, toolRequest({ sessionId: A }));
       expect(toolFailed(notFile.content)).toBe(true);
-      expect(String(await fx.store.readFile(image, 'base64'))).toBe(PNG_HEAD.toString('base64'));
+      expect(await fx.store.readFile(image)).toEqual(new Uint8Array(PNG_HEAD));
       const stillThere = await toolService.execute('read_uploaded_file', { ref }, toolRequest({ sessionId: A }));
       expect(stillThere.content).toContain('TOP-SECRET-BODY');
 

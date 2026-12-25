@@ -35,7 +35,7 @@ type StorageRoot = (typeof STORAGE_ROOTS)[number];
 interface StorageEntry { name; path; uri; isDirectory; size; mtime; ext; }
 interface StorageStat  { ...StorageEntry; birthtime; }
 interface StorageListResult { path: string; entries: StorageEntry[]; }
-interface StorageReadStreamResult { stream: Readable; stat: StorageStat; }
+interface StorageReadStreamResult { stream: ReadableStream<Uint8Array>; stat: StorageStat; }
 interface StorageWatchEvent { uri: string; path: string; } // 创建、修改与删除都报这一种
 type StorageWatchListener = (event: StorageWatchEvent) => void;
 type StorageUnwatch = () => void;
@@ -47,10 +47,10 @@ type StorageUnwatch = () => void;
 interface StorageService {
   list(uri: string): Promise<StorageListResult>;
   stat(uri: string): Promise<StorageStat>;
-  readFile(uri: string, encoding?: BufferEncoding): Promise<string | Buffer>;
-  readFileRange?(uri: string, start: number, end: number): Promise<Buffer>;
+  readFile(uri: string, encoding?: 'utf-8' | 'utf8'): Promise<string | Uint8Array>;
+  readFileRange?(uri: string, start: number, end: number): Promise<Uint8Array>;
   createReadStream(uri: string): Promise<StorageReadStreamResult>;
-  writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions): Promise<void>;
+  writeFile(uri: string, data: string | Uint8Array, options?: StorageWriteOptions): Promise<void>;
   mkdir(uri: string): Promise<string>;
   delete(uri: string): Promise<void>;
   resolveLocalPath?(uri: string, access?: 'read' | 'write'): Promise<string>;
@@ -58,6 +58,8 @@ interface StorageService {
   local?(credential: ReachCredential, record?: MutationRecorder): LocalFiles; // 见下文「本机文件视图」
 }
 ```
+
+`readFile` 给了 `encoding` 时交回文字，不给时交回字节。字节都是 `Uint8Array`，读流是标准的 `ReadableStream`，提前停下（`for await` 里 `break`、`cancel()`）就关掉文件。插件要用 `Buffer` 的方法时自己包一层 `Buffer.from(bytes)`：直接对字节 `toString()`、`String()` 得到的是一串数字。
 
 目标不存在时，`readFile` 等按路径定位的方法抛出带 `code: 'ENOENT'` 的错误，其它失败不用这个 code；消费方用 `isStorageNotFound(err)` 区分「不存在」与「读不出」。`writeFile` 的 `options.secret` 表示内容是凭据（登录口令一类），只给运行 Aalis 的系统用户读写：参考实现以 0600 建文件，覆写已有文件时一并收紧，内容从不以更宽的权限落盘；做不到的提供者应拒写，不得照常写成别人读得到的文件。`readFileRange` 按字节区间 `[start, end)` 读取，供大文件窗口化访问；提供者未实现时业务层的 `readFileRange` 抛错，调用方回退 `readFile`。`watch` 监听文件或目录（目录递归）的变化，返回取消函数；事件可能经过去抖，远程或虚拟根可能不支持。它认的是地址，不是当时在那里的那一个：监听的目录、文件被换掉（删了再放、改名换上）时报一次变化，之后照样报换上来的那一个的变化；参考实现在各系统上的做法与例外见 [plugin-storage-local 的「监听」](../plugins/plugin-storage-local.md#监听)。参考实现的监听器随提供者关闭而结束，需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
 
@@ -72,11 +74,11 @@ interface LocalFiles {
   list(path: string): Promise<LocalEntry[]>;
   stat(path: string): Promise<LocalStat>;
   lstat(path: string): Promise<LocalItem>;
-  readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
-  createReadStream(path: string): Promise<Readable>;
+  readFile(path: string, encoding?: 'utf-8' | 'utf8'): Promise<string | Uint8Array>;
+  createReadStream(path: string): Promise<ReadableStream<Uint8Array>>;
   writeFile(
     path: string,
-    data: string | Buffer | ((target: string) => Promise<string | Buffer>),
+    data: string | Uint8Array | ((target: string) => Promise<string | Uint8Array>),
     options?: { exclusive?: true; mode?: number },
   ): Promise<string>;
   move(from: string, to: string, options?: { signal?: AbortSignal }): Promise<{ from: string; to: string }>;
@@ -98,7 +100,7 @@ interface LocalFiles {
 - 同一路径与上下级路径上的写入、移动、删除与建目录，不论从哪个视图来，一件做完再做下一件，别的路径上的并行（目录一次建一处）；同时发起的几件谁先做不定，要分先后的等前一件交回再发起（模型在同一步里叫的几次由工具服务排好先后，见 [api-tools](./api-tools.md#同一步里的先后)）。读原文、改、写回要当一件事做的，`writeFile` 的 `data` 给函数：轮到这次写、判过目标之后才调它取内容，参数是要写的真实路径，在里面按它读原文（按自己手上的写法读，其间路径上的链接换了指向时读到的是别的文件），读到之后到写完，别的改动排在后面；它抛的错原样抛出，什么都不写。它里面不能再经视图改这个路径与它的上下级路径（会等自己）。
 - 写入、移动、删除与新建目录之前交给记录方（`MutationRecorder`）：`local(credential, record)` 给了 `record` 的交给它，没给的交给此刻在场的检查点（[api-checkpoint](./api-checkpoint.md)），检查点不在的不记。路径是真实路径：写入、移动顺带建的上级目录与 `mkdir` 要新建的每一级各交一次（op 为 `mkdir`，从上往下）；每次改动怎样了都报给它、等它完：`done` 做完了，`undone` 没做成、什么都没动，`partial` 没做成、可能已经动了一部分（目录删到一半）；移动时另写了一份换上的文件一并报（`RenewedFile`：原来的编号与换上之后的信息），没移成、放回了原处的也报。原内容与之后的样子由它经存储给的只读者（`MutationReader`）读：读法同这个视图的 `lstat` 与 `createReadStream`，真实路径就是这次要改的路径或在它下面的不按凭据的读许可（批了写、没批读的也备份得上），经链接指到别处的与别的路径照凭据判。存储地址的各方法不交。
 
-`readLocalFileWithin(files, path, limit)` 经本机文件视图读一个文件，最多读进 `limit` 个字节：从同一个读流读，读到超过 `limit` 就停下、关掉读流，交回已读到的字节数（大于 `limit`）；没超过的交回整份内容（`Buffer`）。先按 `stat` 判过大小再读的调用方用它兜住判过之后文件变大的情形。
+`readLocalFileWithin(files, path, limit)` 经本机文件视图读一个文件，最多读进 `limit` 个字节：从同一个读流读，读到超过 `limit` 就停下、关掉读流，交回已读到的字节数（大于 `limit`）；没超过的交回整份内容（`Uint8Array`）。先按 `stat` 判过大小再读的调用方用它兜住判过之后文件变大的情形。
 
 ## 业务层
 

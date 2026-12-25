@@ -7,7 +7,6 @@
 // 按本插件实例的出口连出去。
 // ============================================================
 
-import type { Buffer } from 'node:buffer';
 import { readCapped } from '@aalis/api-network';
 import { getMediaRuntime } from './runtime.js';
 
@@ -23,7 +22,7 @@ const TOO_LARGE = `资源过大，超过网址下载上限 ${DOWNLOAD_LIMIT}`;
  * 按出口策略取网址、带体积上限和超时的 HTTP(S) 下载。
  * 仅支持 http/https；其他 scheme 抛错。
  */
-export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promise<Buffer> {
+export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promise<Uint8Array> {
   const ac = new AbortController();
   const timer = setTimeout(
     () => ac.abort(new Error(`${DEFAULT_TIMEOUT_MS / 1000} 秒内没有下载完`)),

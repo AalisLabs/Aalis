@@ -8,8 +8,8 @@ import { existsSync } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 安装集、入口、链接装进来的包与清单的根取真实路径、从主目录与附加目录往上读 .git、建窗口的文件夹与本会话临时区，这些路径不在存储根里
 import { constants, lstat, mkdir, open, readdir, readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { matchesRule, type ProtectedLists } from '@aalis/api-reach';
-import { readLocalFileWithin } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { diskAnswers } from '@aalis/util-content-dirs';
 
@@ -161,8 +161,8 @@ export async function readRegular(real: string, limit: number): Promise<Buffer |
   const file = await open(noFollow(real), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     if (!(await file.stat()).isFile()) return undefined;
-    const files = { createReadStream: async () => file.createReadStream({ autoClose: false }) };
-    return await readLocalFileWithin(files, real, limit);
+    const bytes = await buffer(file.createReadStream({ autoClose: false, end: limit }));
+    return bytes.length > limit ? bytes.length : bytes;
   } finally {
     await file.close();
   }

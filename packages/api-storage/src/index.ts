@@ -1,6 +1,5 @@
 // ----- 存储服务接口 -----
 
-import type { Readable } from 'node:stream';
 import type { ReachCredential, ReachRequest, ReachService } from '@aalis/api-reach';
 
 /**
@@ -48,7 +47,8 @@ export interface StorageListResult {
 }
 
 export interface StorageReadStreamResult {
-  stream: Readable;
+  /** 读完、出错或取消（`cancel()`）时放开文件；打开了一个字节没读就不要了的，同样要取消 */
+  stream: ReadableStream<Uint8Array>;
   stat: StorageStat;
 }
 
@@ -125,8 +125,9 @@ export interface LocalFiles {
    * 目标不存在时抛带 `code: 'ENOENT'` 的错误（{@link isStorageNotFound} 认）；readFile 与 createReadStream 只读普通文件，目录、
    * 命名管道、设备等抛错（命名管道打开时要等写入方，设备读不到头）
    */
-  readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
-  createReadStream(path: string): Promise<Readable>;
+  readFile(path: string, encoding?: 'utf-8' | 'utf8'): Promise<string | Uint8Array>;
+  /** 归还同 {@link StorageReadStreamResult.stream} */
+  createReadStream(path: string): Promise<ReadableStream<Uint8Array>>;
   /**
    * 自动建上级目录，原子写；交回写入的真实路径。data 给函数时，轮到这次写、判过目标之后才调它取内容，参数是要写的真实路径：读原文、
    * 改、写回要当一件事做的在它里面按这个路径读（按自己手上的写法读，其间路径上的链接换了指向时读到的是别的文件），读到之后到写完，
@@ -135,7 +136,7 @@ export interface LocalFiles {
    */
   writeFile(
     path: string,
-    data: string | Buffer | ((target: string) => Promise<string | Buffer>),
+    data: string | Uint8Array | ((target: string) => Promise<string | Uint8Array>),
     options?: { readonly exclusive?: true; readonly mode?: number },
   ): Promise<string>;
   /**
@@ -200,15 +201,15 @@ export interface StorageService {
    * 按路径定位的方法同理）；其它失败（权限、根不可读等）不得用这个 code。消费方用
    * {@link isStorageNotFound} 区分「不存在」与「读不出」。
    */
-  readFile(uri: string, encoding?: BufferEncoding): Promise<string | Buffer>;
+  readFile(uri: string, encoding?: 'utf-8' | 'utf8'): Promise<string | Uint8Array>;
   /**
    * 可选：按字节区间读取文件（[start, end) 半开区间）。为大文件的窗口化访问
    * （日志尾读等）而设，避免整文件载入内存。提供者未实现时业务层的 readFileRange 抛错——
    * 调用方应 try/catch 回退到 readFile。
    */
-  readFileRange?(uri: string, start: number, end: number): Promise<Buffer>;
+  readFileRange?(uri: string, start: number, end: number): Promise<Uint8Array>;
   createReadStream(uri: string): Promise<StorageReadStreamResult>;
-  writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions): Promise<void>;
+  writeFile(uri: string, data: string | Uint8Array, options?: StorageWriteOptions): Promise<void>;
   /**
    * 创建目录（递归，自动建所有缺失的父目录；已存在则幂等无操作）。约束在存储根内
    * （拒宿主绝对路径 / `..` 逃逸）。返回创建的目录 URI。
@@ -545,14 +546,20 @@ export async function readLocalFileWithin(
   files: Pick<LocalFiles, 'createReadStream'>,
   path: string,
   limit: number,
-): Promise<Buffer | number> {
-  const chunks: Buffer[] = [];
+): Promise<Uint8Array<ArrayBuffer> | number> {
+  const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of await files.createReadStream(path)) {
-    size += (chunk as Buffer).length;
+    size += chunk.byteLength;
     // 提前返回时 for await 关掉读流
     if (size > limit) return size;
-    chunks.push(chunk as Buffer);
+    chunks.push(chunk);
   }
-  return Buffer.concat(chunks);
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return bytes;
 }

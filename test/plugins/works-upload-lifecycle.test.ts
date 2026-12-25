@@ -12,6 +12,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { ownView } from '../fixtures/own-storage.js';
 import { fullCredential } from '../fixtures/reach.js';
+import { webStream } from '../fixtures/web-stream.js';
 import { deferred } from '../helpers/deferred.js';
 import { refused } from '../helpers/refused.js';
 
@@ -50,7 +51,7 @@ async function installReview(local?: LocalFiles, beforeStore: (path: string) => 
   /** 稿子占的文件 */
   const stored: MemoryFiles = new Map();
   const own = ownView(memoryStorage(stored), 'publish-review');
-  const createReadStream = vi.fn(async (): Promise<Iterable<Buffer>> => [Buffer.from('a')]);
+  const createReadStream = vi.fn(async () => webStream([Buffer.from('a')]));
   const url = 'https://example.invalid/';
   let remote: string | undefined;
   const management = {
@@ -116,7 +117,7 @@ async function installReview(local?: LocalFiles, beforeStore: (path: string) => 
           },
         own: {
           ...own,
-          readFile: async (path: string, encoding?: BufferEncoding) =>
+          readFile: async (path: string, encoding?: 'utf-8' | 'utf8') =>
             path.startsWith('uploaders/') ? JSON.stringify(saved.at(-1) ?? {}) : own.readFile(path, encoding),
           delete: async (path: string) => {
             if (path.startsWith('uploaders/')) saved.push(undefined);
@@ -273,7 +274,7 @@ it.each([
   const { call, list, createReadStream, stored } = await installReview();
   const names = ['index.html', 'style.css', 'last.js'].slice(0, sizes.length);
   list.mockResolvedValueOnce(names.map(name => ({ name, path: `/demo/${name}`, size: 1, isDirectory: false })));
-  for (const size of sizes) createReadStream.mockResolvedValueOnce([Buffer.alloc(size)]);
+  for (const size of sizes) createReadStream.mockResolvedValueOnce(webStream([Buffer.alloc(size)]));
   const prepared = call('site_prepare', { name: 'work', path: '/demo' });
   if (fits) expect(JSON.parse(await prepared)).toMatchObject({ files: 2, bytes: LIMITS.bytes });
   else {
@@ -297,7 +298,7 @@ it.each([0, LIMITS.bytes - 1])('从已读取 %i 字节起，文件增长时最�
       yield Buffer.alloc(length);
     }
   }
-  for (const size of sizes) createReadStream.mockResolvedValueOnce(chunks(size));
+  for (const size of sizes) createReadStream.mockResolvedValueOnce(webStream(chunks(size)));
   await expect(prepare()).rejects.toThrow('文件实际合计超过');
   expect(stored.size).toBe(0);
   expect(bytesRead).toBeGreaterThan(LIMITS.bytes);
@@ -656,7 +657,7 @@ it('读文件夹期间目的地身份变化，备好的稿子发不出去，也�
   const { prepare, publish, createReadStream, management } = await installReview();
   createReadStream.mockImplementation(async () => {
     management.identity = 'another';
-    return [Buffer.from('x')];
+    return webStream([Buffer.from('x')]);
   });
   const draft = await prepare();
   await refused(() => publish(draft), '目的地已改变');

@@ -48,7 +48,7 @@ interface DraftFile {
 /** 正在备的一份：备完 commit，备不成 discard */
 export interface DraftBuild {
   /** 写一段字节；同一个路径再写接在后面 */
-  add(path: string, bytes: Buffer): Promise<void>;
+  add(path: string, bytes: Uint8Array): Promise<void>;
   /** 写完了：成为一份稿子，换掉同一批人对同一个目的地备的同名作品 */
   commit(): Promise<Draft>;
   discard(): Promise<void>;
@@ -149,9 +149,9 @@ export function createDraftStore(
     async read(draft: Draft, path: string): Promise<Buffer | undefined> {
       const file = draft.files.find(item => item.path === path);
       if (!file) return undefined;
-      const parts: Buffer[] = [];
+      const parts: Uint8Array[] = [];
       try {
-        for (const part of file.parts) parts.push((await own.readFile(`${dirOf(draft.id)}/${part}`)) as Buffer);
+        for (const part of file.parts) parts.push((await own.readFile(`${dirOf(draft.id)}/${part}`)) as Uint8Array);
       } catch (err) {
         throw isStorageNotFound(err) ? gone(draft.id) : err;
       }

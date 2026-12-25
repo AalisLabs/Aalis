@@ -1,7 +1,7 @@
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import { webStream } from './web-stream.js';
 
 /** 文件表：键是完整 URI；文本以字符串存，二进制以字节存 */
 export type MemoryFiles = Map<string, string | Uint8Array>;
@@ -12,7 +12,7 @@ const sizeOf = (value: string | Uint8Array) =>
 
 /** 内存替身从自己的 readFile 取字节，保留各自的读取记录和时序。 */
 export async function memoryReadStream(this: Pick<StorageService, 'readFile' | 'stat'>, uri: string) {
-  return { stream: Readable.from([await this.readFile(uri)]), stat: await this.stat(uri) };
+  return { stream: webStream([await this.readFile(uri)]), stat: await this.stat(uri) };
 }
 
 /**
@@ -24,13 +24,14 @@ export function memoryStorage(files: MemoryFiles, dataDir?: string): StorageServ
   const under = (uri: string) => `${uri.replace(/\/+$/, '')}/`;
   return {
     createReadStream: memoryReadStream,
-    async readFile(uri: string, encoding?: BufferEncoding) {
+    // 不给编码时交回纯 Uint8Array（契约只承诺它），不交 Buffer：靠 Buffer 方法的消费方在用例里就会坏
+    async readFile(uri: string, encoding?: 'utf-8' | 'utf8') {
       const value = files.get(uri);
       if (value === undefined) throw notFound(uri);
       const bytes = Buffer.from(value);
-      return encoding ? bytes.toString(encoding) : bytes;
+      return encoding ? bytes.toString(encoding) : new Uint8Array(bytes);
     },
-    async writeFile(uri: string, data: string | Buffer) {
+    async writeFile(uri: string, data: string | Uint8Array) {
       files.set(uri, typeof data === 'string' ? data : new Uint8Array(data));
     },
     async stat(uri: string) {

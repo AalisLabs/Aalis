@@ -48,10 +48,10 @@ function localDouble(
     readFile: async (path: string) => {
       const data = outputs.get(path);
       if (!data) throw new Error('未生成文件');
-      return data;
+      return new Uint8Array(data);
     },
-    writeFile: async (path: string, data: Buffer) => {
-      outputs.set(path, data);
+    writeFile: async (path: string, data: Uint8Array) => {
+      outputs.set(path, Buffer.from(data));
       return path;
     },
     delete: async (dir: string) => {

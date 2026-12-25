@@ -196,7 +196,7 @@ export async function materializeBytes(
     const { proc, storage } = getMediaRuntime();
     tmp = await proc.makeTempDir('media-src');
     const uri = `${tmp.uri}/source.bin`;
-    await storage.writeFile(uri, Buffer.from(bytes));
+    await storage.writeFile(uri, bytes);
     return { path: `${tmp.path}/source.bin`, uri, cleanup: tmp.cleanup };
   } catch {
     await tmp?.cleanup();

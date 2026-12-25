@@ -124,7 +124,7 @@ export class RunStore {
 
   /** 初始化时从存储加载历史；文件不存在视为空，其它失败本次运行拒写。 */
   async init(): Promise<void> {
-    let raw: string | Buffer;
+    let raw: string | Uint8Array;
     try {
       raw = await this.storage.readFile(FILE, 'utf-8');
     } catch (err) {

@@ -39,7 +39,7 @@ const MAX_CURRENT_MB = 10;
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** 内容的文字；含 NUL 或不是合法 UTF-8 的没有（按二进制） */
-function decode(data: Buffer): string | undefined {
+function decode(data: Uint8Array): string | undefined {
   if (data.includes(0)) return undefined;
   try {
     return UTF8.decode(data);
@@ -85,7 +85,7 @@ export function createChanges(deps: ChangesDeps): Pick<MethodHandlers, 'changes/
         if (size !== undefined && size > MAX_CURRENT_MB * 1024 * 1024) {
           return unavailable(t('changeFileTooLarge', { max: MAX_CURRENT_MB }));
         }
-        const after = size === undefined ? null : Buffer.from(await files.readFile(path));
+        const after = size === undefined ? null : ((await files.readFile(path)) as Uint8Array);
         const [old, now] = [before && decode(before), after && decode(after)];
         if (old === undefined || now === undefined) return { kind: 'binary' };
         const hunks = fileHunks(old ?? undefined, now ?? undefined);

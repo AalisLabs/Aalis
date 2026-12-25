@@ -36,7 +36,7 @@ export const warnNotStored =
     logger.warn(`OneBot 收到的${ATTACHMENT_LABELS[kind]}没有存下: ${toSource(reason)}`);
 
 /** 读成功响应的正文并限额：Content-Length 先报超过 maxBytes 的不读，没报的边读边计；超限时断开，返回 null */
-export async function readBodyCapped(res: Response, maxBytes: number): Promise<Buffer<ArrayBuffer> | null> {
+export async function readBodyCapped(res: Response, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
   const len = Number(res.headers.get('content-length'));
   if (len > maxBytes) {
     await res.body
@@ -48,7 +48,7 @@ export async function readBodyCapped(res: Response, maxBytes: number): Promise<B
   return (await readCapped(res, maxBytes)) ?? null;
 }
 
-/** 从 URL / data: URI / file:// / storage URI 取到 Buffer。量得出超过 maxBytes 的不读，返回 null；取不到时抛错。 */
+/** 从 URL / data: URI / file:// / storage URI 取到字节。量得出超过 maxBytes 的不读，返回 null；取不到时抛错。 */
 async function loadAttachmentBuffer(
   storage: StorageService,
   proc: ProcessService,
@@ -56,7 +56,7 @@ async function loadAttachmentBuffer(
   source: string,
   maxBytes: number,
   signal: AbortSignal,
-): Promise<Buffer<ArrayBuffer> | null> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   // 存储地址只来自出站附件（本机插件发出的，如 send_attachment）。storage URI 优先：data:/ 也是 storage
   // （根名 data），不能被下面的 data: 分支误当 data-URI。
   if (isStorageUri(source)) {
@@ -64,8 +64,7 @@ async function loadAttachmentBuffer(
     // 判超限——白白承受一次内存峰值，大文件足以压垮进程。
     const st = await storage.stat(source);
     if (st.size > maxBytes) return null;
-    const raw = (await storage.readFile(source)) as Uint8Array;
-    return Buffer.from(raw);
+    return (await storage.readFile(source)) as Uint8Array<ArrayBuffer>;
   }
   if (/^data:/i.test(source)) {
     const payload = inlineBase64(source);
@@ -84,8 +83,7 @@ async function loadAttachmentBuffer(
   // file:// 或绝对路径：get_record 交回的本机路径（适配器自己发起的请求的应答）与插件代码直接发出的出站附件。走
   // process.readExternalFile，不直接依赖 node:fs：这些路径可能不在任何 storage root 下（典型：NapCat 容器挂载的 /tmp），
   // 读外部任意路径是 process 能力，不污染 storage 沙箱语义
-  const raw = await proc.readExternalFile(source, maxBytes);
-  return Buffer.from(raw);
+  return (await proc.readExternalFile(source, maxBytes)) as Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -102,7 +100,7 @@ export async function cacheOneAttachment(
   proc: ProcessService,
   network: Pick<Network, 'fetchUntrusted'>,
   kind: AttachmentInput['kind'],
-  source: string | Buffer<ArrayBuffer>,
+  source: string | Uint8Array<ArrayBuffer>,
   name: string | undefined,
   store: StoreAttachment,
   maxBytes: number,
@@ -114,7 +112,7 @@ export async function cacheOneAttachment(
     failed(reason);
     return null;
   };
-  let buf: Buffer<ArrayBuffer> | null;
+  let buf: Uint8Array<ArrayBuffer> | null;
   try {
     buf =
       typeof source === 'string'
@@ -146,17 +144,17 @@ export async function cacheOneAttachment(
 }
 
 /**
- * 用 ffmpeg 把任意可解码音频 Buffer 转为 16kHz mono PCM WAV。
+ * 用 ffmpeg 把任意可解码的音频转为 16kHz mono PCM WAV。
  * 失败（典型：SILK，ffmpeg 不含 silk 解码器）时把原因交给 fail，返回 null；中止时由 process 服务停掉 ffmpeg，抛中止原因。
  * 输入的临时文件一律叫 in.bin：ffmpeg 按内容探测格式，扩展名不参与。
  */
 async function transcodeAudioBufferToWav(
   proc: ProcessService,
   storage: StorageService,
-  input: Buffer<ArrayBuffer>,
+  input: Uint8Array<ArrayBuffer>,
   signal: AbortSignal,
   fail: (reason: TextRef) => null,
-): Promise<Buffer<ArrayBuffer> | null> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   const tmp = await proc.makeTempDir('onebot-audio');
   try {
     const inUri = `${tmp.uri}/in.bin`;
@@ -169,8 +167,7 @@ async function transcodeAudioBufferToWav(
       ['-i', inPath, '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1', '-y', outPath],
       { timeout: 60_000, signal },
     );
-    const raw = (await storage.readFile(outUri)) as Uint8Array;
-    const out = Buffer.from(raw);
+    const out = (await storage.readFile(outUri)) as Uint8Array<ArrayBuffer>;
     if (out.byteLength < 256) throw new Error('转出来的音频是空的');
     return out;
   } catch (err) {

@@ -134,7 +134,7 @@ export async function requestImage(
     throw lost(err);
   });
   if (!bytes) throw lost(new Error(`应答超过 ${MAX_REPLY_BYTES / MIB} MiB`));
-  const reply = bytes.toString();
+  const reply = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString();
   if (!response.ok) throw refusal(response.status, reply);
 
   let parsed: unknown;

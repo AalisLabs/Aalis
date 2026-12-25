@@ -66,7 +66,7 @@ export async function approveSave(
   ctx: ToolCallContext,
   document: { readonly path: string },
   filename?: string,
-): Promise<(data: Buffer) => Promise<string>> {
+): Promise<(data: Uint8Array) => Promise<string>> {
   const call = await localCall(local, ctx);
   const path = filename === undefined ? document.path : documentPath(call.credential, filename);
   const files = await call.open([{ effect: 'write', path }]);
@@ -90,7 +90,7 @@ export async function loadImage(
   network: Pick<Network, 'fetchUntrusted'>,
   source: string,
   ctx: ToolCallContext,
-): Promise<{ buffer: Buffer; format: MediaFormat }> {
+): Promise<{ buffer: Uint8Array; format: MediaFormat }> {
   const buffer = isWebUrl(source)
     ? await downloadImage(local, network, source, ctx)
     : await readLocal(local, ctx, source);
@@ -109,7 +109,7 @@ async function downloadImage(
   network: Pick<Network, 'fetchUntrusted'>,
   source: string,
   ctx: ToolCallContext,
-): Promise<Buffer> {
+): Promise<Uint8Array> {
   const { signal } = ctx;
   const { credential } = await localCall(local, ctx);
   const verdict = await credential.require([{ effect: 'network' }], judgments => ctx.approveFor(judgments));
@@ -135,7 +135,7 @@ async function downloadImage(
 /** 本机图片与 plugin-image-sender 发本机文件同口径：最多读 100 MiB，超了读到上限就停 */
 const LOCAL_MAX_BYTES = 100 * 1024 * 1024;
 
-async function readLocal(local: OfficeLocal, ctx: ToolCallContext, source: string): Promise<Buffer> {
+async function readLocal(local: OfficeLocal, ctx: ToolCallContext, source: string): Promise<Uint8Array> {
   const call = await localCall(local, ctx);
   const path = call.credential.at(source);
   const bytes = await readLocalFileWithin(await call.open([{ effect: 'read', path }]), path, LOCAL_MAX_BYTES);
