@@ -689,28 +689,13 @@ function RawJson({ raw }: { raw: string }) {
   );
 }
 
+/** 排好缩进；解不开的照原样 */
 function indented(raw: string): string {
   try {
-    JSON.parse(raw);
+    return JSON.stringify(JSON.parse(raw), null, 2);
   } catch {
     return raw;
   }
-  // 只排字符串外的空白，保留数值的原始写法、键的顺序与重复的键。
-  let indent = '';
-  return raw.replace(/"(?:[^"\\]|\\.)*"|\s+|\{\s*\}|\[\s*\]|[{}[\],:]/g, token => {
-    if (token.startsWith('"')) return token;
-    if (token === ':') return ': ';
-    if (token === ',') return `,\n${indent}`;
-    if (token === '{' || token === '[') {
-      indent += '  ';
-      return `${token}\n${indent}`;
-    }
-    if (token === '}' || token === ']') {
-      indent = indent.slice(2);
-      return `\n${indent}${token}`;
-    }
-    return token.replace(/\s/g, '');
-  });
 }
 
 interface ReasoningProps {

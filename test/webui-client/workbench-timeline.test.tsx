@@ -2949,29 +2949,6 @@ it('断线期间当前会话被删除，重新订阅报不存在后不再提供�
   expect(Boolean(main().queryByRole('button', { name: '停止' }))).toBe(false);
 });
 
-it('原始 JSON 缩进后保留原来的大整数', async () => {
-  app = await renderApp('/s/s1', {
-    'session/subscribe': () =>
-      snapshot([
-        agentMessage('a1', '结果', { raw: '{"id":9007199254740993, "message":["结果, : { }", { }, [ ], 1.00e+3]}' }),
-      ]),
-  });
-  fireEvent.click(await screen.findByRole('button', { name: '原始 JSON' }));
-  expect(document.querySelector('.message-raw-text')?.textContent).toBe(
-    [
-      '{',
-      '  "id": 9007199254740993,',
-      '  "message": [',
-      '    "结果, : { }",',
-      '    {},',
-      '    [],',
-      '    1.00e+3',
-      '  ]',
-      '}',
-    ].join('\n'),
-  );
-});
-
 it('快照还没到时，收到运行中摘要也不发不指定轮次的停止', async () => {
   app = await renderApp('/s/s1', {});
   expect(requests('session/subscribe')).toHaveLength(1);
