@@ -258,59 +258,29 @@ describe('取哪几条', () => {
     expect(messages.map(m => m.message_id)).toEqual(Array.from({ length: count }, (_, i) => 26 - count + i));
   });
 
-  it('实现端混进来的别处的消息不给：群号、类型、收件账号、发给她的人或她发给的人写明是别处的', async () => {
+  it('实现端混进来的别处的消息不给：别的群的，私聊里别人发的、她发给别人的；没写群号、收件人的照给', async () => {
     const { look, open } = await start();
     const room = await open('private', PEER);
-    const elsewhere = [
-      post('别的群', { group_id: 20002 }),
+    const direct = [
       post('别人的私聊', { ...inPrivate, sender: { user_id: 30002 } }),
-      post('账号与群号相同的人的私聊', { ...inPrivate, sender: { user_id: GROUP } }),
       post('她在别人私聊里说的', { ...inPrivate, ...mine, target_id: 30002 }),
-      post('她发给自己的', { ...inPrivate, ...mine, target_id: SELF }),
-      post('对方发给另一个机器人账号的', { ...inPrivate, self_id: 10002 }),
-      post('同上，只写了收件人', { ...inPrivate, self_id: undefined, target_id: 10002 }),
-      post('同上，v12 的写法', {
-        ...inPrivate,
-        message_type: undefined,
-        detail_type: 'private',
-        self_id: undefined,
-        self: { user_id: '10002' },
-      }),
-      post('另一个机器人账号在同一个群里收到的', { self_id: 10002 }),
-    ];
-    answer = ({ action }) => (action.endsWith('_msg_history') ? ok({ messages: elsewhere }) : undefined);
-    expect(await look()).toEqual({ count: 0, messages: [] });
-    expect(await look({}, { sessionId: room })).toEqual({ count: 0, messages: [] });
-  });
-
-  it('没写类型的按有没有群号认；写了私聊又带群号的是群里发起的临时会话，照给', async () => {
-    const { look, open } = await start();
-    const room = await open('private', PEER);
-    const messages = [
-      post('群里说的', { message_type: undefined }),
-      post('v12 私聊里说的', { ...inPrivate, message_type: undefined, detail_type: 'private' }),
-      post('临时会话里说的', { message_type: 'private' }),
-      post('私聊里说的', { ...inPrivate, message_type: undefined, target_id: SELF }),
+      post('私聊里说的', { ...inPrivate, target_id: SELF }),
       post('收件人写成了对方自己的', { ...inPrivate, target_id: PEER }),
-      post('几样都写成空的', {
-        sender: { user_id: PEER },
-        message_type: null,
-        group_id: null,
-        self_id: null,
-        target_id: null,
-      }),
+      post('她说的', { ...inPrivate, ...mine, target_id: PEER }),
+      post('没写收件人的', { ...inPrivate, ...mine, target_id: null }),
     ];
-    answer = ({ action }) => (action.endsWith('_msg_history') ? ok({ messages }) : undefined);
+    const inGroup = [post('别的群', { group_id: 20002 }), post('群里说的'), post('没写群号的', { group_id: null })];
+    answer = ({ action }) =>
+      action.endsWith('_msg_history')
+        ? ok({ messages: action === 'get_group_msg_history' ? inGroup : direct })
+        : undefined;
     expect((await look({}, { sessionId: room })).messages.map(m => m.text)).toEqual([
-      'v12 私聊里说的',
-      '临时会话里说的',
       '私聊里说的',
       '收件人写成了对方自己的',
-      '几样都写成空的',
+      '她说的',
+      '没写收件人的',
     ]);
-    const inGroup = (await look()).messages.map(m => m.text);
-    expect(inGroup).toContain('群里说的');
-    expect(inGroup).not.toContain('v12 私聊里说的');
+    expect((await look()).messages.map(m => m.text)).toEqual(['群里说的', '没写群号的']);
   });
 
   it('列表里有不成形的：跳过它，别的照给', async () => {

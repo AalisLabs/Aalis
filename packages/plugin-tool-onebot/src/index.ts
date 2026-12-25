@@ -1642,16 +1642,11 @@ function registerGroupInfoTools(caps: ToolCaps, bundle: OneBotToolBundle): void 
           const sender = (message.sender ?? {}) as Record<string, unknown>;
           return { message, sender, userId: identifier(sender.user_id ?? message.user_id)?.toString() };
         })
-        // 应答里写明在别处的不给：类型不同（没写类型的按有没有群号认；写了私聊又带群号的是临时会话）、别的群、发给别的账号的，私聊里
-        // 发送者不是这两个人的，她发给别人的。没写的留着；收件人有的实现端总写对方，对方发来的写着她或对方都算
+        // 应答里写明在别处的不给：别的群的，私聊里发送者不是这两个人的、她发给别人的。没写的留着
         .filter(({ message, userId }) => {
           const is = (value: unknown, ...ids: string[]) => value == null || ids.includes(String(value));
-          const kind = message.message_type ?? message.detail_type ?? (message.group_id == null ? type : 'group');
-          if (kind !== type) return false;
-          if (!is(message.self_id ?? (message.self as { user_id?: unknown } | undefined)?.user_id, selfId))
-            return false;
           if (type === 'group') return is(message.group_id, targetId);
-          return is(userId, selfId, targetId) && is(message.target_id, targetId, userId === selfId ? targetId : selfId);
+          return is(userId, selfId, targetId) && (userId !== selfId || is(message.target_id, targetId));
         })
         .slice(-limit)
         .map(({ message, sender, userId }) => {
