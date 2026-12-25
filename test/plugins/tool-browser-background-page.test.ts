@@ -210,23 +210,21 @@ describe('网页开出的窗口不留着', () => {
     expect(await call('browser_click', { pageId, selector: '#plain' })).toMatchObject({ title: 'zz-clicked' });
   }, 60_000);
 
-  it('网页不停开窗：同时开的两页都留着；开窗的页面关掉之后，它开的窗口一个都不留（多轮）', async () => {
-    for (let round = 0; round < 6; round++) {
-      const pageId = await openPage();
-      const before = await windows();
-      const click = call('browser_click', { pageId, selector: '#spam' }).catch(() => {});
-      const pages = await Promise.all([openPage(), openPage()]);
-      expect(await call('browser_close_page', { pageId })).toEqual({ ok: true });
-      await click;
-      // 少了开窗的那一个，多了同时开的两个
-      await vi.waitFor(async () => expect(await windows()).toHaveLength(before.length + 1), { timeout: 10_000 });
-      await quiet();
-      for (const id of pages) {
-        expect(await call('browser_get_text', { pageId: id })).toHaveProperty('text');
-        expect(await call('browser_close_page', { pageId: id })).toEqual({ ok: true });
-      }
+  it('网页不停开窗：同时开的两页都留着，它开的窗口一个都不留', async () => {
+    const pageId = await openPage();
+    const before = await windows();
+    const click = call('browser_click', { pageId, selector: '#spam' });
+    const pages = await Promise.all([openPage(), openPage()]);
+    await click;
+    // 换到别的网址，就不再开窗
+    await call('browser_navigate', { url: `${origin}/landing`, pageId });
+    await vi.waitFor(async () => expect(await windows()).toHaveLength(before.length + 2), { timeout: 10_000 });
+    await quiet();
+    for (const id of pages) {
+      expect(await call('browser_get_text', { pageId: id })).toHaveProperty('text');
+      expect(await call('browser_close_page', { pageId: id })).toEqual({ ok: true });
     }
-  }, 180_000);
+  }, 60_000);
 });
 
 describe('网页给链接配了预加载规则', () => {

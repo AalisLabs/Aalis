@@ -52,11 +52,10 @@ interface PageSlot {
   users: number;
 }
 
-/** 正在开的页面；context 与 opened 发出开页命令时才有 */
+/** 正在开的页面；opened 发出开页命令时才有 */
 interface Opening {
   owner: string;
   deleted: boolean;
-  context?: BrowserContext;
   opened?: Promise<Page>;
 }
 
@@ -174,8 +173,6 @@ function runBrowserTools(caps: Caps): void {
    * 见 useOrOpenPage
    */
   const opening = new Set<Opening>();
-  /** 宿主自己开的页面的目标，见 closePopup */
-  const hosted = new WeakSet<Target>();
 
   /**
    * 页面与登录态归打开它的根会话：子会话取根会话，与它共用。会话管理不在、会话不在会话表里（工作流、mcp-server 等）时按调用所在的
@@ -208,21 +205,18 @@ function runBrowserTools(caps: Caps): void {
   }
 
   /**
-   * 会话的上下文里只留宿主开的页面，别的随即关掉：网页自己开出的窗口（window.open、target=_blank，连同这样开出的窗口再开的）不进
-   * 页面表，工具取不到也关不掉，开着会一直留到浏览器关闭。不按开启者认：开它的页面可能已经关掉，这时没有开启者。宿主开的页面在
-   * 开页返回之前就报上来，等这个上下文里在途的开页都落定再认。浏览器自带的那一页在没有 id 的默认上下文里，不动。
+   * 网页自己开出的窗口（window.open、target=_blank，连同这样开出的窗口再开的）随即关掉：它们不进页面表，工具取不到也关不掉，开着会
+   * 一直留到浏览器关闭。它们有开启者，宿主自己开的页面没有。开启者问浏览器：puppeteer 的 opener() 只认得有了网址、还开着的。
    * 不经 target.page() 关：它要等渲染进程作答，而载入提交之前 Chrome 压着发给渲染进程的命令不送，网址不应答时一直等不到
    */
   async function closePopup(target: Target): Promise<void> {
-    const context = target.browserContext();
-    if (target.type() !== 'page' || !context.id) return;
+    if (target.type() !== 'page') return;
     const opener = target.opener()?.url().slice(0, 200) ?? '网页';
-    await Promise.allSettled([...opening].map(pending => pending.context === context && pending.opened));
-    if (hosted.has(target)) return;
     const session = await target.createCDPSession();
-    const { targetInfo } = await session.send('Target.getTargetInfo');
+    const { targetId, openerId } = (await session.send('Target.getTargetInfo')).targetInfo;
+    if (!openerId) return session.detach();
     logger.debug(`关掉 ${opener} 开出的新窗口`);
-    await session.connection()?.send('Target.closeTarget', { targetId: targetInfo.targetId });
+    await session.connection()?.send('Target.closeTarget', { targetId });
   }
 
   function forgetPage(id: string) {
@@ -519,11 +513,7 @@ function runBrowserTools(caps: Caps): void {
       // 每页独占一个窗口：同一窗口里的标签页会互相压到后台，而后台页上的点击等操作会一直阻塞（见 browser_click）
       const context = await abortable(contextOf(b, pending.owner), signal);
       if (pending.deleted) throw new Error('调用所在的会话已删除');
-      const opened = context.newPage({ type: 'window' }).then(page => {
-        hosted.add(page.target());
-        return page;
-      });
-      pending.context = context;
+      const opened = context.newPage({ type: 'window' });
       pending.opened = opened;
       // 开页排在同一上下文里在做的截图后面：停下时不再等，页面开好后关掉、不登记
       let page: Page | undefined;

@@ -49,7 +49,6 @@ const isolated = (evaluate: (...args: never[]) => Promise<unknown>, element?: ob
 });
 const page = () => ({
   setDefaultTimeout() {},
-  target: () => ({}),
   on() {},
   off() {},
   isClosed: () => false,

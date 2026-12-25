@@ -97,7 +97,6 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     off: () => {},
     isClosed: () => false,
     setDefaultTimeout: () => {},
-    target: () => ({}),
     goto: async (u: string) => {
       url = u;
     },

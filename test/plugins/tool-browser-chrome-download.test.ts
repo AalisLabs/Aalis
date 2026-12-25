@@ -35,7 +35,6 @@ const fake = vi.hoisted(() => {
   const launch = vi.fn(async () => {
     const page = {
       setDefaultTimeout: () => {},
-      target: () => ({}),
       on: () => {},
       goto: async () => {},
       url: () => 'http://example.zz-test/',

@@ -97,7 +97,6 @@ const fake = vi.hoisted(() => {
     const keyboard = { press: step('press', undefined), type: step('type', undefined) };
     return {
       setDefaultTimeout: () => ctl.handedOver?.(),
-      target: () => ({}),
       on: () => {},
       goto: step('goto', null),
       waitForSelector: step('waitForSelector', null),

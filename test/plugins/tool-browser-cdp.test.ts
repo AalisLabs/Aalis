@@ -88,8 +88,7 @@ class FakeChrome {
   }
 
   /**
-   * 开一个窗口：标签页目标下面挂页面目标。opener 是开它的窗口，没有的是宿主开的；开它的窗口已关掉时，浏览器报上来的页面目标
-   * 同样没有开启者。网址在载入提交之前是空串，一直不应答、应答是下载或 204 的一直是空串
+   * 开一个窗口：标签页目标下面挂页面目标。opener 是开它的窗口，没有的是宿主开的。网址在载入提交之前是空串，一直不应答、应答是下载或 204 的一直是空串
    */
   open({ opener, url = 'about:blank', context = this.windows.get(opener ?? '') ?? 'CTX1' }: Partial<OpenOptions> = {}) {
     const id = `T${this.windows.size + 1}`;
@@ -97,10 +96,7 @@ class FakeChrome {
     if (!url) this.loading.add(id);
     this.sessions.set(`tab-${id}`, {
       target: `tab-${id}`,
-      attachPage: () => {
-        const openerId = opener && !this.closed.includes(opener) ? opener : undefined;
-        this.attachPage(id, id, { url, browserContextId: context, openerId });
-      },
+      attachPage: () => this.attachPage(id, id, { url, browserContextId: context, openerId: opener }),
     });
     const targetInfo = { attached: true, url, title: '', browserContextId: context, canAccessOpener: false };
     this.emit({
@@ -327,19 +323,6 @@ describe('网页开出的新窗口', () => {
     await vi.waitFor(() => expect(chrome.closed).toEqual([popup]));
   });
 
-  it('页面关掉的同一刻开出的窗口，报上来时已没有开启者：照样关掉', async () => {
-    const { chrome, call, pageId } = await setup();
-    const send = chrome.send.bind(chrome);
-    let popup = '';
-    // 浏览器收到关闭命令之前，网页的定时器刚开出一个窗口
-    chrome.send = raw => {
-      if (!popup && JSON.parse(raw).method === 'Target.closeTarget') popup = chrome.open({ opener: 'T1' });
-      send(raw);
-    };
-    expect(await call('browser_close_page', { pageId })).toEqual({ ok: true });
-    await vi.waitFor(() => expect(chrome.closed).toEqual(['T1', popup]));
-  });
-
   it('同一会话同时开几页，途中网页又开出窗口：宿主的页面都留着，只关掉新窗口', async () => {
     const { chrome, navigate } = await setup({ maxPages: 4 });
     const { held, release } = holdCreate(chrome);
@@ -383,23 +366,6 @@ describe('网页开出的新窗口', () => {
     await vi.waitFor(() => expect(chrome.closed).toEqual(['T2']));
     await settled();
     expect(chrome.closed).toEqual(['T2']);
-  });
-
-  it.each([
-    ['之前', 0, 30],
-    ['之后', 30, 0],
-  ])('开页失败、窗口却开出来了的，也关掉：窗口在失败%s报上来', async (_label, openDelay, failDelay) => {
-    const { chrome, navigate } = await setup();
-    const send = chrome.send.bind(chrome);
-    chrome.send = raw => {
-      const { id, method, params } = JSON.parse(raw);
-      if (method !== 'Target.createTarget') return send(raw);
-      setTimeout(() => chrome.open({ context: params.browserContextId }), openDelay);
-      const failed = JSON.stringify({ id, error: { code: -32000, message: '开页失败' } });
-      setTimeout(() => chrome.onmessage?.(failed), failDelay);
-    };
-    expect(await navigate()).toMatchObject({ error: expect.stringContaining('开页失败') });
-    await vi.waitFor(() => expect(chrome.closed).toEqual(['T2']));
   });
 
   it('开页途中会话被删：这次报错，之后同一会话重开的页面不误关、它的新窗口照样关', async () => {

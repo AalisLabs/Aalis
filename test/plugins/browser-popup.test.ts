@@ -32,7 +32,6 @@ const fake = vi.hoisted(() => {
   const launch = vi.fn(async (_options: LaunchOptions) => {
     const newPage = async () => ({
       setDefaultTimeout: () => {},
-      target: () => ({}),
       on: (event: string, listener: never) => {
         if (event === 'dialog') dialogListeners.push(listener);
       },
@@ -117,27 +116,33 @@ async function start() {
 }
 
 describe('页面开出的新窗口', () => {
-  it('页面开出的新窗口被关掉、页面表与页数不变；记一条 debug 写明开它的窗口的地址（已关掉的不写），开它的页面照常可用', async () => {
+  it('页面开出的新窗口被关掉、页面表与页数不变；记一条 debug 写明开它的窗口的地址（已关掉的不写），开它的页面照常可用；没有开启者的是宿主自己开的，不关，问完就断开这条会话', async () => {
     const { call, pages, debugs } = await start();
     const opener = (await call('browser_navigate', { url: URL })).pageId as string;
 
     const { targetFilter } = fake.launch.mock.calls[0][0];
-    const closeTarget = vi.fn(async () => {});
-    const report = (openerUrl?: string) =>
+    const closeTarget = vi.fn(async (_method: string, _params: object) => {});
+    const detached: unknown[] = [];
+    const report = (openerId?: string, openerUrl?: string) =>
       targetFilter({
         type: () => 'page',
-        browserContext: () => ({ id: 'zz-context' }),
         opener: () => openerUrl && { url: () => openerUrl },
         createCDPSession: async () => ({
-          send: async () => ({ targetInfo: { targetId: 'zz-popup' } }),
+          send: async () => ({ targetInfo: { targetId: `zz-${openerId}-popup`, openerId } }),
           connection: () => ({ send: closeTarget }),
+          detach: async () => void detached.push(openerId),
         }),
       });
     // 一律接上：不接上的 puppeteer 不再管，关不掉
-    expect(report(`${URL}opener?${'x'.repeat(300)}`)).toBe(true);
+    expect(report('a', `${URL}opener?${'x'.repeat(300)}`)).toBe(true);
+    expect(report('b')).toBe(true);
     expect(report()).toBe(true);
     await vi.waitFor(() => expect(closeTarget).toHaveBeenCalledTimes(2));
-    expect(closeTarget).toHaveBeenLastCalledWith('Target.closeTarget', { targetId: 'zz-popup' });
+    await vi.waitFor(() => expect(detached).toEqual([undefined]));
+    expect(closeTarget.mock.calls).toEqual([
+      ['Target.closeTarget', { targetId: 'zz-a-popup' }],
+      ['Target.closeTarget', { targetId: 'zz-b-popup' }],
+    ]);
     const logged = debugs.filter(message => message.includes('开出的新窗口'));
     expect(logged).toEqual([
       expect.stringContaining(`${URL}opener?`),

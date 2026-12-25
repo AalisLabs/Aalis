@@ -48,7 +48,6 @@ const fake = vi.hoisted(() => {
     context.pages.push(state);
     return {
       setDefaultTimeout: () => {},
-      target: () => ({}),
       on: () => {},
       off: () => {},
       isClosed: () => false,
