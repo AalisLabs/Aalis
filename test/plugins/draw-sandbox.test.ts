@@ -13,7 +13,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 配 true：不带这两项启动；启动失败就回工具错误，写明可以在配置里关掉沙箱，不加 --no-sandbox 再启动，
 //   下次调用照样带沙箱启动（不记住失败）。还没启动 Chromium 就失败的（自带的没装、建不了用户数据目录、puppeteer 加载失败、
 //   配置用不了）与沙箱无关，报错不提沙箱。
-// puppeteer 换成替身（按 util-chromium 的依赖路径 mock）：每次启动都失败，只记下参数，不启动真浏览器。
+// puppeteer 换成替身（按 util-node-chromium 的依赖路径 mock）：每次启动都失败，只记下参数，不启动真浏览器。
 // ════════════════════════════════════════════════════════════
 
 const probe = vi.hoisted(() => ({
@@ -22,7 +22,7 @@ const probe = vi.hoisted(() => ({
   firefoxConfigured: false,
   bundledMissing: false,
 }));
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => {
+vi.mock('../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => {
   const launch = async (options: { args: string[] }) => {
     probe.launches.push(options.args);
     throw new Error('No usable sandbox!（模拟）');

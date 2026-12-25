@@ -35,8 +35,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 抛错（执行器把它转成交给模型的错误结果）。监听默认挂不上，注册表每回合比对目录，写完跑一次回合开始的钩子就读到。
 // ════════════════════════════════════════════════════════════
 
-vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../packages/util-content-dirs/src/files.ts')>()),
+vi.mock('../../packages/util-node-content-dirs/src/files.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../packages/util-node-content-dirs/src/files.ts')>()),
   watchDir() {
     if (watching) return () => {};
     throw Object.assign(new Error('测试里不挂监听'), { code: 'ENOSYS' });

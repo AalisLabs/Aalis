@@ -22,8 +22,8 @@ import { turn, writeSkill } from '../fixtures/skill-dirs.js';
 // 会话里可见，不登记，它在那个项目的会话的围栏里，别的场所的隔离档会话读它要问。
 // ════════════════════════════════════════════════════════════
 
-vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../packages/util-content-dirs/src/files.ts')>()),
+vi.mock('../../packages/util-node-content-dirs/src/files.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../packages/util-node-content-dirs/src/files.ts')>()),
   watchDir() {
     throw Object.assign(new Error('测试里不挂监听'), { code: 'ENOSYS' });
   },

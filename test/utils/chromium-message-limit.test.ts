@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import puppeteer from '../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js';
-import { launchChromium } from '../../packages/util-chromium/src/index.js';
+import puppeteer from '../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js';
+import { launchChromium } from '../../packages/util-node-chromium/src/index.js';
 import { chromiumProfiles } from '../helpers/chromium-profiles.js';
 
 // ════════════════════════════════════════════════════════════
@@ -20,27 +20,30 @@ const chromium = vi.hoisted(() => ({
   /** puppeteer 当连接已断 */
   closed: false,
 }));
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', async importOriginal => {
-  type Transport = { onmessage(message: string): void; onclose(): void };
-  const actual = await importOriginal<{
-    default: Record<string, unknown>;
-    PipeTransport: new (write: unknown, read: unknown) => Transport;
-  }>();
-  const launch = async ({ signal }: { signal: AbortSignal }) => {
-    const transport = new actual.PipeTransport(new (await import('node:stream')).PassThrough(), chromium.pipe);
-    transport.onmessage = message => chromium.messages.push(message);
-    transport.onclose = () => {
-      chromium.closed = true;
+vi.mock(
+  '../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js',
+  async importOriginal => {
+    type Transport = { onmessage(message: string): void; onclose(): void };
+    const actual = await importOriginal<{
+      default: Record<string, unknown>;
+      PipeTransport: new (write: unknown, read: unknown) => Transport;
+    }>();
+    const launch = async ({ signal }: { signal: AbortSignal }) => {
+      const transport = new actual.PipeTransport(new (await import('node:stream')).PassThrough(), chromium.pipe);
+      transport.onmessage = message => chromium.messages.push(message);
+      transport.onclose = () => {
+        chromium.closed = true;
+      };
+      signal.addEventListener('abort', () => chromium.killed++);
+      const process = { stdio: [null, null, null, null, chromium.pipe], exitCode: 0, signalCode: null };
+      return { connected: true, on() {}, off() {}, waitForTarget: async () => ({}), process: () => process };
     };
-    signal.addEventListener('abort', () => chromium.killed++);
-    const process = { stdio: [null, null, null, null, chromium.pipe], exitCode: 0, signalCode: null };
-    return { connected: true, on() {}, off() {}, waitForTarget: async () => ({}), process: () => process };
-  };
-  return {
-    ...actual,
-    default: new Proxy(actual.default, { get: (of, key) => (key === 'launch' ? launch : Reflect.get(of, key)) }),
-  };
-});
+    return {
+      ...actual,
+      default: new Proxy(actual.default, { get: (of, key) => (key === 'launch' ? launch : Reflect.get(of, key)) }),
+    };
+  },
+);
 
 const MiB = 1024 * 1024;
 const block = Buffer.alloc(MiB, 'x');

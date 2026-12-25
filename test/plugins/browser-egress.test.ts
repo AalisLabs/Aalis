@@ -18,7 +18,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // tool-browser 的连接经它的出口：浏览器每次启动都显式带上网络服务给本实例的本机代理（--proxy-server）、撤掉回环绕过代理的
 // 默认（--proxy-bypass-list=<-loopback>）、不发不经代理的 UDP，取不到本机代理时不启动；下载自带 Chrome 的子进程拿到的
 // 代理变量按本实例的出口。
-// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器；下载 Chrome 的命令行由 process 服务的替身接走，
+// puppeteer 换成替身（按 util-node-chromium 的依赖路径 mock），不启动真浏览器；下载 Chrome 的命令行由 process 服务的替身接走，
 // 不真下载，puppeteer 的缓存根是每条用例自己的临时目录。
 // ════════════════════════════════════════════════════════════
 
@@ -56,7 +56,7 @@ const fake = vi.hoisted(() => {
   const cache = { dir: '' };
   return { launch, browsers, cache };
 });
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
+vi.mock('../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   default: {
     launch: fake.launch,
     executablePath: () => `${fake.cache.dir}/chrome/zz-chrome`,

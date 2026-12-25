@@ -13,7 +13,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 页面自己弹出的东西：自己开出的窗口（window.open、target=_blank）随即关掉，不进页面表、不占页数，记一条 debug 写明开它的
 // 窗口的地址，开它的页面照常可用；弹出的 JS 对话框 alert、confirm、prompt 关掉，beforeunload 放行，开着时载入等不到完成；
-// 页面触发的下载一律不许，建上下文时就禁掉。puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器：替身页面
+// 页面触发的下载一律不许，建上下文时就禁掉。puppeteer 换成替身（按 util-node-chromium 的依赖路径 mock），不启动真浏览器：替身页面
 // 记下 dialog 的监听，用例照 puppeteer 的做法把对话框交给弹它的页面、把新窗口的目标交给启动时给的 targetFilter；网络服务默认直连，
 // 只用来给启动参数里的本机代理。哪些窗口关、宿主自己开的不误关，由 tool-browser-cdp.test.ts 用真的 puppeteer 守。
 // ════════════════════════════════════════════════════════════
@@ -71,7 +71,7 @@ const fake = vi.hoisted(() => {
   });
   return { launch, dialogListeners, onGoto, contextOptions, pageClose };
 });
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
+vi.mock('../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   default: { launch: fake.launch, defaultBrowser: 'chrome', configuration: {} },
   launch: fake.launch,
 }));

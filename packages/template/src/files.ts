@@ -1,5 +1,5 @@
 // 生成的项目里的全部文件
-import { loopbackListen } from '@aalis/util-net-address';
+import { loopbackListen } from '@aalis/util-node-net-address';
 import { countPlugins, I18N, KNOWN_CONFIG, NETWORK, OLLAMA_EMBEDDING, OLLAMA_LLM, WEBUI } from './plugins.js';
 
 /** 生成的项目要的最低 Node 版本，写进它的 engines：从这一版起，默认记忆后端用的 node:sqlite 不再打印实验特性警告 */

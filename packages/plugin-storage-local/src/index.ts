@@ -48,8 +48,8 @@ import {
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, type Logger, lifecycle, logger, optional, provide, type Services, services } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { diskAnswers } from '@aalis/util-content-dirs';
-import { atEntry, entryName, inDir, openToRead, removeTree } from '@aalis/util-nofollow';
+import { diskAnswers } from '@aalis/util-node-content-dirs';
+import { atEntry, entryName, inDir, openToRead, removeTree } from '@aalis/util-node-nofollow';
 import { t } from './texts.js';
 import { watchPath } from './watch.js';
 
@@ -848,7 +848,7 @@ function localEntry(name: string, path: string, s: Stats): LocalEntry {
 
 /**
  * 按一张触及凭据开的本机文件视图（契约见 api-storage 的 LocalFiles）。路径先取真实路径再交凭据判，读写的就是凭据交回的、判的那个路径：
- * 判过之后的读写都经 util-nofollow，这期间路径上哪一级被换成链接也不碰它指到的地方，报错，或照旧动判过的那个目录。写的落点按上级的
+ * 判过之后的读写都经 util-node-nofollow，这期间路径上哪一级被换成链接也不碰它指到的地方，报错，或照旧动判过的那个目录。写的落点按上级的
  * 真实路径取，最后一段是链接时写入拒、移动与删除动的是链接本身
  */
 class LocalView implements LocalFiles {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { type Browser, BrowserHolder } from '../../packages/util-chromium/src/index.js';
+import { type Browser, BrowserHolder } from '../../packages/util-node-chromium/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { settledFlag } from '../helpers/settling.js';
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { PAUSE_AND_PROBE, planFrames, seekScript } from '../../packages/util-chromium/src/animation.js';
+import { PAUSE_AND_PROBE, planFrames, seekScript } from '../../packages/util-node-chromium/src/animation.js';
 
 it('嵌套 SVG 内的一项动画只应计一次', () => {
   const doc = document.implementation.createHTMLDocument();

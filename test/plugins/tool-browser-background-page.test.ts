@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
-import type { Browser } from '../../packages/util-chromium/src/index.js';
+import type { Browser } from '../../packages/util-node-chromium/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -34,18 +34,21 @@ const { lookup } = vi.hoisted(() => ({
 }));
 vi.mock('node:dns/promises', () => ({ lookup }));
 
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', async importOriginal => {
-  type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<Browser>;
-  const actual = await importOriginal<{ launch: Launch; default: Record<string, unknown> }>();
-  const launch: Launch = async options => {
-    chrome.browser = await actual.launch({
-      ...options,
-      args: [...(options?.args ?? []), '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1'],
-    });
-    return chrome.browser;
-  };
-  return { ...actual, default: { ...actual.default, launch }, launch };
-});
+vi.mock(
+  '../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js',
+  async importOriginal => {
+    type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<Browser>;
+    const actual = await importOriginal<{ launch: Launch; default: Record<string, unknown> }>();
+    const launch: Launch = async options => {
+      chrome.browser = await actual.launch({
+        ...options,
+        args: [...(options?.args ?? []), '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1'],
+      });
+      return chrome.browser;
+    };
+    return { ...actual, default: { ...actual.default, launch }, launch };
+  },
+);
 
 const PAGE = `<!doctype html><title>zz-page</title><body>
 <button id="plain" onclick="document.title = 'zz-clicked'">plain</button>

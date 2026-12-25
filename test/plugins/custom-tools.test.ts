@@ -51,8 +51,8 @@ import { within } from '../helpers/settling.js';
 /** 监听替身：on 为假时挂不上；为真时挂上，记下挂了几个、关了几个 */
 const watching = vi.hoisted(() => ({ on: false, opened: 0, closed: 0 }));
 
-vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../packages/util-content-dirs/src/files.ts')>()),
+vi.mock('../../packages/util-node-content-dirs/src/files.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../packages/util-node-content-dirs/src/files.ts')>()),
   watchDir() {
     if (!watching.on) throw Object.assign(new Error('测试里不挂监听'), { code: 'ENOSYS' });
     watching.opened++;

@@ -42,7 +42,7 @@
     "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
     "@aalis/api-skills": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.1 <1.0.0",
-    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/util-node-content-dirs": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",

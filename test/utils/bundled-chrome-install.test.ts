@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ChromeInstallRun, installBundledChrome } from '../../packages/util-chromium/src/index.js';
+import { type ChromeInstallRun, installBundledChrome } from '../../packages/util-node-chromium/src/index.js';
 import { fakeChromeCli } from '../fixtures/puppeteer-cli.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,7 +30,7 @@ const state = vi.hoisted(() => ({
   rmErrors: [] as string[],
   rms: 0,
 }));
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
+vi.mock('../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   default: {
     get configuration() {
       return { cacheDirectory: state.cacheDir };
@@ -117,7 +117,7 @@ describe('下载自带的 Chrome', () => {
     const { run } = setup('stable');
     await installBundledChrome(run);
     // puppeteer 自己用的那一份 @puppeteer/browsers
-    const puppeteer = realpathSync('packages/util-chromium/node_modules/puppeteer/package.json');
+    const puppeteer = realpathSync('packages/util-node-chromium/node_modules/puppeteer/package.json');
     const { getInstalledBrowsers } = createRequire(puppeteer)('@puppeteer/browsers') as {
       getInstalledBrowsers(options: { cacheDir: string }): Promise<Array<{ browser: string; buildId: string }>>;
     };

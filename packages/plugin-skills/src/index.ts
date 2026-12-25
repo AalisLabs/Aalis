@@ -41,7 +41,14 @@ import {
 } from '@aalis/core';
 import { defineConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { type DirFollower, followDir, isNotFound, listFiles, listFolders, readWithin } from '@aalis/util-content-dirs';
+import {
+  type DirFollower,
+  followDir,
+  isNotFound,
+  listFiles,
+  listFolders,
+  readWithin,
+} from '@aalis/util-node-content-dirs';
 import { t } from './texts.js';
 
 // ════════════════════════════════════════════════════════════

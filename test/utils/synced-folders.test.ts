@@ -2,7 +2,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { listDirs } from '../../packages/plugin-session-server/src/dirs.js';
-import { listFiles, listFolders } from '../../packages/util-content-dirs/src/files.js';
+import { listFiles, listFolders } from '../../packages/util-node-content-dirs/src/files.js';
 import { removeTemp, tempDir } from '../fixtures/skill-dirs.js';
 import { onPlatform } from '../helpers/on-platform.js';
 

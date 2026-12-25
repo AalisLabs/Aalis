@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OfflineRenderer, type RenderRequest } from '../../packages/util-chromium/src/index.js';
+import { OfflineRenderer, type RenderRequest } from '../../packages/util-node-chromium/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -15,7 +15,7 @@ const fake = vi.hoisted(() => ({
   /** 不为空时启动等它放行 */
   launching: null as Promise<void> | null,
 }));
-vi.mock('../../packages/util-chromium/src/launch.js', async importOriginal => ({
+vi.mock('../../packages/util-node-chromium/src/launch.js', async importOriginal => ({
   ...(await importOriginal<object>()),
   launchChromium: async () => {
     await fake.launching;

@@ -8,7 +8,7 @@ import { isIP } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { ServeHandlers, ServeOptions } from '@aalis/api-network';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
-import { bareHost, loopbackListen } from '@aalis/util-net-address';
+import { bareHost, loopbackListen } from '@aalis/util-node-net-address';
 import { replyAndClose } from './reply.js';
 import { t } from './texts.js';
 

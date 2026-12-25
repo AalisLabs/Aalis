@@ -50,8 +50,8 @@ const reads = vi.hoisted(() => ({
   holdSnapshot: new Map<string, Promise<void>>(),
   opened: [] as string[],
 }));
-vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../packages/util-content-dirs/src/files.ts')>();
+vi.mock('../../packages/util-node-content-dirs/src/files.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../packages/util-node-content-dirs/src/files.ts')>();
   const { existsSync } = await import('node:fs');
   return {
     ...actual,

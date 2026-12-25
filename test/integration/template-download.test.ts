@@ -215,7 +215,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe('下载模板包（真 npm，本机的假包源）', { timeout: 60_000 }, () => {
   it('正常：装上仓库里的模板包与它的依赖，照它生成项目', async () => {
-    const url = await registry(['template', 'schema-i18n', 'util-net-address'].map(firstParty));
+    const url = await registry(['template', 'schema-i18n', 'util-node-net-address'].map(firstParty));
     const { cwd, code, stdout, stderr } = await create(['my-bot', '--yes', '--no-install', '--registry', url]);
     expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
     expect(stdout, '取模板时 npm 的输出不进终端').not.toMatch(/added \d+ packages?/);

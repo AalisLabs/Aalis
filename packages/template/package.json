@@ -25,7 +25,7 @@
   },
   "dependencies": {
     "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
-    "@aalis/util-net-address": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/util-node-net-address": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "typescript": "^5.7.0"

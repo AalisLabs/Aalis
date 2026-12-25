@@ -3,7 +3,7 @@
 //
 // 跟着框架走的一切都在这里：可选的插件与默认答案、由答案算出装哪些插件、生成的全部文件与结尾的「下一步」。
 // create-aalis 从源上下载本包、取默认导出，自己只管命令行、提问、查版本与写文件，所以项目布局变了只要发本包。
-// 只依赖 @aalis/schema-i18n（选项说明的字典）与 @aalis/util-net-address（认监听地址是不是本机回环）。
+// 只依赖 @aalis/schema-i18n（选项说明的字典）与 @aalis/util-node-net-address（认监听地址是不是本机回环）。
 // ============================================================
 import { type GeneratedFile, MIN_NODE, type Project, renderFiles } from './files.js';
 import { ollamaSteps, renderNextSteps } from './next-steps.js';

@@ -24,8 +24,8 @@ import { ancestorsOf, type PathRule, type SandboxPolicy, sourceOf, stagedIn } fr
 import type { SandboxCommand } from '@aalis/api-sandbox';
 import type { Logger } from '@aalis/core';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
-import { diskAnswers } from '@aalis/util-content-dirs';
-import { inDir, nameOf, under } from '@aalis/util-nofollow';
+import { diskAnswers } from '@aalis/util-node-content-dirs';
+import { inDir, nameOf, under } from '@aalis/util-node-nofollow';
 import {
   apartBy,
   type Dir,

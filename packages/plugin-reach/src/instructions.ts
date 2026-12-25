@@ -9,7 +9,7 @@ import { stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Logger } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
-import { diskAnswers, onceAtATime } from '@aalis/util-content-dirs';
+import { diskAnswers, onceAtATime } from '@aalis/util-node-content-dirs';
 import { isMissing, readRegular } from './host-dirs.js';
 import { t } from './texts.js';
 import { expandDir } from './work-dir.js';

@@ -16,7 +16,7 @@ import { overlayEnv, type SandboxCommand, type SandboxService, type SandboxStatu
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import { diskAnswers } from '@aalis/util-content-dirs';
+import { diskAnswers } from '@aalis/util-node-content-dirs';
 import { whyEnded } from './gate.js';
 import { Bubblewrap, findBwrap, newWorkDir, trial } from './linux.js';
 import type { LocatedSandbox } from './located.js';
@@ -62,7 +62,7 @@ const PROBES = {
   win32: {
     // 只在 Windows 上装的包：它与它带的组件都可能没装上
     launcher: () =>
-      import('@aalis/util-sandbox-windows').then(
+      import('@aalis/util-node-sandbox-windows').then(
         ({ launcherPath }) => launcherPath(),
         () => undefined,
       ),

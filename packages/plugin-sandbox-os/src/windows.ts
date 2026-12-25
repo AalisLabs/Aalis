@@ -17,7 +17,7 @@ import { ancestorsOf } from '@aalis/api-reach';
 import type { SandboxCommand } from '@aalis/api-sandbox';
 import type { Logger } from '@aalis/core';
 import { TextError } from '@aalis/schema-i18n';
-import { entriesOf } from '@aalis/util-nofollow';
+import { entriesOf } from '@aalis/util-node-nofollow';
 import { type Launch, type Layout, LocatedSandbox, missing, type Ready, type Surroundings } from './located.js';
 import {
   type Dir,

@@ -17,7 +17,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //   不加 --no-sandbox 再启动，下次调用照样带沙箱启动（不记住失败）。还没启动 Chromium 就失败的（下载不成、建不了用户数据
 //   目录）报错不提沙箱。
 // - 配 false：带这两项启动。
-// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器，缓存根是这个文件自己的临时目录；网络服务默认直连，只用来给启动参数里的本机代理。
+// puppeteer 换成替身（按 util-node-chromium 的依赖路径 mock），不启动真浏览器，缓存根是这个文件自己的临时目录；网络服务默认直连，只用来给启动参数里的本机代理。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -51,7 +51,7 @@ const fake = vi.hoisted(() => {
   const cache = { dir: '' };
   return { launch, cache };
 });
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
+vi.mock('../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   // 自带的 Chrome 没装：不配 executablePath 时先走自动下载
   default: {
     launch: fake.launch,

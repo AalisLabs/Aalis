@@ -50,7 +50,7 @@ vi.mock('node:fs/promises', async importOriginal => ({
   readlink: disk.readlink,
   realpath: disk.realpath,
 }));
-vi.mock('@aalis/util-nofollow', async original => ({
+vi.mock('@aalis/util-node-nofollow', async original => ({
   ...(await original<object>()),
   atEntry: (path: string, call: (at: string) => unknown) => call(path),
   inDir: (dir: string, call: (at: string) => unknown) => call(dir),

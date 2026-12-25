@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { diskAnswers, onceAtATime } from '../../packages/util-content-dirs/src/index.js';
+import { diskAnswers, onceAtATime } from '../../packages/util-node-content-dirs/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 碰一个目录之前看它在的盘回不回话。文件系统是内存里的：路径是不是链接，哪几次系统调用停住。计时器是假的，5 秒不真等

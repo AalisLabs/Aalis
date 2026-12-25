@@ -13,7 +13,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type { Logger } from '@aalis/core';
-import { inDir, nameOf, under, unopenable } from '@aalis/util-nofollow';
+import { inDir, nameOf, under, unopenable } from '@aalis/util-node-nofollow';
 import { isMissing } from './host-dirs.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -67,7 +67,7 @@ export async function sweepSessionTmp(
 
 /**
  * 目录 dir 里名叫 name 的一项或它下面任何一项在 since 之后改过（不跟随符号链接，途中换成了链接的也不跟）；遍历中途被删掉的按刚改过算，
- * 这一轮不动它。路径超过长度上限的那一截（沙箱里的命令按相对路径建得出）与系统打不开的（见 util-nofollow 的 unopenable）量不到修改
+ * 这一轮不动它。路径超过长度上限的那一截（沙箱里的命令按相对路径建得出）与系统打不开的（见 util-node-nofollow 的 unopenable）量不到修改
  * 时间，按没改过算：正常的工具用不了它们，留着只会让临时区一直删不掉
  */
 async function changedSince(dir: string | Buffer, name: string | Buffer, since: number): Promise<boolean> {

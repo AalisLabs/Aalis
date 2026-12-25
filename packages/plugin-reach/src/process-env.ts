@@ -17,8 +17,8 @@ import { type ProcessService, proxyVariables, withoutProxyVariables } from '@aal
 import type { ReachCredential } from '@aalis/api-reach';
 import type { SandboxService } from '@aalis/api-sandbox';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { diskAnswers } from '@aalis/util-content-dirs';
-import { inDir } from '@aalis/util-nofollow';
+import { diskAnswers } from '@aalis/util-node-content-dirs';
+import { inDir } from '@aalis/util-node-nofollow';
 import { isMissing, readRegular } from './host-dirs.js';
 
 export type Env = Record<string, string>;
@@ -325,7 +325,7 @@ export async function sandboxEnv(
   if (typeof bytes === 'number') throw new Error(`${userNpmrc} 超过上限 ${NPMRC_BYTES} 字节，不读`);
   const owned = bytes.toString('utf8');
   // 临时区在沙箱里可写，沙箱里的命令随时能把 npmrc、临时区本身换成符号链接，骗守护进程去改写别处：副本先以随机名独占创建，
-  // 再改名盖过去，都在按住的临时区里做（util-nofollow）。原处不是普通文件的（链接、目录等，目录改名盖不掉）先把它本身原样改名挪到
+  // 再改名盖过去，都在按住的临时区里做（util-node-nofollow）。原处不是普通文件的（链接、目录等，目录改名盖不掉）先把它本身原样改名挪到
   // 临时区里的随机名下，随临时区一起清扫：不当场删，沙箱里的命令在里面建出超过路径长度上限的树、权限为 0 的目录也挡不住。
   // 副本放不上去时删掉，不留在临时区里。npm 按回车或换行分行；副本只写 npm 读得到的（见 npmReads），注释对 npm 不起作用，注释
   // 掉的认证行照样是凭据

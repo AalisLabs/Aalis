@@ -12,7 +12,7 @@ import { type ConnectionOptions, connect as tlsConnect } from 'node:tls';
 import type { FetchError, Route } from '@aalis/api-network';
 import { proxyVariables, withoutProxyVariables } from '@aalis/api-process';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { bareHost, isLoopbackHost } from '@aalis/util-net-address';
+import { bareHost, isLoopbackHost } from '@aalis/util-node-net-address';
 import { Agent, type Dispatcher, Pool, ProxyAgent } from 'undici';
 import { t } from './texts.js';
 

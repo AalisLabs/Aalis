@@ -16,9 +16,6 @@ import { compilerOptions, memoryProgram, ROOT, sourceFiles } from '../helpers/pa
 
 const PURE = /^(api|schema)-|^util-(?!node-)/;
 
-/** 用着 Node、名字还不是 util-node-* 的工具包，只减不增 */
-const MISNAMED = ['util-chromium', 'util-content-dirs', 'util-net-address', 'util-nofollow', 'util-sandbox-windows'];
-
 /** 还没去掉的 Node 用法：包 → 名字 → 处数，只减不增。只出现在声明文件里的，名字前面写声明文件名 */
 const DEBTS: Record<string, Record<string, number>> = {
   'api-network': {
@@ -167,7 +164,7 @@ export const standard = async (res: Response, url = new URL('x:')): Promise<unkn
 
 describe('契约包、schema 包与名字不带 node 的工具包只用标准 JS', () => {
   const packages = readdirSync(PACKAGES).filter(name => existsSync(join(PACKAGES, name, 'package.json')));
-  const pure = packages.filter(name => PURE.test(name) && !MISNAMED.includes(name));
+  const pure = packages.filter(name => PURE.test(name));
 
   it('认得出 Node 专有的各种写法与只在声明文件里的，标准的不算', () => {
     expect(scan(options => memoryProgram(new Map([[FIXTURE, SOURCE]]), options), [FIXTURE])).toEqual({
@@ -218,7 +215,7 @@ describe('契约包、schema 包与名字不带 node 的工具包只用标准 JS
   });
 
   it('名字带 node 的工具包确实用着 Node', () => {
-    const named = packages.filter(name => name.startsWith('util-node-') || MISNAMED.includes(name));
+    const named = packages.filter(name => name.startsWith('util-node-'));
     const files = sourceFiles().filter(file => named.includes(packageOf(file)));
     const { node } = scan(options => ts.createProgram(files, options), files);
     expect(Object.keys(node).sort()).toEqual(named);

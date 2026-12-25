@@ -5,7 +5,7 @@ import type { RegisteredTool, ToolCallContext } from '../../packages/api-tools/s
 import type { LifecycleCap } from '../../packages/core/src/index.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
-import type { RenderRequest } from '../../packages/util-chromium/src/index.js';
+import type { RenderRequest } from '../../packages/util-node-chromium/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { bytes, gif, jpeg, png, riffChunk, segment, sizedPng, webp } from '../fixtures/file-heads.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -21,7 +21,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const renders = vi.hoisted(() => ({ requests: [] as RenderRequest[] }));
-vi.mock(import('../../packages/util-chromium/src/index.js'), async importOriginal => {
+vi.mock(import('../../packages/util-node-chromium/src/index.js'), async importOriginal => {
   /** 页面要过的网址：入口，与 body 里 src、href、url() 写的地址（data: 的不算） */
   const requested = (request: RenderRequest) => {
     renders.requests.push(request);

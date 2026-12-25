@@ -24,8 +24,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const newPage = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
-vi.mock('@aalis/util-chromium', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../packages/util-chromium/src/index.js')>()),
+vi.mock('@aalis/util-node-chromium', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../packages/util-node-chromium/src/index.js')>()),
   launchChromium: async () => ({
     connected: true,
     on() {},
@@ -303,7 +303,7 @@ it('已经停下的调用在首个页面动作之前不应关闭现有页面', a
   expect(active.close).not.toHaveBeenCalled();
 });
 it('已完成的渲染步骤在释放后没有未清的超时计时器', async () => {
-  const { OfflineRenderer } = await import('../../packages/util-chromium/src/engine.js');
+  const { OfflineRenderer } = await import('../../packages/util-node-chromium/src/engine.js');
   const renderer = new OfflineRenderer({ sandbox: true, logger: silentLogger() });
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {

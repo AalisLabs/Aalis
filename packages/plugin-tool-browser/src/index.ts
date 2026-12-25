@@ -30,7 +30,7 @@ import {
   launchChromium,
   type Page,
   type Target,
-} from '@aalis/util-chromium';
+} from '@aalis/util-node-chromium';
 import { newRequests } from './new-requests.js';
 import { t } from './texts.js';
 
@@ -338,7 +338,7 @@ function runBrowserTools(caps: Caps): void {
     if (bundled === undefined || fs.existsSync(bundled)) return;
 
     logger.info('Chrome 未安装，正在自动下载...');
-    // 装法（先装进缓存里的临时目录、装完整体改名到位）归 util-chromium，这里只跑它给的命令行：走 ProcessService，避免直接
+    // 装法（先装进缓存里的临时目录、装完整体改名到位）归 util-node-chromium，这里只跑它给的命令行：走 ProcessService，避免直接
     // import node:child_process。停用时由 process 服务停掉下载。输出按管道收，不写进宿主的终端，全文进
     // 调试日志；失败的报错带上 stderr 的结尾与手动安装的命令
     await installBundledChrome(async ({ args, env, timeoutMs }) => {
@@ -361,7 +361,7 @@ function runBrowserTools(caps: Caps): void {
     logger.info('Chrome 下载完成');
   }
 
-  // 浏览器的单飞启动、判活、停用后拒起、换代与清理归持有者（见 util-chromium 的 holder.ts），停用判定看这次激活的信号
+  // 浏览器的单飞启动、判活、停用后拒起、换代与清理归持有者（见 util-node-chromium 的 holder.ts），停用判定看这次激活的信号
   const holder = new BrowserHolder({
     launch: launchBrowser,
     signal: lifecycle.use.signal,
@@ -425,7 +425,7 @@ function runBrowserTools(caps: Caps): void {
    * 截图（含切前台与找元素）的时限，取 defaultTimeout；为 0 时不设时限，与 puppeteer 对 0 的约定一致。
    * 截图卡住（如渲染进程卡死）时底层调用一直未返回，并持有这一页所在上下文（每个根会话一个）的截图锁，同一上下文里开新页、
    * 关页面与别的截图都排在它后面；渲染进程卡死时，同一个浏览器里别的上下文发出的截图命令也不返回（离线渲染上实测，见
-   * util-chromium 的 engine.ts）。所以时限一到就关掉这一代浏览器（不等关闭落定，停用时等；一直未返回的 CDP 调用随连接断开
+   * util-node-chromium 的 engine.ts）。所以时限一到就关掉这一代浏览器（不等关闭落定，停用时等；一直未返回的 CDP 调用随连接断开
    * 失败，它们持有的锁随之释放），而不只是让这次调用先失败。已不是当前这一代的（崩溃后已重启、已被关掉），关闭不归这里
    */
   async function withScreenshotTimeout<T>(slot: PageSlot, capture: Promise<T>): Promise<T> {

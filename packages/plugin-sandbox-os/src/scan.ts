@@ -14,8 +14,8 @@ import { basename, dirname, parse, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ancestorsOf, matchesRule, type SandboxPolicy } from '@aalis/api-reach';
 import { TextError } from '@aalis/schema-i18n';
-import { diskAnswers } from '@aalis/util-content-dirs';
-import { entriesOf, entryName, inDir, nameOf, under, unopenable } from '@aalis/util-nofollow';
+import { diskAnswers } from '@aalis/util-node-content-dirs';
+import { entriesOf, entryName, inDir, nameOf, under, unopenable } from '@aalis/util-node-nofollow';
 import {
   type Dir,
   folded,

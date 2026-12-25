@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
 import { sessionTmpOf, sweepSessionTmp } from '../../packages/plugin-reach/src/session-tmp.js';
 import { namedIn } from '../../packages/plugin-sandbox-os/src/scan.js';
-import { removeTree } from '../../packages/util-nofollow/src/index.js';
+import { removeTree } from '../../packages/util-node-nofollow/src/index.js';
 import { LIMITS, PROJECT, reachOf } from '../fixtures/reach.js';
 import { removeTemp, tempDir } from '../fixtures/skill-dirs.js';
 import { onPlatform } from '../helpers/on-platform.js';

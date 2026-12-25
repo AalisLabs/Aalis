@@ -6,7 +6,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
-import type { RenderRequest } from '../../packages/util-chromium/src/index.js';
+import type { RenderRequest } from '../../packages/util-node-chromium/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { sizedPng } from '../fixtures/file-heads.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -26,7 +26,7 @@ const fake = vi.hoisted(() => ({
   clippedFromWidth: undefined as number | undefined,
   truncatedFrom: undefined as number | undefined,
 }));
-vi.mock(import('../../packages/util-chromium/src/index.js'), async importOriginal => ({
+vi.mock(import('../../packages/util-node-chromium/src/index.js'), async importOriginal => ({
   ...(await importOriginal()),
   OfflineRenderer: class {
     renderPng = async ({ entry }: RenderRequest) => ({

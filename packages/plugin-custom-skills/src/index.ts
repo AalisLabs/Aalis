@@ -34,7 +34,7 @@ import {
   projectDirs,
   readWithin,
   removeWithin,
-} from '@aalis/util-content-dirs';
+} from '@aalis/util-node-content-dirs';
 import { MAX_YAML_CHARS, splitFrontmatter } from '@aalis/util-yaml';
 import { stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';

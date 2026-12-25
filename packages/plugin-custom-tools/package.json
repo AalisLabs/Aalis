@@ -40,7 +40,7 @@
     "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
     "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
-    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/util-node-content-dirs": "workspace:>=0.1.0 <1.0.0",
     "@aalis/util-yaml": "workspace:>=0.1.0 <1.0.0",
     "yaml": "^2.7.0"
   },

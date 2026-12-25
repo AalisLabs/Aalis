@@ -79,8 +79,8 @@ describe('内核多运行时冒烟', () => {
     let page: Page;
 
     beforeAll(async () => {
-      // 从 util-chromium 的依赖里取，与插件启动浏览器用的是同一份 puppeteer
-      const puppeteer = createRequire(join(ROOT, 'packages/util-chromium/package.json'))('puppeteer') as Puppeteer;
+      // 从 util-node-chromium 的依赖里取，与插件启动浏览器用的是同一份 puppeteer
+      const puppeteer = createRequire(join(ROOT, 'packages/util-node-chromium/package.json'))('puppeteer') as Puppeteer;
       browser = await puppeteer.launch({
         headless: true,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],

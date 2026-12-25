@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OfflineRenderer, type RenderRequest } from '../../packages/util-chromium/src/index.js';
+import { OfflineRenderer, type RenderRequest } from '../../packages/util-node-chromium/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 离线渲染的空闲关停只关没人在用的浏览器：空闲计时在每次渲染结束时重设，到点时还有渲染在跑（跨过时限的那一次，
@@ -7,7 +7,7 @@ import { OfflineRenderer, type RenderRequest } from '../../packages/util-chromiu
 // ════════════════════════════════════════════════════════════
 
 const browser = vi.hoisted(() => ({ launches: 0, closes: 0, loads: [] as Array<() => void> }));
-vi.mock('../../packages/util-chromium/src/launch.js', async importOriginal => ({
+vi.mock('../../packages/util-node-chromium/src/launch.js', async importOriginal => ({
   ...(await importOriginal<object>()),
   launchChromium: async () => {
     browser.launches++;

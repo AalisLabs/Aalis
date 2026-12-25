@@ -1590,9 +1590,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-content-dirs':
+      '@aalis/util-node-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-content-dirs
+        version: link:../util-node-content-dirs
       '@aalis/util-yaml':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-yaml
@@ -1648,9 +1648,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-content-dirs':
+      '@aalis/util-node-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-content-dirs
+        version: link:../util-node-content-dirs
       '@aalis/util-yaml':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-yaml
@@ -1722,9 +1722,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-chromium':
+      '@aalis/util-node-chromium':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-chromium
+        version: link:../util-node-chromium
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*
@@ -2971,9 +2971,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-net-address':
+      '@aalis/util-node-net-address':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-net-address
+        version: link:../util-node-net-address
       undici:
         specifier: ^6.0.0
         version: 6.28.0
@@ -3361,12 +3361,12 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-content-dirs':
+      '@aalis/util-node-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-content-dirs
-      '@aalis/util-nofollow':
+        version: link:../util-node-content-dirs
+      '@aalis/util-node-nofollow':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-nofollow
+        version: link:../util-node-nofollow
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*
@@ -3395,12 +3395,12 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-content-dirs':
+      '@aalis/util-node-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-content-dirs
-      '@aalis/util-nofollow':
+        version: link:../util-node-content-dirs
+      '@aalis/util-node-nofollow':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-nofollow
+        version: link:../util-node-nofollow
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*
@@ -3415,9 +3415,9 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
     optionalDependencies:
-      '@aalis/util-sandbox-windows':
+      '@aalis/util-node-sandbox-windows':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-sandbox-windows
+        version: link:../util-node-sandbox-windows
 
   packages/plugin-scheduler:
     dependencies:
@@ -3645,9 +3645,9 @@ importers:
       '@aalis/util-file-signature':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-file-signature
-      '@aalis/util-nofollow':
+      '@aalis/util-node-nofollow':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-nofollow
+        version: link:../util-node-nofollow
       '@aalis/util-text-normalize':
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
@@ -3752,9 +3752,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-content-dirs':
+      '@aalis/util-node-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-content-dirs
+        version: link:../util-node-content-dirs
     devDependencies:
       '@aalis/api-agent':
         specifier: workspace:*
@@ -3795,12 +3795,12 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-content-dirs':
+      '@aalis/util-node-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-content-dirs
-      '@aalis/util-nofollow':
+        version: link:../util-node-content-dirs
+      '@aalis/util-node-nofollow':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-nofollow
+        version: link:../util-node-nofollow
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*
@@ -3969,9 +3969,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-chromium':
+      '@aalis/util-node-chromium':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-chromium
+        version: link:../util-node-chromium
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -4929,9 +4929,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-net-address':
+      '@aalis/util-node-net-address':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-net-address
+        version: link:../util-node-net-address
     devDependencies:
       typescript:
         specifier: ^5.7.0
@@ -4943,7 +4943,7 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/util-chromium:
+  packages/util-node-chromium:
     dependencies:
       puppeteer:
         specifier: ^24.40.0
@@ -4956,11 +4956,11 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/util-content-dirs:
+  packages/util-node-content-dirs:
     dependencies:
-      '@aalis/util-nofollow':
+      '@aalis/util-node-nofollow':
         specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../util-nofollow
+        version: link:../util-node-nofollow
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -4997,7 +4997,7 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/util-net-address:
+  packages/util-node-net-address:
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -5006,7 +5006,7 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/util-nofollow:
+  packages/util-node-nofollow:
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -5058,7 +5058,7 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/util-sandbox-windows:
+  packages/util-node-sandbox-windows:
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

@@ -9,7 +9,7 @@ import { type ToolCallContext, type ToolExecutionResult, tools } from '../../pac
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
-import { puppeteerCliPath } from '../../packages/util-chromium/src/launch.js';
+import { puppeteerCliPath } from '../../packages/util-node-chromium/src/launch.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { fakeChromeCli } from '../fixtures/puppeteer-cli.js';
@@ -24,7 +24,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //   「浏览器工具已停用」，不当成启动失败。
 // - 输出不写进宿主的终端（按缺省的管道收），全文进调试日志；失败的报错带上 stderr 的结尾：命令行失败时先打一整屏用法，
 //   报错在最后。
-// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器，缓存根是每条用例自己的临时目录；process 服务换成
+// puppeteer 换成替身（按 util-node-chromium 的依赖路径 mock），不启动真浏览器，缓存根是每条用例自己的临时目录；process 服务换成
 // 替身，命令行按 puppeteer 的安装流程在缓存里摆放文件（见 fixtures/puppeteer-cli），不真下载。网络服务默认直连；下载命令行
 // 拿到的代理变量按本实例的出口，由 browser-egress 守着。
 // ════════════════════════════════════════════════════════════
@@ -65,7 +65,7 @@ const fake = vi.hoisted(() => {
   const cache = { dir: '', exe: '', configured: '', browser: 'chrome', last: '' };
   return { launch, cache };
 });
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
+vi.mock('../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   default: {
     launch: fake.launch,
     executablePath: () =>
@@ -86,8 +86,11 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
   launch: fake.launch,
 }));
 
-const PUPPETEER = join(dirname(fileURLToPath(import.meta.url)), '../../packages/util-chromium/node_modules/puppeteer');
-/** 安装自带 Chrome 的命令：用 node 跑 util-chromium 依赖的那份 puppeteer 的命令行 */
+const PUPPETEER = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../packages/util-node-chromium/node_modules/puppeteer',
+);
+/** 安装自带 Chrome 的命令：用 node 跑 util-node-chromium 依赖的那份 puppeteer 的命令行 */
 const INSTALL_CHROME = `"${process.execPath}" "${puppeteerCliPath()}" browsers install chrome`;
 
 const apps: App[] = [];

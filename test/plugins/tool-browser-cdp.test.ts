@@ -6,8 +6,8 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
-import puppeteer from '../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js';
-import type { Browser } from '../../packages/util-chromium/src/index.js';
+import puppeteer from '../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js';
+import type { Browser } from '../../packages/util-node-chromium/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
@@ -25,7 +25,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const launch = vi.hoisted(() => vi.fn());
-vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
+vi.mock('../../packages/util-node-chromium/src/launch.js', async original => ({
   ...(await original<object>()),
   launchChromium: launch,
   closeChromium: async () => {},

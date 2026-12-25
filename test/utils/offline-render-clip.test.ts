@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OfflineRenderer, type RenderClip } from '../../packages/util-chromium/src/index.js';
+import { OfflineRenderer, type RenderClip } from '../../packages/util-node-chromium/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -25,7 +25,7 @@ const fake = vi.hoisted(() => ({
   /** 加载时页面的控制台消息 */
   says: [] as string[],
 }));
-vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
+vi.mock('../../packages/util-node-chromium/src/launch.js', async original => ({
   ...(await original<object>()),
   launchChromium: async () => {
     const on: Record<string, (event: unknown) => void> = {};

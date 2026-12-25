@@ -64,7 +64,7 @@ const host = vi.hoisted(() => ({
   /** 建过的管道 */
   pipes: [] as Array<{ readonly listening: boolean }>,
 }));
-vi.mock('@aalis/util-sandbox-windows', () => ({ launcherPath: () => '/zz-mxc/wxc-exec.exe' }));
+vi.mock('@aalis/util-node-sandbox-windows', () => ({ launcherPath: () => '/zz-mxc/wxc-exec.exe' }));
 /** 命名管道在别的系统上换成临时目录下的一个 socket */
 const pipeOf = vi.hoisted(() => (name: string) => `${process.env.TMPDIR ?? '/tmp'}/zz-${name.slice(-12)}`);
 vi.mock('node:net', async importOriginal => {

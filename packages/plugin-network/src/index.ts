@@ -9,7 +9,7 @@ import type {} from '@aalis/api-webui'; // 贡献点 webui:options 的键类型�
 import { config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, isSecretRef, parseConfig, readFieldValue } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
-import { cidrLists, hostKey, parseCidr } from '@aalis/util-net-address';
+import { cidrLists, hostKey, parseCidr } from '@aalis/util-node-net-address';
 import { Egresses, type ProxySpec } from './egress.js';
 import { Inbound, isHostName } from './inbound.js';
 import { PublicProxies } from './public-proxy.js';

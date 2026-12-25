@@ -59,7 +59,7 @@ const [
   { fullCredential },
 ] = await onPlatform('win32', () =>
   Promise.all([
-    import('../../packages/util-nofollow/src/index.js'),
+    import('../../packages/util-node-nofollow/src/index.js'),
     import('../../packages/plugin-reach/src/host-dirs.js'),
     import('../../packages/plugin-sandbox-os/src/mounts.js'),
     import('../../packages/plugin-sandbox-os/src/scan.js'),

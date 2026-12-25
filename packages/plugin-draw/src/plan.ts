@@ -9,7 +9,7 @@
 
 import { unescape as percentDecode } from 'node:querystring';
 import { isWebUrl } from '@aalis/api-storage';
-import type { RenderRequest, RenderResource } from '@aalis/util-chromium';
+import type { RenderRequest, RenderResource } from '@aalis/util-node-chromium';
 
 export interface DrawCaps {
   /** HTML 模式与无宽度 SVG 的默认画布宽（px） */

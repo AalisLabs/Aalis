@@ -13,17 +13,17 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 浏览器的启动：
 // - 浏览器本身启动失败时报它的原话，不附安装 Chrome 的命令：失败的原因不止没装，自带的没装时启动器自己写明安装命令
-//   （见 tool-browser-chrome-download 与 util-chromium-launch）。每次启动带上本机代理、取不到本机代理时不启动，由
+//   （见 tool-browser-chrome-download 与 util-node-chromium-launch）。每次启动带上本机代理、取不到本机代理时不启动，由
 //   browser-egress 守着。
 // - 并发的首次调用共用同一次启动；启动途中插件被停用时调用报错：还没交给 puppeteer 的不再启动浏览器，启动完成（第一个页面
 //   开出来）、还没交出的由启动方自己关掉（还在启动的由启动器强杀，见 tool-browser-abort）。停用信号断开之后、清理还没轮到时
 //   开新页面同样报错，手上的浏览器不再交出。
 // - 经管道连浏览器：这里只断言启动参数带 pipe: true；宿主不经停机退出时浏览器随之退出，
-//   由 test/utils/util-chromium-launch.test.ts 守。
+//   由 test/utils/util-node-chromium-launch.test.ts 守。
 // - SIGINT、SIGTERM、SIGHUP 不交给 puppeteer 处理：它默认在 SIGINT 时先杀浏览器、再 process.exit(130)，宿主的停机无法执行完毕；
 //   信号归宿主，浏览器在插件停用时关。
 // - browser_navigate 的导航错误原样返回，不附说明。
-// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器；网络服务换成替身，本机代理的地址按 proxyDelayMs
+// puppeteer 换成替身（按 util-node-chromium 的依赖路径 mock），不启动真浏览器；网络服务换成替身，本机代理的地址按 proxyDelayMs
 // 推迟交回，替身浏览器不经它连网。工具服务换成替身，撤回登记时调 onWithdraw（给了的话），停用的清理等它交回的落定。
 // ════════════════════════════════════════════════════════════
 
@@ -69,7 +69,7 @@ const fake = vi.hoisted(() => {
   });
   return { launch, goto, closeResult, pageClose, instances };
 });
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
+vi.mock('../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   default: { launch: fake.launch, defaultBrowser: 'chrome', configuration: {} },
   launch: fake.launch,
 }));

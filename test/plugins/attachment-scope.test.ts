@@ -23,7 +23,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
-import type { RenderRequest } from '../../packages/util-chromium/src/index.js';
+import type { RenderRequest } from '../../packages/util-node-chromium/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
@@ -60,7 +60,7 @@ const FORM_ONLY = ['zz:\u00e9', 'zz:e\u0301'];
 const FILE = 'x.0123456789abcdef.png';
 
 const renders = vi.hoisted(() => ({ png: new Uint8Array(0), frames: [] as Uint8Array[] }));
-vi.mock(import('../../packages/util-chromium/src/index.js'), async importOriginal => ({
+vi.mock(import('../../packages/util-node-chromium/src/index.js'), async importOriginal => ({
   ...(await importOriginal()),
   OfflineRenderer: class {
     renderPng = async ({ entry }: RenderRequest) => ({ png: renders.png, requested: [entry] });

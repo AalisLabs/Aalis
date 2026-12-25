@@ -10,7 +10,7 @@
 
 ## 依赖
 
-用 `@aalis/schema-i18n` 提供选项说明的字典，用 `@aalis/util-net-address` 认监听地址是不是本机回环。
+用 `@aalis/schema-i18n` 提供选项说明的字典，用 `@aalis/util-node-net-address` 认监听地址是不是本机回环。
 
 ## 文档
 

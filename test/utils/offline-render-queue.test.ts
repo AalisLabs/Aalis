@@ -1,11 +1,11 @@
 import { expect, it, vi } from 'vitest';
-import { OfflineRenderer } from '../../packages/util-chromium/src/engine.js';
-import { launchChromium } from '../../packages/util-chromium/src/launch.js';
+import { OfflineRenderer } from '../../packages/util-node-chromium/src/engine.js';
+import { launchChromium } from '../../packages/util-node-chromium/src/launch.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-vi.mock('../../packages/util-chromium/src/launch.js', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../packages/util-chromium/src/launch.js')>()),
+vi.mock('../../packages/util-node-chromium/src/launch.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../packages/util-node-chromium/src/launch.js')>()),
   launchChromium: vi.fn(),
 }));
 const entry = 'https://render.invalid/sample/';

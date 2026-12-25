@@ -1,4 +1,4 @@
-import type { Page } from '@aalis/util-chromium';
+import type { Page } from '@aalis/util-node-chromium';
 
 /** 请求都有了回音、连着这么久没有新的（毫秒），算网络空闲 */
 const QUIET_MS = 500;

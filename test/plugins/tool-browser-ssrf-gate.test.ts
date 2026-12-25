@@ -48,23 +48,26 @@ const launchArgs = vi.hoisted(() => ({ dropWebRtcPolicy: false }));
 // 测试里启动的 Chrome 追加参数：除 127.0.0.1 外的主机一律映射到 127.0.0.1:1（只作用于浏览器自己解析的连接，经代理的连接由
 // 网络服务解析）；WebRTC 不用 mDNS 主机名（否则会向局域网发组播）。
 // 不映射成「解析不到」：导航因解析失败出错时，Chrome 会拿公网域名做一次 DNS 探测
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', async importOriginal => {
-  // 只声明用到的部分，不经类型导入引用 puppeteer
-  type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<unknown>;
-  const actual = await importOriginal<{ launch: Launch; default: Record<string, unknown> }>();
-  const launch: Launch = options =>
-    actual.launch({
-      ...options,
-      args: [
-        ...(options?.args ?? []).filter(
-          arg => !(launchArgs.dropWebRtcPolicy && arg.startsWith('--webrtc-ip-handling-policy=')),
-        ),
-        '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1',
-        '--disable-features=WebRtcHideLocalIpsWithMdns',
-      ],
-    });
-  return { ...actual, default: { ...actual.default, launch }, launch };
-});
+vi.mock(
+  '../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js',
+  async importOriginal => {
+    // 只声明用到的部分，不经类型导入引用 puppeteer
+    type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<unknown>;
+    const actual = await importOriginal<{ launch: Launch; default: Record<string, unknown> }>();
+    const launch: Launch = options =>
+      actual.launch({
+        ...options,
+        args: [
+          ...(options?.args ?? []).filter(
+            arg => !(launchArgs.dropWebRtcPolicy && arg.startsWith('--webrtc-ip-handling-policy=')),
+          ),
+          '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1',
+          '--disable-features=WebRtcHideLocalIpsWithMdns',
+        ],
+      });
+    return { ...actual, default: { ...actual.default, launch }, launch };
+  },
+);
 
 const RUN_JS = `
 const q = new URLSearchParams(location.search);

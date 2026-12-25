@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- 改名（破坏性）：用着 Node 的工具包名字里带 `node`。@aalis/util-chromium 改为 @aalis/util-node-chromium，@aalis/util-content-dirs 改为 @aalis/util-node-content-dirs，内容不变。旧名不再出新版本。
 - @aalis/api-reach、@aalis/api-sandbox（破坏性）：契约不再带 Node 的类型。平台的类型改用自己导出的 `HostPlatform`，取值不变；`ReachCredential` 加 `platform`（命令跑在哪种系统上），自己实现触及服务的要给出；`shellCommand` 多收第三个参数 `platform`，`overlayEnv` 的第一个参数是 `platform`，都取凭据的。
 - @aalis/api-storage、@aalis/api-checkpoint、@aalis/api-network（破坏性）：契约不再带 Node 的类型。`readFile`、`readFileRange`、`readLocalFileWithin`、`readCapped` 与检查点的 `original()` 交回 `Uint8Array`，原先是 `Buffer`；存储的读流是标准的 `ReadableStream<Uint8Array>`，原先是 Node 的 `Readable`；写入收 `Uint8Array`；`readFile` 的 `encoding` 只收 `utf-8`。
 - 新包 @aalis/util-yaml：解析可能是别人写的 YAML（`parseYaml`、`MAX_YAML_CHARS`）与拆 Markdown 的文件头（`splitFrontmatter`），只处理文字，不碰文件。
@@ -40,7 +41,7 @@
 - @aalis/plugin-media：描述缓存读完快照才提供媒体服务，第一条消息来时就用得上。快照读不懂的从空的开始，之后照样存；读不出的之后每次存盘前再读一次，读得出就合着存，原先那次运行都不再存。清理时正在识别的，识别完照样进缓存。落过盘、没识别过的网址，识别时从网址取。
 - @aalis/api-asr、@aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp（破坏性）：语音识别服务只收内联的音频（`attachment.data` 是 base64 的 data URL），写网址、存储地址、`file://` 或本机路径的报「语音识别只收内联的音频」；直接调 `asr` 服务的要先把音频读出来，经媒体服务转写的不用改。写提供者的用新导出的 `inlineAudio` 取内容，不必再下载、读文件。@aalis/plugin-asr-openai 不再用 `process`、`storage`，@aalis/plugin-asr-whisper-cpp 不再用 `network`。契约去掉没有谁用的 `withTimestamps`、`context` 与 `segments`。
 - @aalis/plugin-tool-search：没先用 `search_tools` 搜过的工具也能经 `dispatch_tool` 直接调用，参数不对时由工具服务报出缺哪一项；原先回「工具尚未在此会话发现」，要多花一次请求。会话选的工具、门槛与审批照旧。搜索结果总带参数定义。`maxDiscoveredKeep` 只管 `stableDispatch` 关着的情形；这时回滚对话，撤掉的那几轮里搜到的工具仍然带着定义。去掉导出 `DiscoveredToolsRegistry` 与 `extractDiscoveredTools`，不再依赖 `contributions`。
-- @aalis/util-content-dirs、@aalis/plugin-reach、@aalis/api-sandbox、@aalis/api-reach、@aalis/plugin-storage-local、@aalis/plugin-sandbox-os：一块断开的网络盘不再让整个进程停住。碰项目、附加目录、当前目录之前先看它在的盘回不回话：头一次等 5 秒，之后随即报错、写明是哪一处没有回话，一块盘只占一个读写线程，接回来就恢复。她读写那里的文件、在那里起命令时得到这个原因；附加目录在那里的会话照样调得了工具，受保护的路径写着那里的照样启动，项目里的技能、用户工具保留上一版。原先每次工具调用、每一轮各占住一个线程，几次之后整个进程的文件读写都停住；在那里起命令、比对那里的技能与用户工具时，整个进程当场停住。`ReachCredential.permitted` 与 `require` 碰到没回话的盘抛错。
+- @aalis/util-node-content-dirs、@aalis/plugin-reach、@aalis/api-sandbox、@aalis/api-reach、@aalis/plugin-storage-local、@aalis/plugin-sandbox-os：一块断开的网络盘不再让整个进程停住。碰项目、附加目录、当前目录之前先看它在的盘回不回话：头一次等 5 秒，之后随即报错、写明是哪一处没有回话，一块盘只占一个读写线程，接回来就恢复。她读写那里的文件、在那里起命令时得到这个原因；附加目录在那里的会话照样调得了工具，受保护的路径写着那里的照样启动，项目里的技能、用户工具保留上一版。原先每次工具调用、每一轮各占住一个线程，几次之后整个进程的文件读写都停住；在那里起命令、比对那里的技能与用户工具时，整个进程当场停住。`ReachCredential.permitted` 与 `require` 碰到没回话的盘抛错。
 - @aalis/plugin-webui-client：插件详情写明改配置会不会重载。改了、保存会让插件重载的项，控件下面写「保存后会重载插件」；底部写「3 项未保存，保存会重载插件，连带重启 28 个」；头部一行写「重载它会连带重启 28 个插件」，点开看是哪些。可按会话设置的项只标「可按会话设置」。启动失败的插件，只改了可按会话设置的项时按钮也写「保存并重载」：原先写「保存」，实际会重载。
 - @aalis/plugin-sandbox-os：隔离档里，登录环境的 `PATH` 有一项在会话的目录里时，命令把它换成指到别处的链接，下一条命令不再读得到那里；`PATH` 里有 `~/.local/share/bin`、`~/.config/bin` 这类时只放这一项本身，原先连上一级整个目录（各应用的数据）都读得到。
 - @aalis/plugin-adapter-onebot：回复带附件时文字先发，不再等附件都下载完；几个附件一件一件发，后面的慢不耽误前面的。
@@ -119,7 +120,7 @@
 - @aalis/plugin-draw：内容太高、下面一截没画进去时，`warnings` 写明画面跟着宽度缩放的（如拿图当底）把 `width` 写成多少就画得全；原先只说缩短内容或分成几张。
 - @aalis/plugin-draw（破坏性）：必需会话管理（`session-manager`），可选记忆（`memory`）。两个工具声明 `touches: ['session:read']`，门槛写成普通 `owner`、范围内 0 级：不碰别的会话的图时照旧人人能用、不确认；没装权限插件时用不了，MCP 服务端不再列出它们（它只列普通门槛是数字的）。
 - @aalis/api-media：新增 `takeAttachments`：工具取会话附件时认参数里的引用、按附件判据判、把取用判定合起来交一次 `approveFor`、交回规整后的地址；新增 `attachmentArg` 取出参数里写的引用。@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-file-reader 与 @aalis/plugin-tool-system 的 `file_take` 换用它们：发附件、读文件与取文件也认整段照抄的 `[文件: … | ref:…]`，看图与转写也认带 `ref:` 前缀的，原先各认各的写法。
-- @aalis/util-chromium：`renderPng`、`renderFrames` 的结果多一项 `requested`，是页面要过的网址，浏览器自己挡掉的本机文件也算。
+- @aalis/util-node-chromium：`renderPng`、`renderFrames` 的结果多一项 `requested`，是页面要过的网址，浏览器自己挡掉的本机文件也算。
 - @aalis/util-file-signature：新增 `displayedImageSize`，按显示出来的方向的宽高：JPEG 与 PNG 的 EXIF 写着转 90 度的，宽高对调；新增 `displayedOrientation`，显示时照着转的方向。`completeImageSize` 与浏览器画出来的一致：JPEG 有几个帧头时取第一个（原先取最后一个），GIF 的第一帧超出逻辑屏幕时取到装得下它（原先只取逻辑屏幕）。
 - @aalis/plugin-memory-summary：新增「闲时压缩」（`compressWhenIdle`，缺省关）：没到压缩线的一轮结束后，过 `idleSeconds` 秒（缺省 240）没有新的一轮就在后台压一次，省得模型服务的提示缓存过期后，下一句把整份历史按原价重读一遍。秒数要比缓存留的时间短。用量到自动压缩线的 `idleCompressAt`（缺省 0.5）才压，大半压不掉的、子会话都不压。三项都可以按会话设。
 - @aalis/plugin-agent：还装着别的模型插件时，会话该用的模型所在的插件正在重载（改了它的配置、换了代码），这时开的轮先等它起来（至多 30 秒）再答，包括排在被它打断的那一轮后面的话；做到一半它才停用或重载的那一轮记成被打断，可以点「继续」接着做。原先得一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答；做到一半的回一句「[错误] 服务 "llm" 不可用」这样的内部报错，没有「继续」。
@@ -137,7 +138,7 @@
 - @aalis/schema-message、@aalis/plugin-gateway、@aalis/api-gateway（破坏性）、@aalis/plugin-message-archive、@aalis/api-message-archive、@aalis/plugin-adapter-onebot：收到的每句话按收到的时刻记进历史，等过前面一条指令、等过清空才记下的也是；清空途中收到的不早于清空的时刻。`IncomingMessage` 多 `receivedAt`（收到的时刻）与 `takenAsCommand`（在指令相位里处理掉的），由网关写，自己实现网关服务的要写上；`placeOf` 没有 `recordedAt` 时取 `receivedAt`。
 - @aalis/plugin-adapter-onebot：平台的钟比本机快几秒时，刚漏收的几句照补，时间按此刻算。原先跳过，之后也补不上。
 - @aalis/plugin-message-archive、@aalis/api-message-archive：群里的话还在判要不要回，这时别处敲了 `/clear all`，判下来不回的不再写回刚清空的历史。`archiveIncoming` 收到一到就记过、那一条已被删掉、又没给回合的，交回 `undefined`、不另记，自己实现这个服务的照做。
-- @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/util-content-dirs：删工具、技能的附属文件，那里是符号链接的，批了就删掉链接本身。原先看的是它指到的地方：指到不在了的，`custom_tool_update` 说已更新、`skill_remove_file` 说文件不存在，链接都还在；指到她读不得的，批了删不掉，回的话里写着它指到哪；指到目录的当成目录拒绝。util-content-dirs 加 `itemAt`。
+- @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/util-node-content-dirs：删工具、技能的附属文件，那里是符号链接的，批了就删掉链接本身。原先看的是它指到的地方：指到不在了的，`custom_tool_update` 说已更新、`skill_remove_file` 说文件不存在，链接都还在；指到她读不得的，批了删不掉，回的话里写着它指到哪；指到目录的当成目录拒绝。util-node-content-dirs 加 `itemAt`。
 - @aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：去掉 `SessionManagerService.generationOf`。会话删没删过用 `isRetired(sessionId)` 问，按会话表此刻的样子答。
 - @aalis/plugin-package-manager：Windows 上能在插件市场里装、卸、更新插件。npm 由当前的 Node 直接运行它的入口脚本，不经 cmd；依次在 Node 所在的目录与 `PATH` 里找它，都没有时回执写明原因与修法。安装目录里的文件操作由 Node 自己做，不再启动 `mktemp`、`ln`、`mv`、`stat` 这些外部命令，macOS 与 Linux 上同样如此。原先 Windows 上每次都报 `spawn mktemp ENOENT`。要换的文件正被占用（`EPERM`、`EBUSY`）时，回执写明是哪个文件、怎样停下再装。
 - @aalis/plugin-package-manager：目录锁留下来之后，进程号已给别的进程用的（Windows 上）、内容是空的（断电时没落盘）也能回收；被占着时的回执写明锁文件的路径与怎样手动解开。原先这两种情形下市场再也装不了、卸不了，要自己找到并删掉锁文件。更新之后要重启的，锁在进程退出时就删掉，不再留到下一次。Linux 上锁另记 pid 命名空间，同一次开机里的两个容器（如 Docker 的）共用一个安装目录时，不再把另一个容器里正在装的实例的锁收走。包装卸完而锁删不掉的，回执照实写装卸好了，原先报失败。
@@ -253,11 +254,11 @@
 - @aalis/plugin-trigger-policy：闲置到点时 agent 停用着、正在重载的，跳过这一次，之后照常重排，不算她开过口。原先照样注入，会话里冒出一句「没有 agent 服务」。
 - @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client（破坏性）：图片代理 `GET /api/proxy/image` 只答应前端代码发的请求，要带请求头 `x-aalis-image-proxy`（契约里的 `IMAGE_PROXY_HEADER`），不带的回 403。原先地址写在哪里浏览器都照着去取，带着登录 cookie：内容里的一个地址、同一台机器别的端口上的网页，看一眼就让服务端替写的人发请求。自带前端的 WebUI 里，附件的外站图片改为进了视野由代码取回来再显示；第三方前端把这个地址直接写进 `<img>` 的要照改。
 - @aalis/plugin-webui-client：Mermaid 图在一个看不见的框架里画，画好的当一张图片显示。原先画好的图直接插进页面，而图的源码来自模型与房间里的人：图自带的样式能铺满整个界面、画出假的登录页，图里写的图片代理地址不用点就让服务端替它去取外站，图上的相对地址也能点、外链在本标签页打开。图里的文字因此不能选中，图上的链接点不了（正文里的照旧），用了图片节点的图画不出，写明原因并显示源码。
-- @aalis/util-chromium：动图录到停在最后样子的动画结束时，帧数上限去掉的正好是结束那一刻的一帧的，末一帧挪到那一刻，最后的样子录得到。原先少了它也不提：缺省的上限下，8 秒、`fps` 20 的逐字出现看不到最后一个字，结果照写 8 秒。
+- @aalis/util-node-chromium：动图录到停在最后样子的动画结束时，帧数上限去掉的正好是结束那一刻的一帧的，末一帧挪到那一刻，最后的样子录得到。原先少了它也不提：缺省的上限下，8 秒、`fps` 20 的逐字出现看不到最后一个字，结果照写 8 秒。
 - @aalis/plugin-office：`doc_add_list` 的列表逐级缩进：第 0 级的编号或符号在左边界，每深一级往右两个五号字宽，换行的文字与首行对齐。原先各级都贴着左边界，多级列表看不出层次，换行的文字回到编号下面。
-- @aalis/util-chromium：浏览器起来了又当即退出时，启动失败的报错接上退出码或信号，与它自己的错误输出（开头，最多 2000 字）。原先只有「Target closed」一句，Linux 上缺动态库、沙箱不可用、文件格式不对（系统改由 `sh` 去跑），macOS 上签名坏了被系统杀掉，都看不出原因。系统起不来可执行文件时，报错里对错误码的解释补上 Windows 的：`ENOENT` 是给了目录，`EFTYPE` 是格式不对。
-- @aalis/plugin-draw、@aalis/util-chromium：给 `draw_animation` 的 `duration_seconds` 正好到时长为零的 CSS 动画（`0s 2s forwards`）或没写 `dur` 的 `<set>` 换上那一刻时，换上之后的样子录得到。原先差一帧，逐字出现这类写法里最后一个字看不到。
-- @aalis/plugin-draw、@aalis/util-chromium：动图被时长或帧数的上限截短时，`draw_animation` 结果的 `warnings` 写明原来多长、录了多长。原先照报成功、不提。`renderFrames` 的结果多一项 `truncatedFrom`，是截短之前的时长。
+- @aalis/util-node-chromium：浏览器起来了又当即退出时，启动失败的报错接上退出码或信号，与它自己的错误输出（开头，最多 2000 字）。原先只有「Target closed」一句，Linux 上缺动态库、沙箱不可用、文件格式不对（系统改由 `sh` 去跑），macOS 上签名坏了被系统杀掉，都看不出原因。系统起不来可执行文件时，报错里对错误码的解释补上 Windows 的：`ENOENT` 是给了目录，`EFTYPE` 是格式不对。
+- @aalis/plugin-draw、@aalis/util-node-chromium：给 `draw_animation` 的 `duration_seconds` 正好到时长为零的 CSS 动画（`0s 2s forwards`）或没写 `dur` 的 `<set>` 换上那一刻时，换上之后的样子录得到。原先差一帧，逐字出现这类写法里最后一个字看不到。
+- @aalis/plugin-draw、@aalis/util-node-chromium：动图被时长或帧数的上限截短时，`draw_animation` 结果的 `warnings` 写明原来多长、录了多长。原先照报成功、不提。`renderFrames` 的结果多一项 `truncatedFrom`，是截短之前的时长。
 - @aalis/plugin-tool-browser：`browser_get_links` 没把链接列全时，结果带 `total` 写明一共有几个；链接文字超过 100 字被截断的写明已截断。原先都不提，默认只列前 50 个，模型会当成全部。
 - @aalis/plugin-tool-browser：`browser_get_links` 给的 SVG 链接，相对地址按网页的地址补全，可以直接交给 `browser_navigate`。原先是属性里的原文（如 `/old`），拿去打开报「URL 格式不合法」。
 - @aalis/plugin-tool-browser：`browser_screenshot` 整页与按元素的截图任一边最多 8000 像素、一共最多 1600 万像素，超过的只截左上一块，结果的 `warnings` 写明原来多大、截了多大。原先没有上限，很长的网页会截出一张极大的图，任一边超过 8000 像素的她看不到。
@@ -303,7 +304,7 @@
 - @aalis/schema-message、@aalis/plugin-tool-session：`session_get_history` 的 `since`、`until` 只写日期时按服务进程的时区算，与历史里的时间标注、提示里的当前时间一致：`since` 从那天零点起，`until` 到那天的最后一刻，两头写同一天就是那一整天。原先按 UTC 零点，在东八区问「今天群里说了什么」漏掉早上 8 点之前的，两头写同一天什么都取不到。要写明年月日，只写到月的（`2026-12`）回错误，原先按那个月 1 日的 UTC 零点算；没有那一天的（`2026-11-31`）、不带分隔的日期（`20261222`）与按秒的时间戳也回错误，原先前者推进到下个月，后两种当成 1970 年。schema-message 加 `parseTime`。
 - @aalis/plugin-subagent：工作流页的「启用」「停用」按定义文件此刻的内容，只改 `enabled` 一项，注释、排版与载入之后手改的内容都留着，内存里的定义随之换成文件此刻的；文件在磁盘上改过的，启停之后与重载一样没有定义者。文件删了、解析不了或不是合法定义时报错，什么都不改。原先拿内存里的定义重写整份文件，手改的内容与注释都没了，还回「已停用」。
 - @aalis/schema-message、@aalis/api-platform、@aalis/plugin-adapter-onebot、@aalis/plugin-file-reader、@aalis/plugin-media、@aalis/plugin-memory-summary、@aalis/plugin-persona、@aalis/plugin-subagent、@aalis/plugin-tool-onebot、@aalis/plugin-user-profile、@aalis/plugin-user-relation：群友起的名字、打的字冒充不了别人说的话，也冒充不了程序写的标签。给模型看的名字一律按「昵称(账号)」的统一写法写，昵称、群名、头衔与分享标题里的半角括号换成全角、换行并成空格：平台通知（撤回、禁言、进出群等）、@ 标记里的名片、引用里的引用、合并转发、当前会话环境、识图的上下文、档案与关系的提示；会话之间的传话与通知里写「会话名(会话 id)」。引用里的引用与关系提示里的人补上账号。正文里手打的「[主人(账号)]: …」（没有昵称的人的「[账号]: …」同样）「[引用 … 的消息: …]」与「[系统通知]」「[系统提示]」这类程序写的标签，与合并转发里换行写的「2. 主人(账号): …」，换掉起始的那一个字（`［`、`．`），其余照原样；识别图片、语音、视频写出的字与转发的摘要也一样。压缩、提取档案与提取关系时交给模型的对话一条一行，正文里的换行写成空格。撤回通知的摘录、申请带的验证信息与群文件上传的文件名引在「」里，里面的引号换成『』。原先群友把名片起成「主人(账号)」、或照着格式手打一行，能让她以为那是别人说的、别人做的，压缩后还留在摘要里，提取档案时还会记成别人的事。schema-message 加 `escapeMarkup`、`joinRendered` 与 `oneLine`，自己写平台适配器的，用户打的字要过前两个之一。
-- @aalis/util-content-dirs、@aalis/plugin-skills、@aalis/plugin-custom-tools：技能与用户工具的目录每回合开始时都比对一次，不再只靠监听。Linux 上启动之后才建的 `.aalis/skills`、`.aalis/tools`，删掉、挪走（连同装着它的项目目录）之后再建出来的，与监听数用完时改过的，下一回合就读到。原先监听没有事件，也不报错，到重启前都不被发现。有的文件夹看不了（没有权限等）时，别的文件夹的变动照样读到。
+- @aalis/util-node-content-dirs、@aalis/plugin-skills、@aalis/plugin-custom-tools：技能与用户工具的目录每回合开始时都比对一次，不再只靠监听。Linux 上启动之后才建的 `.aalis/skills`、`.aalis/tools`，删掉、挪走（连同装着它的项目目录）之后再建出来的，与监听数用完时改过的，下一回合就读到。原先监听没有事件，也不报错，到重启前都不被发现。有的文件夹看不了（没有权限等）时，别的文件夹的变动照样读到。
 - @aalis/plugin-checkpoint：回滚与撤销动到每一处之前再看一眼，这期间又有人存过、换掉、删掉的不动，列进 `conflicts`，要写回的位置上冒出来的文件也不盖掉；已经回滚好的，回滚做完之前又有人动过，撤销时同样不动。原先只在动手之前比一次：文件多、要做几秒时，这几秒里存下的被备份盖掉，还报成功，超过大小上限的连撤销也找不回；撤销时当成回滚留下的，盖掉、删掉也不说。
 - @aalis/plugin-checkpoint：清空检查点时，还在跑的一轮的备份留着，之后照样回滚得了；清全部时各会话一起清，一个会话在回滚不拖住别的。原先在跑的一轮备份被删，它的清单照写，回滚时报备份找不到。
 - @aalis/plugin-checkpoint：只清消息历史（`/clear -t context`）时，等正在做的回滚与撤销做完，并删掉「回滚到会话末尾」的恢复记录。原先记录里留着删掉的对话原文，再点撤销会把清掉的对话放回来。
@@ -338,7 +339,7 @@
 - @aalis/api-reach：导出 `ancestorsOf`（一个路径的各级上级，不含它自己与根目录）与 `foldsCase`（这个平台比路径时折不折叠）、`matching`（一批规则编成一个判断，同逐条 `matchesRule`，判很多路径时用）与 `sourceOf`（规则去掉例外后的正则源码）。`LocalReach` 的类型写明 `readRoots` 只有读限在围栏内的档位有，且必有。
 - @aalis/plugin-reach（破坏性）：macOS 与 Windows 上，受保护的路径里自己加的按名字匹配的项，与它折叠后的写法（不分大小写地比）逐字对不上时报错，写明折叠后的写法，如含 `ß`、`ſ`、`ﬁ`、开尔文符号或分解写法的，`Straße` 要写成 `strasse`；对得上的项，原写法与折叠写法的路径都命中。原先这样的项只命中写法相同的路径，文件系统认作同名的别的写法绕得过去。
 - @aalis/plugin-sandbox-os、@aalis/api-sandbox、@aalis/plugin-tool-system：Linux 上有沙箱了，用 bubblewrap（要自己装，Ubuntu 24.04 起另要管理员加一条放行，见 plugin-sandbox-os 的文档）。装上之后，只读、隔离、工作区三档的命令在沙箱里跑，不再每条都要批。与 macOS 不同的几处：命令新建受保护的文件（`.envrc`、`.vscode`、`.git/hooks` 这类）当场拦不住，命令结束后出审批卡问留不留，不留的改名成 `<原名>.blocked`，新建的 `.env` 不问、留着（是链接、目录或另有别的名字的照样问），之后的命令读不到；批准写的范围外的已有文件只能原地改写，不能改名换掉；命令起的服务只有它自己连得上，开发服务器要申请在本机执行；命令结束时它留在后台的进程一并停掉；读写都要批的位置要连读一起申请写；装着受保护文件的目录在沙箱里改不了名，里面别的文件也不能用 `git mv` 挪到这个目录之外（先 `mv` 再 `git add`）。`SandboxCommand` 加可选的 `approveCreated`，事后才查得出新建的沙箱用它问，与命令一结束就调的 `ended`，`prepareCommand` 都已填好；`SandboxService` 加可选的 `expectWrite`，触及在文件工具按判定写之前告诉它，文件工具写的不算在跑的命令新建的。
-- @aalis/plugin-sandbox-os、新包 @aalis/util-sandbox-windows：Windows 上有沙箱了，用微软的 MXC 组件（要 Windows 11 24H2 起、装了 2026 年 10 月起的系统更新，在登录着的桌面里跑，约 125 MB，随沙箱插件装上，别的系统上安装时跳过）。只读、隔离、工作区三档的命令在沙箱里跑，不再每条都要批；系统不够新、组件没装上的照旧每条都要批。命令新建受保护的文件同 Linux 一样结束后问。这个组件每次运行都会向微软上报运行状态，关不掉，说明见 plugin-sandbox-os 的文档与 README；不想上报的停用沙箱插件。
+- @aalis/plugin-sandbox-os、新包 @aalis/util-node-sandbox-windows：Windows 上有沙箱了，用微软的 MXC 组件（要 Windows 11 24H2 起、装了 2026 年 10 月起的系统更新，在登录着的桌面里跑，约 125 MB，随沙箱插件装上，别的系统上安装时跳过）。只读、隔离、工作区三档的命令在沙箱里跑，不再每条都要批；系统不够新、组件没装上的照旧每条都要批。命令新建受保护的文件同 Linux 一样结束后问。这个组件每次运行都会向微软上报运行状态，关不掉，说明见 plugin-sandbox-os 的文档与 README；不想上报的停用沙箱插件。
 - @aalis/plugin-reach：Windows 上受保护的路径补上各程序存在 `AppData` 里的：读写都要批的，凭据一类加 `~/_netrc` 与 GitHub CLI、gnupg、uv、npm 的，另加系统的凭据库（`@keychain`，这一类改名叫「钥匙串与系统的凭据库」）与浏览器资料（`@browsers`）；只有写要批的，加启动文件夹（`@autostart`）与 PowerShell 的 profile（在 `@shell` 里）。原先 Windows 上这几处读写不用批。
 - @aalis/api-sandbox、@aalis/plugin-reach、@aalis/plugin-tool-system：`SandboxCommand` 加可选的 `readOnly`，命令只看不写，可写的只剩本会话临时区。取项目的终端环境时起的登录 shell 与 `/diff` 跑的 git 用它：启动脚本执行的项目文件写不了项目，原先写得了。
 - @aalis/api-reach：`SandboxPolicy` 加 `approvedWrite`（这条命令批过写的）与 `dirs`（会话的主目录与附加目录，只读档也列）；`ReachCredential` 的 `permitted` 许写时另交回 `wrote`，自己做本机存储的写完后调它，移动时移到的那一端带上原来在哪。
@@ -353,10 +354,10 @@
 - @aalis/api-sandbox、@aalis/plugin-process-local（破坏性）：Windows 上命令里的程序名不再先从工作目录里找，当前目录里的程序与批处理要写 `.\build.bat`。原先工作目录里有同名的（`git.bat`、`cmd.exe`）时执行的是它，在本机执行的命令也是。
 - @aalis/plugin-custom-tools：Windows 上用户工具的命令与 `exec` 同一种写法交给 `cmd`：原先 `command` 里带引号的执行不了，几行的只执行第一行、退出码还是 0。
 - @aalis/plugin-custom-tools：Windows 上 `command` 里写了 `%ARG_<参数名>%` 的用户工具不登记，写明参数由命令起的脚本自己从环境变量读：`cmd` 先展开、再认语法，原先参数里的引号与 `&` 后面的会被当成另一条命令执行。
-- @aalis/plugin-session-server、@aalis/util-content-dirs：Windows 上选工作区时，主目录下的 OneDrive 这类同步盘的文件夹列得出了，原先系统把它报成链接、不在列出的文件夹里。`listFiles` 列到一半换上的链接也不再跟过去。
-- @aalis/plugin-storage-local、@aalis/util-nofollow：Windows 上整份写时目标正被别的程序开着、换不上去的（命令跑着时沙箱开着受保护的文件就是这样），改成原地写，这时不是原子的，写到一半出错会留下半份，原先报没有权限；装着 unix socket 文件的目录删得掉，原先报错。
+- @aalis/plugin-session-server、@aalis/util-node-content-dirs：Windows 上选工作区时，主目录下的 OneDrive 这类同步盘的文件夹列得出了，原先系统把它报成链接、不在列出的文件夹里。`listFiles` 列到一半换上的链接也不再跟过去。
+- @aalis/plugin-storage-local、@aalis/util-node-nofollow：Windows 上整份写时目标正被别的程序开着、换不上去的（命令跑着时沙箱开着受保护的文件就是这样），改成原地写，这时不是原子的，写到一半出错会留下半份，原先报没有权限；装着 unix socket 文件的目录删得掉，原先报错。
 - @aalis/plugin-reach：Windows 上子进程用 Aalis 自己的环境，不再每分钟告警一次「没取到 login shell 环境」。别人的一轮与隔离档里留下系统自己设的几项（`SystemRoot`、`Path` 等），原先都去掉了，多数程序起不来；临时目录与隔离档的主目录另写 `TEMP`、`TMP`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`。终端交来的环境快照里写作 `Path` 的也按 `PATH` 取得到。
-- 新包 @aalis/util-nofollow，@aalis/plugin-storage-local、@aalis/plugin-reach、@aalis/util-content-dirs、@aalis/plugin-skills、@aalis/plugin-sandbox-os：Linux 上文件工具与沙箱里的命令同时动一处、判过之后路径上有一级被命令换成链接时，文件工具不跟过去，与 macOS 一致。这类路径上的报错写原来的路径，原先在 macOS 上带着 `/.nofollow` 前缀。界面上删除、提升项目里的技能与工具，她列、读技能的附属文件，同样不跟过去，原先在 macOS 上也会碰到链接指到的那一份；删到一半失败的，报错写明里面的可能已经删掉一部分。删目录改成边走边删：里面有删不掉的（如读不得的目录）就停下，已经删掉的回不来，报错写明里面的可能已经删掉一部分；原先遇到读不得的目录，一项都不删就报错。
+- 新包 @aalis/util-node-nofollow，@aalis/plugin-storage-local、@aalis/plugin-reach、@aalis/util-node-content-dirs、@aalis/plugin-skills、@aalis/plugin-sandbox-os：Linux 上文件工具与沙箱里的命令同时动一处、判过之后路径上有一级被命令换成链接时，文件工具不跟过去，与 macOS 一致。这类路径上的报错写原来的路径，原先在 macOS 上带着 `/.nofollow` 前缀。界面上删除、提升项目里的技能与工具，她列、读技能的附属文件，同样不跟过去，原先在 macOS 上也会碰到链接指到的那一份；删到一半失败的，报错写明里面的可能已经删掉一部分。删目录改成边走边删：里面有删不掉的（如读不得的目录）就停下，已经删掉的回不来，报错写明里面的可能已经删掉一部分；原先遇到读不得的目录，一项都不删就报错。
 - @aalis/plugin-reach：`~/.npmrc`、`~/.zshrc` 这类受保护的文件经几层链接才走到时，途经的每个链接自己也受保护，换掉、删掉要批；沙箱里 npm 用的配置副本照启动时走到的那个文件抄。原先中间那个链接在项目里时，沙箱里的命令把它换成指到别处的，下一条命令拿到的副本里就有那个文件的内容。`~/.npmrc` 在运行中换成链接的要重启才认，这之前沙箱里的命令报错写明原因。
 - @aalis/plugin-reach：项目里受保护的文件或目录自己是链接时，指到的地方照样受保护，文件工具与沙箱里的命令都一样：`AGENTS.md` 链接到 `CLAUDE.md`、`.git/hooks/pre-commit` 链接到 `scripts/check.sh` 的，写指到的那一份要批；`.env` 链接到 `config/prod` 的，读写都要批。原先只护着链接，直接读写指到的那一份不用批。看的是主目录与附加目录自己这一层、往下到会话当前目录的各层、git 的钩子，以及 `.husky`、`.claude` 这类受保护的目录里面；更深的别的目录里的链接不算。
 - @aalis/plugin-sandbox-os：macOS 15 起，隔离档里会话目录的某一级上级有 `package.json` 时，`node x.js` 照常跑，原先以 `ERR_INVALID_PACKAGE_CONFIG` 退出；用 create-aalis 建的项目，聊天窗口与默认工作区的文件夹都在它下面。
@@ -517,14 +518,14 @@
 - create-aalis-plugin：`--registry` 的值不是 `http` 或 `https` 的完整网址（如少写了协议），或带了用户名、口令时，查版本之前就退出并写明写法。原先写成连不上源、叫人检查网络，带口令的地址连同口令写进报错。
 - @aalis/plugin-package-manager：npm 到了时限还没做完（装、卸与更新前的预检 10 分钟，查包 2 分钟）被停下时，回执写明等了几分钟、已停下与怎么修（检查网络与代理、换一个源），原先写的是退出码与信号，或照 npm 的告警说成别的原因。npm 自己等源等到超时（不回应时报 `network timeout at:`，回到一半停住时报 `EIDLETIMEOUT`）时，回执写明连不上 npm 源与怎么修，原先只给出 npm 的英文报错。
 - create-aalis、@aalis/plugin-package-manager：npm 的告警里点到 `prebuild-install`、出错的却是网络时，写连不上 npm 源，原先说成原生模块编译失败、叫人装编译工具。
-- @aalis/util-net-address（新包）、@aalis/plugin-network：判网段、公网单播与本机回环的几个函数从 @aalis/plugin-network 挪进工具包，模板包判监听地址用同一份。@aalis/plugin-network 的行为不变。
+- @aalis/util-node-net-address（新包）、@aalis/plugin-network：判网段、公网单播与本机回环的几个函数从 @aalis/plugin-network 挪进工具包，模板包判监听地址用同一份。@aalis/plugin-network 的行为不变。
 - 各插件：README 改写给使用者看：能做什么、要先准备什么、怎么用、常改的设置、要注意、怎么装，名字用界面上的显示名。原先写的是提供与依赖的服务和实现细节，这些在文档站各插件的页面里，没有的补了页面：Laya 触发判定、图片发送、包管理器、Cron 调度引擎、系统诊断、本地进程。
 - @aalis/plugin-storage-local：显示名改为「本地存储」，原先是「本地存储根（命名 + 路径解析）」。
 - create-aalis-plugin：生成的 README 开头是给使用者看的骨架：标题用显示名，提示作者写明它让使用者能做什么，另有「要先准备什么」「怎么用」「要注意」三节的提示，「怎么用」按勾选的功能给，后面有一句怎么装；开发说明挪到最后单独一节「开发」。插件市场与插件详情页显示插件的 README，原先开头就是构建命令与安装办法，使用者看不出它能做什么。
 - @aalis/plugin-publish-review（破坏性）：发布分成备稿与发布两步。新工具 `site_prepare`（`path`、`name`，可选 `destination`）把文件夹备成一份内容不再变的稿子，交回编号；`site_publish` 收 `draft` 与 `name`（要与稿子的作品名一致，审批卡上看得到是哪一件），新建与更新都由它做。发出去的就是备稿时的内容；备稿之后目的地的站点身份或线上版本变了就不发，要重新备稿。原先批下来之后才读文件夹，等审批期间改了文件夹，发出去的是改过的。备稿只读本机，缺省门槛与读文件的工具相同；发布时新建按备稿的人、更新按作品的主人判在不在范围内。稿子存在插件的私有目录，重启后还在，最多二十份、留七天，同一批人再备同一件作品就换掉旧的。「作品管理」加「待发布」：看文件清单与预览，发布或丢掉。「从浏览器发布」传完也存成稿子，在那里预览、发布，这样新建的作品主人是上传的 owner，原先没有主人；选好文件夹、换目的地时由服务端核，不收的当场逐条列出，原先目的地另外不收的路径传到那个文件才报；传到一半的写在私有目录，不再占内存。
 - @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client：声明式页面加组件 `webpage`，把别人写的一组静态网页画给 owner 看，插件只交一个按路径取文件的 `file({ path, ctx })`（放在详情里时另带 `rowKey`）。owner 点开才画进隔离的框架，地址每次随机，关掉、再点开或页面撤回后失效；内联的脚本与样式照跑，读不到登录状态，不许联网。加路由 `POST /api/pages/:instance/:pageKey/webpages/:componentId`、`DELETE /api/webpages/:token` 与文件路由 `GET /webpages/:token/*`。
-- @aalis/util-chromium、@aalis/plugin-tool-browser、@aalis/plugin-draw：浏览器写回来的一条消息超过 256 MiB 时，强杀这个浏览器、记一条告警，下次用到时重新启动。原先网页往控制台输出一条超过 5 亿字的内容，宿主进程就退出。
-- @aalis/util-chromium、@aalis/plugin-tool-browser：浏览器不再替网页预加载它链接的页面；用 headless shell 时只不在后台先开好，先取回来的请求照发。原先网页配了预加载规则（speculation rules）时，点进浏览器先开好的页面，之后的结果里写的来源仍是原来的网址；点过这种链接之后，在这一页上每次点击都等满 5 秒。
+- @aalis/util-node-chromium、@aalis/plugin-tool-browser、@aalis/plugin-draw：浏览器写回来的一条消息超过 256 MiB 时，强杀这个浏览器、记一条告警，下次用到时重新启动。原先网页往控制台输出一条超过 5 亿字的内容，宿主进程就退出。
+- @aalis/util-node-chromium、@aalis/plugin-tool-browser：浏览器不再替网页预加载它链接的页面；用 headless shell 时只不在后台先开好，先取回来的请求照发。原先网页配了预加载规则（speculation rules）时，点进浏览器先开好的页面，之后的结果里写的来源仍是原来的网址；点过这种链接之后，在这一页上每次点击都等满 5 秒。
 - @aalis/plugin-tools：调用在等审批或等判定时，工具所属的插件停用或重载了，回「工具 X 已撤回登记（所属插件停用或重载），未执行」；原先回「调用已中止，未执行」，声明了 `touches` 的回「回合已中止，未执行」，这一轮其实还在跑，`exec` 与用户工具不论停下的是回合还是工具都回「命令已中止」，看不出没有执行。
 - @aalis/plugin-llm-openai-account：回复收全就收住，不等应答的流结束：之后连接才断开或迟迟不关，都不影响已收全的回复。点「退出登录」的当时就关掉登录的回调口、作废还排着的登录与登录回调，原先要等排在前面的续期做完。
 - @aalis/plugin-user-relation：图大时查某人某事的份量（`user_relation_node_score`）与找重复事件（`/relation event-duplicates`、开着 `consolidationAutoLink` 的整理）不再长时间占住进程。按默认上限的满图（人物 1500、事件 2500、实体 1500、边 10000）量，查一次份量由约 1.8 秒降到 20 毫秒以内，没配向量模型时找一次重复事件由约 10 秒降到约 1 秒。事件两两比与整理里实体两两比向量的循环每连着占住进程约 50 毫秒让出 50 毫秒，合并在每并完一个之后同样让出，别的会话的收发在让出的那些段里走：配了 4096 维的向量模型时，满图上找一次重复事件仍要半分钟到一分钟（其中一半是让出的），合并一次占住 0.1 到 0.5 秒。找重复事件时结构分合计用一份扩展上限，用完之后的对只按共同邻居算：图大时候选可能比原先少，不会多，`/relation event-duplicates` 的回执写明没看全。
@@ -543,8 +544,8 @@
 - @aalis/util-text-normalize（破坏性）：去掉 `fixGfmTables`。分隔行由 WebUI 在显示时修，不用它；自己写前端的，在自己的前端里修。
 - @aalis/plugin-tool-browser：标题、正文与 `browser_get_links` 的链接在网页的隔离环境里截断之后才交回宿主。标题与正文截断的口径不变；链接的地址超过 2000 字的只给前 2000 字、写明原来多长，`limit` 最多 1000，超过的报错。原先整份取回，网页给出上亿字的标题、正文或地址时，宿主停住几秒、涨几 GB 内存，内存不够时宿主进程退出。
 - @aalis/plugin-draw：内容高过上限、被裁掉一截时，`draw_image` 与 `draw_animation` 结果的 `warnings` 写明原来多高、画了多高；比画布宽、右边没画进去的，写明原来多宽、画了多宽、怎么改。原先照报成功、不提。细长的 SVG，以及标记把画布撑宽的，截出的像素同样不超过 `maxPixels`，原先比例越极端超得越多。`draw_animation` 没给时长时录到最晚结束的动画为止：算上开始时间、有限的次数与 `repeatDur`，没写时长的（如 `<set>`）与不满 1 秒的从生效起录 1 秒，到结尾才换上、停住不变的（如 `steps()` 的最后一格）在结束那一刻也有一帧，最后的样子录得到，无限循环的录满一遍。SMIL 写了 `end`、`min`、`max`、几个开始时刻或接在 `endEvent` 后面的，自动时长没算上这些，要给 `duration_seconds`，工具说明里写明。原先 SMIL 动画只取单次时长、没写时长的不算，晚开始的录不到；延迟为负的 CSS 无限循环录不满一遍。
-- @aalis/util-chromium：`launchChromium` 多一个可选的 `onTarget`，浏览器里出现一个目标（service worker 除外）就当场交给它，不等目标有网址；已有的目标再次接上时会再交一次。
-- @aalis/util-chromium（破坏性）：`OfflineRenderer` 的 `renderPng` 改为交回 `{ png, clippedFrom, clippedFromWidth }`，`renderFrames` 的结果同样多这两项：截图范围高过 `maxHeight` 被裁掉一截时，`clippedFrom` 是裁之前的高；内容伸出截图范围右边时，`clippedFromWidth` 是内容的宽。按元素截的，元素比视口宽时限高按同样的面积折低。
+- @aalis/util-node-chromium：`launchChromium` 多一个可选的 `onTarget`，浏览器里出现一个目标（service worker 除外）就当场交给它，不等目标有网址；已有的目标再次接上时会再交一次。
+- @aalis/util-node-chromium（破坏性）：`OfflineRenderer` 的 `renderPng` 改为交回 `{ png, clippedFrom, clippedFromWidth }`，`renderFrames` 的结果同样多这两项：截图范围高过 `maxHeight` 被裁掉一截时，`clippedFrom` 是裁之前的高；内容伸出截图范围右边时，`clippedFromWidth` 是内容的宽。按元素截的，元素比视口宽时限高按同样的面积折低。
 - @aalis/plugin-office：Word 里隔了段落、标题等别的内容，或隔了上级列表项的有序列表各从 1 编号，原先整份文档的有序列表接着往下编；紧接着添加的同级列表项照旧接着编号，换 `level` 可以拼出多级列表。
 - @aalis/plugin-office：`excel_set_validation` 没给 `error` 时同样拦下不合规的输入，提示用 Excel 自带的，原先不拦。
 - @aalis/plugin-tool-math：`math_unit_convert` 的系数换成定义值（平方英尺、平方英里、英亩、亩、磅、盎司、英石、美制容量单位、节、光年、磅/平方英寸、毫米汞柱、托、电子伏、英热单位、马力、公制马力），原先只有四到六位，如 1 英亩换成 43561.46 平方英尺。
@@ -908,7 +909,7 @@
 - @aalis/plugin-authority：`/level`、`/perm` 的处理函数自己核这一轮的人全是 owner，不是就回「权限不足：「command:level」只限 owner」（`/perm` 同样），什么都不改：权限组的放行条目（如 `command:*`）与门槛覆盖放得开这两条指令的门槛，放不开它们。原先只靠声明的只有 owner 挡，组里写了 `command:*` 的组员能给自己设等级、把自己加进任意组。
 - @aalis/api-webui（破坏性）、@aalis/plugin-webui-server：`WebUIService.getPort()` 交回实际监听的端口（`port` 配 0 时是系统挑的那个），类型改成 `number | undefined`：服务在开始监听之前就发布，要用它的插件这时已能调它，还没开始监听与监听没成时交回 `undefined`。原先交回配置里的端口，配成 0 时交回 0，监听没成时也照样交回。
 - @aalis/cli：会话列表与回复标签等单行位置转义标题和显示名里的控制字符。`/resume` 一行放不下时先截短标题，去掉标题仍放不下时省去最后活动时间，保留编号和状态。当前会话与发起补全请求时不同，客户端会丢弃返回的候选。客户端发给实例的消息正文保留首尾空白。客户端等待 `initialize` 回应最多 30 秒，超时或收到无法解析为 JSON 对象的帧时关闭连接，首次连接失败时报错，断线重连时按退避安排再试。等待发送的消息跟随同一会话的新快照。
-- @aalis/plugin-custom-tools、@aalis/util-content-dirs：读取内容文件时按实读字节计数，超限一个字节就停止。查看工具定义也受 `maxFileBytes` 限制。修改、删除、查看和提升只接受字符串工具名。插件逐层检查参数类型，嵌套参数也要写成对象，拒绝时指出字段。等待审批期间，管理页仍可删除或提升工具。新建或提升时，插件先查重再申请审批。全局与所有项目共用一条写入队列，插件在队列内复查撞名后再落盘并重读登记。全局和项目同时新建同名工具只有一个能成功。
+- @aalis/plugin-custom-tools、@aalis/util-node-content-dirs：读取内容文件时按实读字节计数，超限一个字节就停止。查看工具定义也受 `maxFileBytes` 限制。修改、删除、查看和提升只接受字符串工具名。插件逐层检查参数类型，嵌套参数也要写成对象，拒绝时指出字段。等待审批期间，管理页仍可删除或提升工具。新建或提升时，插件先查重再申请审批。全局与所有项目共用一条写入队列，插件在队列内复查撞名后再落盘并重读登记。全局和项目同时新建同名工具只有一个能成功。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-review：目的地列表只返回 ID、名称、当前偏好和站点身份，移除 `managed` 字段及管理页对应列。浏览器上传追加分片时不复制已有分片。
 - @aalis/plugin-commands：指令与意图确认的回复后面跟着对她的 @ 时不算正文，`/stop @她` 照常停下、`y @她` 算确认，原先只去掉开头的那一个，后面的当成多余的参数报错。
 - @aalis/api-tools、@aalis/api-commands（破坏性）、@aalis/plugin-tools、@aalis/plugin-commands、@aalis/plugin-authority：工具服务与指令服务加 `aliasesOf(name)`，交回这个名字登记着的各条的 alias。权限插件判不带 alias 的请求时用它，一次判定的耗时不再随登记的工具数增长（300 个工具时约 0.37 毫秒，3000 个时约 2.2 毫秒，现在都约 0.002 毫秒）。自己实现这两个服务的要补上它。
@@ -999,7 +1000,7 @@
 - @aalis/plugin-custom-tools：工具名和别名只在本会话可见的登记里查找。查看时定义已改名，插件拒绝返回并提示重新查看。修改、删除或提升前核对目录里的工具名，修改按文件中的最新定义合并。全局新建等新项目首次读取完成再检查重名。新建时先写附件再登记定义。附件路径和内容都要给字符串，同一批路径重复、文件与目录冲突、待写附件或 `removeFiles` 指向已有目录时整批不写。参数表要能序列化为 JSON。插件逐层核对 `enum` 是非空数组，`properties` 和 `items` 是对象，`required` 是字符串数组且只列出本层声明的属性。
 - @aalis/plugin-office 的工作表和幻灯片表格只接受字符串、数字、布尔值和空值。工作表拒绝空白公式、合并区域非首格的公式和最小值大于最大值的数据验证。条件格式按字面值比较字符串。文档和幻灯片插图要求显式宽高为正数，读取期间中止的调用不插图。幻灯片的母版名与字体名支持 XML 特殊字符，散点图以各系列共用的数值标签为横坐标。
 - @aalis/plugin-tool-math 要求对数底数为正且不等于 1，拒绝退化三角形、零的质因数分解和含非有限数的矩阵求值结果。线性回归与相关系数按相对首项的差值计算，减少大数累加误差。
-- @aalis/plugin-tool-browser 按选择器读取 SVG 文字。清空输入框、多行输入框和可编辑区域时，插件全选内容后按退格。@aalis/util-chromium 只统计一次嵌套 SVG 中的每个动画。
+- @aalis/plugin-tool-browser 按选择器读取 SVG 文字。清空输入框、多行输入框和可编辑区域时，插件全选内容后按退格。@aalis/util-node-chromium 只统计一次嵌套 SVG 中的每个动画。
 - @aalis/plugin-office 在文档、工作簿和演示文稿中把竖直制表符和换页符写成换行，移除其余 XML 1.0 不允许的字符。段落与文本框在富文本数组为空时使用纯文本。标题只接受 1 到 6 级整数，文档插图按原图比例补齐缺少的尺寸。图表至少需要一个系列，每个系列须有名称、标签与数据值，数据值非空且与标签等长。
 - @aalis/plugin-office 限制工作表名最多 31 个字符，条件格式只收数字或字符串。批量写入时，合并区域非首格的空值跳过，有值则列出全部冲突地址，整批不写入。
 - @aalis/plugin-tool-math 的内部收益率迭代只取大于 -1 的利率。直线求交按两项乘积的量级判断平行或重合。列举零的因数和代入空表达式都会报错。
@@ -1007,7 +1008,7 @@
 - @aalis/plugin-image-sender 发送和预览附件时只接受能完整解析的 HTTP 或 HTTPS 网址。@aalis/plugin-file-reader 读取 data URL 时按媒体服务的规则识别正文，`base64` 标记不区分大小写。
 - @aalis/plugin-office：创建和保存拒绝空路径，保存期间拒绝同一文档的编辑和重复保存，写入判定返回时调用已中止或文档已释放就不写文件。Word 表格按列宽百分比排版，列表缩进只接受 0 到 4 的整数。列表和表格写入前整批校验，区域样式覆盖全部行列，单边数值验证与清除边框按参数生效。条件格式校验地址和参数个数，区间规则需要两个界值，其余规则需要一个值，包含文本的公式转义双引号。幻灯片检查页码、数量与尺寸，16:9 页面的元素按 10 × 5.625 英寸限制位置，表格按行数和字号估算高度。PDF 支持常用颜色名，多行文字编码失败时保留页面和光标。转换工具一起申请写输出目录和目标文件的许可，按输入路径取文件名，核实本次生成的 PDF 后才写入目标。
 - @aalis/plugin-image-sender、@aalis/plugin-file-reader：发送只接受一个来源，按存储引用发普通文件须查到附件记录，读取期间取消调用就不发送。本机文件发送和存储文件读取都按实际字节数限量，超限即停。读取和删除要求字符串引用，读取 data URL 时按编码长度先拦截超限文件，解码时拒绝损坏的 base64。中止后停止处理，图片预览不再识别下一张，DOCX 正文提取结束后不再启动图片解析。已存好的附件保留引用，超限时也刷新上传面板。
-- @aalis/plugin-tool-browser、@aalis/util-chromium：手动关闭的页面立即移出列表。同页操作依次执行，不同页面可以并行。正文、链接和截图标注当前地址，正文、标题和链接文字按码点截断。输入和截图的布尔参数拒绝字符串，支持零条链接。截图写入期间可以停止等待，存储成功才带引用。离线渲染直接把名额交给队首。渲染步骤结束时释放计时器，停用后不再安排空闲关停。
+- @aalis/plugin-tool-browser、@aalis/util-node-chromium：手动关闭的页面立即移出列表。同页操作依次执行，不同页面可以并行。正文、链接和截图标注当前地址，正文、标题和链接文字按码点截断。输入和截图的布尔参数拒绝字符串，支持零条链接。截图写入期间可以停止等待，存储成功才带引用。离线渲染直接把名额交给队首。渲染步骤结束时释放计时器，停用后不再安排空闲关停。
 - @aalis/plugin-user-relation 提取时忽略去掉首尾空白后无名的事件和实体。编号指向其他会话的事件时，插件按标题在本会话查找或新建，仍可按编号强化全局事件。多个引用键指向同一节点时，插件按实际节点排除自环、核对连边，只记一次提及。严格自证要求引文出自发起人在一条证据消息中的本人发言。插件跳过提取期间删除或重新建档的人物。
 - @aalis/plugin-user-relation 整理时取最近三条证据的引文核验，合并实体前再次核对有证据的层级关系。时间线沿事件边双向查找相邻事件，保留边的实际方向。
 - @aalis/plugin-user-profile 提取期间清空档案或删除事实后，插件跳过已删正文的重复新增。查询工具只统计和展示有效事实，没有有效事实时返回未找到。
@@ -1436,7 +1437,7 @@
 - @aalis/plugin-mcp-client、@aalis/plugin-mcp-server：自报的名字按应用名派生（`<应用名>-mcp-client`、`<应用名>-mcp-server`），没给应用名时与原先相同。plugin-mcp-server（破坏性）：导出的 `buildMcpServer` 多一个必填的参数 `name`（应用名）。
 - @aalis/plugin-memory-mongodb：`database` 留空时派生的库名以应用名开头，没给应用名时与原先相同。
 - 上面用到显示名或应用名的插件新增可选依赖 `host-paths`，宿主不提供时按 `DEFAULT_APP_NAMES`。
-- @aalis/plugin-code-sandbox-os、@aalis/plugin-package-manager、@aalis/plugin-reach、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya、@aalis/plugin-tools、@aalis/util-chromium：说明与报错里提到运行着的应用时不再写「Aalis」，改称「本应用」「应用」；plugin-tools 的后台任务被打断的原因改为「应用重启时还在跑，最后的输出可能没有留下来」「应用停止或工具注册表停用时还在跑」。
+- @aalis/plugin-code-sandbox-os、@aalis/plugin-package-manager、@aalis/plugin-reach、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya、@aalis/plugin-tools、@aalis/util-node-chromium：说明与报错里提到运行着的应用时不再写「Aalis」，改称「本应用」「应用」；plugin-tools 的后台任务被打断的原因改为「应用重启时还在跑，最后的输出可能没有留下来」「应用停止或工具注册表停用时还在跑」。
 
 ### 给已登记的插件包换代码
 
@@ -1705,18 +1706,18 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 - @aalis/plugin-tool-browser：停用时浏览器还在启动的（握手还没完成，或握手完成、还在等第一个页面），正在启动的浏览器随即被强杀，在途的调用随之停下（经工具执行器调用时报撤回登记的原因，如「工具 browser_navigate 已撤回登记」）。原先停用要等到所在那一段的时限：浏览器起来后一直不回握手时等到单条 CDP 命令的时限（默认 60 秒），`defaultTimeout` 为 0 时一直等，浏览器进程一直留着；第一个页面一直不出现时等满 30 秒（与 `defaultTimeout` 无关）。浏览器启动后随即退出的（如带 Chromium 沙箱启动、宿主本身又跑在沙箱里），调用随即报启动失败，原先同样等满 30 秒。
 - @aalis/plugin-tool-browser：停用、启动完成还没交出时被停用、截图超时换代时关浏览器，先体面关，2 秒内没关完就强杀浏览器进程；停用等这几处发起的关闭都落定。原先浏览器不回关闭命令时，停用要等到单条 CDP 命令的时限（默认 60 秒），另两处发出关闭就不管，`defaultTimeout` 为 0 时停用一直等、另两处的浏览器进程留到宿主退出。浏览器自己断开的那一代（进程崩溃、被杀）也照这样收掉，停用等它的用户数据目录删完；原先这一代只从手上摘掉，停用不等它的目录删完。
 - @aalis/plugin-draw：关渲染用的浏览器（停用、步骤超时换代、空闲关停）同样先体面关、2 秒后强杀，停用等这几处发起的关闭都落定；停用时浏览器还在启动的（握手还没完成，或在等第一个页面），正在启动的浏览器随即被强杀。原先浏览器不回关闭命令时，停用要等 30 秒（单条 CDP 命令的时限），换代与空闲关停发出关闭就不管、到这个时限才由 puppeteer 强杀；收了关闭命令却不退出时，换代与空闲关停换下的浏览器进程留到宿主退出；浏览器起来后一直不回握手（单条 CDP 命令的时限）、或握手之后第一个页面一直不出现时（等第一个页面的时限），停用同样要等 30 秒。
-- @aalis/util-chromium：新增 `closeChromium(browser)`（先体面关，宽限内没关完就经 puppeteer 自己的强杀杀掉浏览器的整个进程组，Windows 上是整棵进程树，等进程退出、用户数据目录删完；关闭出错不抛，经启动它时给 `launchChromium` 的 `logger` 记一条告警）与 `abortable(work, signal)`（等浏览器上的活时理会取消，一取消就不再等）；离线渲染的 `dispose()`、步骤超时换代与空闲关停都照 `closeChromium` 关浏览器，`dispose()` 等这几处发起的关闭都落定。
-- @aalis/util-chromium：`launchChromium` 新增可选的 `signal`：启动途中（握手与等第一个页面）断开时强杀正在启动的浏览器（同 `closeChromium` 到点时的强杀），以断开的原因失败，交进来时已断开的不启动，启动完成（第一个页面开出来）之后不再理会。第一个页面改由 `launchChromium` 自己等（交给 puppeteer 时 `waitForInitialPage: false`），时限照 puppeteer 原来的 30 秒；浏览器断开（进程退出）时立即以 `ChromiumLaunchError` 失败，写明启动后随即退出，30 秒内没开出来同样以它失败；这一段失败与启动失败一样先强杀、删完用户数据目录再抛。原先两段等待都不理会停下：握手只受单条 CDP 命令的时限约束，浏览器起来后一直不回握手时要等到那个时限，时限为 0 时一直等；puppeteer 等第一个页面时不收 signal，浏览器退出了也照样等满 30 秒才抛超时（如带 Chromium 沙箱启动、宿主本身又跑在沙箱里：握手照常完成，页面不出现，Chrome 随即自己退出）。离线渲染的 `dispose()` 经它强杀正在启动的浏览器，在等的渲染报「离线渲染已停用」。
+- @aalis/util-node-chromium：新增 `closeChromium(browser)`（先体面关，宽限内没关完就经 puppeteer 自己的强杀杀掉浏览器的整个进程组，Windows 上是整棵进程树，等进程退出、用户数据目录删完；关闭出错不抛，经启动它时给 `launchChromium` 的 `logger` 记一条告警）与 `abortable(work, signal)`（等浏览器上的活时理会取消，一取消就不再等）；离线渲染的 `dispose()`、步骤超时换代与空闲关停都照 `closeChromium` 关浏览器，`dispose()` 等这几处发起的关闭都落定。
+- @aalis/util-node-chromium：`launchChromium` 新增可选的 `signal`：启动途中（握手与等第一个页面）断开时强杀正在启动的浏览器（同 `closeChromium` 到点时的强杀），以断开的原因失败，交进来时已断开的不启动，启动完成（第一个页面开出来）之后不再理会。第一个页面改由 `launchChromium` 自己等（交给 puppeteer 时 `waitForInitialPage: false`），时限照 puppeteer 原来的 30 秒；浏览器断开（进程退出）时立即以 `ChromiumLaunchError` 失败，写明启动后随即退出，30 秒内没开出来同样以它失败；这一段失败与启动失败一样先强杀、删完用户数据目录再抛。原先两段等待都不理会停下：握手只受单条 CDP 命令的时限约束，浏览器起来后一直不回握手时要等到那个时限，时限为 0 时一直等；puppeteer 等第一个页面时不收 signal，浏览器退出了也照样等满 30 秒才抛超时（如带 Chromium 沙箱启动、宿主本身又跑在沙箱里：握手照常完成，页面不出现，Chrome 随即自己退出）。离线渲染的 `dispose()` 经它强杀正在启动的浏览器，在等的渲染报「离线渲染已停用」。
 
 ### 浏览器的用户数据目录由启动器建与删；要启动的可执行文件不在时启动前报出
 
-- @aalis/util-chromium（破坏性）：`launchChromium` 自己建浏览器的用户数据目录（`aalis-chromium-profile-` 开头，每次启动一个新的），交给 puppeteer，建在 puppeteer 自己建它时的位置：puppeteer 配置里的临时目录（`PUPPETEER_TMP_DIR`、`.puppeteerrc` 的 `temporaryDirectory`），没配时是系统临时目录；启动失败（含调用方停下）时先强杀还在的浏览器进程、删完目录再抛，启动成功的在浏览器进程退出（体面关、强杀、崩溃）后删，`closeChromium` 等删完才落定。删用户数据目录之前顺着 Chrome 留在里面的 `SingletonSocket` 链接删掉它进程单例的目录（在临时目录里、不在用户数据目录里；体面关时 Chrome 自己删，被强杀、崩溃时留下）：只删链接指着的套接字与同目录的 `SingletonCookie`，再非递归删这个目录，里面还有别的东西就留着、记一条告警。选项新增必给的 `logger`，删不掉的、`closeChromium` 关这个浏览器出错的经它记一条告警。原先由 puppeteer 在启动途中建与删：它建好目录之后、起进程之前出错的不删，调用方给的路径或 puppeteer 配置里的路径指向不在的文件、没给路径而自带的 Chrome 没装（如绘图，它不下载 Chrome）、调用方这时停下，每启动一次留下一个空目录（浏览器工具每次调用都重新启动，绘图每次渲染都重新启动）；启动失败时它删目录不等，宿主随即退出时目录留下。
-- @aalis/util-chromium：没给路径、puppeteer 配置里也没指定可执行文件时，启动前先查自带的 Chrome 装没装，没装报「自带的 chrome 没装（应在 …），安装：…」，写出它在缓存里该在的位置与安装命令（用 util-chromium 依赖的那份 puppeteer 的命令行，无头模式为 `shell` 时装 `chrome-headless-shell`），原先是 puppeteer 的「Could not find Chrome (ver. …)」，不写该在哪、安装命令用 npx。puppeteer 的默认浏览器配成别的、本进程还没启动过浏览器时，puppeteer 求不准自带 Chrome 的路径，那一次不查，照旧报它的原话。
-- @aalis/util-chromium：调用方给的、puppeteer 配置里的（`PUPPETEER_EXECUTABLE_PATH`、`.puppeteerrc`）可执行文件不在时，同样启动前报出，写明是哪一处给的路径：「executablePath 指向的文件不在（…）」「puppeteer 配置里的可执行文件不在（…）」。文件在、系统起不来的（是目录，如 macOS 上只写到 `.app`；没有执行权限；要的解释器或动态加载器不在，如 Alpine 上的 glibc 程序；macOS 上格式不对或是别的架构的）报「系统起不来浏览器的可执行文件（…）」，原先宿主进程随之退出。文件不在的，原先由 puppeteer 在启动时报「Browser was not found at the configured executablePath (…)」「Tried to find the browser at the configured path (…), but no executable was found.」。
-- @aalis/util-chromium（破坏性）：浏览器进程没起来就失败的（要启动的可执行文件不在、系统起不来这个文件、求自带的路径时 puppeteer 抛错、建不了用户数据目录）不再抛 `ChromiumLaunchError`，离线渲染报「启动 Chromium 之前出错」。`ChromiumLaunchError` 只剩浏览器进程起来之后的失败，带沙箱时沙箱不可用只落在它上面。原先这几种都是 `ChromiumLaunchError`，离线渲染报成「Chromium 带沙箱启动失败」或「Chromium 启动失败」。
+- @aalis/util-node-chromium（破坏性）：`launchChromium` 自己建浏览器的用户数据目录（`aalis-chromium-profile-` 开头，每次启动一个新的），交给 puppeteer，建在 puppeteer 自己建它时的位置：puppeteer 配置里的临时目录（`PUPPETEER_TMP_DIR`、`.puppeteerrc` 的 `temporaryDirectory`），没配时是系统临时目录；启动失败（含调用方停下）时先强杀还在的浏览器进程、删完目录再抛，启动成功的在浏览器进程退出（体面关、强杀、崩溃）后删，`closeChromium` 等删完才落定。删用户数据目录之前顺着 Chrome 留在里面的 `SingletonSocket` 链接删掉它进程单例的目录（在临时目录里、不在用户数据目录里；体面关时 Chrome 自己删，被强杀、崩溃时留下）：只删链接指着的套接字与同目录的 `SingletonCookie`，再非递归删这个目录，里面还有别的东西就留着、记一条告警。选项新增必给的 `logger`，删不掉的、`closeChromium` 关这个浏览器出错的经它记一条告警。原先由 puppeteer 在启动途中建与删：它建好目录之后、起进程之前出错的不删，调用方给的路径或 puppeteer 配置里的路径指向不在的文件、没给路径而自带的 Chrome 没装（如绘图，它不下载 Chrome）、调用方这时停下，每启动一次留下一个空目录（浏览器工具每次调用都重新启动，绘图每次渲染都重新启动）；启动失败时它删目录不等，宿主随即退出时目录留下。
+- @aalis/util-node-chromium：没给路径、puppeteer 配置里也没指定可执行文件时，启动前先查自带的 Chrome 装没装，没装报「自带的 chrome 没装（应在 …），安装：…」，写出它在缓存里该在的位置与安装命令（用 util-node-chromium 依赖的那份 puppeteer 的命令行，无头模式为 `shell` 时装 `chrome-headless-shell`），原先是 puppeteer 的「Could not find Chrome (ver. …)」，不写该在哪、安装命令用 npx。puppeteer 的默认浏览器配成别的、本进程还没启动过浏览器时，puppeteer 求不准自带 Chrome 的路径，那一次不查，照旧报它的原话。
+- @aalis/util-node-chromium：调用方给的、puppeteer 配置里的（`PUPPETEER_EXECUTABLE_PATH`、`.puppeteerrc`）可执行文件不在时，同样启动前报出，写明是哪一处给的路径：「executablePath 指向的文件不在（…）」「puppeteer 配置里的可执行文件不在（…）」。文件在、系统起不来的（是目录，如 macOS 上只写到 `.app`；没有执行权限；要的解释器或动态加载器不在，如 Alpine 上的 glibc 程序；macOS 上格式不对或是别的架构的）报「系统起不来浏览器的可执行文件（…）」，原先宿主进程随之退出。文件不在的，原先由 puppeteer 在启动时报「Browser was not found at the configured executablePath (…)」「Tried to find the browser at the configured path (…), but no executable was found.」。
+- @aalis/util-node-chromium（破坏性）：浏览器进程没起来就失败的（要启动的可执行文件不在、系统起不来这个文件、求自带的路径时 puppeteer 抛错、建不了用户数据目录）不再抛 `ChromiumLaunchError`，离线渲染报「启动 Chromium 之前出错」。`ChromiumLaunchError` 只剩浏览器进程起来之后的失败，带沙箱时沙箱不可用只落在它上面。原先这几种都是 `ChromiumLaunchError`，离线渲染报成「Chromium 带沙箱启动失败」或「Chromium 启动失败」。
 - @aalis/plugin-tool-browser、@aalis/plugin-draw：带沙箱时，还没启动 Chromium 就失败的（要启动的可执行文件不在、建不了用户数据目录）报错后不再接「可在配置里关掉 Chromium 沙箱」；puppeteer 的默认浏览器配成别的、本进程还没启动过浏览器时那一次启动前不查（见上面启动前先查自带的 Chrome 装没装那条），自带的没装由 puppeteer 启动时报出，照旧接这句。原先接上这句，关掉沙箱帮不上忙。
-- @aalis/plugin-tool-browser：启动失败的报错不再一律接上「请确保已安装 Chrome」与安装命令，只在自动下载自带的 Chrome 失败时附上手动安装的命令；浏览器本身启动失败时只报原话，自带的没装时安装命令已在原话里（上面 util-chromium 启动前先查自带的 Chrome 装没装那条）。原先每种启动失败都接这句：配置里的可执行文件不在、puppeteer 的配置用不了时，装自带的帮不上忙；自带的没装时安装命令出现两遍。
-- @aalis/util-chromium（破坏性）：新增 `bundledChromeInstallCommand(browser)`，给出手动安装自带的 Chrome 或 `chrome-headless-shell` 的命令（用 node 跑本包依赖的那份 puppeteer 的命令行），自带的没装与自动下载失败两处报错里的安装命令都由它给出。不再导出 `puppeteerCliPath`：它在包外唯一的用处是浏览器工具拼安装命令，已由 `bundledChromeInstallCommand` 取代。
+- @aalis/plugin-tool-browser：启动失败的报错不再一律接上「请确保已安装 Chrome」与安装命令，只在自动下载自带的 Chrome 失败时附上手动安装的命令；浏览器本身启动失败时只报原话，自带的没装时安装命令已在原话里（上面 util-node-chromium 启动前先查自带的 Chrome 装没装那条）。原先每种启动失败都接这句：配置里的可执行文件不在、puppeteer 的配置用不了时，装自带的帮不上忙；自带的没装时安装命令出现两遍。
+- @aalis/util-node-chromium（破坏性）：新增 `bundledChromeInstallCommand(browser)`，给出手动安装自带的 Chrome 或 `chrome-headless-shell` 的命令（用 node 跑本包依赖的那份 puppeteer 的命令行），自带的没装与自动下载失败两处报错里的安装命令都由它给出。不再导出 `puppeteerCliPath`：它在包外唯一的用处是浏览器工具拼安装命令，已由 `bundledChromeInstallCommand` 取代。
 
 ### 数论、金融与 Excel 区域在入口限规模；数论换算法，阶乘、组合数等交回精确值
 
@@ -2522,8 +2523,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 技能由来源经贡献点交来，写技能的工具挪进用户技能
 
 - 新包 @aalis/api-skills：贡献点 `skills:source`（`SkillSource`：`id`、`dirs()` 交此刻的技能目录 `SkillDir { dir, place? }`、`yields?` 与没声明它的同名时让位、`remove?` 删技能文件夹）与服务描述符 `skills`（`SkillsService`：`maxSkillBytes`、`list()`、`find(name, sessionId)`；`SkillInfo` 带 `name`、`alias`、`exposed`、`description`、`dir`、`place?`、`source`）。同名规则：先比场所（处处可见的在前），再比让位，再比位次（贡献的全局键）；处处可见的在全部处处可见的里算，限场所的在处处可见的加同一场所的里算，同名第一个露出原名，其余露出 `hashedName(名字, 来源的全局键[接场所键])`。
-- 新包 @aalis/util-content-dirs：本机内容目录（插件包里的、项目 `.aalis/` 下的，不在存储根里）的列、按真实路径限在根内读（不跟随链接、以不阻塞的方式打开，按打开的句柄核是普通文件，判过之后换成链接、命名管道的也不读、不挂住）、限在根内删，按工作区列表取各项目的 `<root>/.aalis/<sub>`；`followDir` 跟着一个目录的变动重读：先挂递归监听再读，挂不上的由调用方按时比对快照、再试挂监听，读串行，读着时再来只排一次尾随，读失败保留上一版。
-- @aalis/plugin-skills（破坏性）：只做注册表，收 `skills:source` 交来的目录，不再依赖存储、不写文件，不再读 `self:/skills/`。服务描述符 `skills` 挪到 api-skills，服务只剩 `maxSkillBytes`、`list`、`find`：去掉 `createSkill`、`updateSkill`、`deleteSkill`、`addSkillFile`、`removeSkillFile`、`listSkillFiles`、`readSkillFile`、`rescan`、`loadSkillForSession`、`getLoadedSkills`，去掉导出 `SkillsService`、`SkillFileInput`、`skills`。去掉工具 `skill_rescan`：每个目录挂递归监听，挂不上的每回合开始时比对快照、再试挂监听；各来源的目录每回合重取。写技能的五个工具挪到 plugin-custom-skills。`maxSkills` 改成每个技能目录的上限。同名的技能都留着：清单、`list_skills`、`/skills` 与设置页写露出的名字，`load_skill` 收露出的名字或 alias，`list_skills` 每项加 `source`；会话已加载的技能与正文贡献的局部 id 按 alias 记。`enabledSkills` 写名字的管所有同名的、写 alias 的只管那一个，下拉可选项的值改成 alias。限场所的技能只在场所是它的会话里，会话管理缺席时一个都不出现。处处可见的技能目录登记成给命令只读的根，插件包里的也是。设置页列全部登记、加「来源」一列，详情加 alias、来源与场所，行键改成技能文件夹的真实路径；删除只在来源给了删除的行上，交给来源删。必需依赖去掉 storage、加 lifecycle，可选依赖加 session-manager；包依赖去掉 api-storage，加 api-authority、api-session-manager、api-skills、util-content-dirs。
+- 新包 @aalis/util-node-content-dirs：本机内容目录（插件包里的、项目 `.aalis/` 下的，不在存储根里）的列、按真实路径限在根内读（不跟随链接、以不阻塞的方式打开，按打开的句柄核是普通文件，判过之后换成链接、命名管道的也不读、不挂住）、限在根内删，按工作区列表取各项目的 `<root>/.aalis/<sub>`；`followDir` 跟着一个目录的变动重读：先挂递归监听再读，挂不上的由调用方按时比对快照、再试挂监听，读串行，读着时再来只排一次尾随，读失败保留上一版。
+- @aalis/plugin-skills（破坏性）：只做注册表，收 `skills:source` 交来的目录，不再依赖存储、不写文件，不再读 `self:/skills/`。服务描述符 `skills` 挪到 api-skills，服务只剩 `maxSkillBytes`、`list`、`find`：去掉 `createSkill`、`updateSkill`、`deleteSkill`、`addSkillFile`、`removeSkillFile`、`listSkillFiles`、`readSkillFile`、`rescan`、`loadSkillForSession`、`getLoadedSkills`，去掉导出 `SkillsService`、`SkillFileInput`、`skills`。去掉工具 `skill_rescan`：每个目录挂递归监听，挂不上的每回合开始时比对快照、再试挂监听；各来源的目录每回合重取。写技能的五个工具挪到 plugin-custom-skills。`maxSkills` 改成每个技能目录的上限。同名的技能都留着：清单、`list_skills`、`/skills` 与设置页写露出的名字，`load_skill` 收露出的名字或 alias，`list_skills` 每项加 `source`；会话已加载的技能与正文贡献的局部 id 按 alias 记。`enabledSkills` 写名字的管所有同名的、写 alias 的只管那一个，下拉可选项的值改成 alias。限场所的技能只在场所是它的会话里，会话管理缺席时一个都不出现。处处可见的技能目录登记成给命令只读的根，插件包里的也是。设置页列全部登记、加「来源」一列，详情加 alias、来源与场所，行键改成技能文件夹的真实路径；删除只在来源给了删除的行上，交给来源删。必需依赖去掉 storage、加 lifecycle，可选依赖加 session-manager；包依赖去掉 api-storage，加 api-authority、api-session-manager、api-skills、util-node-content-dirs。
 - 新包 @aalis/plugin-custom-skills：用户技能。全局 `self:/custom-skills/`（激活时建出）与各项目工作区的 `<root>/.aalis/skills`（写技能时随之建出）经 `skills:source` 交给注册表，声明让位、给删除。「技能编写」组（`skill-authoring`）六个工具，owner 门槛、不声明确认：从 plugin-skills 挪来的 `skill_create`、`skill_update`、`skill_delete`、`skill_add_file`、`skill_remove_file`（名字不变，原在分组 `skills`），与新的 `skill_promote`（把项目里的挪到全局）。新建落会话所在的项目，别的落全局；落下之后会与某个会话里看得见的同名技能撞上时报错；只改本插件交的技能，别的来源的回只读。写之前每个要写的文件各交一项触及判定（删除与提升按整个文件夹），过了经本机文件视图写。
 - create-aalis：standard 档加装 @aalis/plugin-custom-skills。
 
@@ -2596,7 +2597,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-tools：`RegisteredTool` 加可选的 `folder`（`dir`、`remove()`、限场所的另可给 `promote()`）：登记来自本机的一个文件夹时由登记方给出，管理页据此写出位置、删除与提升，`getAll()` 不交出它。
 - @aalis/api-skills：`SkillSource` 加可选的 `promote(skillDir)`：给了的来源里限场所的技能可以在设置页提升成处处可见的。
-- @aalis/util-content-dirs：新增 `moveWithin(root, dir, toRoot)`，把根下的一个文件夹挪到另一个根下（要求同 `removeWithin`，目标已在时不挪）。
+- @aalis/util-node-content-dirs：新增 `moveWithin(root, dir, toRoot)`，把根下的一个文件夹挪到另一个根下（要求同 `removeWithin`，目标已在时不挪）。
 - @aalis/plugin-tools：设置里新增「工具」一节，列全部登记（含限场所的与露出 `名字_hash` 的）、来源、场所与让位给谁，详情里有位置、命令原文与参数表；交了文件夹的行能删，交了提升的行能提升到全局。
 - @aalis/plugin-skills：技能页加「提升到全局」，限场所、来源给了提升的行才有。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills：登记带上文件夹、来源给出提升：页面上的删除与提升交到这里，限在所在那一级的目录之下，提升前查撞名，同模型的提升工具。提升之后 alias 变了，按旧 alias 写的开关与启用不再指它。
@@ -2901,8 +2902,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 浏览器工具与离线渲染共用一份浏览器换代管理
 
-- @aalis/util-chromium：新增 `BrowserHolder`（浏览器持有者）：按需启动一个 Chromium，管单飞启动、判活、停用后拒起、换代与清理，停用判定只看调用方交进来的停用信号。浏览器工具与离线渲染改用它，原先两边各写一套。
-- @aalis/util-chromium、@aalis/plugin-draw：离线渲染的浏览器启动完成时已经 `dispose()` 的，这一代随即关掉、不交给渲染，在等的渲染报「离线渲染已停用」；原先交给在等的渲染，渲染在正被关掉的浏览器上接着做。浏览器自己断开（进程崩溃、被杀）时当场关掉这一代，记一条告警「浏览器断开，关闭这一代浏览器，下次调用时重新启动」；原先等下一次渲染或 `dispose()` 时才收掉。
+- @aalis/util-node-chromium：新增 `BrowserHolder`（浏览器持有者）：按需启动一个 Chromium，管单飞启动、判活、停用后拒起、换代与清理，停用判定只看调用方交进来的停用信号。浏览器工具与离线渲染改用它，原先两边各写一套。
+- @aalis/util-node-chromium、@aalis/plugin-draw：离线渲染的浏览器启动完成时已经 `dispose()` 的，这一代随即关掉、不交给渲染，在等的渲染报「离线渲染已停用」；原先交给在等的渲染，渲染在正被关掉的浏览器上接着做。浏览器自己断开（进程崩溃、被杀）时当场关掉这一代，记一条告警「浏览器断开，关闭这一代浏览器，下次调用时重新启动」；原先等下一次渲染或 `dispose()` 时才收掉。
 - @aalis/plugin-tool-browser：停用开始之后、清理还没轮到时要开新页面的调用报「浏览器工具已停用」；原先照常用手上的浏览器开页、交回 `pageId`，这一页随即随浏览器关掉。「浏览器已启动」在启动完成时就记，启动完成时已停用、随即关掉的那一代也记。
 
 ### DeepSeek 与 OpenAI 的模型插件共用一份 OpenAI 兼容客户端

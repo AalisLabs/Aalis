@@ -13,7 +13,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import processLocal from '../../packages/plugin-process-local/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
-import { OfflineRenderer } from '../../packages/util-chromium/src/index.js';
+import { OfflineRenderer } from '../../packages/util-node-chromium/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';

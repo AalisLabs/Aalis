@@ -1,7 +1,7 @@
 // ============================================================
 // @aalis/plugin-draw — 让纯文本模型画图
 //
-// LLM 写标记（SVG 或 HTML+内联 CSS），本插件经离线渲染（@aalis/util-chromium 的 OfflineRenderer：
+// LLM 写标记（SVG 或 HTML+内联 CSS），本插件经离线渲染（@aalis/util-node-chromium 的 OfflineRenderer：
 // 禁脚本、零网络、每次渲染全新上下文，见该包头注释；带不带 Chromium 沙箱看配置 sandbox）渲染成 PNG，或把声明式动画
 // （CSS/SMIL）逐帧截图合成 GIF（draw_animation），存成调用所在会话的附件（@aalis/api-media 的 sessionAttachments，清理归
 // 会话附件）后由 send_attachment 投递进聊天。
@@ -23,7 +23,12 @@ import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { ChromiumLaunchError, OfflineRenderer, type RenderedPng, RenderUnavailableError } from '@aalis/util-chromium';
+import {
+  ChromiumLaunchError,
+  OfflineRenderer,
+  type RenderedPng,
+  RenderUnavailableError,
+} from '@aalis/util-node-chromium';
 import { framesToGif } from './gif.js';
 import { checkImages, type DrawCaps, imageName, renderRequest, resolveCanvas } from './plan.js';
 import { t } from './texts.js';

@@ -11,8 +11,8 @@ import { buffer } from 'node:stream/consumers';
 import { matchesRule, matching, type PathRule, type ProtectedLists } from '@aalis/api-reach';
 import type { Logger } from '@aalis/core';
 import { textOf, toSource } from '@aalis/schema-i18n';
-import { diskAnswers } from '@aalis/util-content-dirs';
-import { atEntry, inDir, entriesOf as itemsOf, openToRead } from '@aalis/util-nofollow';
+import { diskAnswers } from '@aalis/util-node-content-dirs';
+import { atEntry, inDir, entriesOf as itemsOf, openToRead } from '@aalis/util-node-nofollow';
 import { GIT_DIR, HOLDERS, type Holder } from './guards.js';
 
 /** 文件或目录不存在 */
@@ -116,7 +116,7 @@ const MAX_LINKS = 32;
  * 逐级解析 path（绝对的，或相对目录 from 的，from 是真实路径；里面的 . 与 .. 不必先消掉）：一段一段往下走，遇到符号链接记下它的位置，
  * 再接着解析它指向的路径（相对的接在链接所在的目录后面）；.. 按磁盘走，退到走到这里的真实目录的上一级。交回最终的真实路径（写法同
  * canonicalPath）、途经的各个链接（links，按先后）与经 .. 退出来的各个目录（left）。走到不存在或读不了的一段时剩下的按字面接上；跟过
- * 的链接超过 MAX_LINKS 时按读不到，真实路径交回 path 按字面消掉 .. 的写法。读盘经 util-nofollow：走过的几级在解析中途被换成链接时，
+ * 的链接超过 MAX_LINKS 时按读不到，真实路径交回 path 按字面消掉 .. 的写法。读盘经 util-node-nofollow：走过的几级在解析中途被换成链接时，
  * 那一段读不了，同样按字面接上。途经的盘没回话的抛错
  */
 export async function linksOn(
@@ -156,7 +156,7 @@ export async function linksOn(
 }
 
 /**
- * 按判过的真实路径读一个文件：不跟随链接（util-nofollow 与 O_NOFOLLOW）、以不阻塞的方式打开，按打开的句柄核是普通文件（判过
+ * 按判过的真实路径读一个文件：不跟随链接（util-node-nofollow 与 O_NOFOLLOW）、以不阻塞的方式打开，按打开的句柄核是普通文件（判过
  * 之后换进来的命名管道打开不挂住，不读，为 undefined），至多读 limit 字节，超过时交回读到的字节数（判过之后文件变大的同样）
  */
 export async function readRegular(real: string, limit: number): Promise<Buffer | number | undefined> {
@@ -384,12 +384,12 @@ export async function codeDirsOf(app: string): Promise<string[]> {
   return [...outside];
 }
 
-/** 不跟随链接取一项（经 util-nofollow）：不存在时为 undefined，别的读不了（没有权限、路径上有链接等）时为 null */
+/** 不跟随链接取一项（经 util-node-nofollow）：不存在时为 undefined，别的读不了（没有权限、路径上有链接等）时为 null */
 const entryAt = (path: string) => atEntry(path, at => lstat(at)).catch(err => (isMissing(err) ? undefined : null));
 
 /**
  * 围栏里宿主要建的目录（窗口的文件夹、本会话临时区）不在时建出来，连同上级；原处已经有东西的不动：沙箱里的命令把它换成了指到
- * 别处的链接时不跟过去，凭据把经它的路径规整成真实路径，按范围外判。path 是激活时定下的真实路径，经 util-nofollow：上级在
+ * 别处的链接时不跟过去，凭据把经它的路径规整成真实路径，按范围外判。path 是激活时定下的真实路径，经 util-node-nofollow：上级在
  * 运行中被换成链接时报错，不在链接指向处建
  */
 export async function ensureDir(path: string, mode?: number): Promise<void> {
@@ -417,7 +417,7 @@ export async function ensureDir(path: string, mode?: number): Promise<void> {
  * 别的东西（命名管道等）的没有。不论认不认得出，找到 `.git` 就不再往上找外层仓库。走到 stop 就停，不看它与它上面的 `.git`。
  * 不在仓库里时为空。
  * dir 是激活时定下（或登记时记下）的真实路径，沙箱里可写，运行中可能被挪走、换成指到别处的链接或改成进不去：往上找读盘一律经
- * util-nofollow，dir 不再是原处的目录、或读不了（没有权限、路径上有链接）时不算在仓库里，不跟过去，也不改从上级找（上级里
+ * util-node-nofollow，dir 不再是原处的目录、或读不了（没有权限、路径上有链接）时不算在仓库里，不跟过去，也不改从上级找（上级里
  * 的仓库不是原来那一个）。交回的 `.git` 没有经过链接，与围栏的根是同一种写法，就是真实路径。途经的盘没回话的抛错
  */
 export async function gitDirOf(
@@ -457,7 +457,7 @@ export async function gitDirOf(
  *   - worktree：admin 是管理目录，在它的 commondir 指到的共用 git 目录的 worktrees/ 下，回指是它的 gitdir 文件；
  *   - 子模块：admin 是它自己的 git 目录，在上层仓库 git 目录的 modules/ 下（名字可以带斜杠，可以嵌套），回指是它配置里的
  *     core.worktree。
- *   认的时候按写法，读盘经 util-nofollow，路径上有链接的认不出。核不上的认不出：分开放的 git 目录、项目根里
+ *   认的时候按写法，读盘经 util-node-nofollow，路径上有链接的认不出。核不上的认不出：分开放的 git 目录、项目根里
  *   `gitdir: ./.bare` 这类裸仓库，写一个指到别的仓库的 `.git`、借别的工作树的或在别处摆一个带回指的，都拿不到可写的 git 目录。
  * 相对的写法照 git 接在各自所在的目录后面
  */

@@ -1,7 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { type DirFollower, followDir, listFolders, readWithin } from '../../packages/util-content-dirs/src/index.js';
+import {
+  type DirFollower,
+  followDir,
+  listFolders,
+  readWithin,
+} from '../../packages/util-node-content-dirs/src/index.js';
 import { cut, disk, mend } from '../fixtures/disks.js';
 import { removeTemp, tempDir } from '../fixtures/skill-dirs.js';
 import { within } from '../helpers/settling.js';

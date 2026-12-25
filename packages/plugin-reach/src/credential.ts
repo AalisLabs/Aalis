@@ -23,7 +23,7 @@ import {
   withApproved,
 } from '@aalis/api-reach';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
-import { atEntry, entryName, inDir, nameOf, under, unopenable } from '@aalis/util-nofollow';
+import { atEntry, entryName, inDir, nameOf, under, unopenable } from '@aalis/util-node-nofollow';
 import { isMissing } from './host-dirs.js';
 import { basicEnv, type Env, type ShellCredential, sandboxEnv } from './process-env.js';
 
@@ -183,7 +183,7 @@ const MEASURE_SHARE = 32;
 /**
  * 量上限里的目录：合计的大小或项数超过上限、或量不出来时回原因。大小量的是 folders 下普通文件实际占用的空间合计（分到的块与
  * 大小取大的：macOS 上资源派生里的字节只在块数里，稀疏文件的块比大小少），项数是 folders 下的文件、目录与别的项的个数，不跟
- * 符号链接：folders 是激活时定下的真实路径，读盘经 util-nofollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是
+ * 符号链接：folders 是激活时定下的真实路径，读盘经 util-node-nofollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是
  * 同一件事），量不到围栏外。合计的任一项超过上限就停下不再往下量；目录按句柄逐批读，读出的名字一超过项数上限就不再读：几十万个
  * 空文件不计大小，量的开销以项数上限为界。不存在的、量的期间被删掉或挪走的不计，Windows 上系统打不开的（unix socket 的文件这类）只计个数；别的读不了（没有权限、路径超过长度上限、量的
  * 期间被换成指得到地方的链接等）回量不出，写明用文件工具删掉它在文件夹下的第一层：读不了的目录不能当成空的放过。同时在量的至多

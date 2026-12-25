@@ -8,7 +8,7 @@ import { stat } from 'node:fs/promises';
 import { dirname, isAbsolute, sep } from 'node:path';
 import { type DirCheck, matchesRule, type ProtectedLists } from '@aalis/api-reach';
 import type { TextRef } from '@aalis/schema-i18n';
-import { diskAnswers } from '@aalis/util-content-dirs';
+import { diskAnswers } from '@aalis/util-node-content-dirs';
 import { canonicalPath, DATA_VOLUME } from './host-dirs.js';
 import { t } from './texts.js';
 

@@ -8,7 +8,7 @@ import { lookup } from 'node:dns/promises';
 import { isIP, type LookupFunction } from 'node:net';
 import type { FetchError } from '@aalis/api-network';
 import { isTextError, TextError, type TextRef, textOf } from '@aalis/schema-i18n';
-import { bareHost, type CidrLists, inCidrs, nonPublicKind } from '@aalis/util-net-address';
+import { bareHost, type CidrLists, inCidrs, nonPublicKind } from '@aalis/util-node-net-address';
 import { Agent, type Dispatcher } from 'undici';
 import { type Egress, type Egresses, notSent, onConnectionError, toward } from './egress.js';
 import { t } from './texts.js';

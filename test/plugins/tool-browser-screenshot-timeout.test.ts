@@ -29,48 +29,51 @@ const probe = vi.hoisted(() => ({
   hangNextScreenshot: false,
 }));
 
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', async importOriginal => {
-  // 只声明用到的部分，不经类型导入引用 puppeteer
-  type Page = { evaluate(expr: string): Promise<unknown>; screenshot(opts: unknown): Promise<Uint8Array> };
-  type Context = { newPage(opts?: unknown): Promise<Page> };
-  type Browser = { connected: boolean; createBrowserContext(): Promise<Context> };
-  type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<Browser>;
-  const actual = await importOriginal<{ launch: Launch; default: Record<string, unknown> }>();
-  const launch: Launch = async options => {
-    const browser = await actual.launch({
-      ...options,
-      args: [
-        ...(options?.args ?? []).filter(arg => !arg.startsWith('--proxy-server=')),
-        '--no-proxy-server',
-        '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1',
-      ],
-    });
-    probe.browsers.push(browser);
-    // 页面开在各会话的浏览器上下文里
-    const createBrowserContext = browser.createBrowserContext.bind(browser);
-    browser.createBrowserContext = async () => {
-      const context = await createBrowserContext();
-      const newPage = context.newPage.bind(context);
-      context.newPage = async opts => {
-        const page = await newPage(opts);
-        probe.pages.push(page);
-        const screenshot = page.screenshot.bind(page);
-        page.screenshot = async shotOpts => {
-          if (probe.hangNextScreenshot) {
-            probe.hangNextScreenshot = false;
-            page.evaluate('for(;;){}').catch(() => {});
-            await new Promise(r => setTimeout(r, 300));
-          }
-          return screenshot(shotOpts);
+vi.mock(
+  '../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js',
+  async importOriginal => {
+    // 只声明用到的部分，不经类型导入引用 puppeteer
+    type Page = { evaluate(expr: string): Promise<unknown>; screenshot(opts: unknown): Promise<Uint8Array> };
+    type Context = { newPage(opts?: unknown): Promise<Page> };
+    type Browser = { connected: boolean; createBrowserContext(): Promise<Context> };
+    type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<Browser>;
+    const actual = await importOriginal<{ launch: Launch; default: Record<string, unknown> }>();
+    const launch: Launch = async options => {
+      const browser = await actual.launch({
+        ...options,
+        args: [
+          ...(options?.args ?? []).filter(arg => !arg.startsWith('--proxy-server=')),
+          '--no-proxy-server',
+          '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1',
+        ],
+      });
+      probe.browsers.push(browser);
+      // 页面开在各会话的浏览器上下文里
+      const createBrowserContext = browser.createBrowserContext.bind(browser);
+      browser.createBrowserContext = async () => {
+        const context = await createBrowserContext();
+        const newPage = context.newPage.bind(context);
+        context.newPage = async opts => {
+          const page = await newPage(opts);
+          probe.pages.push(page);
+          const screenshot = page.screenshot.bind(page);
+          page.screenshot = async shotOpts => {
+            if (probe.hangNextScreenshot) {
+              probe.hangNextScreenshot = false;
+              page.evaluate('for(;;){}').catch(() => {});
+              await new Promise(r => setTimeout(r, 300));
+            }
+            return screenshot(shotOpts);
+          };
+          return page;
         };
-        return page;
+        return context;
       };
-      return context;
+      return browser;
     };
-    return browser;
-  };
-  return { ...actual, default: { ...actual.default, launch }, launch };
-});
+    return { ...actual, default: { ...actual.default, launch }, launch };
+  },
+);
 
 const TIMEOUT_MS = 2000;
 

@@ -35,7 +35,7 @@
     "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
     "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
-    "@aalis/util-net-address": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/util-node-net-address": "workspace:>=0.1.0 <1.0.0",
     "undici": "^6.0.0"
   },
   "devDependencies": {

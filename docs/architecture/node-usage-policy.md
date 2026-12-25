@@ -73,15 +73,15 @@
 |  |  | `cli` | 读数据目录 `run/webui.json`：终端客户端不在实例的进程里，没有存储服务可用 |
 |  |  | `plugin-reach` | 宿主路径的真实路径（安装集、用户主目录、守护进程的入口、链接装进来的包、清单里各规则的根）、按 `.git` 找仓库的 git 目录、工作区的会话里逐层找与读项目指令文件与它们引用的文件、本会话临时区（0700、清扫）、沙箱用的 npm 配置副本、隔离档上限要量的文件夹大小与项数（按 lstat 不跟随链接合计，目录按句柄逐批读）：这些路径不在存储根内，临时区要按 0700 建、按 lstat 不跟随链接清扫，存储服务没有这些能力；存储单元之后存储服务的宿主路径根要经触及凭据，而凭据正是本插件签发的 |
 |  |  | `plugin-sandbox-os` | `realpath` 取命令 PATH 各项的真实路径，推出读限在根里时另放的工具链目录；Linux 与 Windows 上另用 `lstat` / `lstatSync` / `stat` / `statfs` / `access` / `readdir` / `readlink` / `readFile` / `open` 找出、核对每条命令要盖住、要绑的路径（Windows 上命令跑着时还开着其中几处，让装着它们的目录改不了名），`lstatSync` / `readlinkSync` / `renameSync` / `statSync` / `symlinkSync` / `chmod` 把命令没经批准新建、换掉的受保护文件挪开、换回（带 Sync 的在一拍里做完，文件工具的写插不进中间），`mkdir` / `open` / `rename` / `rm` / `rmdir` 建删转发用的 socket 与替身的目录：这些路径不在存储根里 |
-|  |  | `util-content-dirs` | 列、读、递归监听、删与挪插件包里与项目 `.aalis/` 下的内容目录（技能目录）：这些目录不在存储根里，存储的监听只认存储地址；看人配置的目录在的盘回不回话（`lstat` / `readlink` / `statfs`） |
-|  |  | `util-nofollow` | `open` / `readlinkSync` / `closeSync` / `existsSync`：Linux 上打开判过的目录、核对、经句柄进去；`lstat` / `open` / `readdir` / `rename` / `rmdir` / `unlink`：打开要读的文件、删一棵目录树，途中不跟随链接。调用方要碰的是不在存储根里的真实路径 |
+|  |  | `util-node-content-dirs` | 列、读、递归监听、删与挪插件包里与项目 `.aalis/` 下的内容目录（技能目录）：这些目录不在存储根里，存储的监听只认存储地址；看人配置的目录在的盘回不回话（`lstat` / `readlink` / `statfs`） |
+|  |  | `util-node-nofollow` | `open` / `readlinkSync` / `closeSync` / `existsSync`：Linux 上打开判过的目录、核对、经句柄进去；`lstat` / `open` / `readdir` / `rename` / `rmdir` / `unlink`：打开要读的文件、删一棵目录树，途中不跟随链接。调用方要碰的是不在存储根里的真实路径 |
 | `node:child_process` | 走 `@aalis/api-process`（`spawn`/`execFile`） | `plugin-process-local` | ProcessService 的当前实现 |
 | `node:http` / `node:https` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：给认 `http.Agent` 的库交连接池，经代理出口时用 `CONNECT` 建隧道；只放行公网地址的本机代理；先核对主机名与来源的监听 |
 |  |  | `api-network`（仅 `node:http`） | 契约里的类型：`agentFor` 交回的 `http.Agent`，`serve` 的 `Server`、请求与回应 |
 |  |  | `plugin-webui-server`（仅 `node:http` 的类型） | 经 `serve` 交来的请求与返回的 `Server`：监听由网络服务开 |
 |  |  | `plugin-mcp-server`（仅 `node:http` 的类型） | 经 `serve` 交来的请求与回应：监听由网络服务开 |
 | `node:net` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：认 IP 字面量（`isIP`），本机代理直连判过的目标（`connect`） |
-|  |  | `util-net-address` | 按字面与数值判地址：网段、公网单播、本机回环（`BlockList` / `isIP`） |
+|  |  | `util-node-net-address` | 按字面与数值判地址：网段、公网单播、本机回环（`BlockList` / `isIP`） |
 |  |  | `plugin-sandbox-os` | Linux 上沙箱有自己的网络，在宿主上开一个 unix socket 把公网代理的端口转进去（`createServer` / `connect`）；Windows 上每条命令开一个只用一次的命名管道，把请求交给沙箱组件（`createServer`）：都不出站，也不开网络端口 |
 | `node:os` | 走 `system_info` 工具聚合返回 | `plugin-tool-system/src/tools/system.ts` | 该工具的本意就是暴露系统信息 |
 |  |  | `plugin-reach` | `homedir` / `userInfo`：受保护的路径按用户主目录生成，子进程环境取 owner 的 login shell |
@@ -111,9 +111,9 @@
   `ProcessService` 的当前实现：负责 `spawn`/`execFile`/`makeTempDir`/`readExternalFile`。`readExternalFile` 用于 OneBot 实现端动作的应答这类场景，源端给的是 OS 直读路径（如 `/tmp/xxx.jpg`），不属于任何 storage 根，所以刻意绕过 storage 沙箱直接 `fs.readFile`；该方法不受沙箱约束，调用方自行保证路径安全。
 
 - **`plugin-network`** — `node:http`（`request` / `Agent` / `createServer`）+ `node:https`（`Agent`）+ `node:tls`（`connect`）+ `node:dns/promises`（`lookup`）+ `node:net`（`isIP` / `connect`）
-  网络服务（`@aalis/api-network`）的实现。`agentFor` 交给认 `http.Agent` 的库的连接池：经代理出口时每个连接先用 `node:http` 的 `request` 向代理发 `CONNECT` 建隧道，安全连接在隧道上用 `node:tls` 做 TLS。取不可信网址时先用 `node:dns/promises` 解析、按 `@aalis/util-net-address` 判地址。fetch 的连接器（直连与 HTTP 代理）来自 `undici`。只放行公网地址的本机代理用 `createServer` 在 `127.0.0.1` 上听，判过的目标直连时用 `node:net` 的 `connect`（连接时的解析再判一遍），经代理出口时同样建 `CONNECT` 隧道。`serve` 用 `createServer` 替调用方开监听，先核对主机名与来源再交给调用方的处理函数。
+  网络服务（`@aalis/api-network`）的实现。`agentFor` 交给认 `http.Agent` 的库的连接池：经代理出口时每个连接先用 `node:http` 的 `request` 向代理发 `CONNECT` 建隧道，安全连接在隧道上用 `node:tls` 做 TLS。取不可信网址时先用 `node:dns/promises` 解析、按 `@aalis/util-node-net-address` 判地址。fetch 的连接器（直连与 HTTP 代理）来自 `undici`。只放行公网地址的本机代理用 `createServer` 在 `127.0.0.1` 上听，判过的目标直连时用 `node:net` 的 `connect`（连接时的解析再判一遍），经代理出口时同样建 `CONNECT` 隧道。`serve` 用 `createServer` 替调用方开监听，先核对主机名与来源再交给调用方的处理函数。
 
-- **`util-net-address`** — `node:net`（`BlockList` / `isIP`）
+- **`util-node-net-address`** — `node:net`（`BlockList` / `isIP`）
   按字面与数值判地址：网段、公网单播、本机回环。只算不连，不碰网络。
 
 - **`api-network`** — `node:http`（仅类型 `Agent`、`Server`、`IncomingMessage`、`ServerResponse`）
@@ -143,12 +143,12 @@
 ### 浏览器自动化
 
 - **`plugin-tool-browser/src/index.ts`** — `node:fs`（动态导入，`existsSync`）+ `node:crypto`（`createHash`）
-  从 `@aalis/util-chromium` 取得自带 Chrome 的路径后，用 `existsSync` 判断是否已下载，属于 puppeteer 包的本地资产管理需求，storage 服务覆盖不到。没下载时调 `installBundledChrome`，它给出的命令行（puppeteer 包里的命令行脚本）经 `ProcessService.spawn` 用 node 跑。`node:crypto` 的 `createHash` 取截图 PNG 内容的 sha256 作文件名。
+  从 `@aalis/util-node-chromium` 取得自带 Chrome 的路径后，用 `existsSync` 判断是否已下载，属于 puppeteer 包的本地资产管理需求，storage 服务覆盖不到。没下载时调 `installBundledChrome`，它给出的命令行（puppeteer 包里的命令行脚本）经 `ProcessService.spawn` 用 node 跑。`node:crypto` 的 `createHash` 取截图 PNG 内容的 sha256 作文件名。
 
-- **`util-chromium/src/launch.ts`** — `node:fs/promises`（`access` / `mkdir` / `mkdtemp` / `readlink` / `rm` / `rmdir` / `writeFile`）+ `node:os`（`tmpdir`）
+- **`util-node-chromium/src/launch.ts`** — `node:fs/promises`（`access` / `mkdir` / `mkdtemp` / `readlink` / `rm` / `rmdir` / `writeFile`）+ `node:os`（`tmpdir`）
   启动前查自带的 Chrome 在 puppeteer 缓存里装没装，没装就写明该在哪与安装命令。浏览器的用户数据目录由这里建（puppeteer 配置里的临时目录，没配时是系统临时目录），里面先写一份让 Chrome 不预加载网页的设置，启动失败或浏览器进程退出后删：交给 puppeteer 建的话，它在启动途中建好目录之后、起进程之前出错的不删，启动失败时删目录也不等。删之前顺着 Chrome 留在里面的链接删掉它进程单例的目录（在临时目录里，被强杀、崩溃时 Chrome 来不及删）。这些都是本机路径，不在任何存储根里。两处各用行内的 `biome-ignore` 写明理由，不整个文件放开。
 
-- **`util-chromium/src/install.ts`** — `node:fs/promises`（`mkdir` / `mkdtemp` / `readdir` / `readFile` / `rename` / `rm` / `writeFile`）
+- **`util-node-chromium/src/install.ts`** — `node:fs/promises`（`mkdir` / `mkdtemp` / `readdir` / `readFile` / `rename` / `rm` / `writeFile`）
   `installBundledChrome` 让 puppeteer 的命令行装进缓存根下新建的临时目录，装完整目录改名到最终位置，并清掉宿主中途崩溃留下的临时目录、把版本别名并进缓存的 `.metadata`。puppeteer 的缓存目录不在任何存储根里，命令行由调用方经自己的 `ProcessService` 跑，本模块不碰子进程。
 
 ### 记忆后端
@@ -200,12 +200,12 @@
 
 ### 内容目录
 
-- **`util-content-dirs`** — `node:fs`（`existsSync` / `watch`）+ `node:fs/promises`（`lstat` / `readlink` / `realpath` / `rename` / `stat` / `statfs`）
+- **`util-node-content-dirs`** — `node:fs`（`existsSync` / `watch`）+ `node:fs/promises`（`lstat` / `readlink` / `realpath` / `rename` / `stat` / `statfs`）
   读插件包里带的与项目里 `.aalis/` 下的内容目录（技能目录）：列真实子目录、按真实路径限在根内读、递归监听加快照、限在根内删与挪。这些目录不在任何存储根里，存储的监听只认存储地址；写本机文件仍经存储的本机文件视图交触及判定。两处 import 用行内的 `biome-ignore` 写明理由，不整包放开。
 
 ### 不跟随链接
 
-- **`util-nofollow`** — `node:fs`（`open` / `readlinkSync` / `closeSync` / `existsSync` / `constants`）+ `node:fs/promises`（`lstat` / `open` / `readdir` / `rename` / `rmdir` / `unlink`）
+- **`util-node-nofollow`** — `node:fs`（`open` / `readlinkSync` / `closeSync` / `existsSync` / `constants`）+ `node:fs/promises`（`lstat` / `open` / `readdir` / `rename` / `rmdir` / `unlink`）
   本机存储、触及、内容目录与系统沙箱按判过的真实路径碰磁盘时，判过之后路径上哪一级被换成链接都不能跟过去。Linux 上要先打开目录、核对，再经 `/proc/self/fd` 进去；macOS 上载入时探内核认不认 `/.nofollow` 前缀。它在存储服务的实现之下，用不了存储服务。import 用行内的 `biome-ignore` 写明理由。
 
 ### 终端客户端

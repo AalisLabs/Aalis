@@ -9,7 +9,7 @@ import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import { RPC_ERROR_CODES, type SessionMethodParams, type SessionMethodResult } from '@aalis/api-session-protocol';
-import { entriesOf } from '@aalis/util-nofollow';
+import { entriesOf } from '@aalis/util-node-nofollow';
 import { ProtocolError } from './connection.js';
 import { t } from './texts.js';
 

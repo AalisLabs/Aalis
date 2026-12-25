@@ -16,7 +16,7 @@ import { editConfig } from '../helpers/edit-config.js';
 // ════════════════════════════════════════════════════════════
 
 const [launch, close] = vi.hoisted(() => [vi.fn(), vi.fn(async () => {})]);
-vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
+vi.mock('../../packages/util-node-chromium/src/launch.js', async original => ({
   ...(await original<object>()),
   launchChromium: launch,
   closeChromium: close,

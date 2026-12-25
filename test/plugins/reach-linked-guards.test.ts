@@ -18,8 +18,8 @@ const host = vi.hoisted(() => ({
   /** 文件系统不给各项的类型，名叫它的一项又查不了 */
   odd: '',
 }));
-vi.mock('@aalis/util-nofollow', async original => {
-  const util = await original<typeof import('../../packages/util-nofollow/src/index.js')>();
+vi.mock('@aalis/util-node-nofollow', async original => {
+  const util = await original<typeof import('../../packages/util-node-nofollow/src/index.js')>();
   const inDir: typeof util.inDir = (dir, call) => {
     host.listed.push(String(dir));
     return util.inDir(dir, call);

@@ -21,7 +21,7 @@ import { settledFlag } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const launch = vi.hoisted(() => vi.fn());
-vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
+vi.mock('../../packages/util-node-chromium/src/launch.js', async original => ({
   ...(await original<object>()),
   launchChromium: launch,
   closeChromium: async () => {},

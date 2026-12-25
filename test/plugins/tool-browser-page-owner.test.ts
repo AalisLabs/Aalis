@@ -16,7 +16,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 每个根会话的页面开在它自己的浏览器上下文里；没有会话的调用（sessionId 为空）共用一个，不在会话表里的会话按它自己算。
 //   浏览器重启后上下文随之作废，按需重建。登录态确实不跨上下文，由 tool-browser-login-isolation（真浏览器）守着。
 // - 会话删除时关掉它的上下文与页面，别的会话的不动；开页途中被删的，不登记；关上下文卡住时不阻塞删除。
-// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器；网络服务默认直连，只用来给启动参数里的本机代理。
+// puppeteer 换成替身（按 util-node-chromium 的依赖路径 mock），不启动真浏览器；网络服务默认直连，只用来给启动参数里的本机代理。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -109,7 +109,7 @@ const fake = vi.hoisted(() => {
   });
   return { launch, newPage, pages, contexts, browsers, ctl };
 });
-vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
+vi.mock('../../packages/util-node-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   default: { launch: fake.launch, defaultBrowser: 'chrome', configuration: {} },
   launch: fake.launch,
 }));

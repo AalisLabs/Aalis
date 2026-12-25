@@ -48,7 +48,7 @@ import {
 } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { diskAnswers } from '@aalis/util-content-dirs';
+import { diskAnswers } from '@aalis/util-node-content-dirs';
 import { issueCredential, refusalOf } from './credential.js';
 import { type GuardContext, guardField, guardRules, protectedNote, type ReachPaths } from './guards.js';
 import {
