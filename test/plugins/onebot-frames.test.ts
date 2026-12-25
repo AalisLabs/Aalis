@@ -222,7 +222,7 @@ describe('实现端回失败，原话里带着本机的目录与签名', () => {
   });
 });
 
-describe('中途断线与换号分开说', () => {
+describe('中途断线与换号合报一句', () => {
   /** 正在给的这一次应答收下之后，当即断开或换号 */
   const afterAnswer = (happen: () => unknown) => queueMicrotask(() => queueMicrotask(happen));
   const drop = () => wire.emit('close');

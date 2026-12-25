@@ -562,6 +562,21 @@ describe('onebot 连上之后补存档', () => {
     expect(history.filter(m => m.role === 'notice')).toHaveLength(1);
   });
 
+  it('漏了一百多条、连上时又实时收到最新那条：它不占名额，照样补满 100 条、记通知', async () => {
+    const list = missed(130);
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': list },
+      anchors: { [GROUP]: [['1000', 0]] },
+      onHistory: ({ socket, nth }) => void (nth === 1 && socket.send(JSON.stringify(list[130]))),
+    });
+    await until(() => t.changed.includes(GROUP));
+    const history = await t.history(GROUP);
+    const ids = backfilledOf(history).map(([id]) => Number(id));
+    expect([ids.length, ids[0], ids.at(-1)]).toEqual([100, 1030, 1129]);
+    expect(history.filter(m => m.role === 'notice')).toHaveLength(1);
+  });
+
   it('正好补满 100 条、再往前就是已有的：不记通知', async () => {
     const t = await boot({
       rooms: [GROUP],

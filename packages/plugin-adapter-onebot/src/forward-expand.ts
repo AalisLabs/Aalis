@@ -213,23 +213,23 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
   let clears = 0;
   /** 上次回收过期条目的时刻。0 = 本次启动还没扫过 */
   let lastSweepAt = 0;
+  /** 正在写摘要的各条：同一会话里同一份又来了（发完马上被引用）的等它写完，用它的 */
+  const summarizing = new Map<string, Promise<unknown>>();
 
   async function recordOf(id: string, sessionId: string): Promise<ForwardRecord | undefined> {
     return (await memory.use.getMetadata(FORWARD_METADATA_NS, recordKey(id, sessionId))) as ForwardRecord | undefined;
   }
 
-  /** 记下这个会话收到了它，已记着的别的字段照留，交回先前记着的。写不进的只记日志，消息照常交出；停用、清空之后不写 */
-  async function remember(record: ForwardRecord, started: number): Promise<ForwardRecord | undefined> {
+  /** 记下这个会话收到了它，已记着的别的字段照留。写不进的只记日志，消息照常交出；停用、清空之后不写 */
+  async function remember(record: ForwardRecord, started: number): Promise<void> {
     const { id, sessionId } = record;
     try {
       const known = await recordOf(id, sessionId);
-      if (started !== clears || signal.aborted) return undefined;
+      if (started !== clears || signal.aborted) return;
       await memory.use.saveMetadata(FORWARD_METADATA_NS, recordKey(id, sessionId), { ...known, ...record });
       await sweep(memory.use).catch(err => logger.debug(`合并转发的过期原文没能回收: ${err}`));
-      return known;
     } catch (err) {
       logger.warn(`合并转发没能记下 id=${id}: ${err}`);
-      return undefined;
     }
   }
 
@@ -396,6 +396,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       },
       forwardCfg.imageRecognitionConcurrency,
     );
+    /** 同一张图发了几次的只识别一次：存下的地址按内容取，同一份内容是同一个 */
+    const recognized = new Map<string, ReturnType<typeof recognize>>();
 
     return tasks => {
       const cap = forwardCfg.recognitionMaxItems;
@@ -404,8 +406,11 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         if (task.kind !== 'file' && ++count > cap && cap > 0) return {};
         const ref = (await download(task)) ?? undefined;
         const src = ref ?? task.src;
-        const desc = src && task.kind !== 'file' ? await recognize({ kind: task.kind, src }) : undefined;
-        return { desc, ref };
+        if (!src || task.kind === 'file') return { ref };
+        const key = `${task.kind}|${src}`;
+        const work = recognized.get(key) ?? recognize({ kind: task.kind, src });
+        recognized.set(key, work);
+        return { desc: await work, ref };
       });
       if (cap > 0 && count > cap) {
         logger.info(`合并转发媒体识别超出上限（${count} 项 > ${cap}），后 ${count - cap} 项按占位符保留`);
@@ -459,7 +464,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     if (inline.size === 0) return [];
     const receive = (id: string) =>
       remember({ id, sessionId, ...(inline.has(id) && messageId !== undefined && { messageId }) }, started);
-    const known = new Map(await Promise.all(Array.from(inline.keys(), async id => [id, await receive(id)] as const)));
+    await Promise.all(Array.from(inline.keys(), receive));
     const inner = (ids: Iterable<string>) =>
       Promise.all(
         Array.from(ids)
@@ -490,11 +495,21 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           const expanded = await expand(state, id, nodes ?? null, resolveMedia, signal);
           await inner(expanded.nested);
           if (expanded.count === 0) return timed({ id, content: forwardedChat(expanded, null).content });
-          const written = known.get(id)?.expansion?.summary;
-          const summary = await summarizeForward(sessionId, expanded, written);
-          signal.throwIfAborted();
-          await remember({ id, sessionId, expansion: { ...expanded, summary } }, started);
-          return timed(forwardedChat(expanded, summary), summary !== null && summary === written);
+          const key = recordKey(id, sessionId);
+          const turn = Promise.resolve(summarizing.get(key)).then(async () => {
+            const written = (await recordOf(id, sessionId).catch(() => undefined))?.expansion?.summary;
+            const summary = await summarizeForward(sessionId, expanded, written);
+            signal.throwIfAborted();
+            await remember({ id, sessionId, expansion: { ...expanded, summary } }, started);
+            return timed(forwardedChat(expanded, summary), summary !== null && summary === written);
+          });
+          const settled = turn
+            .catch(() => {})
+            .then(() => {
+              if (summarizing.get(key) === settled) summarizing.delete(key);
+            });
+          summarizing.set(key, settled);
+          return await turn;
         } catch (err) {
           // 被停用打断的这一段留占位，同一条消息里别的段照常交出
           if (signal.aborted) return pendingForward(id);

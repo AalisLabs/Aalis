@@ -214,6 +214,22 @@ describe('收到过的合并转发按会话记', () => {
     expect(await receive('f', expanderOn(mem))).toEqual(['1. 甲(账号未知): 在', undefined]);
   });
 
+  it('同一会话里前一次的摘要还在写时又收到同一条（发完马上被引用）：等它写完用它的，只叫一次模型', async () => {
+    const { mem } = await inMemory();
+    const answer = deferred<{ content: string }>();
+    const chat = vi.fn(() => answer.promise);
+    const fetch = vi.fn(async () => ({ messages: [node('在')] }));
+    const expander = expanderOn(mem, { forwardCfg: { ...CFG, summarize: true }, chat, fetch });
+    const both = Promise.all([1, 2].map(() => expander.expandForwards(null, forward('f'), P, noForwardMedia)));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(chat).toHaveBeenCalled());
+    answer.resolve({ content: '摘要' });
+    const received = (await both).map(([{ facts, expansion }]) => [facts?.text, expansion?.reused]);
+    expect(received).toContainEqual(['摘要', undefined]);
+    expect(received).toContainEqual(['摘要', true]);
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
   it('记不下时只记日志，展开照常交出', async () => {
     const { mem } = await inMemory();
     vi.spyOn(mem, 'saveMetadata').mockRejectedValue(new Error('满了'));

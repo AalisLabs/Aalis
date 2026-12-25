@@ -448,6 +448,17 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     expect(h.describeCalls).toHaveLength(5);
   });
 
+  it('一份转发里同一张图发了几次：只识别一次，几处都写上描述', async () => {
+    const same = img(`data:image/png;base64,${PNG_B64}`);
+    const h = makeHarness({}, { nodes: ['1', '2'].map(id => node(`人${id}`, id, [same])) });
+    h.releaseDescribe();
+    // 会话附件按内容取名：同一张图存下的是同一个地址
+    const store: StoreAttachment = async () => `${sessionAttachmentsUri(SESSION)}/same.png`;
+    const [chat] = await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, store);
+    expect(chat.content.match(/\[图片: 图述</g)).toHaveLength(2);
+    expect(h.describeCalls).toHaveLength(1);
+  });
+
   it('识别收到的是落盘后的存储地址，而非原始 URL（rkey 过期从此无关）', async () => {
     const h = makeHarness();
     const pending = h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);

@@ -153,7 +153,7 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
     const found: Missed[] = [];
     /** 往旧看时历史里上一条已有的的时间戳：之后找到的都在它前面 */
     let upper = Infinity;
-    const seen = new Set<string>();
+    const looked = new Set<string>();
     for (let before: string | undefined; ; ) {
       const start = before === undefined ? {} : { message_id: oneBotMessageId(before) };
       const data = await source.history(action, { ...target, count: PAGE, ...start });
@@ -169,8 +169,8 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
           logger.warn('OneBot 补存档跳过缺少消息号的记录', sessionId);
           continue;
         }
-        if (seen.has(id)) continue;
-        seen.add(id);
+        if (looked.has(id)) continue;
+        looked.add(id);
         before = id;
         let event: NormalizedMessageEvent | null;
         try {
@@ -191,7 +191,7 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
           for (const later of found) later.stamp = Math.max(later.stamp, written + 1);
         }
         if (at < from.at || at <= cleared || from.ids.includes(id)) return found;
-        if (written !== undefined || event.userId === selfId) continue;
+        if (written !== undefined || seen(sessionId, id) || event.userId === selfId) continue;
         if (event.detailType === 'private' && isGroupInviteCard(event.message)) continue;
         found.push({ event, id, at, stamp: Math.min(at, upper) });
         if (found.length > LIMIT) return found;
@@ -222,7 +222,8 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
   async function fill(source: Source, sessionId: string, room: RoomAddress, from: Point): Promise<void> {
     /** 平台的发送时间只到秒：与清空同一秒的算清掉了 */
     const cleared = () => rooms.getSession(sessionId)?.historyClearedAt ?? 0;
-    const found = await missed(source, sessionId, room, from, cleared());
+    const since = cleared();
+    const found = await missed(source, sessionId, room, from, since);
     const more = found.length > LIMIT;
     const receipts: AttachmentReceipt[] = [];
     const entries: Array<Missed & { message: IncomingMessage }> = [];
@@ -256,7 +257,7 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
       await archive.use.backfillIncoming!(
         sessionId,
         fresh.map(({ message, stamp }) => ({ message, at: Math.min(stamp, Date.now()) })),
-        more && fresh.length === LIMIT
+        more && floor === since
           ? {
               noticeType: 'backfill',
               subType: 'truncated',
