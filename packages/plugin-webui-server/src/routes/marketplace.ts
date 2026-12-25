@@ -545,32 +545,22 @@ export function registerMarketplaceRoutes(
     return caps.appDir;
   };
   const searchBase = registryBase.replace(/\/+$/, '');
-  // 以请求发起的次序比较同一个键的写入，避免慢请求覆盖刷新结果。
-  let sequence = 0;
-  const manifestCache = new Map<string, { order: number; until: number; value: LatestManifest | undefined }>();
-  const indexCache = new Map<string, { order: number; until: number; retryAt: number; value?: NpmSearchResponse }>();
+  const manifestCache = new Map<string, { until: number; value: LatestManifest | undefined }>();
+  const indexCache = new Map<string, { until: number; value: NpmSearchResponse }>();
+  /** 检索源回 429 的关键词：到这个时刻之前不再查 */
+  const limitedUntil = new Map<string, number>();
   const cachedLatest = async (
     base: string,
     name: string,
     signal: AbortSignal,
     channel: MarketChannel,
     fresh: boolean,
-    order: number,
   ) => {
     const key = `${base}|${name}|${channel}`;
     const cached = manifestCache.get(key);
     if (!fresh && cached && cached.until > Date.now()) return cached.value;
     const value = await fetchLatest(caps.network, base, name, signal, channel);
-    if (!signal.aborted && order > (manifestCache.get(key)?.order ?? 0)) {
-      const now = Date.now();
-      // 有效期相同，刷新时移至末尾，清理只需走到第一条未过期的清单。
-      for (const [expiredKey, entry] of manifestCache) {
-        if (entry.until > now) break;
-        manifestCache.delete(expiredKey);
-      }
-      manifestCache.delete(key);
-      manifestCache.set(key, { order, until: now + 60_000, value });
-    }
+    if (!signal.aborted) manifestCache.set(key, { until: Date.now() + 60_000, value });
     return value;
   };
   /**
@@ -597,7 +587,6 @@ export function registerMarketplaceRoutes(
   // 市场列表：npm registry keyword 检索 + 标注已装。各类型目录都取不到、也没有上次成功的快照时降级为只列本地已装的包
   // + warning，不阻塞 WebUI（管理读档，与 /api/plugins 同级）。
   route(expressApp, 'GET /api/marketplace', async (req, res) => {
-    const order = ++sequence;
     const fresh = req.query.fresh === '1';
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const channel = channelOf(req.query.channel);
@@ -637,11 +626,11 @@ export function registerMarketplaceRoutes(
     const fetchKw = async (kw: string): Promise<NpmSearchResponse> => {
       const cached = indexCache.get(kw);
       const now = Date.now();
-      if (cached && now < cached.retryAt) {
-        if (cached.value) return { ...cached.value, stale: true };
+      if (now < (limitedUntil.get(kw) ?? 0)) {
+        if (cached) return { ...cached.value, stale: true };
         throw new TextError(t('registryStatus', { status: 429 }));
       }
-      if (cached?.value && now < cached.until && !fresh) return cached.value;
+      if (cached && now < cached.until && !fresh) return cached.value;
       const objects: SearchHit[] = [];
       let fetched = 0;
       try {
@@ -650,21 +639,11 @@ export function registerMarketplaceRoutes(
             signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
           });
           if (r.status === 429) {
-            const header = r.headers.get('Retry-After');
+            // Retry-After 是秒数或一个日期，没有时等 30 秒
+            const header = r.headers.get('Retry-After') || '30';
             const seconds = Number(header);
-            let retryAt: number;
-            if (header && Number.isFinite(seconds)) retryAt = Date.now() + Math.max(0, seconds) * 1000;
-            else {
-              const date = header ? Date.parse(header) : Number.NaN;
-              retryAt = Number.isFinite(date) ? date : Date.now() + 30_000;
-            }
-            const current = indexCache.get(kw);
-            indexCache.set(kw, {
-              order: current?.order ?? 0,
-              until: current?.until ?? 0,
-              retryAt: Math.max(current?.retryAt ?? 0, retryAt),
-              value: current?.value,
-            });
+            const at = Number.isFinite(seconds) ? Date.now() + seconds * 1000 : Date.parse(header);
+            limitedUntil.set(kw, Number.isFinite(at) ? at : Date.now() + 30_000);
           }
           if (!r.ok) {
             await r.body?.cancel().catch(() => {});
@@ -682,16 +661,12 @@ export function registerMarketplaceRoutes(
             break;
         }
         const value = { objects };
-        const current = indexCache.get(kw);
-        if (!gone.aborted && order > (current?.order ?? 0)) {
-          indexCache.set(kw, { order, until: Date.now() + 60_000, retryAt: current?.retryAt ?? 0, value });
-        }
+        if (!gone.aborted) indexCache.set(kw, { until: Date.now() + 60_000, value });
         return value;
       } catch (error) {
-        if (gone.aborted) throw error;
-        const snapshot = indexCache.get(kw)?.value;
-        if (snapshot) return { ...snapshot, stale: true };
-        throw error;
+        const last = indexCache.get(kw);
+        if (gone.aborted || !last) throw error;
+        return { ...last.value, stale: true };
       }
     };
     const keywords = AALIS_KEYWORDS.filter(
@@ -725,7 +700,7 @@ export function registerMarketplaceRoutes(
       const core = packages.filter(pkg => pkg.category === 'core' || pkg.category === 'runtime');
       if ('base' in source) {
         await mapMarketplace(core, gone, async pkg => {
-          const latest = (await cachedLatest(source.base, pkg.name, gone, channel, fresh, order))?.version;
+          const latest = (await cachedLatest(source.base, pkg.name, gone, channel, fresh))?.version;
           pkg.updatable = pkg.origin === 'registry' && isUpgrade(pkg.resolved, latest);
           pkg.version = latest ?? pkg.version;
         });
@@ -761,7 +736,7 @@ export function registerMarketplaceRoutes(
     let candidates = q ? eligible : pageOf(eligible);
     if ('base' in source) {
       await mapMarketplace(candidates, gone, async ({ package: { name } }) => {
-        const manifest = await cachedLatest(source.base, name, gone, channel, fresh, order);
+        const manifest = await cachedLatest(source.base, name, gone, channel, fresh);
         if (manifest) latest.set(name, manifest);
       });
     }

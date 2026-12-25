@@ -266,62 +266,6 @@ describe('市场类型目录限流', () => {
     }
   });
 
-  it.each(['类型目录', '版本清单'])('先发起的%s后返回，不覆盖手动刷新已经写入的结果', async stage => {
-    const slow = deferred<Response>();
-    const reached = deferred();
-    if (stage === '版本清单') vi.mocked(fetch).mockResolvedValueOnce(json({ objects: SEARCH_HITS }));
-    vi.mocked(fetch).mockImplementationOnce(() => {
-      reached.resolve();
-      return slow.promise;
-    });
-    const { get } = mount(installSource);
-    const list = (fresh = '0') => get('/api/marketplace', { kind: 'plugin', fresh });
-    const first = list(stage === '类型目录' ? '1' : '0');
-    await reached.promise;
-    const refreshed = await list('1');
-    const lateManifest = json({ version: '0.9.0' });
-    if (stage === '类型目录') {
-      // 限流只调整重试时间，不能把刚写入的目录当成更早发起的查询。
-      vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 429 }));
-      await list('1');
-      vi.mocked(fetch).mockResolvedValueOnce(lateManifest);
-      slow.resolve(json({ objects: [SEARCH_HITS[0]] }));
-    } else slow.resolve(lateManifest);
-    const late = await first;
-    expect(late.body).toMatchObject({
-      packages: expect.arrayContaining([expect.objectContaining({ name: 'zz-plugin-a', version: '0.9.0' })]),
-    });
-    expect(refreshed.body).toMatchObject({
-      packages: expect.arrayContaining([expect.objectContaining({ name: 'zz-plugin-a', version: '1.1.0' })]),
-    });
-    vi.mocked(fetch).mockClear();
-    const cached = (await list()).body as { packages: Card[] };
-    expect(cached.packages).toEqual((refreshed.body as { packages: Card[] }).packages);
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it('写清单时释放过期的其他包，保留刷新后仍有效的清单', async () => {
-    const { get } = mount(installSource);
-    const time = vi.spyOn(Date, 'now').mockReturnValue(1000);
-    const load = async (name: string) => {
-      vi.mocked(fetch).mockResolvedValueOnce(json({ objects: [{ package: { name, keywords: ['aalis-plugin'] } }] }));
-      await get('/api/marketplace', { kind: 'plugin', fresh: '1' });
-    };
-    const key = (name: string) => `${INSTALL}|${name}|stable`;
-    const writes = vi.spyOn(Map.prototype, 'set');
-    await load('zz-plugin-a');
-    const index = writes.mock.calls.findIndex(([k]) => k === key('zz-plugin-a'));
-    const cache = writes.mock.contexts[index] as Map<string, unknown>;
-    writes.mockRestore();
-    await load('zz-plugin-c');
-    expect([...cache.keys()]).toEqual([key('zz-plugin-a'), key('zz-plugin-c')]);
-    time.mockReturnValue(31000);
-    await load('zz-plugin-a');
-    time.mockReturnValue(61000);
-    await load('zz-third');
-    expect([...cache.keys()]).toEqual([key('zz-plugin-a'), key('zz-third')]);
-  });
-
   it('首次进入插件列表只请求插件索引，切换到系统组件只请求对应三类', async () => {
     const { get } = mount(installSource);
     const indexQueries = () =>
