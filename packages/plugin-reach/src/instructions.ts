@@ -59,15 +59,10 @@ export interface InstructionFile {
   readonly text: string;
 }
 
-interface Taken {
-  readonly file: InstructionFile;
-  depth: number;
-}
-
 /**
  * 各层目录的指令文件，按先后：每层取 names 里第一个存在的文件（链接按指向的算），后面紧跟它引用的（@路径，见 REFERENCE；代码里
- * 的不认，相对路径按写着它的那个文件所在的目录算，~/ 是 home），至多套 REFERENCE_DEPTH 层，同一份只给一次。global 是已经读好的全局
- * 的那一份（path 是真实路径），排在最前，它引用的同样跟在它后面。
+ * 的不认，相对路径按写着它的那个文件所在的目录算，~/ 是 home），近的在前，至多套 REFERENCE_DEPTH 层，同一份只给一次。global 是已经
+ * 读好的全局的那一份（path 是真实路径），排在最前，它引用的同样跟在它后面。
  *
  * readable 给出这个会话读得到时要读的真实路径，读不到的不带、也不改取列表里的下一个；读的就是那个路径，判过之后路径上哪一级被换成
  * 链接时读不了（{@link readRegular}），换成了不是普通文件的（命名管道等）不带。
@@ -87,8 +82,8 @@ export async function projectInstructions(
 ): Promise<InstructionFile[]> {
   /** 各层自己的，全局的在最前 */
   const own = global ? [global] : [];
-  /** 带上的，按真实路径。depth 是已经从第几层看过它的引用，各层自己的是 0 */
-  const taken = new Map<string, Taken>(own.map(file => [file.path, { file, depth: 0 }]));
+  /** 带上的各份的真实路径 */
+  const taken = new Set(own.map(file => file.path));
   /** path 是存在的普通文件时，这个会话读得到的真实路径与内容（还没带上的才读，超过 INSTRUCTION_BYTES 的为 number） */
   const see = async (path: string) => {
     await diskAnswers(path);
@@ -133,54 +128,47 @@ export async function projectInstructions(
     const { path, real, bytes } = each.value ?? {};
     if (typeof bytes === 'number') logger.warn(`项目指令文件 ${path} 超过上限 ${INSTRUCTION_BYTES} 字节，不读`);
     else if (path && real && bytes && !taken.has(real)) {
-      const file = { path, text: bytes.toString('utf8') };
-      own.push(file);
-      taken.set(real, { file, depth: 0 });
+      own.push({ path, text: bytes.toString('utf8') });
+      taken.add(real);
     }
   }
 
-  /** 看过的引用指向的路径，带上了的记着是哪一份 */
-  const looked = new Map<string, Taken | undefined>();
+  /** 看过的引用指向的路径 */
+  const looked = new Set<string>();
   let bytesLeft = INSTRUCTION_BYTES;
   let isFull = false;
-  /** from 引用的 path：没带过的带上，加进 into。指向的带不了时为 undefined */
-  const take = async (path: string, from: InstructionFile, into: InstructionFile[]) => {
-    const { real, bytes } = (await inTime(see(path).catch(() => undefined))) ?? {};
-    if (typeof bytes === 'number' || (bytes && bytes.length > bytesLeft)) {
-      if (!isFull) logger.warn(`${from.path} 的引用放不下，不带：引用带进来的合计至多 ${INSTRUCTION_BYTES} 字节`);
-      isFull = true;
-    } else if (real && bytes && isUtf8(bytes)) {
-      bytesLeft -= bytes.length;
-      const file = { path, text: bytes.toString('utf8') };
-      into.push(file);
-      taken.set(real, { file, depth: Number.POSITIVE_INFINITY });
+  /** file 引用的，连同它们再引用的，近的在前 */
+  const referencedBy = async (file: InstructionFile): Promise<InstructionFile[]> => {
+    const chain = [{ ...file, depth: 0 }];
+    // 边看边加在后面：一层看完才轮到下一层
+    for (const from of chain) {
+      if (from.depth === REFERENCE_DEPTH) break;
+      const references = from.text.replace(CODE, ' ').matchAll(REFERENCE);
+      // 同一个写法只算一遍路径：几十万遍的算下来占住进程几秒
+      for (const written of new Set(Array.from(references, ([, path]) => path))) {
+        const path = expandDir(written, home) ?? resolve(dirname(from.path), written);
+        if (looked.has(path)) continue;
+        looked.add(path);
+        const { real, bytes } = (await inTime(see(path).catch(() => undefined))) ?? {};
+        if (typeof bytes === 'number' || (bytes && bytes.length > bytesLeft)) {
+          if (!isFull) logger.warn(`${from.path} 的引用放不下，不带：引用带进来的合计至多 ${INSTRUCTION_BYTES} 字节`);
+          isFull = true;
+        } else if (real && bytes && isUtf8(bytes)) {
+          bytesLeft -= bytes.length;
+          taken.add(real);
+          chain.push({ path, text: bytes.toString('utf8'), depth: from.depth + 1 });
+        }
+      }
     }
-    return real ? taken.get(real) : undefined;
-  };
-  /** file 引用的（第 depth 层），连同它们再引用的，按先后加进 into */
-  const follow = async (file: InstructionFile, depth: number, into: InstructionFile[]): Promise<void> => {
-    if (depth > REFERENCE_DEPTH) return;
-    const references = file.text.replace(CODE, ' ').matchAll(REFERENCE);
-    // 同一个写法只算一遍路径：几十万遍的算下来占住进程几秒
-    for (const written of new Set(Array.from(references, ([, path]) => path))) {
-      const path = expandDir(written, home) ?? resolve(dirname(file.path), written);
-      if (!looked.has(path)) looked.set(path, await take(path, file, into));
-      const target = looked.get(path);
-      // 先在别的一串里排到更深一层的，那里没看全它的引用，从这里接着看
-      if (!target || target.depth <= depth) continue;
-      target.depth = depth;
-      await follow(target.file, depth + 1, into);
-    }
+    return chain.slice(1).map(({ path, text }) => ({ path, text }));
   };
   const found: InstructionFile[] = [];
   let gaveUp = false;
   for (const file of own) {
     found.push(file);
     if (gaveUp) continue;
-    const referenced: InstructionFile[] = [];
     try {
-      await follow(file, 1, referenced);
-      found.push(...referenced);
+      found.push(...(await referencedBy(file)));
     } catch (err) {
       signal?.throwIfAborted();
       logger.warn(`${file.path} 的引用没看完，它与排在后面的引用都不带:`, err);

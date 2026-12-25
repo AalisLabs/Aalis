@@ -703,7 +703,7 @@ describe('@路径 引用', () => {
     expect([1, 2, 3, 4, 5].map(n => times(all, `第 ${n} 层`))).toEqual([1, 1, 1, 1, 0]);
   });
 
-  it('先在别的一串里排到第 4 层的，之后以更浅的层数引用到时接着看它的引用，内容不重复带', async () => {
+  it('先是它自己引用的，再是它们引用的；从远近两处引用到的按近的算，内容不重复带', async () => {
     const chain = { 'a.md': '甲文 @b.md', 'b.md': '乙文 @c.md', 'c.md': '丙文 @d.md', 'd.md': '丁文 @e.md' };
     const { text, project } = await withFiles({
       ...chain,
@@ -714,7 +714,7 @@ describe('@路径 引用', () => {
     });
     symlinkSync(join(project, 'd.md'), join(project, 'alias.md'));
     const all = await text();
-    const parts = ['根的指令', '甲文', '乙文', '丙文', '丁文', '戊文', '己文', '末尾的'];
+    const parts = ['根的指令', '甲文', '丁文', '末尾的', '乙文', '戊文', '丙文', '己文'];
     expect(parts.map(part => times(all, part))).toEqual(parts.map(() => 1));
     expect(parts.map(part => all.indexOf(part))).toEqual(parts.map(part => all.indexOf(part)).sort((a, b) => a - b));
   });
