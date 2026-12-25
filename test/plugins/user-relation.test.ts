@@ -29,7 +29,6 @@ import {
   cosineSimilarity,
   edgeEndpoints,
   eventJaccard,
-  indexNodes,
   isEvidenceFullyCovered,
   normalizeName,
   normalizeRelationType,
@@ -1076,9 +1075,9 @@ it('核验用的邻居只列权重最高的五个，总数照实；人物带账�
     const weight = (i + 1) / 10;
     await addPersonEventEdge(service, { fromPersonId: person.id, toEventId: id, role: 'participant', weight });
   }
-  const graph = await service.loadAll();
-  const { peopleCount, topPeople, topEntities } = service._computeNeighborProfile(id, graph, indexNodes(graph));
-  const { topEvents } = service._computeNeighborProfile(place.id, graph, indexNodes(graph));
+  const graph = await service.store.graph();
+  const { peopleCount, topPeople, topEntities } = service._computeNeighborProfile(id, graph);
+  const { topEvents } = service._computeNeighborProfile(place.id, graph);
   expect(peopleCount).toBe(6);
   expect(topPeople.map(p => p.name)).toEqual([
     `主人（40001）${'长'.repeat(14)}…(u5)`,

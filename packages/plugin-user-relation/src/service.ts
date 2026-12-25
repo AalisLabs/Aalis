@@ -1266,17 +1266,13 @@ export class RelationService {
         return undefined;
       }
       const evidence = rejectionEvidence(x, y);
-      const context = (): PairContext => {
-        const snapshot = graph.snapshot();
-        const nodes = indexNodes(snapshot);
-        return {
-          aEvidenceQuotes: evidenceQuotes(x),
-          bEvidenceQuotes: evidenceQuotes(y),
-          aNeighbors: this._computeNeighborProfile(x.id, snapshot, nodes),
-          bNeighbors: this._computeNeighborProfile(y.id, snapshot, nodes),
-          scores,
-        };
-      };
+      const context = (): PairContext => ({
+        aEvidenceQuotes: evidenceQuotes(x),
+        bEvidenceQuotes: evidenceQuotes(y),
+        aNeighbors: this._computeNeighborProfile(x.id, graph),
+        bNeighbors: this._computeNeighborProfile(y.id, graph),
+        scores,
+      });
       // 名字完全相同的实体只给名字、别名与摘要
       const verdict = await verify(x, y, kind === 'event' || scores ? context() : undefined);
       // 模型调用失败（出错、限流、模型插件重载）不是「不是」：不记，下次整理再判
@@ -2446,14 +2442,12 @@ export class RelationService {
    * - 名字截断到 24 字以控制 prompt 体积
    * - 邻居列表中，人物写成「名字(账号)」，缺少名字时显示编号；事件和实体缺少名字时跳过
    */
-  _computeNeighborProfile(nodeId: string, snap: RelationGraphSnapshot, nodes: ReturnType<typeof indexNodes>) {
-    const { person: personById, event: eventById, entity: entityById } = nodes;
-
+  _computeNeighborProfile(nodeId: string, graph: Graph) {
     const peopleAgg = new Map<string, number>();
     const eventAgg = new Map<string, number>();
     const entityAgg = new Map<string, number>();
 
-    for (const e of snap.edges) {
+    for (const e of graph.edge.values()) {
       const ends = getEdgeOtherEnd(e, nodeId);
       if (!ends) continue;
       const { otherId, otherKind } = ends;
@@ -2483,11 +2477,11 @@ export class RelationService {
       eventCount: eventAgg.size,
       entityCount: entityAgg.size,
       topPeople: toTopK(peopleAgg, id => {
-        const person = personById.get(id);
+        const person = graph.person.get(id);
         return getSenderLabel(trim(person?.displayName), person?.userId) ?? id;
       }),
-      topEvents: toTopK(eventAgg, id => trim(eventById.get(id)?.title)),
-      topEntities: toTopK(entityAgg, id => trim(entityById.get(id)?.name)),
+      topEvents: toTopK(eventAgg, id => trim(graph.event.get(id)?.title)),
+      topEntities: toTopK(entityAgg, id => trim(graph.entity.get(id)?.name)),
     };
   }
 
