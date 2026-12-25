@@ -796,7 +796,7 @@ function runAdapter(caps: Caps): void {
 
   const states: ConnectionState[] = [];
 
-  // ===== 用户昵称缓存（群号与 userId → nickname，从每条消息的 sender 信息累积） =====
+  // ===== 用户昵称缓存（群号与 userId → nickname，从每条消息的 sender 信息与问实现端的结果累积） =====
   // 键按群区分发言者，需软上限 + onDispose 清理，否则长跑/大群下无界增长。
   const NICKNAME_CACHE_MAX = 5000;
   const nicknameCache = new Map<string, string>();
@@ -804,6 +804,16 @@ function runAdapter(caps: Caps): void {
   const namesIn = (group: string | undefined) => ({
     get: (user: string) => nicknameCache.get(nicknameKey(group, user)),
   });
+  const rememberNickname = (group: string | undefined, user: string, nick: string) => {
+    const key = nicknameKey(group, user);
+    // 软上限 FIFO：满了且是新键就淘汰最早一个（Map 按插入序），防无界增长
+    if (nicknameCache.size >= NICKNAME_CACHE_MAX && !nicknameCache.has(key)) {
+      nicknameCache.delete(nicknameCache.keys().next().value!);
+    }
+    nicknameCache.set(key, nick);
+  };
+  /** 正在问的昵称：同一个人连着来的几条一起等 */
+  const askingNickname = new Map<string, Promise<string | undefined>>();
 
   // ===== 待处理请求（好友/入群）=====
   // 键 → 实现端给的 flag。键带收到它的账号（同一实例多个账号的申请互不覆盖），群请求另带申请类型与群号。成功回执只移除对应标识，未处理的在本地保留一天
@@ -1066,24 +1076,33 @@ function runAdapter(caps: Caps): void {
     }
   }
 
-  /** 获取用户昵称（群聊优先取群名片，私聊取陌生人昵称） */
+  /** 向实现端问一个人的昵称（群里优先取群名片）并记下，写法同事件里带的；问不到的没有。v12 的账号与群号是字符串 */
   async function resolveNickname(on: ReceivedOn, userId?: string, groupId?: string): Promise<string | undefined> {
     if (!userId) return undefined;
+    const v12 = on.state.protocol?.version === 'v12';
+    const idParam = (id: string) => (v12 ? id : Number(id) || id);
     try {
-      if (groupId) {
-        const data = (await ask(on, 'get_group_member_info', {
-          group_id: Number(groupId) || groupId,
-          user_id: Number(userId) || userId,
-        })) as Record<string, unknown>;
-        return nameOf(data.card, data.nickname);
-      }
-      const data = (await ask(on, 'get_stranger_info', {
-        user_id: Number(userId) || userId,
-      })) as Record<string, unknown>;
-      return nameOf(data.nickname);
+      const params = { user_id: idParam(userId), ...(groupId ? { group_id: idParam(groupId) } : {}) };
+      const action = groupId ? 'get_group_member_info' : v12 ? 'get_user_info' : 'get_stranger_info';
+      const data = (await ask(on, action, params)) as Record<string, unknown>;
+      const nick = nameOf(data.card, data.user_displayname, data.nickname, data.user_name);
+      if (nick) rememberNickname(groupId, userId, nick);
+      return nick && escapeMarkup(nick);
     } catch {
       return undefined;
     }
+  }
+
+  /** 消息的发言人的昵称：事件里没带时用记着的，没记着就问一次。频道里的账号另成一套，问不了 */
+  async function speakerName(on: ReceivedOn, event: NormalizedMessageEvent): Promise<string | undefined> {
+    const { detailType, groupId, nickname, userId } = event;
+    if (nickname || !userId || detailType === 'channel') return nickname;
+    const key = nicknameKey(groupId, userId);
+    const known = nicknameCache.get(key);
+    if (known) return escapeMarkup(known);
+    const asking = askingNickname.get(key) ?? resolveNickname(on, userId, groupId);
+    askingNickname.set(key, asking);
+    return asking.finally(() => askingNickname.delete(key));
   }
 
   /**
@@ -2148,6 +2167,7 @@ function runAdapter(caps: Caps): void {
         }
       },
       names: namesIn,
+      speakerName: event => speakerName(on, event),
       land: (event, groupId, store) => landAttachments(on, event, groupId, store),
       received: (event, sessionId) => expandForwards(on, event.message, sessionId, undefined, event.messageId),
     });
@@ -2448,14 +2468,7 @@ function runAdapter(caps: Caps): void {
     const user = senderId(raw, sessionType);
     const group = idOf(raw.group_id);
     const nick = user && sender && nameOf(sender.card, sender.nickname);
-    if (nick) {
-      const key = nicknameKey(group, user);
-      // 软上限 FIFO：满了且是新键就淘汰最早一个（Map 按插入序），防无界增长
-      if (nicknameCache.size >= NICKNAME_CACHE_MAX && !nicknameCache.has(key)) {
-        nicknameCache.delete(nicknameCache.keys().next().value!);
-      }
-      nicknameCache.set(key, nick);
-    }
+    if (nick) rememberNickname(group, user, nick);
 
     const { selfId = 'unknown', selfTinyId } = state;
     const event = protocol.parseMessageEvent(raw, selfId, namesIn(group), selfTinyId, sessionType);
@@ -2516,6 +2529,7 @@ function runAdapter(caps: Caps): void {
         }
 
         const groupName = sessionType === 'group' ? await getGroupName(on, groupId!) : undefined;
+        const nickname = await speakerName(on, event);
 
         // 获取引用消息内容
         if (event.replyToMessageId) {
@@ -2546,7 +2560,7 @@ function runAdapter(caps: Caps): void {
             selfId: event.selfId,
             messageId: event.messageId,
             userId: event.userId,
-            nickname: event.nickname,
+            nickname,
             attachments: landed.attachments,
             sessionType,
             groupName,

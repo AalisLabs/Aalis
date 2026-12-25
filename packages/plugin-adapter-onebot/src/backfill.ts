@@ -72,6 +72,8 @@ interface Source {
   history(action: string, params: Record<string, unknown>): Promise<unknown>;
   /** 群里各人的名字，解析提及用 */
   names(groupId: string | undefined): Parameters<OneBotProtocol['parseMessageEvent']>[2];
+  /** 发言人的昵称，事件里没带的向实现端问 */
+  speakerName(event: NormalizedMessageEvent): Promise<string | undefined>;
   land(
     event: NormalizedMessageEvent,
     groupId: string | undefined,
@@ -238,7 +240,7 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
           selfId: source.selfId,
           messageId: id,
           userId: event.userId,
-          nickname: event.nickname,
+          nickname: await source.speakerName(event),
           sessionType: room.type,
           ...(groupId === undefined ? {} : { groupId }),
         };

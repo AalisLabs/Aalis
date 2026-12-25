@@ -54,6 +54,8 @@ let lag: number;
 let account: number;
 /** 账号没登录：取账号信息时实现端回失败，get_status 说不在线 */
 let loggedOut: boolean;
+/** 实现端给的陌生人昵称，没有的给空串 */
+let strangerName: string;
 /** 实现端怎么答 get_status；没给时照 loggedOut 说在不在线 */
 let onStatus: (() => Frame) | undefined;
 /** 连接的配置里写没写账号 */
@@ -74,6 +76,7 @@ vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', asyn
     if (action === 'get_login_info') {
       return loggedOut ? NOT_LOGGED_IN : ok({ user_id: account, nickname: '她' });
     }
+    if (action === 'get_stranger_info') return ok({ user_id: params.user_id, nickname: strangerName });
     if (action === 'get_status') return onStatus?.() ?? statusOf(!loggedOut);
     if (action === 'get_group_msg_history' || action === 'get_friend_msg_history') {
       const answer = onHistory?.(params);
@@ -124,6 +127,7 @@ beforeEach(async () => {
   lag = 0;
   account = 10000;
   loggedOut = false;
+  strangerName = '';
   onStatus = undefined;
   selfId = '10000';
   nextId = 1000;
@@ -2154,4 +2158,20 @@ describe('消息存档停过又回来', () => {
     await settle();
     expect(await heard(await roomId())).toEqual(['早', '离线时说的']);
   });
+});
+
+it('私聊先以没有昵称的消息建档，之后问来了昵称：会话名与窗口名都补成它', async () => {
+  const { host } = await boot();
+  const sayNameless = async (text: string) => {
+    push({ ...post(text, { isPrivate: true }), sender: { user_id: 30001, nickname: '' } });
+    await settle();
+  };
+  await sayNameless('早');
+  const id = await roomId('30001');
+  const manager = host.sessionManager.use;
+  const names = () => [manager.getSession(id)?.name, manager.getPlace(manager.placeOf(id).key)?.name];
+  expect(names()[0]).toBeUndefined();
+  strangerName = '乙';
+  await sayNameless('在吗');
+  expect(names()).toEqual(['乙', '乙']);
 });

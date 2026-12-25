@@ -49,7 +49,8 @@ vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', asyn
   });
 });
 const sent = (action: string) => requests.filter(r => r.action === action);
-const isIdentityQuery = (req: Request) => req.action === 'get_group_member_info' && !req.params.no_cache;
+const isIdentityQuery = (req: Request) =>
+  req.action === 'get_group_member_info' && req.params.user_id === 10000 && !req.params.no_cache;
 const room = 'onebot:10000:group:20001';
 const frame = (id: number, message: unknown = `消息${id}`) => ({
   post_type: 'message',
@@ -1049,7 +1050,9 @@ it('群成员与管理员通知只查入档用到的成员和操作者昵称', a
     });
   }
   await drain();
-  const users = requests.filter(isIdentityQuery).map(r => r.params.user_id);
+  const users = sent('get_group_member_info')
+    .filter(r => !r.params.no_cache)
+    .map(r => r.params.user_id);
   expect(users.sort()).toEqual([30001, 30002, 30002, 30002]);
   const recorded = await rows();
   expect(recorded.filter(m => m.content?.includes('管理(30002)'))).toHaveLength(3);

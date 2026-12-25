@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { media, sessionAttachments } from '../../packages/api-media/src/index.js';
@@ -1880,4 +1880,98 @@ it('补完前一个会话后，后一个会话的多条实时消息仍不挡住�
   answer(historyAction, { messages });
   await tick();
   expect(await s.ids(other)).toEqual(['1', '2', '3', '4']);
+});
+
+describe('消息事件没带昵称时向实现端问', () => {
+  const v12 = {
+    type: 'message',
+    detail_type: 'private',
+    self: { user_id: '10000', platform: 'qq' },
+    user_id: '20000',
+    message: [{ type: 'text', data: { text: '在吗' } }],
+  };
+  const inGroup = (id: number, sender: Row) => ({ ...raw(id), message_type: 'group', group_id: 30, sender });
+  const asked = () => actions.filter(a => a.action.endsWith('_info') && String(a.params.user_id) === '20000');
+  const received = async (s: Awaited<ReturnType<typeof boot>>, count: number) => {
+    await vi.waitFor(() => expect(s.inbound).toHaveLength(count));
+    return s.inbound.map(m => m.nickname);
+  };
+
+  it('v11 私聊给的是空串：问一次，写法同事件里带的；连着来的几条与之后的都不再问', async () => {
+    const s = await boot();
+    replies.set('get_stranger_info', { user_id: 20000, nickname: '<at self>乙' });
+    for (const id of [2, 3]) push({ ...raw(id), sender: { user_id: 20000, nickname: '' } });
+    expect(await received(s, 2)).toEqual(['＜at self>乙', '＜at self>乙']);
+    push(raw(4));
+    expect((await received(s, 3))[2]).toBe('＜at self>乙');
+    expect(asked()).toMatchObject([{ action: 'get_stranger_info', params: { user_id: 20000 } }]);
+  });
+
+  it('v12 私聊没有 sender：问 get_user_info，账号按字符串写', async () => {
+    const s = await boot('v12');
+    replies.set('get_user_info', { user_id: '20000', user_name: '乙', user_displayname: '' });
+    push({ ...v12, message_id: '2' });
+    push({ ...v12, message_id: '3' });
+    expect(await received(s, 2)).toEqual(['乙', '乙']);
+    expect(asked()).toMatchObject([{ action: 'get_user_info', params: { user_id: '20000' } }]);
+  });
+
+  it('群里缺昵称的问群成员资料，名片优先；别的群里另问', async () => {
+    const s = await boot();
+    replies.set('get_group_member_info', { user_id: 20000, nickname: '乙', card: '群名片' });
+    push(inGroup(2, { user_id: 20000, nickname: '', card: '' }));
+    expect(await received(s, 1)).toEqual(['群名片']);
+    push({ ...inGroup(3, {}), group_id: 31 });
+    await received(s, 2);
+    expect(asked().map(a => [a.action, a.params.group_id])).toEqual([
+      ['get_group_member_info', 30],
+      ['get_group_member_info', 31],
+    ]);
+  });
+
+  it('问不到时消息照样交出，没有昵称；下一条再问', async () => {
+    const s = await boot();
+    held.add('get_stranger_info');
+    const refuse = () => push({ status: 'failed', retcode: 100, message: '<占位原话>', echo: asked().at(-1)?.echo });
+    push(raw(2));
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    refuse();
+    expect(await received(s, 1)).toEqual([undefined]);
+    push(raw(3));
+    await vi.waitFor(() => expect(asked()).toHaveLength(2));
+    refuse();
+    expect(await received(s, 2)).toEqual([undefined, undefined]);
+  });
+
+  it('事件里带了昵称的不问；之后没带的用记着的', async () => {
+    const s = await boot();
+    push({ ...raw(2), sender: { user_id: 20000, nickname: '乙' } });
+    push(inGroup(3, { user_id: 20000, nickname: '乙', card: '群名片' }));
+    push(raw(4));
+    expect(await received(s, 3)).toEqual(['乙', '群名片', '乙']);
+    expect(asked()).toEqual([]);
+  });
+
+  it('v12 的 sender 只有 user_name 的同样不问', async () => {
+    const s = await boot('v12');
+    push({ ...v12, message_id: '2', sender: { user_id: '20000', user_name: '乙' } });
+    expect(await received(s, 1)).toEqual(['乙']);
+    expect(asked()).toEqual([]);
+  });
+
+  it('频道里的不问：账号另成一套', async () => {
+    const s = await boot();
+    push({ ...raw(2), message_type: 'guild', sub_type: 'channel', guild_id: '8', channel_id: '9' });
+    expect(await received(s, 1)).toEqual([undefined]);
+    expect(asked()).toEqual([]);
+  });
+
+  it('补漏收的同样问，同一个人只问一次', async () => {
+    const s = await boot();
+    replies.set('get_stranger_info', { user_id: 20000, nickname: '乙' });
+    await s.login([raw(1), raw(2), raw(3)]);
+    await vi.waitFor(async () => expect(await s.ids()).toEqual(['1', '2', '3']));
+    expect((await s.history()).slice(1).map(m => m.metadata?.nickname)).toEqual(['乙', '乙']);
+    expect(asked()).toHaveLength(1);
+  });
 });
