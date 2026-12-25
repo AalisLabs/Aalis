@@ -25,13 +25,14 @@ import {
   removeDirs,
   startReach,
 } from '../fixtures/reach-host.js';
+import { editConfig } from '../helpers/edit-config.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 档位、免确认、要人批时与联网是触及插件的四项按会话设置：哪一层都没设时档位按受众（受众里有别人的会话是隔离档，别的是
 // 工作区档）、不免确认、要人批时问、联网按档位；凭据每次按会话此刻
 // 生效的值判，改了立即生效。子会话建立时照抄父会话此刻的值，之后固定：父会话改了不变，子会话里也改不了。/mode 列出档位，
-// 带档位时改敲它的那个会话自己这一层，门槛与值的认法由会话设置判。
+// 带档位时改敲它的那个会话自己这一层，门槛与值的认法由会话设置判。隔离档里命令的上限是插件配置，签发凭据时现读。
 // ════════════════════════════════════════════════════════════
 
 const REACH = reachPlugin.name;
@@ -373,6 +374,27 @@ describe('认不出的值按最窄的算', () => {
     await app.plugins.reload(REACH, { config });
     expect(app.plugins.getPlugin(REACH)?.state).toBe('active');
     expect(host.reach.use.boundaryOf(GROUP, 'onebot')).toEqual(NARROWEST);
+  });
+});
+
+describe('隔离档里命令的上限', () => {
+  it('四项改了不重载插件：之后签发的凭据按新的，已经签发的照原来的', async () => {
+    const { app, svc, set, session } = await start();
+    await editConfig(app, REACH, {});
+    await set('tier', 'isolated');
+    const before = await svc.forCall(ownerTurn(session));
+    const defaults = { seconds: 1800, cpuSeconds: 600, bytes: 1024 * 1024 * 1024, entries: 50_000 };
+    expect(before.limits).toMatchObject(defaults);
+
+    const limits = { limitSeconds: 60, limitCpuSeconds: 30, limitFolderMegabytes: 2, limitFolderEntries: 300 };
+    expect(await editConfig(app, REACH, limits), '重载了').toBe(false);
+    expect((await svc.forCall(ownerTurn(session))).limits).toMatchObject({
+      seconds: 60,
+      cpuSeconds: 30,
+      bytes: 2 * 1024 * 1024,
+      entries: 300,
+    });
+    expect(before.limits).toMatchObject(defaults);
   });
 });
 

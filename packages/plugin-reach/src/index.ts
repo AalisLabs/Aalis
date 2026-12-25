@@ -34,7 +34,17 @@ import { roomClass, rootSessionOf, type SessionPlace, sessionManager } from '@aa
 import { sessionSettings } from '@aalis/api-session-settings';
 import { isStorageNotFound, storage } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { diskAnswers } from '@aalis/util-content-dirs';
@@ -132,6 +142,7 @@ const configSchema = defineConfig({
     // 计时器能表示的最长时限（2147483647 毫秒）：超过时 Node 按 1 毫秒算，命令一起就被当成超时停下
     max: 2_147_483,
     integer: true,
+    live: true,
   },
   limitCpuSeconds: {
     type: 'number',
@@ -140,6 +151,7 @@ const configSchema = defineConfig({
     default: 600,
     min: 1,
     integer: true,
+    live: true,
   },
   limitFolderMegabytes: {
     type: 'number',
@@ -148,6 +160,7 @@ const configSchema = defineConfig({
     default: 1024,
     min: 1,
     integer: true,
+    live: true,
   },
   limitFolderEntries: {
     type: 'number',
@@ -156,6 +169,7 @@ const configSchema = defineConfig({
     default: 50_000,
     min: 1,
     integer: true,
+    live: true,
   },
   // 下面三项写错的整份不用：拒绝激活，不悄悄回落到默认
   instructionFiles: {
@@ -181,7 +195,7 @@ const uses = {
    * 会话就回到了全局的档位
    */
   sessionSettings,
-  /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
+  /** 按会话字段的全局层与隔离档的上限：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   /** 宿主的数据目录布局：内置类别按它与存储给的几处 */
   paths: hostPaths,
@@ -262,6 +276,7 @@ async function run(caps: Caps): Promise<void> {
     };
   };
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
+  const live = liveConfig(configSchema, caps);
   /** 此刻没有可用的沙箱的原因：没有插件提供，或提供的那一家报不能用；能用时没有 */
   const noSandbox = (): TextRef | undefined => {
     if (!caps.sandbox.present) return t('sandboxMissing');
@@ -411,7 +426,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、它们所在仓库的 git 目录（按磁盘找，异步）、
-   * 命令联网经的公网代理与插件登记的只读根（取真实路径）在这里取好，档位、要人批时与联网每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录与每个附加目录都找，
+   * 命令联网经的公网代理、插件登记的只读根（取真实路径）与隔离档的上限在这里取好，档位、要人批时与联网每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录与每个附加目录都找，
    * 停在哪见 gitStopOf：数据目录在某个仓库里时（源码形态的部署）、places 或 workspace 根链接到某个仓库里时，再往上会找到那个
    * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的。在的盘没回话时找不了，.git 照样按名字拦（guards.ts）
    */
@@ -429,11 +444,12 @@ async function run(caps: Caps): Promise<void> {
       ? { ...lists, guardReadWrite: [...lists.guardReadWrite, { path: placesDir, except: [{ path: home }] }] }
       : lists;
     // 上限只量宿主给这个会话建的可写处：聊天窗口的文件夹（工作区的主目录是 owner 的）与本会话临时区
+    const { limitSeconds, limitCpuSeconds, limitFolderMegabytes, limitFolderEntries } = live();
     const limits = {
-      seconds: cfg.limitSeconds,
-      cpuSeconds: cfg.limitCpuSeconds,
-      bytes: cfg.limitFolderMegabytes * 1024 * 1024,
-      entries: cfg.limitFolderEntries,
+      seconds: limitSeconds,
+      cpuSeconds: limitCpuSeconds,
+      bytes: limitFolderMegabytes * 1024 * 1024,
+      entries: limitFolderEntries,
       folders: sm.placeOf(sessionId).kind === 'window' ? [home, sessionTmp] : [sessionTmp],
     };
     // 签发时在会话表里的会话，之后它或它的根会话删掉了：按会话的设置跟着没了，档位会按查不到的会话落回工作区档。与签发时找不到

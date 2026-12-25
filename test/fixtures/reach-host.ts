@@ -93,12 +93,12 @@ export async function startReach(
     name?: string;
     /** 为假时不起权限插件（触及判不出这一轮是不是 owner） */
     authority?: false;
-    /** 触及插件的配置 */
+    /** 触及插件的配置（写进文档） */
     reach?: Record<string, unknown>;
   } = {},
 ) {
   const { app, store } = hostedApp(
-    { owners: [{ platform: 'onebot', userId: OWNER_QQ }] },
+    { owners: [{ platform: 'onebot', userId: OWNER_QQ }], plugins: { [reachPlugin.name]: opts.reach ?? {} } },
     opts.logger ? { logger: opts.logger } : {},
   );
   await registerHubs(app);
@@ -117,6 +117,6 @@ export async function startReach(
   await app.plugins.register(sessionManagerPlugin);
   if (opts.authority !== false) await registerFromDoc(app, store, authorityPlugin);
   await app.plugins.register(sessionSettingsPlugin);
-  await app.plugins.register(reachPlugin, opts.reach);
+  await registerFromDoc(app, store, reachPlugin);
   return { app, host, paths, store, memory: mem };
 }
