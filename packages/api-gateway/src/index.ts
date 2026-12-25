@@ -53,6 +53,13 @@ export interface InboundPhaseData {
    * 清空消息历史只放掉话（见 GatewayService 的 clearing），等着的指令照样认
    */
   unknownCommand?: boolean;
+  /**
+   * 不往下走（不调 next）而这句话要留在历史里的一方在返回之前调：判下来她不回的，说话的人被封禁的。只登记；这个相位没走到底的，由网关
+   * 在这条入站处理结束之前经消息存档的 archiveIncoming 记（哪些不落档由它定），走到底了的不算。记之前等同会话里更早到的都定了位置（见
+   * GatewayService 的 placed），历史里照到达的先后。正在清消息历史的等清完，随清空放掉的（见 GatewayService 的 clearing）与会话删过的
+   * 不记；存档、会话管理在重载的等它们回来，至多 30 秒，等不到存档的不记。写不进时网关告警
+   */
+  keep(): void;
 }
 
 // ----- Gateway 域钩子声明 -----

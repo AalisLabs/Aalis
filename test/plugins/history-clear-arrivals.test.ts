@@ -56,13 +56,13 @@ async function setup() {
   const { id: other } = await host.sessionManager.use.createSession({ name: '<别的会话>' });
   const { id: room } = host.sessionManager.use.openRoom(roomAddress('onebot:10000:group:20001'));
   await host.sessionManager.use.roomSettled(room);
-  /** 判群里要不要回：等 until 落定，answer 为假的（缺省）照样归档，再吞掉 */
+  /** 判群里要不要回：等 until 落定，answer 为假的（缺省）留在历史里，再吞掉 */
   const judging: { until?: Promise<unknown>; answer?: boolean } = {};
-  host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+  host.hooks.use.middleware('inbound:trigger', async ({ message, keep }, next) => {
     if (message.sessionId !== room) return next();
     await judging.until;
     if (judging.answer) return next();
-    await host.messageArchive.use.archiveIncoming(message);
+    keep();
   });
   const turns: string[] = [];
   host.hooks.use.middleware('agent:turn:after', async ({ inputs, outcome }, next) => {
@@ -161,6 +161,56 @@ it('agent 停着，群里一句在判定里、没有一到就记，别处清了�
   judged.resolve();
   await Promise.all(said);
   expect(await s.history(s.room)).toEqual(['[30001]: <清空之后说的>']);
+});
+
+describe('不用她回的一句，记进历史与别处清全部撞在一起：清空之前说的不写回', () => {
+  it('agent 停着，历史已经清掉、清理链还没走完时才判下来', async () => {
+    const s = await setup();
+    await s.app.plugins.disable(agentPlugin.name);
+    const [judged, cleared, rest] = [deferred(), deferred(), deferred()];
+    s.judging.until = judged.promise;
+    const said = s.inRoom('<清空之前说的>');
+    await quiet();
+    // 历史清掉之后还要做一阵的一家（会话管理删子会话就是这样）
+    s.host.hooks.use.middleware('memory:clear', async (_data, next) => {
+      await next();
+      cleared.resolve();
+      await rest.promise;
+    });
+    const clearing = s.send(s.other, '/clear all');
+    await cleared.promise;
+    judged.resolve();
+    await quiet();
+    rest.resolve();
+    await Promise.all([said, clearing]);
+    expect(await s.history(s.room)).toEqual([]);
+  });
+
+  it.each<[string, (s: Setup) => unknown]>([
+    ['判定里吞掉的，agent 停着', s => s.app.plugins.disable(agentPlugin.name)],
+    [
+      '指令相位里吞掉的（说话的人被封禁），agent 在',
+      s => s.host.hooks.use.middleware('inbound:command', async ({ keep }) => keep()),
+    ],
+  ])('正往历史里写着时开始清，%s', async (_name, before) => {
+    const s = await setup();
+    const save = s.store.saveMessage.bind(s.store);
+    const [writing, written] = [deferred(), deferred()];
+    s.store.saveMessage = async (id, message) => {
+      writing.resolve();
+      await written.promise;
+      await save(id, message);
+    };
+    const off = await before(s);
+    const said = s.inRoom('<清空之前说的>');
+    await writing.promise;
+    if (typeof off === 'function') off();
+    const clearing = s.send(s.other, '/clear all');
+    await quiet();
+    written.resolve();
+    await Promise.all([said, clearing]);
+    expect(await s.history(s.room)).toEqual([]);
+  });
 });
 
 it('清空等着第二步补写时 agent 重载，收尾落在清空之后：放掉的提醒不写回历史', async () => {

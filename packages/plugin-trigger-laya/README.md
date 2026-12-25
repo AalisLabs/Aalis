@@ -13,7 +13,7 @@ Laya 触发判定：一个自成一体的[触发插件](https://github.com/Aalis
 
 ## 依赖
 
-- 服务：`lifecycle`、`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`message-archive`（吞掉时归档）、`network`（连侧车按本实例的出口走）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言，同一个人叫得太勤的按没点名的判）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings` 与 `host-config`（按会话读生效范围与阈值，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。`message-archive` 的提供者要离开时本插件先关完：这时在判的消息按后备判定吞掉后照样归档。
+- 服务：`lifecycle`、`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`network`（连侧车按本实例的出口走）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言，同一个人叫得太勤的按没点名的判）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings` 与 `host-config`（按会话读生效范围与阈值，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。
 - 侧车 laya-listener：本机 HTTP 服务，只监听 127.0.0.1。默认由本插件启动并托管（见「托管侧车」），要填 `sidecarDir`；打开 `externalSidecar` 时侧车由外部启动，本插件只按 `endpoint` 连接。连接经 [network 服务](https://github.com/AalisLabs/Aalis/blob/main/docs/services/network.md)按本实例的出口走，`endpoint` 在本机回环上时直连。构建、换版本与回滚见侧车目录里的 README.md。
 
 ## 判定流程
@@ -136,7 +136,7 @@ Laya 触发判定：一个自成一体的[触发插件](https://github.com/Aalis
   到达序号是网关打的（没经网关进来的不带）。带图的一句写明它的图判定时的样子：`有描述`（识别写回了内容描述，识别失败的占位也算），`只有引用`（只有不带描述的图片引用，口径同「后备判定与故障观测」的「带图消息判定时只有图片指针」），`没有描述`（识别出错没写回，或后备判定没等识别）；不带图的不写这一段。耗时是整次判定：取历史、等附件识别与侧车往返。后备判定的原因：`没有机器人账号`、`memory 缺席`、`侧车熔断中`、`启动不了侧车`、`侧车启动中`、`侧车重启中`（含没能启动侧车进程）、`请求体超限`、`侧车请求失败`、`侧车 422 <错误码>` / `侧车 413 <错误码>`、`已中止`（请求在途时本插件停用或停机）、`判定异常`。
 - 判定不可用（error）与恢复（warn），见「后备判定与故障观测」。
 - 托管侧车（见「托管侧车」）：正在启动侧车进程（首次启动、探完地址后）、就绪、已停掉（只在停掉了本插件启动的进程时）（info）；地址上已有侧车、不启动（warn）；启停侧车出错（warn）；侧车的输出、重启，以及同一轮故障里再次退出（debug）。
-- 请求体超限（info，每条一行）；单次请求失败、熔断期间的重新熔断（debug）；取历史等意外异常（warn，本条用后备判定）；人设读名字失败（warn，同一提供者同一原因一次）；吞掉时归档失败（warn，每次一行）；不带机器人账号的消息（warn，每类消息一次）。
+- 请求体超限（info，每条一行）；单次请求失败、熔断期间的重新熔断（debug）；取历史等意外异常（warn，本条用后备判定）；人设读名字失败（warn，同一提供者同一原因一次）；不带机器人账号的消息（warn，每类消息一次）。
 - 运行期自检汇总（info，每结清 200 条记一行，计数自插件激活起累计）：
 
   ```

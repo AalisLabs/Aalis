@@ -10,7 +10,6 @@ import { compression, type MemoryService, memory } from '../../packages/api-memo
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { archiveSwallowed } from '../../packages/api-trigger/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -793,18 +792,18 @@ describe('交给她的先后照到的先后', () => {
   });
 
   /**
-   * 判定相位像触发判定那样判正文是 content 的那条不回：经存档记成最终的样子再吞掉（api-trigger 的 archiveSwallowed）。hold 为真时
+   * 判定相位像触发判定那样判正文是 content 的那条不回：留在历史里再吞掉（api-gateway 的 keep）。hold 为真时
    * 到了先停住，release 之后才判；judged 在它判完时落定
    */
   const judgeSilent = (s: Awaited<ReturnType<typeof boot>>, content: string, { hold = false } = {}) => {
     const reached = deferred();
     const gate = deferred();
     const judged = deferred();
-    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message, keep }, next) => {
       if (message.content !== content) return next();
       reached.resolve();
       if (hold) await gate.promise;
-      await archiveSwallowed(message, s.host.messageArchive, { warn: () => {} } as never, '[判定]');
+      keep();
       judged.resolve();
     });
     return { reached: reached.promise, release: () => gate.resolve(), judged: judged.promise };
@@ -1181,9 +1180,9 @@ describe('交给她的先后照到的先后', () => {
 
   /** 正文带「闲」的都判定不回 */
   const judgeIdle = (s: Awaited<ReturnType<typeof boot>>) =>
-    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message, keep }, next) => {
       if (!message.content.includes('闲')) return next();
-      await archiveSwallowed(message, s.host.messageArchive, silentLogger(), '[判定]');
+      keep();
     });
 
   it('设了历史条数上限：开轮时因上限没带的旧话，有人插进来时不补回来', async () => {

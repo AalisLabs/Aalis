@@ -77,8 +77,9 @@ export interface MessageArchiveService {
    */
   recordArrival(message: IncomingMessage): Promise<void>;
   /**
-   * 把一条入站消息记成最终的样子，发一次 inbound:message:archived。同一条消息只交给它一次：被相位吞掉的由吞掉它的一方交，交给 agent 的
-   * 由 agent 在它进了一轮或被放掉时交。存档写入定稿后交回实际写入的那一条，不等附件识别。
+   * 把一条入站消息记成最终的样子，发一次 inbound:message:archived。同一条消息只交给它一次：没交给 agent 的由网关交（相位里不回、照样
+   * 留下的与叫停时放掉的，见 api-gateway 的 keep 与 abort），交给 agent 的由 agent 在它进了一轮或被放掉时交。存档写入定稿后交回实际写入
+   * 的那一条，不等附件识别。
    * 有附件识别时，api-media 的 processMessage 将结果写回入参。识别结束后，存档在后台按原时间戳补描述，再发 inbound:message:archived。
    * 存档停用时等待补写完成。补写前记录已删除的，不补写、不发事件。
    * - 不带 recordedAt 的（没经 recordArrival 记过）记一条新的。turn 是它进的那一轮（agent 开轮或插入时给）：回合 id 与进入方式

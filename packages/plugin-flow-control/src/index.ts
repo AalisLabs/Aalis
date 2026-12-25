@@ -4,14 +4,13 @@ import { events } from '@aalis/api-events';
 import { type FlowControlService, flowControl } from '@aalis/api-flow-control';
 import { audienceIncludes, gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { messageArchive } from '@aalis/api-message-archive';
 import { fromElsewhere, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { isStorageNotFound, storage } from '@aalis/api-storage';
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { arrivalTag, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
+import { arrivalTag, type OutgoingMessage } from '@aalis/schema-message';
 import { createWriteChain } from '@aalis/util-write-chain';
 import { configSchema } from './config.js';
 import { countCall, createState, type MutableFlowSessionState, rateLimitUsedNow, sweepStaleStates } from './state.js';
@@ -31,7 +30,6 @@ const uses = {
    * 它下线时随之停下、重新上线后重新读回
    */
   storage,
-  messageArchive: optional(messageArchive),
   /**
    * 带 source 的内部注入与回复计数按会话记下的聊天窗口判生效范围，也用来判从别的平台往房间里插话；缺席时只认真人消息经过
    * 本相位时记下的，插话判不出
@@ -62,7 +60,7 @@ export default definePlugin({
 });
 
 async function run(caps: Caps): Promise<void> {
-  const { logger, events, hooks, lifecycle, provide, messageArchive } = caps;
+  const { logger, events, hooks, lifecycle, provide } = caps;
   const fields = caps.sessionFields.use.fields(configSchema, caps);
   const states = new Map<string, MutableFlowSessionState>();
 
@@ -177,17 +175,6 @@ async function run(caps: Caps): Promise<void> {
     s.replyTimestamps = e.rateLimitWindow > 0 ? s.replyTimestamps.filter(t => t > now - e.rateLimitWindow * 1000) : [];
   }
 
-  /** 把"被流控吞掉"的入站消息归档到 message-archive，下次触发时作为上下文；哪些不落档（空闲开话题的提示）由存档定 */
-  async function shadowArchive(message: IncomingMessage): Promise<void> {
-    if (!messageArchive.present) return;
-    const archive = messageArchive.use;
-    try {
-      await archive.archiveIncoming(message);
-    } catch (err) {
-      logger.use.warn(`[flow] shadow 归档失败: ${err}`);
-    }
-  }
-
   // ===== Service 实现 =====
 
   const service: FlowControlService = {
@@ -265,7 +252,7 @@ async function run(caps: Caps): Promise<void> {
     // 禁言状态只由关键词或平台禁言针对具体会话写入，范围之外的会话不会被误伤。
     if (service.isMuted(sessionId)) {
       logger.use.debug(`[flow] 禁言中 → 吞噬${arrivalTag(message)} | session=${sessionId}`);
-      await shadowArchive(message);
+      data.keep();
       return; // swallow
     }
 
@@ -283,12 +270,12 @@ async function run(caps: Caps): Promise<void> {
     if (message.triggerType !== 'immediate') {
       if (!message.source && service.isCoolingDown(sessionId)) {
         logger.use.debug(`[flow] 冷却中 → 吞噬${arrivalTag(message)} | session=${sessionId}`);
-        await shadowArchive(message);
+        data.keep();
         return; // swallow
       }
       if (service.isRateLimited(sessionId)) {
         logger.use.debug(`[flow] 限速 → 吞噬${arrivalTag(message)} | session=${sessionId}`);
-        await shadowArchive(message);
+        data.keep();
         return; // swallow
       }
     }

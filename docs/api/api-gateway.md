@@ -25,14 +25,13 @@ interface InboundPhaseData {
   chat?: ChatScope;   // 这条入站所在的聊天窗口；带 source 的内部注入没有
   preceding(): Promise<boolean>;
   unknownCommand?: boolean;
+  keep(): void;
 }
 ```
 
 四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。中间件就地改消息，不换成别的对象：交给 agent 的 `arrive` 与 `handleMessage` 的都是它（一到就记下的时间戳 `recordedAt` 写在它上面，见 [message-archive](../services/message-archive.md)）；网关在指令相位里处理掉的上面标 `takenAsCommand`，处理完时还没标交接完的标上 `handedOver`（[schema-message](./schema-message.md)）。
 
-`preceding` 让指令相位里处理掉这一条（不往下走）的一方在这个会话的入站先后里等前面的都处理完：排在这一条前面的都判完（交给了 agent，或被相位挡下、放掉），其中人说的都落定（所在的一轮结束；agent 停下时还没进一轮、交了回来的，等到它回来再交、答完，或回了没有 agent 服务的那句），再等 agent 那里这个会话空闲（[api-agent](./api-agent.md) 的 `idle`）。交回这时会话是不是还是这一条到时的那一代（[api-session-manager](./api-session-manager.md) 的 `deletedSince`；删除开始了为假，这时会话管理不在的为真），为假时不该再做。调用即定下这一条的位置：它不记进聊天记录，后到的不再等它记；后到的照常记、照常判，到这一条的入站处理结束之后才交给 agent。排队的指令用它（[api-commands](./api-commands.md) 的 `immediate`）。
-
-`unknownCommand` 由指令相位里认得出这是指令的写法、登记里却没有它的一方写上，照常调 `next`：agent 登记的指令随它停下撤回，它回来才又认得出。agent 不在、宿主里还有插件在关或在起（它在重载，或宿主刚启动）时，网关等它回来、排在这一条前面的话都交给了它，去掉这一项、把指令相位从头再走一遍；相位走着时它换过、走完时已经在了的也再走一遍。相位里谁处理掉了的、它一直在的、都落定了还没有它的、等满时限的（派发时等它也算在同一个时限里）、等的期间会话删过的，不再走，当普通的话。指令相位的中间件因此可能对同一条消息走两遍，只有写了这一项的才会。清空消息历史只放掉话（见下文 `clearing`），等着的指令照样认。
+`keep` 由不往下走（不调 `next`）而这句话要留在历史里的一方在返回之前调：判下来她不回的，说话的人被封禁的。它只登记，调它的一方不写历史、也不等；这个相位没走到底的，由网关在这条入站处理结束之前经消息存档的 `archiveIncoming` 记（哪些不落档由它定，见 [message-archive](../services/message-archive.md)），走到底了的不算。记之前等同会话里更早到的都定了位置（见下文 `placed`），历史里照到达的先后：正在清消息历史的等清完，随清空放掉的与会话删过的不记；存档、会话管理在重载的等它们回来，至多 30 秒，等不到存档的不记。写不进时网关告警。判定的一方因此不用自己依赖消息存档，也不用管清空与删会话。
 
 `chat` 由网关对没有 `source` 的入站按这个平台适配器的类型声明算一次（`chatScopeOf`），平台服务缺席时按没声明类型算（`private` 与不带类型名的按一对一，其余按多方）；带 `source` 的内部注入没有。回复策略按它的多方标记判生效范围。
 

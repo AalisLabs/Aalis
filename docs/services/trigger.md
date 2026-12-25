@@ -32,7 +32,6 @@ export const trigger = defineService<TriggerService>('trigger');
 | `createBotNames(persona, logger, tag)` | 建一个名字表，返回 `(triggerNames, message) => string[]`（`persona` 只用 `present` 与 `use`）：每次调用按 `message` 的会话现取别名与在用的人设（`persona.use`，按触发插件自己的服务偏好选出）的名字、昵称的并集，去重、去空，别名在前。人设按会话取，与 agent 同一取法：这条消息的 `{ sessionId, platform }` 交给它的 `getPersonaName` / `getNickNames`，人设服务按这个会话的「人设」取卡。读名字抛错时名字表只剩别名，记一条 warn，同一原因只记一次（读成功一次后再出错会再记）。触发插件激活时建一个 |
 | `isAddressed(message, names, opts)` | 是否被点名：戳一戳只看 `triggerOnPoke`，不做 @ 与名字检测；其余消息看 `triggerOnAt` 的 `<at self>` 与名字检测（`names` 里任一个出现在发言人亲手写的字里即命中，没给 `said` 时同样看 `content`，`names` 通常取自 `createBotNames`） |
 | `markTriggered(message, addressed)` | 放行收尾：点名写 `triggerType = 'immediate'`，否则 `'interval'`；不动这一轮的人，被频率挑中的话照旧按说它的人算 |
-| `archiveSwallowed(message, archive, logger, tag)` | 吞掉前影子归档，不等附件识别（识别落定之后由存档补上描述）；先看 `archive.present`，message-archive 缺席时跳过，失败记 warn |
 
 ## 3. 谁提供 / 谁消费
 
@@ -55,11 +54,9 @@ export const trigger = defineService<TriggerService>('trigger');
 import { flowControl } from '@aalis/api-flow-control';
 import { INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { messageArchive } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
 import { fromElsewhere, sessionManager } from '@aalis/api-session-manager';
 import {
-  archiveSwallowed,
   createBotNames,
   isActiveTrigger,
   isAddressed,
@@ -80,7 +77,6 @@ export default definePlugin({
     flowControl: optional(flowControl),
     persona: optional(persona),
     sessionManager: optional(sessionManager),
-    messageArchive: optional(messageArchive),
   },
   apply(caps) {
     const self: TriggerService = { label: '我的触发判定' };
@@ -101,7 +97,7 @@ export default definePlugin({
       const addressed = isAddressed(message, botNames([], message), opts) && !flow?.noteCall(message, chat.multiParty);
       const speak = await myJudge(message, addressed); // 自带超时，不抛错
       if (!speak) {
-        await archiveSwallowed(message, caps.messageArchive, caps.logger.use, '[my-trigger]');
+        data.keep(); // 留在历史里，由网关记
         return; // 吞掉
       }
       markTriggered(message, addressed);
@@ -121,6 +117,7 @@ export default definePlugin({
 - 名字表取自在用的人设，按会话取：会话改用别的角色卡时，算点名的是那张卡的名字、昵称，主卡的不算，别的会话不受影响。同时装了多个人设插件时，只有触发插件按服务偏好选出的那一家的名字算点名；给 agent 单设了人设偏好时，触发插件要设同一个。人设读名字出错不影响判定：只剩别名。
 - 放行顺序：api-trigger 不要求触发插件按到达先后放行，也不提供共用的顺序处理。判定要等外部（附件识别、模型服务）时，同一会话先到的消息可能晚于后到的判完；交给 agent 的先后由网关按过了指令相位的先后排（[gateway](./gateway.md)），后到的判完了也等先到的判完，后果见 §6。之后由 agent 的通道层按交进的先后叠加或排队。
 - 读聊天记录当判定上下文时按消息的 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`）：群里不带来源的话过了指令相位就记进了聊天记录，判定时读到的记录里已有这一条与之后到的话。没有 `recordedAt` 的（agent 不在、没记成）照读到的用。
+- 不开口的在返回之前调相位数据的 `keep`（[api-gateway](../api/api-gateway.md#关键类型)）：网关经消息存档记下它，正在清消息历史、存档在重载时的先后也由它管，不自己调存档。不等附件识别，识别落定之后由存档补上描述。
 - 判定日志不含消息正文与昵称。
 
 ## 5. 行为不变量

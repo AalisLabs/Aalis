@@ -30,6 +30,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { idleGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { phaseData } from '../fixtures/inbound-phase.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
@@ -134,12 +135,7 @@ async function setup({
     host.provide.use(gateway, {
       ...idleGateway,
       ingressMessage: async message => {
-        await host.hooks.use.run(INBOUND_PHASE.COMMAND, {
-          message,
-          metadata: {},
-          agent: undefined,
-          preceding: async () => true,
-        });
+        await host.hooks.use.run(INBOUND_PHASE.COMMAND, phaseData(message));
       },
       dispatchOutbound: async message => {
         await host.events.use.emit('outbound:message', message);

@@ -61,7 +61,7 @@ export interface FlowControlService {
 ```json
 { "aalis": { "service": {
   "required": ["config", "events", "hooks", "lifecycle", "logger", "provide", "storage"],
-  "optional": ["message-archive", "session-manager", "session-settings", "host-config", "agent", "authority", "webui-server"],
+  "optional": ["session-manager", "session-settings", "host-config", "agent", "authority", "webui-server"],
   "provides": ["flow-control"]
 } } }
 ```
@@ -138,7 +138,7 @@ for (const [sid, s] of this.states) {
 
 **影子归档的次序**。被吞掉的入站消息会做影子归档，下次触发时作为上下文：
 
-- `flow-control` 的 `shadowArchive`（`packages/plugin-flow-control/src/index.ts`）与触发插件共用的 `archiveSwallowed`（`packages/api-trigger/src/index.ts`）都交给 message-archive 的 `archiveIncoming(message)`，等它记下这时的样子就往下走，不等附件识别：同一个会话后到的话不等被吞掉那一句的识别，识别落定之后由存档补上描述（[message-archive](./message-archive.md)）。
+- `flow-control` 与触发插件都在返回之前调相位数据的 `keep`（[api-gateway](../api/api-gateway.md#关键类型)），由网关交给 message-archive 的 `archiveIncoming(message)`，记下这时的样子就往下走，不等附件识别；正在清消息历史的等清完再记，清成了的不记：同一个会话后到的话不等被吞掉那一句的识别，识别落定之后由存档补上描述（[message-archive](./message-archive.md)）。
 - 群里不带来源的话过了指令相位就由 agent 的 `arrive` 记进聊天记录（`packages/plugin-agent/src/index.ts`），影子归档只把那一条补成最终的样子，位置是它到的先后。
 - 没一到就记过的（如带来源的注入被禁言或限速吞掉）影子归档另记一条，与 agent 在同一会话里的写入不共享顺序，可能落进工具调用组中间（读历史的一方按 schema-message 的 `groupToolCalls` 挪到组后）。存档每个会话一个时钟、各写入口共用（`packages/plugin-message-archive/src/index.ts`），同一会话里时间戳各不相同、不并列，排的是存档给出时间戳的先后。
 

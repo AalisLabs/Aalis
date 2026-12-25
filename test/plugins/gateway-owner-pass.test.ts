@@ -7,7 +7,6 @@ import { events } from '../../packages/api-events/src/index.js';
 import { flowControl } from '../../packages/api-flow-control/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
@@ -176,8 +175,6 @@ async function setup(opts: SetupOptions) {
   }
 
   const sidecar = opts.trigger === 'laya' ? await startSidecar() : undefined;
-  // Laya 的 required 依赖：吞掉的消息归档（这里不记）
-  if (sidecar) host.provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);
   const plugins: Array<[PluginDefinition, Record<string, unknown>]> = [[gatewayPlugin, {}]];
   if (!opts.noSessionManager) plugins.push([sessionManagerPlugin, {}]);
   plugins.push([

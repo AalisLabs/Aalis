@@ -4,12 +4,10 @@ import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
 import { audienceIncludes, gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { messageArchive } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
 import { fromElsewhere, roomClass, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import {
-  archiveSwallowed,
   createBotNames,
   hitsMuteKeyword,
   imageNote,
@@ -63,8 +61,6 @@ const uses = {
   // 缺席时不设禁言：关键词照样吞掉本条，但不会写入禁言期
   flowControl: optional(flowControl),
   persona: optional(persona),
-  // 缺席时被吞掉的消息不进档，判定照常
-  messageArchive: optional(messageArchive),
   // 判从别的平台往房间里插话（入口平台与房间的出生平台不同），认出删过、不会再回来的会话（不再给它建状态），判房间类别；缺席时判
   // 不出，按消息自身判，没有删除，房间类别按不是 owner-only
   sessionManager: optional(sessionManager),
@@ -87,7 +83,7 @@ export default definePlugin({
 });
 
 function run(caps: Caps): void {
-  const { logger, events, hooks, lifecycle, provide, flowControl, messageArchive } = caps;
+  const { logger, events, hooks, lifecycle, provide, flowControl } = caps;
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
   /** 一个会话此刻的参数，每次现读（改了下一条消息起生效）；不给会话时取全局层 */
@@ -263,7 +259,7 @@ function run(caps: Caps): void {
       flow?.setMuted(sessionId, e.muteTimeSeconds, message.platform);
       resetCounters(s);
       recordActivity(sessionId, s);
-      await archiveSwallowed(message, messageArchive, logger.use, '[trigger]');
+      data.keep();
       return; // swallow
     }
 
@@ -280,7 +276,7 @@ function run(caps: Caps): void {
       `[trigger] 判定${arrivalTag(message)} | session=${sessionId} | speak=${decision.speak} | addressed=${addressed} | reason=${decision.reason}${imageNote(message)}`,
     );
     if (!decision.speak) {
-      await archiveSwallowed(message, messageArchive, logger.use, '[trigger]');
+      data.keep();
       return; // swallow
     }
 

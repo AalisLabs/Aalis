@@ -7,7 +7,6 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type Hooks, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { trigger } from '../../packages/api-trigger/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { installHostConfig } from '../../packages/core/src/host-config.js';
@@ -123,8 +122,6 @@ async function setup(opts: SetupOptions = {}) {
   // agent 在场，规则插件的闲置才开口
   host.provide.use(agent, {} as never);
   host.provide.use(memory, { getFullHistory: async () => [] } as never);
-  // Laya 的 required 依赖：吞掉的消息归档（这里不记）
-  host.provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);
   await registerNetwork(app);
   for (const [def, config] of plugins) await app.plugins.register(def, config);
   const defs = plugins.map(([def]) => def);

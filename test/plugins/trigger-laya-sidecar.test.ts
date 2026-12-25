@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { type CheckResult, type CheckSpec, doctor } from '../../packages/api-doctor/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
 import {
   type ExecResult,
@@ -186,11 +185,6 @@ describe('托管侧车：被选中后按需启动', () => {
     host.provide.use(processService, service);
     if (withMemory) host.provide.use(memory, { getFullHistory: history } as never);
     const archived: string[] = [];
-    host.provide.use(messageArchive, {
-      async archiveIncoming(message: IncomingMessage) {
-        archived.push(message.content);
-      },
-    } as never);
     const requests: string[] = [];
     host.provide.use(network, {
       async fetchFixed(_caller: string, url: string, init?: RequestInit) {
@@ -220,7 +214,8 @@ describe('托管侧车：被选中后按需启动', () => {
         content: '早',
         ...extra,
       };
-      const reached = await host.hooks.use.run('inbound:trigger', phaseData(message));
+      const keep = async () => void archived.push(message.content);
+      const reached = await host.hooks.use.run('inbound:trigger', { ...phaseData(message), keep });
       await settle();
       return reached;
     };

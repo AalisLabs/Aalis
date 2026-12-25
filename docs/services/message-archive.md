@@ -59,7 +59,7 @@ export interface MessageArchiveService {
 
 - `ArchiveNoticeOptions`：`sessionId` / `noticeType` / `content` 必填（`content` 为人类可读描述，作为 `notice` 消息正文写入）；`text?` 是给人看的那句（文字对象，`content` 写它按原文渲染的整句），记成元数据 `Text`，界面按读者语言显示；`subType` / `platform` / `userId` / `targetId` / `groupId` / `operatorId` / `timestamp` / `data` 可选，`data` 整体透传进 `metadata`。字段语义对齐 OneBot v11/v12 notice 规范。
 - `Message`（来自 `@aalis/schema-message`，`packages/schema-message/src/index.ts`）：`role` + `content: string | null` + 可选 `name` / `kind` / `timestamp` / `metadata`。
-- `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message & { timestamp: number } }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（被相位吞掉的由吞掉它的一方交，交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下、agent 停下之后没有再交的）不发，聊天记录里留着到的时候那一条。判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。向量记忆从历史收录消息，若已收录识别完成前的正文，收到定稿通知后按原位置更新。
+- `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message & { timestamp: number } }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（没交给 agent 的由网关交：相位里不回、照样留下的与叫停时放掉的；交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下、agent 停下之后没有再交的）不发，聊天记录里留着到的时候那一条。判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。向量记忆从历史收录消息，若已收录识别完成前的正文，收到定稿通知后按原位置更新。
 
 > `@aalis/api-message-archive` 是契约包（keywords 含 `aalis-api`），导出类型、`messageArchive` 描述符（`defineService<MessageArchiveService>('message-archive')`）、入站正文的说话人 `speakerOf` 与 `recordOutbound` 记法里的两样：`outboundAddress(att)`（出站附件的地址，没有时 `undefined`）与 `unaddressedText(att)`（没有地址的附件记成的那一句，文字对象）。发送前要改写 `data` 的适配器（如 onebot 换成自己落盘的副本）先按 `outboundAddress` 把原来的地址留在 `ref` 上。运行时服务由 `plugin-message-archive` 提供。
 
@@ -78,13 +78,13 @@ export interface MessageArchiveService {
 
 **提供方**：`@aalis/plugin-message-archive`，在 `apply` 末尾 `provide.use(messageArchive, service)`（`packages/plugin-message-archive/src/index.ts`）。manifest 见 `package.json` 的 `aalis.service.provides: ['message-archive']`。
 
-**典型消费点**（`plugin-agent` 与 `plugin-trigger-laya` 把它列为 `required`；其余调服务的都列为 `uses optional`，先看 `messageArchive.present` 再经 `messageArchive.use` 调用）：
+**典型消费点**（`plugin-agent` 把它列为 `required`；其余调服务的都列为 `uses optional`，先看 `messageArchive.present` 再经 `messageArchive.use` 调用）：
 
 - `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言与全部停止放掉的在那一轮收尾时归档（不带回合 id，还没交给它的由网关经 `archiveIncoming` 归档；会话删除与清消息历史放掉的不归档，消息历史没清成的除外），停下时还没进一轮的经 `recordArrival` 照到的样子记下、由网关再交，并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
 - `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文与被撤回的原文；`saveMessage` 入档投递失败提示（一处）；`backfillIncoming` 补记从实现端取回的、断开期间或收到了却没能记下的消息。
 - `plugin-gateway`：她发进房间的消息没有适配器接手时，`saveMessage` 入档投递失败提示。
 - `plugin-subagent`：停下的子代理不为自己后台任务的结束通知开轮，拦下的这一条经 `archiveIncoming` 入档。
-- `plugin-flow-control`、触发插件（`plugin-trigger-policy` 等）与 `plugin-authority`：把被流控、触发判定「吞掉」的与被封禁的人说的入站消息做 **shadow 归档**（`plugin-flow-control/src/index.ts`；另两种经 `api-trigger/src/index.ts` 的 `archiveSwallowed`），一到就记过的只补那一条。
+- `plugin-gateway`：没交给 agent 而要留在历史里的入站消息做 **shadow 归档**，一到就记过的只补那一条。有两种：被流控、触发判定「吞掉」的与被封禁的人说的（各插件经相位数据的 `keep` 交来，见 [api-gateway](../api/api-gateway.md#关键类型)），叫停时放掉的。
 - `plugin-webui-server`：发往 WebUI 自己会话的出站消息经 `recordOutbound` 记进历史，记成了回执才算送达（WebUI 的收件箱就是会话历史）。
 - `plugin-memory-summary`：`saveMessage` 写摘要条目（`plugin-memory-summary/src/index.ts`）。
 - `plugin-user-profile`：不直接调服务，而是监听 `inbound:message:archived` 事件做后台事实提取。
@@ -299,7 +299,7 @@ await messageArchive.use.archiveIncoming(message);
 - IM 房间以外的会话（WebUI 与终端客户端的会话、子会话等）里的话与带来源的注入由 `plugin-agent` 的通道层在进入一轮时归档（`packages/plugin-agent/src/index.ts`）：每个会话同一时刻最多一轮，开轮的在 `agent:turn:before` 的默认动作里等这一批逐条处理完之后按入队先后逐条归档，插进来的在插入点逐条归档，禁言与全部停止放掉的在这个会话在跑的一轮收尾时按先后归档，归档完这一轮才落定，还没交给它的由网关归档（会话删除与清消息历史放掉的不归档）；agent 停下时还没进一轮的那时照到的样子记下（`recordArrival`），网关再交、进了一轮时补成最终的样子。agent 在一个会话里的写入（这些输入、工具调用组、回复）都在这一轮的流程里依次发生，不交错；这些输入的存档次序因此与当时发给模型的次序一致，排着、还没进一轮的不在历史里。
 
 > ⚠️ **注意：工具执行当中的写入落在她的工具调用组中间。**
-> agent 发出调用时先写下带调用的那条回复，这一批工具都返回之后才写下结果。这期间写进存档的，即经工具发出的文件、群里一到就记的话，以及旁路的 shadow 归档另记的一条（`plugin-flow-control` 与触发插件都交给 message-archive 的 `archiveIncoming(message)`，见 `plugin-flow-control/src/index.ts`、`api-trigger/src/index.ts` 的 `archiveSwallowed`；一到就记过的只补那一条，不另记），时间戳落在调用与结果之间。
+> agent 发出调用时先写下带调用的那条回复，这一批工具都返回之后才写下结果。这期间写进存档的，即经工具发出的文件、群里一到就记的话，以及旁路的 shadow 归档另记的一条（网关交给 `archiveIncoming`，见 `plugin-gateway/src/index.ts`；一到就记过的只补那一条，不另记），时间戳落在调用与结果之间。
 >
 > 读历史的各方（agent 装载历史、会话服务的时间线、记忆摘要）按 schema-message 的 `groupToolCalls` 归组，夹在工具调用组中间的消息挪到组后。
 

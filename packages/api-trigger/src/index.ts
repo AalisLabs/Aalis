@@ -9,14 +9,13 @@
 // 预设了 triggerType = immediate 的真人消息是已定为点名她的：只有指令服务的接着走会这样预设（这个人敲了指令、要她答），
 // 平台适配器仍不设。触发插件对它不再判要不要开口：按点名放行，不按正文识别点名，按模型判定的不问模型；禁言期与禁言关键词照查。
 //
-// 本包另含触发插件共用的函数：生效者判断、禁言关键词、名字表与点名识别、放行收尾与吞掉时的影子归档、判定日志里图的样子。
+// 本包另含触发插件共用的函数：生效者判断、禁言关键词、名字表与点名识别、放行收尾、判定日志里图的样子。
 // 模块状态只有 isActiveTrigger 按每次入站记下的胜者（进程内全部副本共用一张表）；createBotNames
 // 返回的名字表各自记着告警过的故障，归调用方的激活所有。日志前缀由调用方传入。
 //
 // 服务名：'trigger'
 // ============================================================
 
-import type { MessageArchiveService } from '@aalis/api-message-archive';
 import type { PersonaService } from '@aalis/api-persona';
 import { defineService, type Logger, type ServiceSelection } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -150,7 +149,7 @@ export function isAddressed(
   return names.some(name => name && said.includes(name));
 }
 
-// ----- 放行与吞掉 -----
+// ----- 放行 -----
 
 /**
  * 放行收尾：写 triggerType，点名（含预设了 immediate 的，见文件头）为 immediate，否则为 interval。点名只决定她回不回与触发类型，
@@ -158,24 +157,6 @@ export function isAddressed(
  */
 export function markTriggered(message: IncomingMessage, addressed: boolean): void {
   message.triggerType = addressed ? 'immediate' : 'interval';
-}
-
-/**
- * 吞掉前把消息影子归档（与 flow-control 吞掉时的归档对齐）。不等附件识别：存档记下这时的样子就兑现，识别落定之后由它补上描述。
- * message-archive 缺席时跳过，归档失败记 warn，不抛错
- */
-export async function archiveSwallowed(
-  message: IncomingMessage,
-  archive: Pick<ServiceSelection<MessageArchiveService>, 'present' | 'use'>,
-  logger: Logger,
-  tag: string,
-): Promise<void> {
-  if (!archive.present) return;
-  try {
-    await archive.use.archiveIncoming(message);
-  } catch (err) {
-    logger.warn(`${tag} shadow 归档失败: ${err}`);
-  }
 }
 
 // ----- 判定日志 -----

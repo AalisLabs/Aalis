@@ -25,7 +25,6 @@ export default definePlugin({
     persona: optional(persona),
     sessionManager: optional(sessionManager),
     authority: optional(authority),
-    messageArchive: optional(messageArchive),
     sessionFields: optional(sessionFields),
     document: optional(ownHostConfig),
   },
@@ -53,7 +52,7 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 5. 记入站：评分衰减、计数 +1、评分增量、用户交互次数；记为真人活动：更新最近消息时间，闲置退避复位为 1，并从这条消息起重排 session 档闲置触发。
 6. 识别点名：预设了 `triggerType = 'immediate'` 的（指令接着走的那条，见 [api-trigger](../services/trigger.md)）就是点名，不再识别；戳一戳按 `triggerOnPoke`；其余消息按 `triggerOnAt`（@ 自己）与名字检测（`triggerNames` 与在用的人设按本会话取的名字、昵称）。`triggerOnPoke` 关闭时戳一戳不算点名，也不做 @ / 名字检测。禁言关键词与名字检测都只看发言人亲手写的字（`IncomingMessage.said`）：被 @ 的人的名片、文件名、分享标题、随消息转发来的聊天记录、平台事件合成的通知都不算。认出点名的那条调 `flow.noteCall`：同一个人叫得太勤的（见 [plugin-flow-control](./plugin-flow-control.md#同一个人叫得太勤)）按没点名的判。
 7. 判定：点名直接开口；否则按 `intervalMode` 看此刻的计数与活跃指数是否达标。记一行判定日志（见下）。
-8. 开口：计数与活跃指数清零、记录触发时间；点名的写 `triggerType = 'immediate'`，否则写 `'interval'`（api-trigger 的 `markTriggered`）；`next()`。点名只决定她回不回与触发类型，不动这一轮的人：被频率挑中的那句话照旧按说它的人算（他的等级与权限组，他亲手发起的一轮能出审批卡）。不开口：影子归档后吞掉。
+8. 开口：计数与活跃指数清零、记录触发时间；点名的写 `triggerType = 'immediate'`，否则写 `'interval'`（api-trigger 的 `markTriggered`）；`next()`。点名只决定她回不回与触发类型，不动这一轮的人：被频率挑中的那句话照旧按说它的人算（他的等级与权限组，他亲手发起的一轮能出审批卡）。不开口：影子归档（经相位数据的 `keep` 由网关记，见 [api-gateway](../api/api-gateway.md#关键类型)）后吞掉。
 
 在用的人设读名字抛错时，名字检测只用别名，照常判定，记一条 warn（同一原因只记一次）：
 

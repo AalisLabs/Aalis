@@ -20,14 +20,13 @@ import { audienceIncludes, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { media } from '@aalis/api-media';
 import { memory, recentBefore } from '@aalis/api-memory';
-import { incomingContent, messageArchive } from '@aalis/api-message-archive';
+import { incomingContent } from '@aalis/api-message-archive';
 import { network } from '@aalis/api-network';
 import { persona } from '@aalis/api-persona';
 import { processService } from '@aalis/api-process';
 import { fromElsewhere, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import {
-  archiveSwallowed,
   createBotNames,
   hitsMuteKeyword,
   imageNote,
@@ -146,8 +145,6 @@ const uses = {
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
-  // 被吞掉的消息由本插件归档。必需：提供者被停用、卸载、重启或随停机关闭、又没有别的提供者时，本插件先被拿下，这时在判的那条按后备判定吞掉后照样归档
-  messageArchive,
   // 连判定侧车（endpoint）按本实例的出口走，侧车在本机回环上时直连。必需：它不在时发不了判定请求
   network,
   // 缺席时不等附件识别，cur 里缺附件描述
@@ -487,7 +484,7 @@ function run(caps: Caps): void {
     if (hitsMuteKeyword(message, cfg.muteKeywords)) {
       logger.use.info(`[laya] mute 关键词命中 → swallow + setMuted(${cfg.muteTimeSeconds}s): ${sid}`);
       flow?.setMuted(sid, cfg.muteTimeSeconds, message.platform);
-      await archiveSwallowed(message, caps.messageArchive, logger.use, '[laya]');
+      data.keep();
       return; // swallow
     }
 
@@ -517,7 +514,7 @@ function run(caps: Caps): void {
     );
 
     if (!verdict.speak) {
-      await archiveSwallowed(message, caps.messageArchive, logger.use, '[laya]');
+      data.keep();
       return; // swallow
     }
     markTriggered(message, addressed);

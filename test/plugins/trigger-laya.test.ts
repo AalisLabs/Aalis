@@ -287,12 +287,12 @@ async function setup(opts: SetupOptions = {}) {
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   } else {
     if (opts.memory !== null) host.provide.use(memory, (opts.memory ?? fakeMemory()) as never);
-    host.provide.use(messageArchive, {
-      async archiveIncoming(m: IncomingMessage) {
-        archived.push(m.content);
-      },
-    } as never);
   }
+  /** 替网关把判下来不回的一句留在历史里 */
+  const keep = async (message: IncomingMessage) => {
+    if (opts.realArchive) await host.messageArchive.use.archiveIncoming(message);
+    else archived.push(message.content);
+  };
   if (opts.media) host.provide.use(media, opts.media as never);
   // 同一激活登记多家：各给一个条目 id，list() 才分得清
   for (const [i, p] of (opts.personas ?? []).entries()) host.provide.use(persona, p, { entryId: `persona-${i}` });
@@ -318,7 +318,7 @@ async function setup(opts: SetupOptions = {}) {
     logs,
     archived,
     flow,
-    send: (message: IncomingMessage) => run(host.hooks.use, message),
+    send: (message: IncomingMessage) => run(host.hooks.use, message, () => keep(message)),
     /** 诊断项的结果：文字按 languages 渲染，不给时取原文 */
     diagnose: async (languages?: readonly string[]) => {
       const result = (await check.run()) as CheckResult;
@@ -327,12 +327,14 @@ async function setup(opts: SetupOptions = {}) {
   };
 }
 
-/** 驱动 inbound:trigger 钩子链；记下是否放行 */
-async function run(chain: Hooks, message: IncomingMessage) {
+/** 驱动 inbound:trigger 钩子链；记下是否放行，登记了留在历史里的等 keep 记完 */
+async function run(chain: Hooks, message: IncomingMessage, keep: () => Promise<void>) {
   let reached = false;
-  await chain.run('inbound:trigger', phaseData(message), async () => {
+  const kept: Promise<void>[] = [];
+  await chain.run('inbound:trigger', { ...phaseData(message), keep: () => void kept.push(keep()) }, async () => {
     reached = true;
   });
+  await Promise.all(kept);
   return { reached, message };
 }
 
@@ -1317,18 +1319,6 @@ describe('plugin-trigger-laya：随停用中止', () => {
   });
 
   // message-archive 是必需依赖：提供者离开前本插件先被拿下，在途的这条按后备判定吞掉时提供者还在
-  it('message-archive 的提供者离开时判定请求在途：本插件先被拿下、请求随之断开，这条按后备判定吞掉后照样归档', async () => {
-    sidecar.reply = () => 'hang';
-    const { app, send, logs } = await setup({ realArchive: true, laya: { timeoutMs: 3_000 } });
-    const pending = send(groupMsg('随便聊聊'));
-    await expect.poll(() => sidecar.requests.length).toBe(1);
-    await app.plugins.disable(messageArchivePlugin.name);
-    expect((await pending).reached).toBe(false);
-    const history = await app.bind({ memory }).memory.use.getHistory(GROUP_SID);
-    expect(history.map(m => m.content)).toEqual([sidecar.requests[0].body.cur]);
-    expect(decisions(logs).at(-1)?.message).toContain('后备判定=已中止');
-  });
-
   it('没落盘的语音：判定看到的当前消息带着它的引用，与聊天记录里存下的逐字相同', async () => {
     const svc = {
       recognitionTimeoutMs: 1000,
@@ -1795,7 +1785,7 @@ describe('plugin-trigger-laya：运行期自检', () => {
     expect(c.lines).toEqual([summary(1, 0, 0, 1, 1)]);
   });
 
-  it('发请求前就记下：侧车回 422、请求失败、超时时照样比对（后备判定吞掉的消息由本插件归档）', async () => {
+  it('发请求前就记下：侧车回 422、请求失败、超时时照样比对（后备判定吞掉的消息也归档）', async () => {
     await startSidecar();
     const { send, logs } = await setup({ realArchive: true, laya: { timeoutMs: 500 } });
     let n = 0;
@@ -1831,7 +1821,7 @@ describe('plugin-trigger-laya：运行期自检', () => {
       await archive.archiveIncoming(m);
     };
 
-    // 不发请求的判定不记：生效范围外的私聊；请求体超限（窗口里有一条 1.2 MB 的行，没点名的按后备判定吞掉并由本插件归档）
+    // 不发请求的判定不记：生效范围外的私聊；请求体超限（窗口里有一条 1.2 MB 的行，没点名的按后备判定吞掉并归档）
     await decideThenArchive({ ...privateMsg('私聊'), messageId: 'p1' });
     await archive.archiveIncoming(groupMsg('字'.repeat(400_000), { sessionId: 'onebot:10000:group:20003' }));
     expect((await send(next({ sessionId: 'onebot:10000:group:20003', groupId: '20003' }))).reached).toBe(false);

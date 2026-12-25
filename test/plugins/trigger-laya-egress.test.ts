@@ -2,7 +2,6 @@ import { afterEach, expect, it } from 'vitest';
 import { type CheckSpec, doctor } from '../../packages/api-doctor/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -38,7 +37,6 @@ it('trigger-laya 的连接经它的出口', async () => {
       return () => {};
     },
   } as never);
-  host.provide.use(messageArchive, { archiveIncoming: async () => {} } as never);
   host.provide.use(memory, { getFullHistory: async () => [] } as never);
   await registerNetwork(app, {
     egresses: [{ name: 'fake', url: proxy.url }],

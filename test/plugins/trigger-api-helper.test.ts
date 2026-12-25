@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PersonaService, PersonaSessionOptions } from '../../packages/api-persona/src/index.js';
 import {
   type AddressOptions,
-  archiveSwallowed,
   createBotNames,
   hitsMuteKeyword,
   isActiveTrigger,
@@ -12,11 +11,11 @@ import {
 } from '../../packages/api-trigger/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/api-trigger 里触发插件共用的函数：两个触发插件（规则 trigger-policy、模型 trigger-laya）
-// 的生效者判断、禁言关键词、名字表与点名识别、放行收尾与吞掉归档都走这里。
+// 的生效者判断、禁言关键词、名字表与点名识别、放行收尾都走这里。
 // ════════════════════════════════════════════════════════════
 
 /** 人设的选择层：第一家是选中的那一家 */
@@ -218,22 +217,6 @@ describe('markTriggered', () => {
       { ...group(), triggerType: 'immediate' },
       { ...group(), triggerType: 'interval' },
     ]);
-  });
-});
-
-describe('archiveSwallowed', () => {
-  const msg: IncomingMessage = { content: 'x', platform: 'onebot', sessionId: 'onebot:10000:group:20001' };
-
-  it('message-archive 缺席时跳过；归档失败记 warn（前缀由调用方给），不抛错', async () => {
-    const { logger, warns } = recordingLogger();
-    await archiveSwallowed(msg, ref(), logger, '[laya]');
-    const broken = fixedRef({
-      archiveIncoming: async () => {
-        throw new Error('库不可用');
-      },
-    } as never);
-    await expect(archiveSwallowed(msg, broken, logger, '[laya]')).resolves.toBeUndefined();
-    expect(warns).toEqual(['[laya] shadow 归档失败: Error: 库不可用']);
   });
 });
 

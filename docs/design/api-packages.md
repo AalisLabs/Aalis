@@ -136,7 +136,7 @@ await entry?.use.chat({ messages });
 | `api-session-protocol` | — | `session-protocol` | — | `SessionProtocolService`, `SessionPeer`, `SessionConnection`；会话协议的 zod schema（`sessionMethods` / `sessionNotifications`、帧与错误码），类型由 schema 推导；默认提供者 plugin-session-server |
 | `api-skills` | — | `skills` | `skills:source` | `SkillsService`, `SkillSource`, `SkillInfo`；导出 `parseSkillMd` / `skillAlias`；默认提供者 plugin-skills |
 | `api-todo-list` | — | `todo-list` | — | `TodoListService`, `TodoItem`；注入事件 `todo:updated`；默认提供者 plugin-todo-list |
-| `api-trigger` | — | `trigger` | — | `TriggerService`（选中的那一家是生效的触发插件）；导出触发插件共用的 `isActiveTrigger` / `createBotNames` / `isAddressed` / `markTriggered` / `archiveSwallowed` 等；第一方提供者 plugin-trigger-policy 与 plugin-trigger-laya |
+| `api-trigger` | — | `trigger` | — | `TriggerService`（选中的那一家是生效的触发插件）；导出触发插件共用的 `isActiveTrigger` / `createBotNames` / `isAddressed` / `markTriggered` 等；第一方提供者 plugin-trigger-policy 与 plugin-trigger-laya |
 
 ## 何时需要新建 api 包
 

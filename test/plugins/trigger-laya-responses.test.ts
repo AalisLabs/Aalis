@@ -2,7 +2,6 @@ import { expect, it, onTestFinished } from 'vitest';
 import { type CheckResult, type CheckSpec, doctor } from '../../packages/api-doctor/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { configSchema, normalizeConfig } from '../../packages/plugin-trigger-laya/src/config.js';
@@ -20,7 +19,6 @@ async function boot() {
   await registerHubs(app);
   const host = app.bind({ provide, hooks });
   host.provide.use(memory, { getFullHistory: async () => [] } as never);
-  host.provide.use(messageArchive, { archiveIncoming: async () => {} } as never);
   return { app, host };
 }
 

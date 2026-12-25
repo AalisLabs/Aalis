@@ -256,6 +256,8 @@ const REMOVED: Array<[string, string]> = [
   ['GIT_CONFIG_ENV', '沙箱环境整组去掉登录环境里的 git 命令行配置：原有的照留，注入的接在后面编号'],
   ['laneKey', 'agent 按会话加来源分道、同一道的新消息中止旧回合：每个会话同一时刻最多一轮，新消息怎么进归通道层'],
   ['archiveIncomingMessageInOrder', 'agent 按道串行的入站归档队列：输入改在进入一轮时归档'],
+  ['archiveSwallowed', '触发插件与权限插件吞掉消息前自己归档，改调相位数据的 keep、由网关记'],
+  ['shadowArchive', '流控吞掉消息前自己归档，改调相位数据的 keep、由网关记'],
   ['settledBySubtask', 'WebUI 工具卡上子会话的审批不转交的结算原因：子会话里的审批与主会话同一规则'],
   ['不上浮', '子会话里的审批一律拒：子代理与续做一样随发起它的那一轮，推送按根会话'],
   ['normalizeAssistantContent', 'agent 剥标记连同修表格分隔行：agent 不改写表格分隔行，WebUI 渲染时修'],

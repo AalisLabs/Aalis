@@ -35,7 +35,6 @@
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
     "@aalis/api-flow-control": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-gateway": "workspace:>=0.10.0 <1.0.0",
-    "@aalis/api-message-archive": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-storage": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
@@ -65,7 +64,6 @@
         "storage"
       ],
       "optional": [
-        "message-archive",
         "session-manager",
         "session-settings",
         "host-config",
