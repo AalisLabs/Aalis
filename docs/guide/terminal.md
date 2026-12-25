@@ -20,7 +20,7 @@ npm run aalis -- --profile dev     # 连 data-dev/ 上的实例（npm 要在 -- 
 npm run aalis -- --help            # 用法
 ```
 
-`npm run aalis` 调 `@aalis/cli` 带的 `aalis` 命令。项目里没有 `@aalis/cli` 的，可以在 WebUI 的插件市场里装它（类型选「客户端」），装好后运行 `npx aalis`。在项目目录或它的任何子目录里，也可以直接运行 `npx aalis`（参数直接跟在后面，如 `npx aalis --profile dev`）；全局装了 `@aalis/cli` 或 `aalis`（不带前缀的包，命令是同一个，二选一装）的，直接运行 `aalis`。命令从当前目录往上找第一个在 `dependencies` 里依赖了 `@aalis/runtime` 的 `package.json`，它所在的目录就是部署目录；没依赖它的、读不出的 `package.json` 跳过，到根也没有时用当前目录。当前目录已被删除时找不到部署目录，要用 `--data` 或 `AALIS_DATA` 给出数据目录的绝对路径，没给时写明这一点，退出码 2；`--help` 照常。
+`npm run aalis` 调 `@aalis/cli` 带的 `aalis` 命令。项目里没有 `@aalis/cli` 的，可以在 WebUI 的插件市场里装它（类型选「客户端」），装好后运行 `npx aalis`。在项目目录或它的任何子目录里，也可以直接运行 `npx aalis`（参数直接跟在后面，如 `npx aalis --profile dev`）；全局装了 `@aalis/cli` 的，直接运行 `aalis`。命令从当前目录往上找第一个在 `dependencies` 里依赖了 `@aalis/runtime` 的 `package.json`，它所在的目录就是部署目录；没依赖它的、读不出的 `package.json` 跳过，到根也没有时用当前目录。当前目录已被删除时找不到部署目录，要用 `--data` 或 `AALIS_DATA` 给出数据目录的绝对路径，没给时写明这一点，退出码 2；`--help` 照常。
 
 仓库里的部署：
 

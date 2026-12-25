@@ -8,7 +8,7 @@
 
 ---
 
-## 2026-12-26（0.24.0-rc.1；142 个包：108 minor / 6 patch / 28 新包；版本号都带 `-rc.1`）
+## 2026-12-26（0.24.0-rc.1；141 个包：108 minor / 6 patch / 27 新包；版本号都带 `-rc.1`）
 
 - 改名（破坏性）：用着 Node 的工具包名字里带 `node`。@aalis/util-chromium 改为 @aalis/util-node-chromium，@aalis/util-content-dirs 改为 @aalis/util-node-content-dirs，内容不变。旧名不再出新版本。
 - @aalis/api-reach、@aalis/api-sandbox（破坏性）：平台的类型不再用 Node 的，改用自己导出的 `HostPlatform`，取值不变；`ReachCredential` 加 `platform`（命令跑在哪种系统上），自己实现触及服务的要给出；`shellCommand` 多收第三个参数 `platform`，`overlayEnv` 的第一个参数是 `platform`，都取凭据的。
@@ -1181,7 +1181,6 @@
 - @aalis/api-approval（破坏性）、@aalis/plugin-session-server、@aalis/api-session-protocol（破坏性）、@aalis/plugin-webui-client：审批卡等 30 秒，原先 60 秒。推出之后不再看在场，去掉 30 秒的重连宽限：覆盖它的客户端都离开也等满 30 秒、按超时结算，原先过了宽限按没人在场结算；排着的轮到时没人在场的按没人在场结算，原先在宽限里照常推出。卡在等时这个会话里来了真人发的、要她回的别的消息（过了指令、触发判定与流控），这个会话里推出的与排着的当场按拒绝结算，新的结算来源 `next-message`，回给模型的话写明先看那条消息说了什么；那条消息照常交给这一轮，原先卡照旧等。WebUI 的输入框里发「同意」「这一轮都同意」时，这个会话里有卡在等就是对它的应答、不发出，原先当成普通消息发出。api-approval 加 `answerWordOf`，让人打字应答的审批面共用。WebUI 工具行的结算句加一种原因「卡在等时来了别的消息」。
 - @aalis/plugin-chat-approval（破坏性）：回「同意」不必引用审批消息：私聊里直接回，群里 @ 她回，批的是这个窗口里送达了、在等的那张（审批消息没送达、结果未知或还在发的不认，那里的人看不到它，在 WebUI 或终端处理，原先照样批掉）；引用审批消息的照旧批那一张，对她的 @ 在正文哪里都不算正文。去掉回「拒绝」这种应答，提请求的人也不再能回「拒绝」撤卡：卡在等时叫到她的别的话按拒绝结算（见上一条）。卡上的回法改成「30 秒后本审批卡过期。」加怎么回（群里写引用本卡或 @ 我回复「同意」、其他叫到我的内容都视为拒绝，私聊写回复「同意」、发其他内容视为拒绝），有「这一轮都批」的另起一行写它的回法；过期那一行改成「<工具> 的审批卡已过期，这次没有执行。」。平台不给消息 id 时不再补一句这里无法应答。
 - @aalis/api-approval（破坏性）、@aalis/plugin-session-server、@aalis/api-session-protocol（破坏性）、@aalis/plugin-chat-approval、@aalis/plugin-webui-client、@aalis/cli：子会话里不出审批卡：所在会话是子会话的审批请求当场按拒绝结算（新的结算来源 `subtask`），回给模型的话写明把需要批准的事交回主会话，由主会话申请；会话开了免确认的照样免。审批对象去掉 `chain`，聊天窗口与终端的卡不再有「子任务」一行；会话摘要去掉 `attention`，后台面板里子会话那一行不再写「等你批准」，审批推出与结算不再推 `sessions/changed`。原先子任务里的卡推到根会话所在的窗口与 WebUI，由能批的人批。
-- aalis（新包）：不带前缀的包名，装上就有 `aalis` 命令，与 @aalis/cli 带的是同一个（`npm i -g aalis`、`npx aalis`）。
 - @aalis/api-session-protocol（破坏性）、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/cli：会话摘要不再带有没有审批在等：WebUI 的会话列表照旧在那一行写「等你批准」（取自会话连接收到的审批，英文改写「Needs approval」，原先的「Awaiting your approval」把房间名挤没了），不再把它排到最前，房间与工作区的组头不再有需要处理的数，房间组不再因此自动展开、组里也不因此露出，房间表的状态筛选去掉「需要处理」，终端 `/resume` 不写「需要处理」；`RoomGroup` 去掉 `attention`，「我的」区的排序不再看它。审批由各自的会话处理。
 - @aalis/plugin-chat-approval、@aalis/plugin-webui-client、@aalis/cli：审批卡不再写「谁要的」，只写要什么人批与原因；是谁的请求看会话里的上下文。
 - @aalis/plugin-adapter-onebot：同一实例的各连接按会话与消息号去重，同账号的补存档依次执行。账号报离线或连上时取不到自己的账号信息时，收到这个账号的消息或明确在线的心跳再补：号下线期间别人发的消息，实现端在它上线后不推，只能靠补存档取回。
