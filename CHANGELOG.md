@@ -673,7 +673,6 @@
 - @aalis/plugin-webui-client：Mermaid 图的字里写了图片（`<img>`）的，照写的字显示，不当图片。原先浏览器一直不去取的图片（懒加载又不显示的）让画图停在那里等：这个页面里之后的每张图都停在源码、不写原因，要整页刷新。群里一段图就能这样。
 - @aalis/plugin-tool-system、@aalis/plugin-skills、@aalis/plugin-scheduler、@aalis/plugin-tool-onebot：`file_list`、`list_skills`、`scheduler_list_jobs`，以及 OneBot 列群成员、群、好友与自己被禁言的群的四个工具，一页放不进单条工具结果的上限（缺省是模型窗口的 15%）时少给几条，结果里的 `next_offset` 写明下一页从哪起。原先照要的条数给，尾部被截掉，她照「上次 offset + limit」往下翻，截掉的几条就漏了：32K 的窗口里列 50 个中文长文件名、一次要 200 个群成员，128K 的窗口里一次要 200 个中文长文件名都会超。
 - @aalis/api-llm：加 `largestFitting`、`fitEntries` 与 `fitPage`，工具的结果据 `resultMaxTokens` 定给多少时用。
-- @aalis/plugin-usage-stats：启动时读回用量账本期间结束的模型调用照样记账。原先读完才开始听，账本越长漏记的窗口越长，当天的用量与花费少算这几次。
 - @aalis/plugin-webui-client：同一句失败提示还挂着时不再往上加一条（来源不同的、带「撤销」这类操作的照加）。原先自动重复的失败一条条堆起来，如数据盘写满时每来一条回复就多一条「没标成已读」，不会自己消失，手机上盖住页面，得一条一条关。
 - @aalis/plugin-webui-client：连文件回滚（或撤销回滚）有几处没回去时，提示里把各处连原因都列出来，「查看日志」打开检查点插件的日志。原先只写第一处，另外几个文件是哪几个看不到；「查看日志」打开的是会话服务的日志，写着全部原因的那一行不在那里。
 - @aalis/plugin-persona：人设卡的 `nick_name` 里不加引号的数字（如 `- 2233`）照写的收下，叫她 2233 她应；只写一个数字、不写成列表的也一样。原先 YAML 把它读成数字，这一项悄悄丢掉。别的类型（如 `true`）写在列表里时记一条警告，写明是第几项。

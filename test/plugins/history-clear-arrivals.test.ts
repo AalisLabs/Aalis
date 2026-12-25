@@ -12,7 +12,7 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
-import { WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
