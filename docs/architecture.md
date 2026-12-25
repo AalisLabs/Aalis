@@ -29,6 +29,8 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 
 内核与 `@aalis/core` 都是**环境无关**的：源码不 import 任何 `node:` 模块，不调用 `process.cwd()` / `process.argv` / `console.*`，也不读 `process.env`，用到的宿主全局各有一张白名单（`test/kernel/architecture.test.ts`、`test/architecture/core-layer.test.ts` 守）。同一份内核可跑在浏览器、Worker、Deno 等 JS 运行时：多运行时冒烟（`test/smoke/kernel-multi-runtime.test.ts`）把同一段场景分别放进 Node（按包名解析到构建产物）与无头 Chromium 的主线程、module Worker 里实跑，核对注册激活、重载、清理与停机的结果。
 
+契约包（`api-*`）、`schema-*` 与名字不带 `node` 的 `util-*` 也只用标准 JS，要用 Node 的工具包叫 `util-node-*`（`test/architecture/api-layer.test.ts` 守），见 [契约约定](design/contract-conventions.md#只用标准代码)。
+
 > 业务插件同样受约束：直接 import `node:fs` / `node:child_process` / `node:os` / `node:http(s)` 被 biome 拦截，必须改走 `@aalis/api-storage` / `@aalis/api-process`。完整白名单与豁免理由见 [node-usage-policy](architecture/node-usage-policy.md)。
 
 环境耦合全部收敛在宿主层 `@aalis/runtime`（monorepo 由仓库根 `src/index.ts` 一行 `start` 启动）。插件发现与配置文档由宿主持有，插件定义连同各实例的配置、停用标记经 `app.plugins.register` 交给 core，宿主路径、日志、配置文档、热扫描、重启与关机以服务的形式登记在根激活上：

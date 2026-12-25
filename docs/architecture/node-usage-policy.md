@@ -6,7 +6,7 @@
 
 ## 0. 这份文档的定位
 
-**这份文档是建议而非铁律。** 除了下面 § 1 明确写出的「`@aalis/core` 不 import 任何 `node:*`」这一条之外，其它所有规则都是：
+**这份文档是建议而非铁律。** 除了下面 § 1 明确写出的「`@aalis/core` 不 import 任何 `node:*`」与「契约包只用标准 JS」这两条之外，其它所有规则都是：
 
 - **lint 默认值**：通过 `biome.json` 把一些 `node:*` 加入 `noRestrictedImports`，目的是当你绕过 storage / process 服务时**给出一个带解释的报错**，而不是默默引入难以审计的耦合。
 - **社区约定**：让生态里的插件优先用同一套抽象（storage / process / fetch），便于用户切换后端、便于重构、便于给某些场景做沙箱。
@@ -24,7 +24,9 @@
 
 `@aalis/core` 是**环境无关**的内存运行时（不 import 任何 `node:*`、不读 `process.env`、不调 `process.cwd()`），所有副作用都被推到插件层。**这一条是核心架构红线**，让 core 理论上可以在 Workers / Deno / 浏览器 host 等环境里运行。
 
-基于这条红线，对插件层给出以下默认建议：
+契约包（`@aalis/api-*`）、`@aalis/schema-*` 与名字不带 `node` 的 `@aalis/util-*` 只用标准 JS，Node 专有的只写在类型里也不行，见 [契约约定](../design/contract-conventions.md#只用标准代码)。下面讲的都是插件与宿主。
+
+基于这两条，对插件层给出以下默认建议：
 
 - **业务插件**（agent、memory、tools、persona、scheduler、websearch、image-recognition、…）建议**优先**通过以下服务访问宿主能力，而不是直接 import `node:*`：
   - 文件系统 → `@aalis/api-storage`（`uses` 里声明 `storage` 后调 `caps.storage.use`；命名根如 workspace、data、pluginData、tmp、cache、logs、self）
@@ -37,7 +39,7 @@
 
 - **基础设施插件**（提供上述服务的实现，或本身就是宿主服务，例如 HTTP 入站）通常需要直接使用对应的 `node:*`，这是它们的本职。每个例外在 `biome.json` 的 `overrides` 例外清单中显式列出，**并在本文件登记原因**——新增例外时建议同步更新两处，方便审阅者理解。
 
-- **几乎总是可以直接用**的 `node:*` 模块（详见 § 1.5 边界说明）：
+- 插件与宿主**几乎总是可以直接用**的 `node:*` 模块（详见 § 1.5 边界说明）：
   - `node:buffer` —— Web 标准 `Uint8Array` 不能完全覆盖二进制 API（`Buffer.from(x,'base64')` / `Buffer.concat` / `Buffer.toString('hex')` 一行即可），且 `StorageService.writeFile` 签名 `string | Buffer` 等 API 直接要求 Buffer。
   - `node:path` —— 纯函数路径运算（join/resolve/dirname/extname/posix），无 I/O，无 Web 等价替代。
   - `node:url` —— `fileURLToPath` / `pathToFileURL` 推荐使用；`URL` 本身建议用全局 `URL`，避免 `import { URL } from 'node:url'` 这种冗余写法。
@@ -47,7 +49,7 @@
 
 ## 1.5 Buffer / URL / Crypto 边界
 
-- **Buffer**：新代码默认用 `Uint8Array`；以下场景显式 `import { Buffer } from 'node:buffer'` 更合适：
+- **Buffer**：新代码默认用 `Uint8Array`；插件与宿主在以下场景显式 `import { Buffer } from 'node:buffer'` 更合适：
   - 调用 `StorageService.writeFile` 等强制要求 Buffer 签名的 API；
   - 需要 `base64` / `hex` 编解码一行完成（`Buffer.from(s,'base64')` / `.toString('base64')`）；
   - 需要 `Buffer.concat([...])` 拼接多个二进制片段。

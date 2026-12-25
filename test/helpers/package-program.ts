@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 
-// 扫 packages 源码的架构检查共用：扫描面与编译选项、内存夹具的小程序，以及按结构认文字对象的判法（holdsTextRef）
+// 扫 packages 源码的架构检查共用：扫描面与编译选项、内存里的小程序，以及按结构认文字对象的判法（holdsTextRef）
 
 export const ROOT = join(import.meta.dirname, '../..');
 const PACKAGES = join(ROOT, 'packages');
@@ -25,18 +25,24 @@ export function sourceFiles(): string[] {
   });
 }
 
-/**
- * 只含一个夹具的小程序：夹具（绝对路径与源码）不落盘，经编译宿主从内存交给编译器，@aalis 包照路径映射取源码。
- * 编译宿主收到的文件名一律用 / 分隔，夹具的路径也要这样写
- */
+/** 只含一个夹具（绝对路径与源码）的小程序，见 {@link memoryProgram} */
 export function fixtureProgram(file: string, source: string): ts.Program {
-  const options = compilerOptions();
+  return memoryProgram(new Map([[file, source]]), compilerOptions());
+}
+
+/**
+ * 从内存里的几份文件（绝对路径 → 源码）起的程序：它们不落盘，经编译宿主交给编译器，@aalis 包照路径映射取源码。
+ * 编译宿主收到的文件名一律用 / 分隔，这里的路径也要这样写
+ */
+export function memoryProgram(sources: ReadonlyMap<string, string>, options: ts.CompilerOptions): ts.Program {
   const host = ts.createCompilerHost(options);
   const { getSourceFile, fileExists } = host;
-  host.getSourceFile = (name, language, ...rest) =>
-    name === file ? ts.createSourceFile(name, source, language) : getSourceFile(name, language, ...rest);
-  host.fileExists = name => name === file || fileExists(name);
-  return ts.createProgram([file], options, host);
+  host.getSourceFile = (name, language, ...rest) => {
+    const source = sources.get(name);
+    return source === undefined ? getSourceFile(name, language, ...rest) : ts.createSourceFile(name, source, language);
+  };
+  host.fileExists = name => sources.has(name) || fileExists(name);
+  return ts.createProgram([...sources.keys()], options, host);
 }
 
 /**

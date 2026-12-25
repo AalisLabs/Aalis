@@ -9,6 +9,13 @@
 - 服务身份就是描述符的 `name`。第三方契约的服务名带包名前缀，如 `@your-scope/api-weather` 的服务取名 `@your-scope/api-weather/forecast`；不带前缀的短名留给第一方 `@aalis/api-*`。撞名的后果见 [契约包](./api-packages.md#注册自己的服务与钩子)。
 - 一个服务名只对应一份描述符，由一个契约包导出。别的包要用这个服务就导入这份描述符，不另造同名的。
 
+## 只用标准代码
+
+- 契约包只用 ES 标准库与各种 JS 运行时都有的 Web 标准全局（`URL`、`AbortSignal`、`ReadableStream` 等）。Node 专有的一样不用，只写在类型里也不行，如 `Buffer`、`NodeJS.Platform`、`import type { Readable } from 'node:stream'`。契约是各方都绕不开的约定：网页界面在浏览器里引它，提供者也可以由别的语言实现、由一个插件接进来，约定里带着 Node 的东西，它们就得仿一份。
+- 导出的函数写明返回类型。交回 `setTimeout` 的结果而不写类型时，编译器写进声明文件的是 `NodeJS.Timeout`。
+- `schema-*` 与名字不带 `node` 的 `util-*` 照同一条。要用 Node 的工具包叫 `util-node-*`，契约包、`schema-*` 与别的工具包都不依赖它。
+- 仓内的包由 `test/architecture/api-layer.test.ts` 守，还没换掉的 Node 用法登记在那里，只减不增。
+
 ## 业务层
 
 - 选择层（`list()` / `use` / `present` / `follow` / `watch`）由 core 定义，每个服务都一样，契约改不了。契约不在业务层上另写挑选哪一家的逻辑：要某一家或全部提供者都用 `list()`。
