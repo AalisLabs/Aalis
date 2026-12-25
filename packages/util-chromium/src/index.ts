@@ -35,7 +35,6 @@ export {
   bundledChromePath,
   ChromiumLaunchError,
   type ChromiumLaunchOptions,
-  ChromiumSetupError,
   closeChromium,
   launchChromium,
 } from './launch.js';

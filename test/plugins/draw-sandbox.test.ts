@@ -117,21 +117,21 @@ describe('绘图的 Chromium 沙箱', () => {
     expect(probe.launches).toEqual([]);
   });
 
-  it('配 true、puppeteer 本身加载失败：报加载失败，不说成启动失败，不提沙箱', async () => {
+  it('配 true、puppeteer 本身加载失败：报启动之前出错，不提沙箱', async () => {
     probe.loadFails = true;
     const call = await drawImage({ sandbox: true });
     const failed = await call();
-    expect(failed.error).toContain('加载 puppeteer 失败');
+    expect(failed.error).toContain('启动 Chromium 之前出错（');
     expect(failed.error).not.toContain('沙箱');
     expect(probe.launches).toEqual([]);
   });
 
-  it('配 true、puppeteer 配置里的可执行文件是别的默认浏览器的：报配置用不了，不说成启动失败，不提沙箱', async () => {
+  it('配 true、puppeteer 配置里的可执行文件是别的默认浏览器的：报启动之前出错、写明原因，不提沙箱', async () => {
     probe.firefoxConfigured = true;
     const call = await drawImage({ sandbox: true });
     const failed = await call();
     expect(failed.error).toContain(
-      'puppeteer 的配置用不了（puppeteer 配置里的可执行文件（/zz-firefox）是默认浏览器 firefox 的',
+      '启动 Chromium 之前出错（puppeteer 配置里的可执行文件（/zz-firefox）是默认浏览器 firefox 的',
     );
     expect(failed.error).not.toContain('沙箱');
     expect(probe.launches).toEqual([]);

@@ -25,14 +25,7 @@ import {
   seekScript,
 } from './animation.js';
 import { BrowserHolder } from './holder.js';
-import {
-  ChromiumLaunchError,
-  type ChromiumLaunchOptions,
-  ChromiumSetupError,
-  errorText,
-  launchChromium,
-  PuppeteerConfigError,
-} from './launch.js';
+import { ChromiumLaunchError, type ChromiumLaunchOptions, errorText, launchChromium } from './launch.js';
 
 export interface OfflineRendererOptions {
   /** 为真时带 Chromium 沙箱启动，无法启动就报 RenderUnavailableError、不回落；为假时带 --no-sandbox 启动 */
@@ -93,7 +86,7 @@ export interface RequestedUrls {
 }
 
 /**
- * 浏览器无法启动：puppeteer 加载失败、puppeteer 的配置用不了、启动 Chromium 之前出错（自带的没装、建不了用户数据目录），或
+ * 浏览器无法启动：启动 Chromium 之前出错（puppeteer 加载失败、配置用不了，自带的没装，建不了用户数据目录），或
  * Chromium 启动失败（含带沙箱时沙箱不可用）。
  */
 export class RenderUnavailableError extends Error {
@@ -273,14 +266,7 @@ export class OfflineRenderer {
       return browser;
     } catch (err) {
       const launchFailed = sandbox ? 'Chromium 带沙箱启动失败' : 'Chromium 启动失败';
-      const failed =
-        err instanceof ChromiumLaunchError
-          ? launchFailed
-          : err instanceof ChromiumSetupError
-            ? '启动 Chromium 之前出错'
-            : err instanceof PuppeteerConfigError
-              ? 'puppeteer 的配置用不了'
-              : '加载 puppeteer 失败';
+      const failed = err instanceof ChromiumLaunchError ? launchFailed : '启动 Chromium 之前出错';
       throw new RenderUnavailableError(`离线渲染不可用：${failed}（${errorText(err)}）`, { cause: err });
     }
   }

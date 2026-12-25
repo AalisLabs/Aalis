@@ -16,17 +16,17 @@
 // - 只启动 Chrome：不指定时 puppeteer 启动它配置里的默认浏览器（PUPPETEER_BROWSER、.puppeteerrc）。配成 Firefox 时 Chrome 的
 //   命令行参数（沙箱、共享内存，以及浏览器工具网络闸的 --proxy-server、离线渲染封网的解析规则）它都不认，也不经管道连接，网络闸
 //   与封网随之失效。puppeteer 配置里的可执行文件是它默认浏览器的：默认浏览器不是 Chrome 时那个文件也不是，当作 Chrome 启动会一直等
-//   到协议超时，所以调用方没给路径时不启动它，抛 PuppeteerConfigError 写明原因与改法。
-// - 要启动的可执行文件不在时先报出来，抛 ChromiumSetupError：交给 puppeteer 启动时才报的话落进 ChromiumLaunchError，调用方
+//   到协议超时，所以调用方没给路径时不启动它，报错写明原因与改法。
+// - 要启动的可执行文件不在时先报出来：交给 puppeteer 启动时才报的话落进 ChromiumLaunchError，调用方
 //   会接上关沙箱的提示。调用方给的、puppeteer 配置里的不在，写明是哪一处给的路径。两样都没给时查自带的 Chrome 在不在，不在就
 //   写明没装、该在哪与安装命令（用这个包依赖的那份 puppeteer 的命令行）：puppeteer 自己的报错不写该在哪，
 //   给的安装命令是 npx，不提升依赖的布局下 npx 另取一份 puppeteer、装上别的版本。路径照 puppeteer 自己的解析求（launch 用的
 //   同一个，按无头模式分 Chrome 与 headless shell）；它求自带的路径用上次启动的浏览器（还没启动过时是默认浏览器）的版本，那不是
 //   Chrome 时求出的不是 launch 要用的，这一次不查，交给 puppeteer 报它的原话（它把上次启动的记成 Chrome，之后的启动都先查）。
-//   求路径时 puppeteer 抛的错（缓存里的 .metadata 不是合法 JSON、平台不受支持）同样还没启动，包成 ChromiumSetupError。
+//   求路径时 puppeteer 抛的错（缓存里的 .metadata 不是合法 JSON、平台不受支持）同样还没启动，原样抛出。
 // - 用户数据目录归这里：每次启动新建一个，经 userDataDir 交给 puppeteer（给了目录它不建也不删），上一代的 cookie 与存储不带到
 //   下一代。建在 puppeteer 自己建它时的位置：配置里的临时目录（PUPPETEER_TMP_DIR、.puppeteerrc 的 temporaryDirectory），没配时
-//   是系统临时目录；建不了时还没启动，抛 ChromiumSetupError。不让 puppeteer 建：它在 launch 里先建目录、再起进程，这之间抛错
+//   是系统临时目录；建不了时还没启动，原样抛出。不让 puppeteer 建：它在 launch 里先建目录、再起进程，这之间抛错
 //   （如调用方这时停下）的那个目录没人删；启动失败时它删目录不等，宿主随即退出时留下。启动失败（含调用方停下、puppeteer 自己
 //   抛错）先强杀还在的浏览器进程、删完目录再抛；启动成功的，浏览器进程退出（体面关、强杀、崩溃）后删，closeChromium 等删完。
 //   删不掉的记一条告警，不外抛。删之前先删 Chrome 进程单例的目录（见 removeSingletonDir）。
@@ -97,25 +97,11 @@ const MAX_STDERR = 2000;
 /**
  * Chromium 本身启动失败：交给 puppeteer 启动之后出的错（带沙箱时沙箱不可用、握手出错，消息是 puppeteer 的原话），或启动后
  * 没开出第一个页面（写明随即退出或到了时限）；浏览器自己退出了的，消息后面接上退出码或信号，往错误输出里写了东西的也接上（见
- * MAX_STDERR）。还没交给 puppeteer 就失败的（ChromiumSetupError）、puppeteer 加载失败、配置用不了（PuppeteerConfigError）
- * 不是它：沙箱不可用只落在这一类，调用方据此只在它上面提沙箱
+ * MAX_STDERR）。浏览器进程没起来就失败的（可执行文件不在、系统起不来它，建不了用户数据目录，puppeteer 加载失败、
+ * 配置用不了）不是它：沙箱不可用只落在这一类，调用方据此只在它上面提沙箱
  */
 export class ChromiumLaunchError extends Error {
   override name = 'ChromiumLaunchError';
-}
-
-/**
- * 浏览器进程没起来就失败：调用方给的或 puppeteer 配置里的可执行文件不在（写明是哪一处给的路径）、自带的没装（写明没装、该在哪与
- * 安装命令）、求自带的路径时 puppeteer 抛错、建不了用户数据目录（这两种消息是原话）、系统起不来这个文件。
- * Chromium 未启动，与沙箱无关
- */
-export class ChromiumSetupError extends Error {
-  override name = 'ChromiumSetupError';
-}
-
-/** puppeteer 的配置这里用不了：配置里的可执行文件属于别的默认浏览器，不启动它。Chromium 未启动，与沙箱无关 */
-export class PuppeteerConfigError extends Error {
-  override name = 'PuppeteerConfigError';
 }
 
 export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Browser> {
@@ -123,7 +109,7 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
   const config = configurationOf(puppeteer);
   const configured = config.executablePath;
   if (!opts.executablePath && configured && puppeteer.defaultBrowser !== 'chrome') {
-    throw new PuppeteerConfigError(
+    throw new Error(
       `puppeteer 配置里的可执行文件（${configured}）是默认浏览器 ${puppeteer.defaultBrowser} 的，这里只启动 Chrome：在插件配置里给 ` +
         'Chrome 的 executablePath，或去掉 puppeteer 配置里的可执行文件（PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 ' +
         'executablePath）后重新启动本应用（应用内的重启沿用原来的环境变量），改用自带的 Chrome',
@@ -231,7 +217,7 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
     opts.signal?.throwIfAborted();
     if (unspawned()) {
       const cause = (spawnError ?? err) as NodeJS.ErrnoException;
-      throw new ChromiumSetupError(
+      throw new Error(
         `系统起不来浏览器的可执行文件（spawn ${child?.spawnfile} ${cause.code ?? cause.message}）。EACCES 是给了目录或没有执行权限的` +
           '文件（macOS 上要写到 .app 里面的可执行文件）；ENOENT 在 Windows 上是给了目录，在别的系统上是文件在，它要的解释器或动态' +
           '加载器不在（如在 Alpine 上启动 glibc 的 Chrome）；ENOEXEC、EFTYPE、Unknown system error 是文件不是这台机器能执行的格式' +
@@ -239,15 +225,14 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
         { cause },
       );
     }
+    // 交给 puppeteer 之前出的错与沙箱无关，Chromium 还没启动
+    if (!handedOver) throw err;
     const exit = died ? (child?.exitCode ?? child?.signalCode) : undefined;
     const output = stderr.slice(0, MAX_STDERR).trim();
     let message = errorText(err);
     if (exit != null) message += `；浏览器进程已退出（${typeof exit === 'number' ? '退出码' : '信号'} ${exit}）`;
     if (output) message += `；浏览器的错误输出：${output}`;
-    // 交给 puppeteer 之前出的错（可执行文件不在、求路径出错、建不了用户数据目录）与沙箱无关，Chromium 还没启动
-    throw handedOver
-      ? new ChromiumLaunchError(message, { cause: err })
-      : new ChromiumSetupError(message, { cause: err });
+    throw new ChromiumLaunchError(message, { cause: err });
   } finally {
     opts.signal?.removeEventListener('abort', kill);
   }

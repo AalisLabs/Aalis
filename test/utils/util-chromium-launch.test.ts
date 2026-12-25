@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import puppeteer from '../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js';
 import {
   ChromiumLaunchError,
-  ChromiumSetupError,
   launchChromium,
   OfflineRenderer,
   type RenderRequest,
@@ -24,10 +23,10 @@ import { chromiumProfiles } from '../helpers/chromium-profiles.js';
 // - sandbox 为真：不带这两项启动，启动失败就抛 RenderUnavailableError，不加 --no-sandbox 再启动，下次渲染照样带沙箱启动。
 // - 宿主这一侧的连接一断，浏览器随之退出：宿主不经停机退出（崩溃、被 SIGKILL、未捕获异常）时系统关掉宿主持有的
 //   全部句柄，浏览器不能整组留下（崩溃与 SIGKILL 时 exit 钩子也不跑）。用例照此关掉与浏览器的连接和子进程的全部管道来模拟。
-// - 要启动的可执行文件不在时，不交给 puppeteer、系统临时目录里不留用户数据目录，抛 ChromiumSetupError：调用方给的、
+// - 要启动的可执行文件不在时，不交给 puppeteer、系统临时目录里不留用户数据目录，抛的不是 ChromiumLaunchError：调用方给的、
 //   puppeteer 配置里的，写明是哪一处给的路径；没给路径、自带的 Chrome 没装，写明没装、该在哪、安装命令。没给路径时求自带 Chrome 的
-//   路径，puppeteer 在那一步抛的错（缓存里的 .metadata 不是合法 JSON、平台不受支持）同样抛 ChromiumSetupError、消息是它的原话；
-//   建不了用户数据目录、写不进去也是。文件在、系统起不来的同样抛它，不成为未捕获异常（宿主遇到未捕获异常就退出）。
+//   路径，puppeteer 在那一步抛的错（缓存里的 .metadata 不是合法 JSON、平台不受支持）原样抛出；
+//   建不了用户数据目录、写不进去也是。文件在、系统起不来的写明原因，不成为未捕获异常（宿主遇到未捕获异常就退出）。
 // - 交给 puppeteer 之后启动失败：抛 ChromiumLaunchError、消息是它的原话，后面接上浏览器进程的退出码或信号与它的错误输出（有的话），
 //   系统临时目录里不留用户数据目录。
 // 「带沙箱启动失败」由外包的 launch 模拟：参数里没有 --no-sandbox 就抛错。
@@ -216,10 +215,10 @@ describe('启动失败', () => {
         };
       },
     ],
-  ])('配置的可执行文件不在（%s）：抛 ChromiumSetupError，写明是哪一处给的路径，不交给 puppeteer 启动，不在系统临时目录留下用户数据目录', async (_label, configure) => {
+  ])('配置的可执行文件不在（%s）：写明是哪一处给的路径，不交给 puppeteer 启动，不在系统临时目录留下用户数据目录', async (_label, configure) => {
     const { executablePath, message } = configure();
     const err = await launchFails(executablePath);
-    expect(err).toBeInstanceOf(ChromiumSetupError);
+    expect(err).not.toBeInstanceOf(ChromiumLaunchError);
     expect(err.message).toBe(message);
     expect(probe.launches).toEqual([]);
     expect(readdirSync(profiles)).toEqual([]);
@@ -229,10 +228,10 @@ describe('启动失败', () => {
   it.each([
     [true, 'chrome'],
     ['shell', 'chrome-headless-shell'],
-  ] as const)('没给路径、自带的浏览器没装（headless=%s）：抛 ChromiumSetupError，写明没装、该在哪、怎么装，不在系统临时目录留下用户数据目录', async (headless, browser) => {
+  ] as const)('没给路径、自带的浏览器没装（headless=%s）：写明没装、该在哪、怎么装，不在系统临时目录留下用户数据目录', async (headless, browser) => {
     configuration.cacheDirectory = '/nonexistent/zz-puppeteer-cache';
     const err = await launchFails(undefined, headless);
-    expect(err).toBeInstanceOf(ChromiumSetupError);
+    expect(err).not.toBeInstanceOf(ChromiumLaunchError);
     const install = `"${process.execPath}" "${puppeteerCliPath()}" browsers install ${browser}`;
     expect(err.message).toMatch(
       new RegExp(`^自带的 ${browser} 没装（应在 /nonexistent/zz-puppeteer-cache/${browser}/[^）]+）`),
@@ -242,32 +241,29 @@ describe('启动失败', () => {
   });
 
   // 安装途中崩溃时 .metadata 只写了一半：puppeteer 求自带 Chrome 的路径要读它，JSON 解析失败
-  it('没给路径、puppeteer 缓存里的 .metadata 不是合法 JSON：求路径时抛的错是 ChromiumSetupError，消息是它的原话', async () => {
+  it('没给路径、puppeteer 缓存里的 .metadata 不是合法 JSON：求路径时抛的错原样抛出', async () => {
     const cache = join(root, 'cache');
     mkdirSync(join(cache, 'chrome'), { recursive: true });
     writeFileSync(join(cache, 'chrome', '.metadata'), '{"aliases": {');
     configuration.cacheDirectory = cache;
 
     const err = await launchFails(undefined);
-    expect(err).toBeInstanceOf(ChromiumSetupError);
-    expect(err.cause).toBeInstanceOf(SyntaxError);
-    expect(err.message).toBe((err.cause as Error).message);
+    expect(err).toBeInstanceOf(SyntaxError);
     expect(readdirSync(profiles)).toEqual([]);
   });
 
-  it('建不了用户数据目录（puppeteer 配置里的临时目录不在）：抛 ChromiumSetupError，消息是文件系统的原话，不交给 puppeteer 启动', async () => {
+  it('建不了用户数据目录（puppeteer 配置里的临时目录不在）：原样抛出文件系统的错，不交给 puppeteer 启动', async () => {
     configuration.temporaryDirectory = '/nonexistent/zz-puppeteer-tmp';
 
     const err = await launchFails(process.execPath);
-    expect(err).toBeInstanceOf(ChromiumSetupError);
-    expect((err.cause as NodeJS.ErrnoException).code).toBe('ENOENT');
-    expect(err.message).toBe((err.cause as Error).message);
+    expect(err).not.toBeInstanceOf(ChromiumLaunchError);
+    expect(err).toMatchObject({ code: 'ENOENT' });
     expect(probe.launches).toEqual([]);
   });
 
   // 临时目录的路径长到用户数据目录建得出、里面的文件写不进去，同磁盘写满时一样
   it.skipIf(process.platform === 'win32')(
-    '用户数据目录建出来了、里面写不进去：还没交给 puppeteer，抛 ChromiumSetupError，不留用户数据目录',
+    '用户数据目录建出来了、里面写不进去：还没交给 puppeteer，原样抛出，不留用户数据目录',
     async () => {
       const limit = process.platform === 'darwin' ? 1024 : 4096;
       let dir = realpathSync(profiles);
@@ -278,8 +274,8 @@ describe('启动失败', () => {
       configuration.temporaryDirectory = dir;
 
       const err = await launchFails(process.execPath, true, true);
-      expect(err).toBeInstanceOf(ChromiumSetupError);
-      expect(err.cause).toMatchObject({ code: 'ENAMETOOLONG', syscall: 'mkdir' });
+      expect(err).not.toBeInstanceOf(ChromiumLaunchError);
+      expect(err).toMatchObject({ code: 'ENAMETOOLONG', syscall: 'mkdir' });
       expect(probe.launches).toEqual([]);
       expect(readdirSync(dir)).toEqual([]);
     },
@@ -295,34 +291,31 @@ describe('启动失败', () => {
       ['没有执行权限', { text: '', mode: 0o644 }, 'EACCES'],
       ['有执行权限，要的解释器不在', { text: '#!/nonexistent/zz-interpreter\n', mode: 0o755 }, 'ENOENT'],
       ...(process.platform === 'darwin' ? [garbage] : []),
-    ])(
-    '可执行文件在，系统起不来（%s）：抛 ChromiumSetupError，写明原因，不成为未捕获异常，不留用户数据目录',
-    async (_label, file, code) => {
-      const path = join(root, 'chrome');
-      if (file) writeFileSync(path, file.text, { mode: file.mode });
-      else mkdirSync(path);
-      const uncaught: unknown[] = [];
-      const record = (err: unknown) => void uncaught.push(err);
-      process.on('uncaughtException', record);
-      const exitListeners = process.listenerCount('exit');
-      try {
-        const err = await launchFails(path, true, true);
-        expect(err).toBeInstanceOf(ChromiumSetupError);
-        expect(err.message).toContain(`spawn ${path} ${code}`);
-        expect(err.cause).toMatchObject({ code });
-        expect(readdirSync(profiles)).toEqual([]);
-        await new Promise(resolve => setTimeout(resolve, 20));
-        expect(uncaught).toEqual([]);
-        expect(process.listenerCount('exit')).toBe(exitListeners);
-      } finally {
-        process.off('uncaughtException', record);
-      }
-    },
-  );
+    ])('可执行文件在，系统起不来（%s）：写明原因，不成为未捕获异常，不留用户数据目录', async (_label, file, code) => {
+    const path = join(root, 'chrome');
+    if (file) writeFileSync(path, file.text, { mode: file.mode });
+    else mkdirSync(path);
+    const uncaught: unknown[] = [];
+    const record = (err: unknown) => void uncaught.push(err);
+    process.on('uncaughtException', record);
+    const exitListeners = process.listenerCount('exit');
+    try {
+      const err = await launchFails(path, true, true);
+      expect(err).not.toBeInstanceOf(ChromiumLaunchError);
+      expect(err.message).toContain(`spawn ${path} ${code}`);
+      expect(err.cause).toMatchObject({ code });
+      expect(readdirSync(profiles)).toEqual([]);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(uncaught).toEqual([]);
+      expect(process.listenerCount('exit')).toBe(exitListeners);
+    } finally {
+      process.off('uncaughtException', record);
+    }
+  });
 
-  it('puppeteer 配置里的临时目录是带 .. 的相对路径，可执行文件系统起不来：同样抛 ChromiumSetupError，不成为未捕获异常', async () => {
+  it('puppeteer 配置里的临时目录是带 .. 的相对路径，可执行文件系统起不来：同样抛出，不成为未捕获异常', async () => {
     configuration.temporaryDirectory = relative(process.cwd(), profiles);
-    expect(await launchFails(root, true, true)).toBeInstanceOf(ChromiumSetupError);
+    expect((await launchFails(root, true, true)).message).toContain('系统起不来浏览器的可执行文件');
     expect(readdirSync(profiles)).toEqual([]);
   });
 
