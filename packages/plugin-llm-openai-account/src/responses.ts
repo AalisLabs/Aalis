@@ -230,15 +230,15 @@ export class ResponsesClient {
     private readonly network: Network,
     private readonly logger: Logger,
     private readonly activation: AbortSignal,
-    /** 读按停顿计的时限（毫秒），见 idleTimeout；每次发请求在开头读一次 */
-    private readonly readTimeout: () => number,
+    /** 按停顿计的时限（秒）从这里读，每次发请求在开头读一次 */
+    private readonly live: () => { timeout: number },
   ) {}
 
   /**
    * 请求没拿到完整回复时抛出的错误：调用方中止的抛它的中止原因、本插件停用或重载的报中途停下、退出了登录（untilSignOut 是
    * 发请求时账号的 signal）的报还没登录；已经写成给人看的错（含可以重发的）原样抛；停顿超时、连不上（没拿到应答）与拿到应答
    * 之后读到一半断开（回复没收完）报可以重发的错。原因记 warn，抛出处已记过的不再记。timeout 是这次请求的
-   * 停顿超时（毫秒）
+   * 停顿超时（秒）
    */
   private failure(
     err: unknown,
@@ -253,7 +253,7 @@ export class ResponsesClient {
     if (untilSignOut.aborted) return new TextError(t('notSignedIn'));
     if (!logged(err)) this.logger.warn('OpenAI 账号的请求失败:', err);
     if (err instanceof TextError) return err;
-    if (timer.aborted) return new TransientError(t('requestTimeout', { seconds: timeout / 1000 }));
+    if (timer.aborted) return new TransientError(t('requestTimeout', { seconds: timeout }));
     return new TransientError(t(received ? 'streamInterrupted' : 'unreachable'), { cause: err });
   }
 
@@ -263,7 +263,7 @@ export class ResponsesClient {
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
-    const timeout = this.readTimeout();
+    const { timeout } = this.live();
     const original = originalFunctionNames(
       request,
       NAME_LIMIT,
@@ -275,7 +275,7 @@ export class ResponsesClient {
     );
     // 交出一段期间不计时：调用方处理一段的时间不算停顿。退出登录时随之中止
     const untilSignOut = this.account.signal;
-    const timer = idleTimeout(timeout, requestSignal(request, AbortSignal.any([this.activation, untilSignOut])));
+    const timer = idleTimeout(timeout * 1000, requestSignal(request, AbortSignal.any([this.activation, untilSignOut])));
     let received = false;
     try {
       const { res, token } = await sendAs(this.account, timer.signal, async token =>

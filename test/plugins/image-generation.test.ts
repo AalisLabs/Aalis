@@ -20,6 +20,7 @@ import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { fakeAbortTimeouts } from '../helpers/abort-timeouts.js';
 
 // ════════════════════════════════════════════════════════════
 // generate_image：给了会话里的图走改图的端点，没给走从零画的端点，一次调用至多发一次请求；画好的存成会话附件。没成时写明是没有
@@ -141,11 +142,7 @@ const hanging: Reply = (_url, { signal }) =>
 /** 定时器换成假的，AbortSignal.timeout 跟着走假的时间 */
 function fakeTime() {
   vi.useFakeTimers();
-  vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(new DOMException('到时', 'TimeoutError')), ms);
-    return controller.signal;
-  });
+  fakeAbortTimeouts();
 }
 
 /** 请求的 JSON 正文 */
@@ -273,7 +270,9 @@ describe('画好之后', () => {
     await vi.advanceTimersByTimeAsync(59_999);
     expect(done).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(done).toHaveBeenCalledWith({ error: `图画好了，下载失败（到时），${CHARGED}` });
+    expect(done).toHaveBeenCalledWith({
+      error: `图画好了，下载失败（The operation was aborted due to timeout），${CHARGED}`,
+    });
   });
 });
 

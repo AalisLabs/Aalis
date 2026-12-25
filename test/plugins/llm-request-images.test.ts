@@ -182,7 +182,7 @@ describe('网址形式的图', () => {
       } as never,
       logger,
       signal,
-      () => 60_000,
+      () => ({ timeout: 60 }),
     );
     await client.chat('m', { messages: [{ role: 'user', content: '看图', images: [GONE, 'https://'] }] }, undefined);
     expect(inputs).toEqual([[{ role: 'user', content: '看图' }]]);

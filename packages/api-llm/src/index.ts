@@ -466,13 +466,13 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?
 
 // ----- 生成请求的超时 -----
 
-/** 定时器能表示的最长时限（2^31−1 毫秒，约 24.8 天）：调用方把时限截到它再交给 idleTimeout，报错里写的也是截后的值 */
+/** 定时器能表示的最长时限（2^31−1 毫秒，约 24.8 天） */
 export const IDLE_TIMEOUT_MAX_MS = 2 ** 31 - 1;
 
 /**
  * 生成请求的超时按停顿计，给服务商用：signal 交给请求，从调用起计时，每次 touch 重新计时，停顿（不算 pause 到 resume 之间）满
- * ms 毫秒时 signal 以 TimeoutError 中止；调用方的 signal 中止时 signal 随之中止，原因照抄。ms 为 0 或负数时不限，调用方先把它
- * 截到 IDLE_TIMEOUT_MAX_MS 以内再交来。流式请求每解析出一段带生成内容的增量（正文、思考、工具调用的名字与参数）调一次
+ * ms 毫秒时 signal 以 TimeoutError 中止；调用方的 signal 中止时 signal 随之中止，原因照抄。ms 为 0 或负数时不限，
+ * 超过定时器上限的照样计得满。流式请求每解析出一段带生成内容的增量（正文、思考、工具调用的名字与参数）调一次
  * touch，保活注释、空行与没有生成内容的帧不调；例外是服务端声明正在推理（推理开始之后、它结束或别的内容到来之前）、其间仍在
  * 发保活帧时，保活帧也可以调 touch：推理可以不交出内容，想得久的请求不当成停住。交出一段之前调 pause、调用方回来取下一段时调
  * resume，其间不计时、之后接着计，调用方处理一段的时间不算停顿；已暂停时再调 pause、没暂停时调 resume 都不起
@@ -484,34 +484,40 @@ export function idleTimeout(
   signal?: AbortSignal,
 ): { readonly signal: AbortSignal; touch(): void; pause(): void; resume(): void } {
   const controller = new AbortController();
-  const abort = () => controller.abort(new DOMException(`No new content within ${ms}ms`, 'TimeoutError'));
   /** 到时限的时刻；暂停时 left 记着还剩多久 */
   let deadline = performance.now() + ms;
   let left: number | undefined;
-  let timer = ms > 0 ? setTimeout(abort, ms).unref() : undefined;
+  /**
+   * 挂着一个计时。AbortSignal.timeout 取消不了，同时只挂一个：时限只会往后挪，挂着的到点时还没到时限的，按剩下的再挂；暂停着的
+   * 不再挂，等 resume
+   */
+  let waiting = false;
+  const wait = () => {
+    waiting = true;
+    // 小数加了再减，舍入会让 rest 比 ms 多出一点：收在上限以内，超过它的计时马上就到
+    const rest = Math.min(Math.max(Math.ceil(deadline - performance.now()), 0), IDLE_TIMEOUT_MAX_MS);
+    AbortSignal.timeout(rest).addEventListener('abort', () => {
+      waiting = false;
+      if (left !== undefined) return;
+      if (performance.now() < deadline) wait();
+      else controller.abort(new DOMException(`No new content within ${ms}ms`, 'TimeoutError'));
+    });
+  };
+  if (ms > 0) wait();
   return {
     signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
     touch: () => {
-      if (left !== undefined) {
-        left = ms;
-      } else if (timer) {
-        deadline = performance.now() + ms;
-        clearTimeout(timer);
-        timer = setTimeout(abort, ms).unref();
-      }
+      if (left === undefined) deadline = performance.now() + ms;
+      else left = ms;
     },
     pause: () => {
-      if (left !== undefined) return;
-      clearTimeout(timer);
-      left = deadline - performance.now();
+      left ??= deadline - performance.now();
     },
     resume: () => {
       if (left === undefined) return;
-      if (timer) {
-        deadline = performance.now() + left;
-        timer = setTimeout(abort, Math.max(left, 0)).unref();
-      }
+      deadline = performance.now() + left;
       left = undefined;
+      if (ms > 0 && !waiting) wait();
     },
   };
 }
@@ -548,7 +554,25 @@ export async function fetchImageAsDataUrl(
   if (!bytes) throw new TextError(t('imageTooLarge', { max: IMAGE_MAX_BYTES }));
   if (!bytes.length) throw new TextError(t('imageEmpty'));
   const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
-  return `data:${type.startsWith('image/') ? type : 'image/png'};base64,${bytes.toString('base64')}`;
+  return `data:${type.startsWith('image/') ? type : 'image/png'};base64,${toBase64(bytes)}`;
+}
+
+const BASE64_CHARS = new TextEncoder().encode('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/');
+
+/** 字节写成 base64。不用 btoa：它要先把字节拼成文字，20 MiB 要半秒，其间占着整个进程；查表约 30 毫秒 */
+function toBase64(bytes: Uint8Array): string {
+  const out = new Uint8Array(Math.ceil(bytes.length / 3) * 4);
+  let at = 0;
+  for (let i = 0; i < bytes.length; i += 3) {
+    const group = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out[at++] = BASE64_CHARS[group >> 18];
+    out[at++] = BASE64_CHARS[(group >> 12) & 63];
+    out[at++] = BASE64_CHARS[(group >> 6) & 63];
+    out[at++] = BASE64_CHARS[group & 63];
+  }
+  // 末尾不满三个字节的，缺几个补几个等号
+  out.fill('='.charCodeAt(0), out.length - ((3 - (bytes.length % 3)) % 3));
+  return new TextDecoder().decode(out);
 }
 
 // ----- 深度思考的档位 -----

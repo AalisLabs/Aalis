@@ -116,12 +116,12 @@ describe('timeout：0 或负数不限时，加引号的数字照常可用，不�
     { name: "'abc'", timeout: 'abc', ms: 120_000, warned: true },
   ])('$name', async ({ timeout, ms, warned }) => {
     const { model, warns } = await start(timeout === undefined ? GATEWAY : { ...GATEWAY, timeout });
-    const armed = vi.spyOn(globalThis, 'setTimeout');
+    const armed = vi.spyOn(AbortSignal, 'timeout');
     await model().chat({ messages });
 
     expect(
-      armed.mock.calls.map(([, delay]) => delay),
-      '对话请求的超时定时器',
+      armed.mock.calls.map(([limit]) => limit),
+      '对话请求的停顿时限',
     ).toEqual(ms === undefined ? [] : [ms]);
     expect(warns).toEqual(warned ? ['配置项 timeout 期望有限数值，得到 string，改用默认值 120'] : []);
   });

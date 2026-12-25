@@ -207,7 +207,7 @@ export function idleTimeout(
 ): { readonly signal: AbortSignal; touch(): void; pause(): void; resume(): void };
 ```
 
-服务商给生成请求计超时用，按停顿计：从调用起计时，每次 `touch` 重新计时，停顿（不算 `pause` 到 `resume` 之间）满 `ms` 毫秒时 `signal` 以 `TimeoutError`（`DOMException`）中止；调用方的 `signal` 中止时随之中止，原因照抄。`ms` 为 0 或负数时不限；调用方先把它截到定时器上限 `IDLE_TIMEOUT_MAX_MS`（2^31−1 毫秒，约 24.8 天）以内再交来，报错里要写时限的，按截后的值写。
+服务商给生成请求计超时用，按停顿计：从调用起计时，每次 `touch` 重新计时，停顿（不算 `pause` 到 `resume` 之间）满 `ms` 毫秒时 `signal` 以 `TimeoutError`（`DOMException`）中止；调用方的 `signal` 中止时随之中止，原因照抄。`ms` 为 0 或负数时不限，超过定时器上限 `IDLE_TIMEOUT_MAX_MS`（2^31−1 毫秒，约 24.8 天）的照样计得满。
 
 - 把 `signal` 交给请求。流式请求每解析出一段带生成内容的增量（正文、思考、工具调用的名字与参数）调一次 `touch`；保活注释、空行与没有生成内容的帧（如只有角色的首帧）不调，停住时只发这些的连接照样超时。例外是服务端声明正在推理（推理开始之后、它结束或别的内容到来之前）、其间仍在发保活帧时，保活帧也可以调 `touch`：推理可以不交出内容，想得久的请求不当成停住。
 - 交出一段之前调 `pause`，调用方回来取下一段时调 `resume`：其间不计时，之后接着计、不从头计。调用方处理一段的时间不算停顿，没有生成内容的帧也不会因为交出过而重新计时。已暂停时再调 `pause`、没暂停时调 `resume` 都不起作用。

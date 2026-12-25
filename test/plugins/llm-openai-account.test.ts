@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
-import { IDLE_TIMEOUT_MAX_MS, isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
+import { isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -1642,20 +1642,6 @@ describe('出错', () => {
     expect(String(error)).toContain('1 秒内没有收到新的生成内容');
     expect(isTransient(error)).toBe(true);
     expect(responsesOf(sent)).toHaveLength(4);
-  });
-
-  it('timeout 超过定时器能计的上限：按上限计时，超时的报错里写的秒数也是上限', async () => {
-    const { handles, state } = await start({ credentials: signedIn(), config: { timeout: 3_000_000 } });
-    state.reply = request => stalled(request.signal);
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    let settled = false;
-    const request = outcome(collect(first(handles()), ASK)).finally(() => {
-      settled = true;
-    });
-    // 每次重发要等新的一轮停顿计时到点，推到落定为止
-    for (let i = 0; i < 20 && !settled; i++) await vi.advanceTimersByTimeAsync(IDLE_TIMEOUT_MAX_MS);
-
-    expect(String((await request).error)).toContain(`OpenAI 请求超时：${IDLE_TIMEOUT_MAX_MS / 1000} 秒内`);
   });
 
   it('应答是 2xx 却没有正文（如 204）：报回复没收完、可以重发，日志里记的也是这个原因', async () => {

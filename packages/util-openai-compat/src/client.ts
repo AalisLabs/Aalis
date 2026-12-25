@@ -9,7 +9,6 @@ import {
   firstChoice,
   hasResponseError,
   hasText,
-  IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
   imageCount,
   incompleteStream,
@@ -269,15 +268,6 @@ export class CompatClient {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
   }
 
-  /**
-   * 读改了当场生效的几项。timeout 换成毫秒交回（配置里是秒）：0 或负数不限，超过定时器上限按上限计，报错里的秒数是生效的值
-   * （见 idleTimeout）
-   */
-  private readLive() {
-    const { timeout, temperature } = this.config.live();
-    return { timeout: Math.min(timeout * 1000, IDLE_TIMEOUT_MAX_MS), temperature };
-  }
-
   /** 请求头：没有 apiKey 时不发 Authorization */
   private get headers(): Record<string, string> {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -331,7 +321,7 @@ export class CompatClient {
   /**
    * 对话请求没拿到完整应答（fetch 或读响应体时抛出）：原始错误连同原因记 warn，超时、连不上与读应答途中连接断开（底层报
    * terminated）各换成一句说明、报成可以重发的 TransientError，其它错误原样返回。调用方经 request.signal 中止时原样返回、
-   * 不记日志，agent 按中止收尾；使用方停用或重载时中止的报中途停下，不记日志。timeout 是这次请求的停顿超时（毫秒）
+   * 不记日志，agent 按中止收尾；使用方停用或重载时中止的报中途停下，不记日志。timeout 是这次请求的停顿超时（秒）
    */
   private requestError(err: unknown, request: ChatModelRequest, startedAt: number, timeout: number): unknown {
     const { provider } = this.dialect;
@@ -339,7 +329,7 @@ export class CompatClient {
     if (this.activation.aborted) return new TextError(t('pluginStopped', { provider }));
     this.logger.warn(`${provider} 请求失败 (耗时 ${Date.now() - startedAt}ms): ${toSource(describeError(err))}`);
     const key = networkFailure(err);
-    if (key === 'requestTimeout') return new TransientError(t(key, { provider, seconds: timeout / 1000 }));
+    if (key === 'requestTimeout') return new TransientError(t(key, { provider, seconds: timeout }));
     if (key) return new TransientError(t(key, { provider }));
     return err;
   }
@@ -432,7 +422,7 @@ export class CompatClient {
   /** level 是这次的思考档位，不能调的模型没有，不写思考字段 */
   async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
     this.refuseIfClosed();
-    const { timeout, temperature } = this.readLive();
+    const { timeout, temperature } = this.config.live();
     const { body, messages, tools, original } = await this.buildRequestBody(model, request, level, temperature, false);
 
     this.logger.debug(
@@ -443,7 +433,7 @@ export class CompatClient {
     let response: Response;
     let text: string;
     try {
-      response = await this.post(body, idleTimeout(timeout, requestSignal(request, this.activation)).signal);
+      response = await this.post(body, idleTimeout(timeout * 1000, requestSignal(request, this.activation)).signal);
       text = await responseText(response, requestSignal(request, this.activation));
     } catch (err) {
       throw this.requestError(err, request, startedAt, timeout);
@@ -501,7 +491,7 @@ export class CompatClient {
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     this.refuseIfClosed();
-    const { timeout, temperature } = this.readLive();
+    const { timeout, temperature } = this.config.live();
     const { body, messages, original } = await this.buildRequestBody(model, request, level, temperature, true);
 
     this.logger.debug(
@@ -509,7 +499,7 @@ export class CompatClient {
     );
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(timeout, requestSignal(request, this.activation));
+    const timer = idleTimeout(timeout * 1000, requestSignal(request, this.activation));
     for await (const chunk of this.readStream(model, body, request, timeout, timer, level, original)) {
       timer.pause();
       yield chunk;
@@ -519,7 +509,7 @@ export class CompatClient {
   }
 
   /**
-   * 发出流式请求并逐段解析，timer 管这次请求的停顿超时 timeout（毫秒），level 是这次写进请求的思考档位，original 把应答里的函数名
+   * 发出流式请求并逐段解析，timer 管这次请求的停顿超时 timeout（秒），level 是这次写进请求的思考档位，original 把应答里的函数名
    * 换回原名
    */
   private async *readStream(

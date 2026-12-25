@@ -3,6 +3,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import {
   type ChatModelRequest,
   type ChatStreamChunk,
+  IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
   type LLMModel,
   type LLMUsageEvent,
@@ -20,6 +21,7 @@ import openai from '../../packages/plugin-llm-openai/src/index.js';
 import sessionManager from '../../packages/plugin-session-manager/src/index.js';
 import { provideEvents, use } from '../fixtures/hubs.js';
 import { setupSummary } from '../fixtures/memory-summary.js';
+import { fakeAbortTimeouts } from '../helpers/abort-timeouts.js';
 import { deferred } from '../helpers/deferred.js';
 import { holdStep } from '../helpers/hold-step.js';
 import { skipRetryWaits } from '../helpers/retries.js';
@@ -31,6 +33,11 @@ afterEach(async () => {
   vi.useRealTimers();
   for (const app of apps.splice(0)) await app.stop();
 });
+/** 按停顿计的时限也由假时钟推 */
+const fakeClock = () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  fakeAbortTimeouts();
+};
 const ask: ChatModelRequest = { messages: [{ role: 'user', content: '请回答' }] };
 const lookupTools = (): ChatModelRequest['tools'] => [
   {
@@ -294,7 +301,7 @@ it('Ollama 不读取的失败应答应取消', async () => {
   expect(closed).toBe(true);
 });
 it.each(['暂停中', '暂停前'])('%s重置时限，恢复后仍有完整时限', when => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  fakeClock();
   const timer = idleTimeout(1000);
   vi.advanceTimersByTime(800);
   if (when === '暂停前') timer.touch();
@@ -308,7 +315,7 @@ it.each(['暂停中', '暂停前'])('%s重置时限，恢复后仍有完整时�
   expect(timer.signal.aborted).toBe(true);
 });
 it('不限时时重置计时也不会中止请求', () => {
-  vi.useFakeTimers();
+  fakeClock();
   const timer = idleTimeout(0);
   timer.touch();
   timer.pause();
@@ -316,20 +323,61 @@ it('不限时时重置计时也不会中止请求', () => {
   vi.advanceTimersByTime(1);
   expect(timer.signal.aborted).toBe(false);
 });
-it('暂停时剩余时间为零，恢复后仍会按时中止', () => {
+it('时限已过、还没来得及中止就暂停：暂停期间不中止，恢复后马上中止', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  fakeAbortTimeouts();
   const now = vi.spyOn(performance, 'now').mockReturnValue(0);
   const timer = idleTimeout(1000);
-  now.mockReturnValue(1000);
+  now.mockReturnValue(1500.5);
   timer.pause();
-  vi.advanceTimersByTime(1);
+  vi.advanceTimersByTime(1000);
   expect(timer.signal.aborted).toBe(false);
   timer.resume();
   vi.advanceTimersByTime(1);
   expect(timer.signal.aborted).toBe(true);
 });
+it('没暂停时调 resume 不算重新计时', () => {
+  fakeClock();
+  const timer = idleTimeout(1000);
+  vi.advanceTimersByTime(800);
+  timer.resume();
+  vi.advanceTimersByTime(200);
+  expect(timer.signal.aborted).toBe(true);
+});
+it('还剩不满一毫秒也不提前中止', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  fakeAbortTimeouts();
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const timer = idleTimeout(1000);
+  now.mockReturnValue(999.5);
+  vi.advanceTimersByTime(1000);
+  expect(timer.signal.aborted).toBe(false);
+  now.mockReturnValue(1000.5);
+  vi.advanceTimersByTime(1);
+  expect(timer.signal.aborted).toBe(true);
+});
+it('时限取上限时，加减的舍入不把计时推过定时器能计的上限', () => {
+  const armed = vi.spyOn(AbortSignal, 'timeout');
+  // 1000.3 加上上限再减掉它，比上限多出一点
+  vi.spyOn(performance, 'now').mockReturnValue(1000.3);
+  idleTimeout(IDLE_TIMEOUT_MAX_MS);
+  expect(armed.mock.calls).toEqual([[IDLE_TIMEOUT_MAX_MS]]);
+});
+it.each([
+  IDLE_TIMEOUT_MAX_MS + 1,
+  3 * IDLE_TIMEOUT_MAX_MS + 7,
+])('时限 %i 毫秒，超过定时器能计的上限：满了才中止', ms => {
+  fakeClock();
+  const { signal } = idleTimeout(ms);
+  for (let left = ms - 1; left > 0; left -= IDLE_TIMEOUT_MAX_MS) {
+    vi.advanceTimersByTime(Math.min(left, IDLE_TIMEOUT_MAX_MS));
+  }
+  expect(signal.aborted).toBe(false);
+  vi.advanceTimersByTime(1);
+  expect(signal.aborted).toBe(true);
+});
 it('暂停恢复后 touch 必须重置为完整时限', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  fakeClock();
   const timer = idleTimeout(1000);
   vi.advanceTimersByTime(800);
   timer.pause();
@@ -338,6 +386,19 @@ it('暂停恢复后 touch 必须重置为完整时限', () => {
   timer.touch();
   vi.advanceTimersByTime(300);
   expect(timer.signal.aborted).toBe(false);
+});
+it('重新计时多少次都只挂着一个计时，它不拖住进程退出', () => {
+  const armed = vi.spyOn(AbortSignal, 'timeout');
+  const holding = () => process.getActiveResourcesInfo().filter(kind => kind === 'Timeout').length;
+  const before = holding();
+  const timer = idleTimeout(60_000);
+  for (let i = 0; i < 1000; i++) {
+    timer.touch();
+    timer.pause();
+    timer.resume();
+  }
+  expect(armed).toHaveBeenCalledTimes(1);
+  expect(holding()).toBe(before);
 });
 it('Anthropic 收到 message_stop 后不再拼下一条消息', async () => {
   const { model } = await setup(anthropic, () =>
@@ -732,7 +793,7 @@ it('逐行读取跨块的回车换行，首块通知只交一次，结束后释�
   expect(body.locked).toBe(false);
 });
 it('兼容整段调用在时限到达时中止传给网络服务的请求', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  fakeClock();
   const { model } = await setup(
     openai,
     signal => {
@@ -748,10 +809,15 @@ it('兼容整段调用在时限到达时中止传给网络服务的请求', asyn
   );
   await model.chat(ask);
 });
-it('兼容流在思考增量到达后重新计算停顿时限', async () => {
-  const frames = [frame({ reasoning: '想' }), frame({ content: '答' }) + end];
+it.each([
+  ['兼容思考', openai, frame({ reasoning: '想' }), end],
+  ['兼容正文', openai, frame({ content: '答' }), end],
+  ['兼容工具', openai, frame({ tool_calls: [call('a', 0, 'lookup', '{}')] }), end],
+  ['原生正文', ollama, nd({ message: { content: '答' }, done: false }), nd({ done: true })],
+] as const)('%s到达时重置停顿时限', async (_, plugin, first, last) => {
+  const rest = [first, last];
   const { model } = await setup(
-    openai,
+    plugin,
     () =>
       new Response(
         new ReadableStream(
@@ -759,43 +825,21 @@ it('兼容流在思考增量到达后重新计算停顿时限', async () => {
             pull(controller) {
               // 两段各等待 70 秒，合计超过默认的 120 秒。
               vi.advanceTimersByTime(70000);
-              controller.enqueue(new TextEncoder().encode(frames.shift()));
-              if (!frames.length) controller.close();
+              controller.enqueue(new TextEncoder().encode(rest.shift()));
+              if (!rest.length) controller.close();
             },
           },
           { highWaterMark: 0 },
         ),
       ),
   );
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-  const parts = await chunks(model);
-  expect(parts.map(c => c.reasoningDelta).join('')).toBe('想');
-  expect(parts.map(c => c.contentDelta).join('')).toBe('答');
+  fakeClock();
+  expect((await chunks(model)).at(-1)?.done).toBe(true);
 });
 it('兼容端点结束时把未成标签的正文交给调用方', async () => {
   const { model } = await setup(openai, () => sse(frame({ content: '<thi' }) + end));
   expect((await chunks(model)).map(c => c.contentDelta)).toEqual(['<thi', undefined]);
 });
-for (const [name, plugin, wire] of [
-  ['兼容正文', openai, frame({ content: '答' }) + end],
-  ['兼容工具', openai, frame({ tool_calls: [call('a', 0, 'lookup', '{}')] }) + end],
-  ['原生正文', ollama, nd({ message: { content: '答' }, done: true })],
-] as const) {
-  it(`${name}到达时重置停顿时限`, async () => {
-    const { model } = await setup(plugin, () => sse(wire));
-    vi.useFakeTimers();
-    const timer = vi.spyOn(globalThis, 'setTimeout');
-    const iter = model.chatStream!(ask)[Symbol.asyncIterator]();
-    try {
-      expect((await iter.next()).done).toBe(false);
-      const waits = timer.mock.calls.filter(([callback]) => callback.name === 'abort');
-      expect(waits).toHaveLength(2);
-    } finally {
-      await iter.return?.();
-    }
-  });
-}
-
 const withAudio = { messages: [{ role: 'user', content: '问题', audios: ['data:audio/wav;base64,YQ=='] }] };
 it('Anthropic 破损事件的原文不能作为错误信息返回', async () => {
   const { model } = await setup(anthropic, () => sse(`${begin}event: content_block_start\ndata: RAW-BODY\n\n`));
@@ -814,7 +858,7 @@ it.each([
   [openai, { tool_calls: [{ function: { arguments: '' } }] }],
 ] as const)('没有新增内容的帧不能延长停顿时限 %#', async (plugin, empty) => {
   const piece = plugin === ollama ? (message: unknown) => nd({ message, done: false }) : frame;
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  fakeClock();
   const encoder = new TextEncoder();
   const { model } = await setup(
     plugin,

@@ -46,6 +46,16 @@ describe('fetchImageAsDataUrl', () => {
     );
   });
 
+  it('任意长度、任意字节都写成标准的 base64，末尾不满三个字节的补等号', async () => {
+    const all = Uint8Array.from({ length: 256 + 2 }, (_, i) => i * 7);
+    for (const length of [1, 2, 3, 4, 5, 256, 257, 258]) {
+      const { fetchUntrusted } = answer(new Response(all.slice(0, length)));
+      expect(await fetchImageAsDataUrl(fetchUntrusted, IMAGE_URL, new AbortController().signal)).toBe(
+        `data:image/png;base64,${Buffer.from(all.slice(0, length)).toString('base64')}`,
+      );
+    }
+  });
+
   it('取的请求接这次请求的信号：它中止时取图随之中止', async () => {
     const { fetchUntrusted, calls } = answer(new Response('x'));
     const caller = new AbortController();

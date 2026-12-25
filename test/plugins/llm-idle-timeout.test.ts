@@ -501,6 +501,7 @@ describe('timeout 为 0：不限', () => {
   it.each(wires)('$name / 不设停顿计时', async wire => {
     const { handle } = await start(wire, 0);
     const armed = vi.spyOn(globalThis, 'setTimeout');
+    const idle = vi.spyOn(AbortSignal, 'timeout');
 
     vi.stubGlobal('fetch', async () => new Response(wire.text('好', 0) + wire.end));
     await read(streamOf(handle, ASK));
@@ -513,6 +514,7 @@ describe('timeout 为 0：不限', () => {
       armed.mock.calls.map(([, delay]) => delay),
       '只该有停顿计时之外的定时器',
     ).toEqual(wire.timers);
+    expect(idle).not.toHaveBeenCalled();
   });
 });
 

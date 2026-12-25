@@ -167,7 +167,7 @@ describe.each(CASES)('$name', c => {
     expect(temperatures(w.sent)).toEqual(expected(0.1, 0.9, 0.9, 0.9, 0.9));
   });
 
-  it('超时之后等着重发时改的：重发的那一次按新值，超过定时器上限的按上限计', async () => {
+  it('超时之后等着重发时改的：重发的那一次按新值', async () => {
     const w = await start(c, { timeout: 0.05, temperature: 0.1 });
     // 换成毫秒超过定时器上限：照原数交给定时器的话 1 毫秒就到时
     w.onRetry(() => w.set({ timeout: 3_000_000, temperature: 0.9 }));

@@ -11,7 +11,6 @@ import {
   firstChoice,
   hasResponseError,
   hasText,
-  IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
   imageCount,
   incompleteStream,
@@ -266,7 +265,7 @@ class OllamaClient {
   private async postAndRead(path: string, body: object, request: ChatModelRequest, timeout: number) {
     const startedAt = Date.now();
     try {
-      const { signal } = idleTimeout(timeout, requestSignal(request, this.activation));
+      const { signal } = idleTimeout(timeout * 1000, requestSignal(request, this.activation));
       const response = await this.post(path, body, signal);
       const text = await responseText(response, requestSignal(request, this.activation));
       return { response, text, startedAt };
@@ -297,12 +296,6 @@ class OllamaClient {
     this.contextLength = config.contextLength;
     this.keepAlive = config.keepAlive;
     this.logger = logger;
-  }
-
-  /** timeout 换成毫秒交回（schema 里是秒）：0 或负数不限，超过定时器上限按上限计，报错里的秒数是生效的值（见 idleTimeout） */
-  private readLive(): OllamaLive {
-    const { timeout, temperature } = this.live();
-    return { timeout: Math.min(timeout * 1000, IDLE_TIMEOUT_MAX_MS), temperature };
   }
 
   /**
@@ -345,14 +338,14 @@ class OllamaClient {
   /**
    * 对话请求没拿到完整应答（fetch 或读响应体时抛出）：原始错误连同原因记 warn，超时、连不上与读应答途中连接断开（底层报
    * terminated）各换成一句说明、报成可以重发的 TransientError，其它错误原样返回。调用方经 request.signal 中止时原样返回、
-   * 不记日志，agent 按中止收尾；本插件停用或重载时中止的报中途停下，不记日志。timeout 是这次请求的停顿超时（毫秒）
+   * 不记日志，agent 按中止收尾；本插件停用或重载时中止的报中途停下，不记日志。timeout 是这次请求的停顿超时（秒）
    */
   private requestError(err: unknown, request: ChatModelRequest, startedAt: number, timeout: number): unknown {
     if (request.signal?.aborted) return err;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
     this.logger.warn(`Ollama 请求失败 (耗时 ${Date.now() - startedAt}ms): ${toSource(describeError(err))}`);
     const key = networkFailure(err);
-    if (key === 'requestTimeout') return new TransientError(t(key, { seconds: timeout / 1000 }));
+    if (key === 'requestTimeout') return new TransientError(t(key, { seconds: timeout }));
     if (key) return new TransientError(t(key));
     return err;
   }
@@ -446,7 +439,7 @@ class OllamaClient {
 
   async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
     this.refuseIfClosed();
-    const live = this.readLive();
+    const live = this.live();
     // 包含音频输入 → 改走 OpenAI 兼容的 /v1/chat/completions（/api/chat 不支持 audios）
     if (hasAudio(request)) {
       return this.chatOpenAIWithAudio(model, request, level, live);
@@ -484,7 +477,7 @@ class OllamaClient {
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     this.refuseIfClosed();
-    const live = this.readLive();
+    const live = this.live();
     // 包含音频输入 → 回退为非流式（OpenAI compat 路径不支持 SSE 交互）后以单 chunk 交付。
     if (hasAudio(request)) {
       const r = await this.chatOpenAIWithAudio(model, request, level, live);
@@ -503,7 +496,7 @@ class OllamaClient {
     this.logger.debug(`流式请求 Ollama${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息`);
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(live.timeout, requestSignal(request, this.activation));
+    const timer = idleTimeout(live.timeout * 1000, requestSignal(request, this.activation));
     for await (const chunk of this.readStream(model, body, request, live.timeout, timer, level)) {
       timer.pause();
       yield chunk;
@@ -512,7 +505,7 @@ class OllamaClient {
     }
   }
 
-  /** 发出流式请求并逐段解析，timer 管这次请求的停顿超时 timeout（毫秒），level 是这次写进请求的思考档位 */
+  /** 发出流式请求并逐段解析，timer 管这次请求的停顿超时 timeout（秒），level 是这次写进请求的思考档位 */
   private async *readStream(
     model: string,
     body: Record<string, unknown>,

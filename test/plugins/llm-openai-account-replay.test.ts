@@ -39,7 +39,7 @@ it.each([
     } as never,
     silentLogger(),
     signal,
-    () => 60_000,
+    () => ({ timeout: 60 }),
   );
   const ask: ChatModelRequest = { messages: [{ role: 'user', content: '记下来' }] };
 

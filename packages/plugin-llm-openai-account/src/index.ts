@@ -4,7 +4,6 @@ import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { i18n, localizeFor } from '@aalis/api-i18n';
 import {
   describeError,
-  IDLE_TIMEOUT_MAX_MS,
   LLMCapabilities,
   type LLMCapability,
   type LLMModel,
@@ -123,7 +122,6 @@ export default definePlugin({
 });
 
 async function apply(caps: Caps): Promise<void> {
-  const live = liveConfig(configSchema, caps);
   const log = caps.logger.use;
   const { signal, id: instance } = caps.lifecycle.use;
   let page: PageHandle | undefined;
@@ -146,10 +144,7 @@ async function apply(caps: Caps): Promise<void> {
   caps.lifecycle.use.onDispose(() => account.close());
   await account.load();
 
-  // schema 中 timeout 单位为「秒」；0 或负数不限，超过定时器上限按上限计（见 idleTimeout）
-  const client = new ResponsesClient(account, caps.network.use, log, signal, () =>
-    Math.min(live().timeout * 1000, IDLE_TIMEOUT_MAX_MS),
-  );
+  const client = new ResponsesClient(account, caps.network.use, log, signal, liveConfig(configSchema, caps));
   /** 登记着的条目：模型 id → 句柄与撤回 */
   const registered = new Map<string, { handle: ModelHandle; withdraw: () => void }>();
 

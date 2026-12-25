@@ -22,7 +22,6 @@ const MISNAMED = ['util-chromium', 'util-content-dirs', 'util-net-address'];
 /** 还没去掉的 Node 用法：包 → 名字 → 处数，只减不增。只出现在声明文件里的，名字前面写声明文件名 */
 const DEBTS: Record<string, Record<string, number>> = {
   'api-checkpoint': { Buffer: 1 },
-  'api-llm': { 'Buffer.toString': 1, 'NodeJS.Timeout.unref': 3 },
   'api-network': {
     '"http".Agent': 2,
     '"http".IncomingMessage': 3,
@@ -61,6 +60,7 @@ const WEB_GLOBALS = [
   'RequestInit',
   'Response',
   'TextDecoder',
+  'TextEncoder',
   'URL',
   'clearTimeout',
   'crypto',
