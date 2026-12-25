@@ -10,6 +10,7 @@ import { fingerprint, isTextError, resolveText } from '../../packages/schema-i18
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerAgentStack } from '../fixtures/agent-stack.js';
+import { type Block, frame, replyEvents, sseResponse } from '../fixtures/anthropic-stream.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -35,99 +36,6 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
   vi.unstubAllGlobals();
 });
-
-/** 一个流式事件写成 SSE：事件名与 data 里的 type 相同 */
-const frame = (event: Record<string, unknown>) => `event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`;
-const sseResponse = (events: Array<Record<string, unknown>>) =>
-  new Response(events.map(frame).join(''), { headers: { 'content-type': 'text/event-stream' } });
-
-type Block =
-  | { type: 'text'; text: string[] }
-  | { type: 'thinking'; thinking: string[]; signature: string }
-  | { type: 'redacted_thinking'; data: string }
-  | { type: 'tool_use'; id: string; name: string; json: string[] }
-  | { type: 'fallback'; from: string; to: string };
-
-/** 一次回复的全部事件：message_start、各块的开始、增量与结束、message_delta、message_stop */
-function replyEvents(
-  blocks: Block[],
-  end: { stop_reason: string; stop_details?: unknown } = { stop_reason: 'end_turn' },
-  usage: { input?: number; write?: number; read?: number; output?: number; thinking?: number } = {},
-): Array<Record<string, unknown>> {
-  const events: Array<Record<string, unknown>> = [
-    {
-      type: 'message_start',
-      message: {
-        id: 'msg_1',
-        type: 'message',
-        role: 'assistant',
-        model: 'm',
-        content: [],
-        stop_reason: null,
-        usage: {
-          input_tokens: usage.input ?? 3,
-          cache_creation_input_tokens: usage.write ?? 0,
-          cache_read_input_tokens: usage.read ?? 0,
-          output_tokens: 1,
-        },
-      },
-    },
-  ];
-  for (const [index, block] of blocks.entries()) {
-    const delta = (d: Record<string, unknown>) => events.push({ type: 'content_block_delta', index, delta: d });
-    switch (block.type) {
-      case 'text':
-        events.push({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } });
-        for (const text of block.text) delta({ type: 'text_delta', text });
-        break;
-      case 'thinking':
-        events.push({
-          type: 'content_block_start',
-          index,
-          content_block: { type: 'thinking', thinking: '', signature: '' },
-        });
-        for (const thinking of block.thinking) delta({ type: 'thinking_delta', thinking });
-        delta({ type: 'signature_delta', signature: block.signature });
-        break;
-      case 'redacted_thinking':
-        events.push({ type: 'content_block_start', index, content_block: block });
-        break;
-      case 'tool_use':
-        events.push({
-          type: 'content_block_start',
-          index,
-          content_block: { type: 'tool_use', id: block.id, name: block.name, input: {} },
-        });
-        for (const partial_json of block.json) delta({ type: 'input_json_delta', partial_json });
-        break;
-      case 'fallback':
-        events.push({
-          type: 'content_block_start',
-          index,
-          content_block: {
-            type: 'fallback',
-            from: { model: block.from },
-            to: { model: block.to },
-            trigger: { type: 'refusal', category: 'cyber' },
-          },
-        });
-        break;
-    }
-    events.push({ type: 'content_block_stop', index });
-  }
-  events.push(
-    {
-      type: 'message_delta',
-      delta: { stop_reason: end.stop_reason, stop_details: end.stop_details ?? null },
-      usage: {
-        output_tokens: usage.output ?? 2,
-        ...(usage.thinking !== undefined && { output_tokens_details: { thinking_tokens: usage.thinking } }),
-      },
-    },
-    { type: 'message_stop' },
-  );
-  return events;
-}
 
 /** 有 Vision 与 Thinking、上下文一百万、输出上限十二万八、有备用模型的模型信息 */
 const FULL_MODEL = {
@@ -414,14 +322,6 @@ describe('请求体', () => {
         { type: 'fallback', from: { model: 'm' }, to: { model: 'm2' } },
       ],
     ],
-    [
-      '只有思考的回复，不设',
-      [
-        { role: 'user', content: '在吗' },
-        { role: 'assistant', content: '', replay: replayOf(THINKING) },
-      ],
-      [THINKING],
-    ],
   ])('缓存断点设在最后一条的最后一个能设的块上，不发顶层的：%s', async (_what, messages, last) => {
     const { sent } = stubFetch();
     const { handle } = await start();
@@ -436,6 +336,23 @@ describe('请求体', () => {
     expect(JSON.stringify(body.messages.slice(0, -1))).not.toContain('cache_control');
     // 带回的块是历史里存着的：写进去的话，断点会一次次攒到超过服务端收的 4 个
     expect(messages).toEqual(before);
+  });
+
+  it('最后一条只有思考：缓存断点设在它前面的一块上', async () => {
+    const { sent } = stubFetch();
+    const { handle } = await start();
+
+    await collect(handle, {
+      messages: [
+        { role: 'user', content: '在吗' },
+        { role: 'assistant', content: '', replay: replayOf(THINKING) },
+      ],
+    });
+
+    expect(sent[0].body?.messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: '在吗', ...CACHED }] },
+      { role: 'assistant', content: [THINKING] },
+    ]);
   });
 
   it('第一条不是 user 时（历史从 assistant 开始）前面补一条说明更早的对话不在上下文里', async () => {

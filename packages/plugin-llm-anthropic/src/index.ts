@@ -46,6 +46,7 @@ import {
   originalFunctionNames,
   prepareLLMMessages,
   type ToolCall,
+  WellKnownMetadataKeys,
   wireFunctionName,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
@@ -267,6 +268,27 @@ function renameToolIds(messages: Message[]): Message[] {
     ...(m.toolCalls && { toolCalls: m.toolCalls.map(call => ({ ...call, id: idOf(call.id) })) }),
     ...(m.toolCallId !== undefined && { toolCallId: idOf(m.toolCallId) }),
   }));
+}
+
+/**
+ * 设缓存断点的几处，各写成「前几条消息」，断点设在它们最后一个收断点的块上。服务端只在断点处写缓存，之后的请求从它的每处断点往回看 20 块
+ * （连它自己）找先前写下的，所以断点设在之后的请求照样有的那一段的末尾。一次请求至多 4 处，这里依次是：
+ * - 开头那几条 system（人设、知识）。agent 拼的都带 metadata.injector，历史里的不带：历史开头的平台通知不算在内
+ * - 她最近一轮的第一条之前。一轮的第一次请求里它在上一轮的输入那里，上一轮写在自己历史末尾的缓存在它往回几块：上一轮调了很多次
+ *   工具，或之后别人又说了很多句时，从历史末尾往回看不到那里。没写明回合的（不是 agent 拼的请求）没有这一处，同第一处
+ * - 历史末尾：开头之后第一条带 metadata.injector 的之前。每轮的材料都变，从它起下一轮都对不上；工具循环里这一处不动。没有材料的
+ *   没有这一处，同第一处
+ * - 最后一条：随对话往后挪，工具循环里下一次请求读得到上一次的全部
+ */
+function cacheEnds(messages: readonly Message[]): number[] {
+  const injected = (m: Message) => m.metadata?.injector !== undefined;
+  const turnId = (m?: Message) => m?.metadata?.[WellKnownMetadataKeys.TurnId];
+  let head = 0;
+  while (messages[head]?.role === 'system' && injected(messages[head]) === injected(messages[0])) head++;
+  const latest = turnId(messages.findLast(m => m.role === 'assistant'));
+  const asked = latest === undefined ? head : messages.findIndex(m => m.role === 'assistant' && turnId(m) === latest);
+  const material = messages.findIndex((m, i) => i >= head && injected(m));
+  return [head, asked, Math.max(head, material), messages.length];
 }
 
 // ===== 模型能力 =====
@@ -712,10 +734,9 @@ class AnthropicClient {
   }
 
   /**
-   * 消息写成 Messages API 的 system 与 messages。开头连续的 system 进顶层 system，最后一块设缓存断点：每轮插在历史之后的内容
-   * 会变，跨轮能命中的只有这一段。之后的各条见 turnOf；相邻同角色的并成一条（并行的工具结果因此在同一条 user 里、排在载体文字与图
-   * 之前）；第一条不是 user 时前面补一条。最后一条里最后一个收断点的块也设一个，它随对话往后挪，工具循环里下一次请求读得到上一次的。
-   * 断点都写在块上：顶层的 cache_control（自动缓存）Amazon Bedrock 不收，回 400
+   * 消息写成 Messages API 的 system 与 messages。开头连续的 system 进顶层 system；之后的各条见 turnOf；相邻同角色的并成一条（并行的
+   * 工具结果因此在同一条 user 里、排在载体文字与图之前）；第一条不是 user 时前面补一条。缓存断点设在哪几处见 cacheEnds，都写在块上：
+   * 顶层的 cache_control（自动缓存）Amazon Bedrock 不收，回 400
    */
   private async conversation(
     request: ChatModelRequest,
@@ -724,32 +745,33 @@ class AnthropicClient {
     const prepared = prepareLLMMessages(renameToolIds(request.messages));
     let head = 0;
     while (head < prepared.length && prepared[head].role === 'system') head++;
-    const system = prepared.slice(0, head).flatMap(m => textBlocks(m.content));
-    if (system.length > 0) system[system.length - 1].cache_control = { type: 'ephemeral' };
+    const system = prepared.slice(0, head).map(m => textBlocks(m.content));
     const turns = await Promise.all(prepared.slice(head).map(m => this.turnOf(m, request)));
     if (request.requireImages && !turns.some(([, blocks]) => blocks.some(b => b.type === 'image')))
       throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
+    const written: BetaContentBlockParam[][] = [...system, ...turns.map(([, blocks]) => blocks)];
+    for (const end of cacheEnds(prepared)) {
+      const blocks = written.slice(0, end).findLast(each => each.some(isCacheable));
+      const block = blocks?.findLast(isCacheable);
+      // 带回的块是调用方的 replay，换成拷贝再写
+      if (blocks && block) blocks[blocks.lastIndexOf(block)] = { ...block, cache_control: { type: 'ephemeral' } };
+    }
     const messages: Array<{ role: 'user' | 'assistant'; content: BetaContentBlockParam[] }> = [];
     for (const [role, content] of turns) {
       if (content.length === 0) continue;
       const last = messages.at(-1);
-      // 首块也复制，追加时不改调用方的 replay。
       if (last?.role === role) {
         for (const block of content) last.content.push(block);
-      } else messages.push({ role, content: [...content] });
+      } else messages.push({ role, content });
     }
     if (messages[0]?.role !== 'user') messages.unshift({ role: 'user', content: textBlocks(EARLIER_CONTEXT) });
-    const { content } = messages.at(-1)!;
-    const last = content.findLast(isCacheable);
-    // 带回的块是调用方的 replay，换成拷贝再写
-    if (last) content[content.lastIndexOf(last)] = { ...last, cache_control: { type: 'ephemeral' } };
-    return { system, messages };
+    return { system: system.flat(), messages };
   }
 
   /**
-   * 一条消息（prepareLLMMessages 之后只有四种角色）写成的角色与内容块：assistant 带本插件的 replay 时原样发它的块，否则写正文
-   * 与工具调用（不带思考）；tool 写成 tool_result；user 写正文与图；system（历史之后的易变块、本轮材料、指令块）写成 user 的
-   * 系统提示，Messages API 的 system 只在顶层
+   * 一条消息（prepareLLMMessages 之后只有四种角色）写成的角色与内容块，每次给新的数组：assistant 带本插件的 replay 时原样发它的块，否则
+   * 写正文与工具调用（不带思考）；tool 写成 tool_result；user 写正文与图；system（历史之后的易变块、本轮材料、指令块）写成 user 的
+   * 系统提示：Messages API 对话中间的 system 只有一部分模型收，还只能紧跟在 user 之后、assistant 之前
    */
   private async turnOf(
     m: Message,
@@ -760,7 +782,7 @@ class AnthropicClient {
         return [
           'assistant',
           m.replay?.format === REPLAY_FORMAT
-            ? (m.replay.data as ReplayBlock[])
+            ? [...(m.replay.data as ReplayBlock[])]
             : [...textBlocks(m.content), ...(m.toolCalls ?? []).map(toolUseOf)],
         ];
       case 'tool':

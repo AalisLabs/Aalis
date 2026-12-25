@@ -343,7 +343,9 @@ await handle?.chat({ messages });   // 条目已固定是哪个 model
 
 给贡献者作者的判定方法：问自己「相邻两轮，这个 build 的返回值逐字节相同吗」。答案是否定的就用 `turn-context`。完整锚位语义见 `@aalis/api-agent` 的 `PromptAnchor` 契约注释；同槽内多块按全局键码元序排布，顺序确定但无语义，互相不得有先后依赖。
 
-注意布局图描述的是**数组位置**，不保证等于 provider 的渲染位置。`@aalis/plugin-llm-anthropic` 面对的 Messages API 只在顶层收 system：开头连续的 system 进顶层并设缓存断点，之后的 system 一律写成 user 消息里的一段 `[系统提示]`（本轮指令块也是）。DeepSeek 按数组位置渲染历史之后的 system 消息，原样发送。编写新的 provider 插件时，需按目标 API 的渲染语义自行判断是否需要同类归一化：服务端若把后面的 system 挪到历史之前，锚位布局的缓存收益就落不了地。
+有的 API 不自动复用相同的开头，要请求自己标出缓存写到哪里。agent 拼进请求的 system 块都带 `metadata.injector`，会话历史里的各条不带，provider 插件按它认出历史到哪里为止、不看次序（`@aalis/plugin-llm-anthropic` 的[提示缓存](../plugins/plugin-llm-anthropic.md#特性)）。
+
+注意布局图描述的是**数组位置**，不保证等于 provider 的渲染位置。`@aalis/plugin-llm-anthropic` 面对的 Messages API 对话中间的 system 只有一部分模型收：开头连续的 system 进顶层，之后的 system 一律写成 user 消息里的一段 `[系统提示]`（本轮指令块也是）。DeepSeek 按数组位置渲染历史之后的 system 消息，原样发送。编写新的 provider 插件时，需按目标 API 的渲染语义自行判断是否需要同类归一化：服务端若把后面的 system 挪到历史之前，锚位布局的缓存收益就落不了地。
 
 ## 10. 边界与注意事项
 
