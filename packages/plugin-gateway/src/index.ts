@@ -216,10 +216,15 @@ function runGateway({
   /** 此刻的 agent 实例：据它认出换过没有（业务句柄换了人也还是同一个） */
   const holder = () => services.use.get(agentService);
 
-  /** 这条交出去会不会越过同会话里更早的一句：交出去过、却不在此刻的 agent 手里（还在停下的那个手里，或交了回来、等着再交） */
+  /**
+   * 这条交出去会不会越过同会话里更早的一句：交出去过、却不在此刻的 agent 手里（还在停下的那个手里，或交了回来、等着再交），或叫停了、
+   * 还没进 agent 的通道（没有 handedOver）、要由这里记进历史的
+   */
   const overtakes = (message: IncomingMessage) =>
     [...inflight].some(
-      ({ message: earlier, agent: given }) => precedes(earlier, message) && given !== undefined && given !== holder(),
+      ({ message: earlier, agent: given, talk, stoppedAt }) =>
+        precedes(earlier, message) &&
+        ((given !== undefined && given !== holder()) || (talk && stoppedAt !== undefined && !earlier.handedOver)),
     );
 
   /** 留着的注入里能交的，按到达的先后交出：网关与 agent 都在，它的会话没有正在清消息历史，也不越过更早的话（见 {@link overtakes}） */
@@ -346,18 +351,18 @@ function runGateway({
   }
 
   /**
-   * 不交给她的一句记进历史，不带回合：挡下时登记了 keep 的（契约见 api-gateway），与叫停时放掉的。正在清消息历史的等清完，清成了的（不在
-   * inflight 里了）不记；存档在重载的等它回来，会话管理也是：写在两次清空之间靠它，正写着时开始的清空等写完再清。叫停时放掉的等同会话里
-   * 更早的话先落定：它可能还在 agent 手里收尾，记在这一条后面就颠倒了。几样等的合起来不过 {@link AWAIT_MS}，从叫停时、调用时算。都落定了
-   * 还没有会话管理的当场写。写不进的告警，不抛
+   * 不交给她的一句记进历史，不带回合：判下来不回的（契约见 api-gateway 的 keep），与叫停时放掉的。正在清消息历史的等清完，清成了的（不在
+   * inflight 里了）不记；存档也在重载的等它回来。叫停时放掉的等同会话里更早的话先落定：它可能还在 agent 手里收尾，记在这一条后面就颠倒了。
+   * 几样等的合起来不过 {@link AWAIT_MS}，从叫停时、调用时算。写在两次清空之间：正写着时开始的清空等它写完再清。写不进的告警，不抛
    */
   async function stow(mine: Inflight, superseded: () => boolean): Promise<void> {
     const { message, stoppedAt } = mine;
     const { sessionId } = message;
     const since = stoppedAt ?? performance.now();
+    const first = () => ![...inflight].some(({ talk, message: earlier }) => talk && precedes(earlier, message));
     try {
-      const ready = () => messageArchive.present && sessionManager.present;
-      for (let late = false; ; late = !(await awaitService(since, ready))) {
+      if (stoppedAt !== undefined) await awaitService(since, first, always);
+      for (;;) {
         for (let clear = clearOf(sessionId); clear; clear = clearOf(sessionId)) await clear.done;
         if (!inflight.has(mine) || superseded()) return;
         if (ready() || (late && messageArchive.present)) break;

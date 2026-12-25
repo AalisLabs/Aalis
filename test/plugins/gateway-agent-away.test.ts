@@ -508,6 +508,28 @@ describe('认不出的指令：宿主还没落定时等着，每动一下再问'
     await said[1];
   });
 
+  it('前面排队的指令还在等，这时叫停过：照样不等它', async () => {
+    const s = await typing();
+    await busyHost(s);
+    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
+      if (data.message.content !== '<排队的指令>') return next();
+      await data.preceding();
+    });
+    const turn = deferred();
+    const down = s.host.provide.use(agent, { idle: () => turn.promise } as never);
+    const queued = s.say('<排队的指令>');
+    await tick();
+    s.host.gateway.use.abort(ROOM);
+    down();
+    const said = s.say('/停');
+    await tick();
+    s.agentUp();
+    await tick();
+    expect(s.calls).toEqual(['执行:/停']);
+    turn.resolve();
+    await Promise.all([queued, said]);
+  });
+
   it.each([
     ['要回', ['重载后的她:<甲>', '执行:/停']],
     ['不回', ['执行:/停']],
@@ -2236,16 +2258,19 @@ describe('叫停（abort）', () => {
     expect(s.calls).toEqual(['记:<话>', '记:<通知>']);
   });
 
-  it('在 agent 手里的由它自己了结；叫停之后它停下、交了回来的放掉', async () => {
+  it('在 agent 手里的由它自己了结；叫停之后它交了回来的放掉，记在更早的一句后面、之后到的前面', async () => {
     const s = await stopping();
     s.archiveUp();
     const turns = new Map(['<答完的>', '<交回的>'].map(content => [content, deferred<'returned' | undefined>()]));
-    s.agentUp('她', content => turns.get(content)!.promise);
+    s.agentUp('她', content => turns.get(content)?.promise ?? Promise.resolve(undefined));
     const said = ['<答完的>', '<交回的>'].map(content => s.say(content));
     await tick();
     s.stop();
-    turns.get('<答完的>')!.resolve(undefined);
+    said.push(s.say('<之后的>'));
     turns.get('<交回的>')!.resolve('returned');
+    await tick();
+    expect(s.calls).toEqual(['她:<答完的>', '她:<交回的>']);
+    turns.get('<答完的>')!.resolve(undefined);
     await Promise.all(said);
     expect(s.calls.slice(2)).toEqual(['记:<交回的>', '她:<之后的>']);
   });
@@ -2276,17 +2301,22 @@ describe('叫停（abort）', () => {
     const s = await stopping();
     s.archiveUp();
     const [running, judging] = [deferred(), deferred()];
-    s.registry.on('/慢指令', () => running.promise, { queued: true });
+    s.host.hooks.use.middleware('inbound:command', async (data, next) => {
+      if (data.message.content !== '/慢指令') return next();
+      await data.preceding();
+      await running.promise;
+    });
     s.host.hooks.use.middleware('inbound:trigger', async ({ keep }) => {
       await judging.promise;
-      keep();
+      await keep();
+      s.calls.push('判完');
     });
     const said = ['/慢指令', '<闲聊>'].map(content => s.say(content));
     await tick();
     s.stop();
     judging.resolve();
     await tick();
-    expect(s.calls).toEqual(['记:<闲聊>']);
+    expect(s.calls).toEqual(['记:<闲聊>', '判完']);
     running.resolve();
     await Promise.all(said);
   });

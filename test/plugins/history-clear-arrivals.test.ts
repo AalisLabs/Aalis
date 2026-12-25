@@ -463,6 +463,26 @@ describe('清全部时已经交给 agent 的', () => {
     expect(heard).toEqual(['<提醒>', '<后到的>', '<更后的>']);
   });
 
+  it('一轮还在逐条处理时 agent 随模型重载，后到的一句等着它，这时连排着的一起停：历史里照到达的先后', async () => {
+    const s = await setup();
+    const release = slowInput(s, '<带图的>');
+    void s.send(s.chat, '<带图的>');
+    await quiet();
+    const reloading = s.app.plugins.reload(s.model.providerId);
+    await quiet();
+    void s.send(s.chat, '<后到的>');
+    await quiet();
+    s.host.gateway.use.abort(s.chat);
+    await quiet();
+    release();
+    await reloading;
+    await quiet();
+    expect((await lines(s)).filter(line => line?.startsWith('[console]'))).toEqual([
+      '[console]: <带图的>',
+      '[console]: <后到的>',
+    ]);
+  });
+
   it.each([
     ['只停在跑的一轮', {}],
     ['指明的那一轮不在跑', { turnId: 'zz-none', queued: true }],
