@@ -705,6 +705,14 @@ describe('搜索', () => {
     );
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     expect(app.where()).toBe('/settings/p/zz-auth/auth');
+
+    // 鼠标移到哪一项就选哪一项
+    press({ key: 'k', code: 'KeyK', metaKey: true });
+    type('权限');
+    await vi.waitFor(() => expect(groups().map(([label]) => label)).toEqual(['页面', '插件']));
+    fireEvent.mouseMove(within(dialog()).getAllByRole('option')[1]);
+    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
+    expect(app.where()).toBe('/plugins/zz-auth');
   });
 
   it('空的输入只列会话；会话服务不在时照样找页面与插件，什么都没找到时写明', async () => {

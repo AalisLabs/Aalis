@@ -299,6 +299,15 @@ describe('先丢历史，头部的注入块不缩；头部大到剩下的不到�
     expect(tight.maxTokens).toBe(estimateMsgTokens(hint));
   });
 
+  it('实报是估算的一半：估算超过窗口、实际放得下的，照样加延续提示', async () => {
+    const s = await boot();
+    await s.seed(TEN.with(-1, { ...TEN.at(-1)!, metadata: { promptRatio: 0.5 } }));
+    await s.say(asciiBody(5000));
+    const [request] = s.model.requests;
+    expect(estimated(request)).toBeGreaterThan(4096);
+    expect(request.messages.at(-1)!.content).toMatch(/^\[系统提示\] 由于上下文长度限制/);
+  });
+
   it('用户引用延续提示时，大幅裁剪后仍要加一份系统提示', async () => {
     const s = await boot();
     await s.seed(TEN);
