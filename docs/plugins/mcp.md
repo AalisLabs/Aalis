@@ -4,8 +4,8 @@ Aalis 既可以**作为 MCP client** 接入外部生态的工具（GitHub / File
 
 两侧实现位于：
 
-- [packages/plugin-mcp-client](https://github.com/AalisLabs/Aalis/tree/main/packages/plugin-mcp-client) — Aalis as client（通过 stdio 连接外部 server）
-- [packages/plugin-mcp-server](https://github.com/AalisLabs/Aalis/tree/main/packages/plugin-mcp-server) — Aalis as server（通过 HTTP/SSE 反向暴露）
+- [packages/plugin-mcp-client](../../packages/plugin-mcp-client) — Aalis as client（通过 stdio 连接外部 server）
+- [packages/plugin-mcp-server](../../packages/plugin-mcp-server) — Aalis as server（通过 HTTP/SSE 反向暴露）
 
 ## 为什么 1:1 桥接成本极低
 

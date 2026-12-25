@@ -8,6 +8,7 @@
     "dev": "vitepress dev",
     "build": "vitepress build",
     "preview": "vitepress preview",
+    "predeploy": "node check-deploy.mts",
     "deploy": "vitepress build && wrangler pages deploy --branch main"
   },
   "devDependencies": {

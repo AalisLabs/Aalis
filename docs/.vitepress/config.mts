@@ -2,11 +2,15 @@ import { defineConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
 import { execFile, execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, basename } from 'node:path'
+import { join, basename, dirname, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 // 文档根 = site/（config 在 site/.vitepress/）。副本预览，真仓 docs/ 不受影响。
 const ROOT = join(import.meta.dirname, '..')
+const GITHUB = 'https://github.com/AalisLabs/Aalis'
+const git = (...args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf-8' }).trim()
+/** 这次构建所用的提交：页脚与指到源码的链接都指向它 */
+const COMMIT = git('rev-parse', 'HEAD')
 
 /** 读一篇 md 的首个 H1 作为侧栏标题，读不到回落文件名。 */
 function title(abs: string): string {
@@ -139,14 +143,13 @@ const sidebar = [
 ].filter(Boolean)
 
 /** nav 落点：优先该区 README（策展索引落地页），否则第一篇。 */
-/** 页脚里的构建来源：分支（分离检出时不写）与短提交，docs/ 有未提交的改动时注明，再加 core 版本与构建日期 */
+/** 页脚里的构建来源：分支（分离检出时不写）与短提交，点开是那次提交，docs/ 有未提交的改动时注明，再加 core 版本与构建日期 */
 function buildSource(): string {
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf-8' }).trim()
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
-  const commit = git('rev-parse', '--short', 'HEAD')
   const dirty = git('status', '--porcelain', '--', '.') ? '（含未提交的改动）' : ''
   const core = JSON.parse(readFileSync(join(ROOT, '../packages/core/package.json'), 'utf-8')).version
-  return `文档对应 ${branch === 'HEAD' ? '' : `${branch}@`}${commit}${dirty}，core ${core}，构建于 ${new Date().toLocaleDateString('sv-SE')}`
+  const source = `${branch === 'HEAD' ? '' : `${branch}@`}${COMMIT.slice(0, 9)}`
+  return `文档对应 <a href="${GITHUB}/commit/${COMMIT}" target="_blank" rel="noreferrer">${source}</a>${dirty}，core ${core}，构建于 ${new Date().toLocaleDateString('sv-SE')}`
 }
 
 const firstLink = (subdir: string) => {
@@ -165,7 +168,7 @@ export default withMermaid(defineConfig({
     if (!filePath) return
     const { stdout } = await promisify(execFile)('git', ['log', '-1', '--format=%H %h %as', '--', filePath], { cwd: ROOT })
     const [hash, short, date] = stdout.trim().split(' ')
-    if (hash) return { commit: { url: `https://github.com/AalisLabs/Aalis/commit/${hash}`, short, date } }
+    if (hash) return { commit: { url: `${GITHUB}/commit/${hash}`, short, date } }
   },
   // 构建时生成 sitemap.xml，供搜索引擎收录
   sitemap: { hostname: 'https://aalis.acenyan.com' },
@@ -177,6 +180,15 @@ export default withMermaid(defineConfig({
     config(md) {
       md.renderer.rules.code_inline = (tokens, idx) =>
         `<code v-pre>${md.utils.escapeHtml(tokens[idx].content)}</code>`
+      // 指到 docs/ 之外的相对链接（源码、包清单）在站上没有对应的页，换成仓库里这次提交的地址
+      md.core.ruler.push('repo-links', ({ tokens, env }) => {
+        for (const link of tokens.flatMap(t => t.children ?? []).filter(t => t.type === 'link_open')) {
+          const href = link.attrGet('href') ?? ''
+          if (!href.startsWith('../')) continue
+          const target = relative(ROOT, resolve(dirname(env.path), href))
+          if (target.startsWith('../')) link.attrSet('href', `${GITHUB}/blob/${COMMIT}/${target.slice(3)}`)
+        }
+      })
     },
   },
   themeConfig: {
@@ -192,7 +204,7 @@ export default withMermaid(defineConfig({
     ],
     sidebar,
     search: { provider: 'local' },
-    socialLinks: [{ icon: 'github', link: 'https://github.com/AalisLabs/Aalis' }],
+    socialLinks: [{ icon: 'github', link: GITHUB }],
     outline: { label: '本页目录', level: [2, 3] },
     docFooter: { prev: '上一页', next: '下一页' },
     darkModeSwitchLabel: '外观',
@@ -204,9 +216,8 @@ export default withMermaid(defineConfig({
     footer: {
       message:
         `${buildSource()}<br>` +
-        '基于 <a href="https://github.com/AalisLabs/Aalis/blob/main/LICENSE" target="_blank" rel="noreferrer">MIT 许可</a>发布',
-      copyright:
-        'Copyright © 2026 <a href="https://github.com/AalisLabs/Aalis" target="_blank" rel="noreferrer">Ace Nyan</a>',
+        `基于 <a href="${GITHUB}/blob/${COMMIT}/LICENSE" target="_blank" rel="noreferrer">MIT 许可</a>发布`,
+      copyright: `Copyright © 2026 <a href="${GITHUB}" target="_blank" rel="noreferrer">Ace Nyan</a>`,
     },
   },
   mermaid: {
