@@ -1,7 +1,7 @@
 import type { Message } from '../../packages/schema-message/src/index.js';
 
 /**
- * 只实现会话管理用到的四个方法与读历史用的 getFullHistory、getMessagesBySessionRange（历史恒为空）的假 memory，元数据按命名空间分开存。initial 预置会话表，places 预置场所记录；
+ * 只实现会话管理用到的五个方法与读历史用的 getFullHistory、getMessagesBySessionRange（历史恒为空）的假 memory，元数据按命名空间分开存。initial 预置会话表，places 预置场所记录；
  * 测试从 meta（会话表）与 places 读落盘结果。存与读都拷一份，与真后端一样不和会话管理手上的对象共用：之后在内存里的改动
  * 不经落盘就不会出现在 meta 里，漏了落盘的用例才会红。
  */
@@ -30,6 +30,7 @@ export function fakeMemory(
         else if (o.op === 'del') table(o.namespace).delete(o.key);
       }
     },
+    deleteMetadata: async (namespace: string, key: string) => void table(namespace).delete(key),
     getHistory: async (_sessionId: string): Promise<Message[]> => [],
     getFullHistory: async (_sessionId: string): Promise<Message[]> => [],
     getMessagesBySessionRange: async (_sessionId: string): Promise<Message[]> => [],

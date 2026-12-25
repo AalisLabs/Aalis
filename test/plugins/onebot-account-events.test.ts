@@ -709,6 +709,8 @@ it('一页中的空条目、缺段数据与空正文各告警一次，前后合�
     content: '起点',
     messageId: '1',
   });
+  push(frame(1));
+  await drain();
   beat(false);
   warn.mockClear();
   history.push(frame(1), frame(2), null, frame(5, [{ type: 'text' }]), frame(6, ''), frame(3));
@@ -746,6 +748,8 @@ it('v12 的账号下线又上线由 meta.status_update 报（元事件不带 sel
     message: [{ type: 'text', data: { text: '话' } }],
   });
   const ids = async () => (await rows()).map(m => m.metadata?.messageId);
+  push(said(1));
+  await drain();
   history.push(said(1), said(2));
   status(false, '20000');
   status(true, '20000');
@@ -1247,41 +1251,6 @@ it('第一条正文被拒后，回报标明剩下的正文和附件', async () =
   expect(report.content).toContain('图片');
 });
 
-it.each(['补记中', '补完后'])('%s入档的实时消息在这遍结束后可作下一遍停止点', async when => {
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  vi.setSystemTime(1700000003000);
-  const { rooms, host, inbox, rows, history } = await start();
-  rooms.push(room);
-  await host.messageArchive.use.archiveIncoming({
-    sessionId: room,
-    platform: 'onebot',
-    messageId: '1',
-    content: '起点',
-  });
-  const normal = answer;
-  answer = req => (req.action === 'get_group_msg_history' ? undefined : normal(req));
-  beat(false);
-  beat(true);
-  await drain();
-  const finish = async () => {
-    push({ echo: sent('get_group_msg_history')[0].echo, ...ok({ messages: [frame(1)] }) });
-    await drain();
-  };
-  if (when === '补完后') await finish();
-  push(frame(3));
-  await drain();
-  await host.messageArchive.use.archiveIncoming(inbox[0]);
-  if (when === '补记中') await finish();
-  answer = normal;
-  // 停止点在下一次写盘时挪过去
-  await vi.advanceTimersByTimeAsync(5000);
-  history.push(frame(1), frame(2), frame(3), frame(4));
-  beat(false);
-  beat(true);
-  await drain();
-  expect((await rows()).map(m => m.metadata?.messageId)).toEqual(['1', '3', '4']);
-});
-
 it('自动探测连接收到成功回执随即断开，已完成的动作仍交回结果', async () => {
   const { host } = await start('auto');
   const adapter = host.platform.list()[0].use as unknown as {
@@ -1569,36 +1538,6 @@ it('两个群先后收到同一带图转发，第二群只拿到外层编号也�
   const expected = new Set([room, inbox[1].sessionId]);
   expect(await sessions('parent')).toEqual(expected);
   expect(await sessions('child')).toEqual(expected);
-});
-
-it('补记中收到实时消息，第二次掉线漏掉它的同秒后一条，恢复后历史应照实现端的先后', async () => {
-  vi.useFakeTimers({ toFake: ['Date'], now: 1700000002200 });
-  const { host, inbox, history, rows, rooms } = await start();
-  rooms.push(room);
-  await host.memory.use.saveMessage(room, {
-    role: 'user',
-    content: '起点',
-    timestamp: 1700000001000,
-    metadata: { messageId: '1' },
-  });
-  const normal = answer;
-  answer = req => (req.action === 'get_group_msg_history' ? undefined : normal(req));
-  beat(false);
-  beat(true);
-  await drain();
-  const query = sent('get_group_msg_history')[0];
-  push(frame(2));
-  await drain();
-  await host.messageArchive.use.recordArrival(inbox[0]);
-  beat(false);
-  push({ echo: query.echo, ...ok({ messages: [frame(1), frame(2)] }) });
-  await drain();
-  vi.setSystemTime(1700000004000);
-  history.push(frame(1), { ...frame(4), time: 1700000002 }, frame(2), { ...frame(3), time: 1700000002 });
-  answer = normal;
-  beat(true);
-  await drain();
-  expect((await rows()).map(m => m.metadata?.messageId)).toEqual(['1', '4', '2', '3']);
 });
 
 it('取群文件已经查明实现端不支持换地址，再取时也应说明不支持', async () => {

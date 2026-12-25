@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
-import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { type MemoryService, type MetadataOp, memory } from '../../packages/api-memory/src/index.js';
 import { callPlatformAction, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -30,7 +30,7 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-/** 记忆后端：只有适配器用到的三个元数据方法。hold 之后的写入先停住，release 放行；held 是停住过的写入数 */
+/** 记忆后端：只有适配器用到的四个元数据方法。hold 之后的写入先停住，release 放行；held 是停住过的写入数 */
 function database() {
   const tables = new Map<string, Map<string, { data: Record<string, unknown>; updatedAt: number }>>();
   const table = (namespace: string) => {
@@ -56,6 +56,11 @@ function database() {
       }
       ensureOpen();
       table(namespace).set(key, { data: structuredClone(data), updatedAt: Date.now() });
+    },
+    async commitMetadata(ops: readonly MetadataOp[]) {
+      ensureOpen();
+      for (const op of ops)
+        if (op.op === 'put') table(op.namespace).set(op.key, { data: structuredClone(op.data), updatedAt: Date.now() });
     },
     async listMetadata(namespace: string) {
       ensureOpen();

@@ -114,6 +114,8 @@ describe('onebot 停用时等在途的转发原文落盘', () => {
         await gate.promise;
         return undefined;
       },
+      listMetadata: async () => [],
+      commitMetadata: async () => {},
       saveMetadata: async () => {
         order.push('写入');
       },

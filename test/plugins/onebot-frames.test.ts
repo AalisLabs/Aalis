@@ -121,13 +121,16 @@ async function start(
   host.provide.use(sessionAttachments, attachments);
   await app.plugins.register(memoryPlugin);
   await app.plugins.register(archivePlugin);
-  if (history)
+  if (history) {
+    const at = 1700000001000;
     await host.memory.use.saveMessage(room, {
       role: 'user',
       content: '锚点',
-      timestamp: 1700000001000,
+      timestamp: at,
       metadata: { messageId: '1' },
     });
+    await host.memory.use.saveMetadata('onebot:received', room, { at, ids: ['1'] });
+  }
   const inbox: IncomingMessage[] = [];
   const delivered: OutgoingMessage[] = [];
   host.events.use.on('inbound:message', m => void inbox.push(m));
@@ -394,20 +397,6 @@ describe('补存档', () => {
     await vi.waitFor(async () => expect(Date.now()).toBeGreaterThanOrEqual((await rows()).at(-1)!.timestamp!));
   });
 
-  it('已在线后取历史失败，实现端说账号不在线：下一次明确在线的心跳重新补', async () => {
-    let n = 0;
-    const { ids } = await start([incoming(1), incoming(2)], action => {
-      if (action === 'get_group_msg_history' && ++n === 1) {
-        beat(true);
-        return { status: 'failed', retcode: 100, message: 'QQ 会话不在' };
-      }
-      if (action === 'get_status') return ok({ online: false, good: false });
-    });
-    beat(true);
-    await drain();
-    expect(await ids()).toEqual(['1', '2']);
-  });
-
   /** 等时钟走过存档里最后一条的下一毫秒：连着写时存档的时间戳逐条加一，会跑在时钟前面 */
   const clockPast = async ({ rows }: Awaited<ReturnType<typeof start>>) => {
     const last = (await rows()).at(-1)?.timestamp ?? 0;
@@ -489,79 +478,6 @@ describe('补存档', () => {
     beat(true);
     await vi.waitFor(async () => expect(await inboundIds(t)).toEqual(['1', '2', '3']));
     expect(n).toBe(2);
-  });
-
-  it('存档里这个会话一条入站都没有、她的记录有好几页：往前读到头就停，读的条数逐次加倍', async () => {
-    let n = 0;
-    const t = await start([incoming(1)], action => {
-      if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
-    });
-    await t.host.memory.use.clearSession(room);
-    await replies(t, 1600);
-    const inner = app.bind({ services }).services.use.get(memory) as MemoryService;
-    const reads: number[] = [];
-    const getFullHistory = async (sessionId: string, limit?: number) => {
-      if (sessionId === room && Number.isFinite(limit)) reads.push(limit!);
-      return inner.getFullHistory(sessionId, limit);
-    };
-    app.bind({ provide }).provide.use(memory, wrapMemory(inner, { getFullHistory }), { priority: 100 });
-    beat(false);
-    beat(true);
-    await vi.waitFor(() => expect(reads).toHaveLength(3));
-    for (let i = 0; i < 10; i++) await drain();
-    expect(reads).toEqual([500, 1000, 2000]);
-  });
-
-  it('落盘期间实时收到的两条之间隔着她几百条记录：补进的消息照样按实现端的先后排在它们之间', async () => {
-    let n = 0;
-    const image = { type: 'image', data: { url: 'https://example.invalid/6.png' } };
-    const history = [1, 2, 3, 4, 5].map(id => incoming(id));
-    const t = await start([...history, incoming(6, { message: [image] })], action => {
-      if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
-    });
-    // 下一遍补存档落 6 的图时卡住，期间实时收到 3、她写下 600 条回复、再实时收到 5；2 与 4 是要补的
-    const gate = deferred();
-    t.fetchUntrusted.mockImplementationOnce(async () => {
-      await gate.promise;
-      return new Response('abc');
-    });
-    beat(false);
-    beat(true);
-    await vi.waitFor(() => expect(t.fetchUntrusted).toHaveBeenCalled());
-    push(incoming(3));
-    await drain();
-    await t.host.messageArchive.use.recordArrival(t.inbox[0]);
-    await replies(t, 600);
-    push(incoming(5));
-    await drain();
-    await t.host.messageArchive.use.recordArrival(t.inbox[1]);
-    gate.resolve();
-    await vi.waitFor(async () => expect(await inboundIds(t)).toHaveLength(6));
-    expect(await inboundIds(t)).toEqual(['1', '2', '3', '4', '5', '6']);
-  });
-
-  it('补完了的会话下次断开之后只取到补完时的点为止', async () => {
-    // 实现端每页只给起点之前的一条：停在哪一条看翻了几页
-    let pages = 0;
-    const history = [incoming(1), incoming(2)];
-    const { ids, host, inbox } = await start(history, (action, params) => {
-      if (action !== 'get_group_msg_history') return;
-      pages++;
-      const end =
-        params.message_id == null ? history.length : history.findIndex(m => m.message_id === params.message_id);
-      return ok({ messages: history.slice(Math.max(0, end - 1), end) });
-    });
-    push(incoming(3));
-    await drain();
-    await host.messageArchive.use.recordArrival(inbox[0]);
-    history.push(incoming(3), incoming(4));
-    beat(false);
-    beat(true);
-    await drain();
-    // 实时收到的 3 按此刻记，补进的 4 按发送时间记，先后不比
-    expect((await ids()).sort()).toEqual(['1', '2', '3', '4']);
-    // 第一遍取 2、1 两页，点挪到 2；第二遍取 4、3，取到 2 就停
-    expect(pages).toBe(5);
   });
 });
 

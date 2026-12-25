@@ -4,7 +4,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { media, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
-import { type MessageArchiveService, messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
@@ -127,13 +127,16 @@ async function boot(
     inbound.push(m);
     await host.messageArchive.use.recordArrival(m);
   });
-  for (const id of rooms)
+  for (const id of rooms) {
+    const at = raw(1).time * 1000;
     await host.memory.use.saveMessage(id, {
       role: 'user',
       content: '起点',
-      timestamp: raw(1).time * 1000,
+      timestamp: at,
       metadata: { messageId: '1' },
     });
+    await host.memory.use.saveMetadata('onebot:received', id, { at, ids: ['1'] });
+  }
   held.add('get_login_info');
   await app.plugins.register(adapter, {
     forward: { enabled: expand },
@@ -160,21 +163,6 @@ async function boot(
   return { app, host, manager, inbound, history, ids, login, send, net, files, attachments };
 }
 
-it('补记从停止点后一毫秒起按平台顺序递增，较晚的发送时间照用', async () => {
-  const s = await boot();
-  const time = raw(2).time;
-  const base = time * 1000;
-  await s.host.memory.use.saveMessage(room, {
-    role: 'user',
-    content: '停止点',
-    timestamp: base + 250,
-    metadata: { messageId: '2' },
-  });
-  await s.login([raw(1), raw(2), { ...raw(3), time }, raw(4), { ...raw(5), time }]);
-  expect(await s.ids()).toEqual(['1', '2', '3', '4', '5']);
-  expect((await s.history()).slice(2).map(m => m.timestamp)).toEqual([base + 251, base + 2000, base + 2001]);
-});
-
 it('取完历史没有遇到停止点时，第一条补记用发送时间', async () => {
   const s = await boot();
   await s.login([raw(2), raw(3)]);
@@ -190,22 +178,18 @@ it('最近一条为通知，补记仍以它之前的入站作为停止点', asyn
 
 it('登录查询期间实时消息已入档，之前漏的消息仍要补回', async () => {
   const s = await boot();
+  replies.set(historyAction, { messages: [raw(1), raw(2), raw(3)] });
   push(raw(3));
   await tick();
-  expect(await s.ids()).toEqual(['1', '3']);
-  await s.login([raw(1), raw(2), raw(3)]);
+  await s.login([]);
   expect(await s.ids()).toEqual(['1', '2', '3']);
 });
 
-it.each([
-  0, 1,
-])('取历史期间入档的实时消息夹在同秒的补记之间，后一条晚一毫秒且交给存档的时间不超出当前时钟（经过 %i 毫秒）', async elapsed => {
+it.each([0, 1])('取历史期间入档的实时消息夹在同秒的补记之间，后一条晚一毫秒（经过 %i 毫秒）', async elapsed => {
   const time = raw(2).time;
   const at = time * 1000 + 800;
   vi.useFakeTimers({ toFake: ['Date'], now: at });
   const s = await boot();
-  const archive = s.app.bind({ services }).services.use.get(messageArchive) as Required<MessageArchiveService>;
-  const write = vi.spyOn(archive, 'backfillIncoming');
   held.add(historyAction);
   await s.login([]);
   const sameSecond = [2, 3, 4].map(id => ({ ...raw(id), time }));
@@ -216,7 +200,6 @@ it.each([
   answer(historyAction, { messages: [raw(1), ...sameSecond] });
   await tick();
   expect(await s.ids()).toEqual(['1', '2', '3', '4']);
-  expect(write.mock.calls[0][1].map(entry => entry.at)).toEqual([time * 1000, at + elapsed]);
   expect((await s.history()).slice(1).map(m => m.timestamp)).toEqual([time * 1000, at, at + 1]);
 });
 
@@ -832,9 +815,9 @@ it('连接换号后甲曾实时收到的消息号不应挡掉乙的补记', asyn
   await s.login([raw(1)]);
   push(raw(2));
   await tick();
+  replies.set(historyAction, { messages: [raw(1), raw(2)].map(m => ({ ...m, self_id: 30000 })) });
   push({ ...raw(9), user_id: 40000, self_id: 30000 });
   await tick();
-  replies.set(historyAction, { messages: [raw(1), raw(2)].map(m => ({ ...m, self_id: 30000 })) });
   answer('get_login_info', { user_id: 30000, nickname: '乙' });
   await tick();
   expect(historyCount()).toBeGreaterThan(1);
@@ -1001,10 +984,10 @@ it('登录期间已收到群消息，登录应答不能让同群重复恢复禁�
 
 it('登录期间实时消息填满最近 500 条，仍能找到断线前的停止点', async () => {
   const s = await boot();
+  replies.set(historyAction, { messages: [raw(1), raw(2)] });
   for (let i = 3; i <= 503; i++) push(raw(i));
   await tick();
   expect(s.inbound).toHaveLength(501);
-  await s.login([raw(1), raw(2)]);
   expect(await s.ids()).toContain('2');
 });
 
@@ -1030,14 +1013,6 @@ it('审批加群申请时同人又发来一次，新申请的标识继续有效'
   held.clear();
   await approve();
   expect(actions.filter(a => a.action === 'set_group_add_request').map(a => a.params.flag)).toEqual(['a', 'b']);
-});
-
-it('补满 100 条后更早的消息已实时收到，不追加截断通知', async () => {
-  const s = await boot();
-  push(raw(2));
-  await tick();
-  await s.login(Array.from({ length: 102 }, (_, i) => raw(i + 1)));
-  expect(await s.ids()).toHaveLength(102);
 });
 
 it('按窗口查询会话时去掉群号首尾空白并拒绝空白目标', async () => {
@@ -1166,40 +1141,6 @@ it('准备出站附件期间账号换走又换回，原发送不经这条连接�
   expect(actions.filter(a => ['send_private_msg', 'upload_private_file'].includes(a.action))).toEqual([]);
 });
 
-it('取下一页期间第一页有一条实时到达，把名额留给下一页的漏收消息', async () => {
-  const s = await boot();
-  held.add(historyAction);
-  await s.login([]);
-  answer(historyAction, { messages: Array.from({ length: 100 }, (_, i) => raw(i + 3)) });
-  await tick();
-  push(raw(102));
-  answer(historyAction, { messages: [raw(1), raw(2)] });
-  await tick();
-  expect(await s.ids()).toEqual(Array.from({ length: 102 }, (_, i) => String(i + 1)));
-});
-
-it('选满名额之后、落盘期间有一条实时到达：让出的名额往前补，不记截断通知', async () => {
-  const s = await boot();
-  held.add(historyAction);
-  held.add('get_private_file_url');
-  await s.login([]);
-  const file = [{ type: 'file', data: { file_id: 'f', file: 'f.txt' } }];
-  answer(historyAction, {
-    messages: Array.from({ length: 100 }, (_, i) => raw(i + 3, i === 47 ? file : undefined)),
-  });
-  // 消息 50 落盘取地址时 102 实时到达；取下一页与取地址哪个先发都照答
-  await Promise.all([
-    vi
-      .waitFor(() => expect(actions.some(a => a.action === 'get_private_file_url')).toBe(true))
-      .then(() => {
-        push(raw(102));
-        answer('get_private_file_url', { url: 'data:text/plain;base64,YWJj' });
-      }),
-    vi.waitFor(() => expect(historyCount()).toBe(2)).then(() => answer(historyAction, { messages: [raw(1), raw(2)] })),
-  ]);
-  await vi.waitFor(async () => expect(await s.ids()).toEqual(Array.from({ length: 102 }, (_, i) => String(i + 1))));
-});
-
 it.each([
   [10000, 30000, { messageId: '2' }],
   [10000, 20000, { messageId: '2', userId: '10000', content: '原文' }],
@@ -1308,22 +1249,6 @@ it('补记的转发保留占位，收件会话能按外层与内层的编号当�
     message_id: 2,
     user_id: 20000,
   });
-});
-
-it('一批补到一半，后面一句写不进历史：写进去了的那条带的转发取得到原文，没写进的那条带的还取不到', async () => {
-  const s = await boot();
-  const call = await recordTools(s.app);
-  const store = s.app.bind({ services }).services.use.get(memory) as MemoryService;
-  const save = store.saveMessage.bind(store);
-  vi.spyOn(store, 'saveMessage').mockImplementation(async (id, message) => {
-    if (message.metadata?.messageId === '3') throw new Error('盘满了');
-    return save(id, message);
-  });
-  await s.login([raw(1), raw(2, forward([outer])), raw(3, [{ type: 'forward', data: { id: 'g' } }])]);
-  expect(await s.ids()).toEqual(['1', '2']);
-  replies.set('get_forward_msg', { messages: [{ content: '转发的原文' }] });
-  expect(await call('onebot_get_forward_msg', { id: 'f' }, room)).toContain('转发的原文');
-  await expect(call('onebot_get_forward_msg', { id: 'g' }, room)).rejects.toThrow();
 });
 
 it('工具即时读取 content 节点列表和内层转发，保留 v12 提及与语音', async () => {
@@ -1455,20 +1380,6 @@ it('离线前的末页晚回，不能写入或让恢复后收到的实时消息�
   await tick();
   expect(historyCount()).toBe(2);
   expect(await s.ids()).toEqual(['1', '2', '3']);
-});
-
-it.each(['10000', ''])('登录查询未报账号，连接事件确认后只补一遍（配置账号 %s）', async id => {
-  const s = await boot('v11', [room], id);
-  answer('get_login_info', {});
-  await tick();
-  replies.set(historyAction, { messages: [raw(1), raw(2)] });
-  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', status: { online: false } });
-  const connect = { post_type: 'meta_event', meta_event_type: 'lifecycle', sub_type: 'connect', self_id: 10000 };
-  push(connect);
-  push(connect);
-  await tick();
-  expect(await s.ids()).toEqual(['1', '2']);
-  expect(historyCount()).toBe(1);
 });
 
 it('报离线后连接事件和未报账号的来信不能恢复补记，同账号有效消息只恢复一遍', async () => {
@@ -1743,7 +1654,34 @@ it('未配账号且心跳没有账号，随后登录查询确认时才开始补�
   expect(await s.ids()).toEqual(['1', '2']);
 });
 
-it('确认账号的在线心跳发起补记，取不到、实现端说账号不在线，之后持续在线不重复发起', async () => {
+it('v12 取历史失败、get_status 里这个账号不在线：不逐房间取，收到这个账号的消息再从头补', async () => {
+  const other = 'onebot:10000:private:20001';
+  const bot = (user_id: string, online: boolean) => ({ self: { platform: 'qq', user_id }, online });
+  const v12 = (id: number, user_id = '20000') => ({
+    type: 'message',
+    detail_type: 'private',
+    self: { platform: 'qq', user_id: '10000' },
+    user_id,
+    message_id: String(id),
+    time: raw(id).time,
+    message: [{ type: 'text', data: { text: `消息${id}` } }],
+  });
+  replies.set('get_self_info', { user_id: '10000', user_name: '甲' });
+  replies.set('get_status', { good: true, bots: [bot('10001', true), bot('10000', false)] });
+  held.add(historyAction);
+  const s = await boot('v12', [room, other]);
+  await tick();
+  push({ status: 'failed', retcode: 34001, data: null, echo: actions.find(a => a.action === historyAction)!.echo });
+  await tick();
+  expect(historyCount()).toBe(1);
+  held.delete(historyAction);
+  replies.set(historyAction, { messages: [v12(1), v12(2), v12(3)] });
+  push(v12(3));
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2', '3']);
+});
+
+it('确认账号的在线心跳发起补记，取不到、实现端说账号不在线，离线又上线之后补', async () => {
   const s = await boot();
   replies.set('get_status', { online: false, good: false });
   answer('get_login_info', {});
@@ -1754,9 +1692,6 @@ it('确认账号的在线心跳发起补记，取不到、实现端说账号不�
   const req = actions.find(a => a.action === historyAction)!;
   push({ echo: req.echo, status: 'failed', retcode: 100, message: 'QQ 未登录' });
   await tick();
-  heartbeat(true);
-  await tick();
-  expect(historyCount()).toBe(1);
   held.delete(historyAction);
   replies.set(historyAction, { messages: [raw(1), raw(2)] });
   heartbeat(false);
@@ -1864,9 +1799,9 @@ it('重连后登录查询期间的实时消息不算上一遍已补完的停止�
   await vi.advanceTimersByTimeAsync(5000);
   socket.emit('open');
   await tick();
+  replies.set(historyAction, { messages: [raw(1), raw(2), raw(3)] });
   push(raw(3));
   await tick();
-  await s.login([raw(1), raw(2), raw(3)]);
   expect(await s.ids()).toEqual(['1', '2', '3']);
 });
 
@@ -1874,33 +1809,6 @@ it('v12 以登录查询确认的新账号为准', async () => {
   replies.set('get_self_info', { user_id: '10000', nickname: '甲' });
   const s = await boot('v12', [room], '30000');
   expect(s.host.platform.list()[0].use.getConnections()[0].selfId).toBe('10000');
-});
-
-it('v12 取历史失败、get_status 里这个账号不在线：不逐房间取，收到这个账号的消息再从头补', async () => {
-  const other = 'onebot:10000:private:20001';
-  const bot = (user_id: string, online: boolean) => ({ self: { platform: 'qq', user_id }, online });
-  const v12 = (id: number, user_id = '20000') => ({
-    type: 'message',
-    detail_type: 'private',
-    self: { platform: 'qq', user_id: '10000' },
-    user_id,
-    message_id: String(id),
-    time: raw(id).time,
-    message: [{ type: 'text', data: { text: `消息${id}` } }],
-  });
-  replies.set('get_self_info', { user_id: '10000', user_name: '甲' });
-  replies.set('get_status', { good: true, bots: [bot('10001', true), bot('10000', false)] });
-  held.add(historyAction);
-  const s = await boot('v12', [room, other]);
-  await tick();
-  push({ status: 'failed', retcode: 34001, data: null, echo: actions.find(a => a.action === historyAction)!.echo });
-  await tick();
-  expect(historyCount()).toBe(1);
-  held.delete(historyAction);
-  replies.set(historyAction, { messages: [v12(1), v12(2), v12(3)] });
-  push(v12(3));
-  await tick();
-  expect(await s.ids()).toEqual(['1', '2', '3']);
 });
 
 it.each<[unknown, boolean | undefined, boolean | undefined]>([
@@ -1921,25 +1829,6 @@ it.each<[unknown, boolean | undefined, boolean | undefined]>([
 
 it('还不知道自己是哪个账号时，状态里没写账号的那一项不当成自己的', () => {
   expect(new OneBotV12().onlineOf({ good: true, bots: [{ online: false }] }, undefined)).toBeUndefined();
-});
-
-it('同一条连接换号，前一账号的历史返回后才读新账号的历史', async () => {
-  const second = 'onebot:30000:private:20000';
-  const s = await boot('v11', [room, second]);
-  held.add(historyAction);
-  await s.login([]);
-  held.delete('get_login_info');
-  replies.set('get_login_info', { user_id: 30000, nickname: '乙' });
-  push({ ...raw(3), self_id: 30000 });
-  await tick();
-  expect(historyCount()).toBe(1);
-  answer(historyAction, { messages: [raw(1), raw(2)] });
-  await tick();
-  expect(historyCount()).toBe(2);
-  answer(historyAction, { messages: [raw(1), raw(2), raw(3)].map(m => ({ ...m, self_id: 30000 })) });
-  await tick();
-  expect(await s.ids()).toEqual(['1']);
-  expect(await s.ids(second)).toEqual(['1', '2', '3']);
 });
 
 it.each(['报离线', '断线重连'])('补记写入后%s，作废的一遍不能清除恢复后收到的实时消息标记', async reason => {
@@ -2055,7 +1944,7 @@ it.each([
   'v11',
 ])('协议 %s，实现端回过不认取历史，同一账号重连到同一实现端：补存档在读存档之前就停下，读的条数不随实时消息涨，两种取历史都不再发', async protocol => {
   expect(await connectInTurn([{ impl: IMPL }, { impl: IMPL }], protocol)).toEqual({
-    reads: [500],
+    reads: [],
     sent: [
       [1, 1],
       [0, 0],

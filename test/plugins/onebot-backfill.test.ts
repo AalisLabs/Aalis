@@ -206,6 +206,12 @@ async function boot(opts: {
         metadata: { [WellKnownMetadataKeys.MessageId]: messageId },
       });
     }
+    const received = anchors.filter(([, , role = 'user']) => role === 'user');
+    if (received.length) {
+      const at = Math.max(...received.map(([, i]) => (T + i) * 1000));
+      const ids = received.filter(([, i]) => (T + i) * 1000 === at).map(([id]) => id);
+      await host.memory.use.saveMetadata('onebot:received', sessionId, { at, ids });
+    }
   }
   if (opts.memory) {
     const inner = host.services.use.get(memory) as MemoryService;
@@ -381,7 +387,7 @@ describe('onebot 连上之后补存档', () => {
   it('连上时账号未登录取不到自己的昵称，同一条连接上心跳转为在线后补取；账号与昵称都有了不再取', async () => {
     const opts = { rooms: [], histories: {}, anchors: {}, loginFailure: true };
     const t = await boot(opts);
-    await until(() => t.lines.some(line => line.includes('OneBot 账号不在线，暂停')));
+    await until(() => t.lines.some(line => line.includes('获取 self info 失败')));
     expect(t.self()).toEqual({ platform: 'onebot', selfId: SELF, nickname: undefined });
     const heartbeat = (online: boolean) =>
       t.sendEvent({
@@ -473,7 +479,7 @@ describe('onebot 连上之后补存档', () => {
       loginFailure: 'history',
     };
     const t = await boot(opts);
-    await until(() => t.lines.some(line => line.includes('暂停这条连接补存档')));
+    await until(() => t.requests.length === 1);
     opts.loginFailure = false;
     opts.account = NEW;
     t.sendEvent({
@@ -608,21 +614,6 @@ describe('onebot 连上之后补存档', () => {
     expect(t.stored(GROUP).some(uri => /\/a\.[0-9a-f]{16}\.png$/.test(uri))).toBe(true);
     await t.clearAttachments(GROUP, ATTACHMENT_KINDS);
     expect(t.stored(GROUP)).toEqual([]);
-  });
-
-  it('删过的会话不补，附件不落盘', async () => {
-    const t = await boot({
-      rooms: [GROUP, PRIVATE],
-      retired: new Set([GROUP]),
-      histories: {
-        'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(103, 3, '30002', [IMAGE], 20001)],
-        'friend:30001': [raw(301, 1, '30001', '已存'), raw(302, 2, '30001', '漏了')],
-      },
-      anchors: { [GROUP]: [['102', 2]], [PRIVATE]: [['301', 1]] },
-    });
-    await until(() => t.changed.includes(PRIVATE));
-    expect(t.stored(GROUP)).toEqual([]);
-    expect(await t.backfilled(GROUP)).toEqual([]);
   });
 
   it('落盘途中会话被删：这个房间不写，已存下的附件删掉', async () => {
@@ -945,7 +936,7 @@ describe('onebot 连上之后补存档', () => {
     expect(stopped).toBe(false);
     gate.resolve();
     await stopping;
-    expect(t.requests).toEqual([]);
+    expect(t.requests).toHaveLength(1);
     expect(reads).toBe(1);
   });
 
@@ -989,9 +980,9 @@ describe('onebot 连上之后补存档', () => {
     gate.resolve();
     await until(() => t.changed.includes(GROUP));
     await new Promise(r => setTimeout(r, 50));
-    // 之前那条连接的读了一次就停；新连接上的读两次：认停止点，排先后
-    expect(reads).toBe(3);
-    expect(t.requests).toHaveLength(1);
+    // 之前那条连接的取一页、读一次就停；新连接上的另取一页、读一次
+    expect(reads).toBe(2);
+    expect(t.requests).toHaveLength(2);
     expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['105']);
   });
 

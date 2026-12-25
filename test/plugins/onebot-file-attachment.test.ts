@@ -330,6 +330,8 @@ async function boot(
     getHistory: async (sessionId: string) => notes.filter(n => n.sessionId === sessionId).map(n => n.message),
     getFullHistory: async (sessionId: string) => notes.filter(n => n.sessionId === sessionId).map(n => n.message),
     clearSession: async () => {},
+    listMetadata: async () => [],
+    commitMetadata: async () => {},
   } as unknown as MemoryService);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   // 适配器必需网关：要经它派发的装真的，其余装替身

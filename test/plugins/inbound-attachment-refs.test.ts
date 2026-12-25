@@ -20,10 +20,10 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import {
   type IncomingMessage,
-  type Message,
   parseAttachmentRefs,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
@@ -97,21 +97,14 @@ async function boot() {
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
-  const host = app.bind({ provide, events, hooks, messageArchive });
+  const host = app.bind({ provide, events, hooks, memory, messageArchive });
   const store = memoryStorage(new Map());
   host.provide.use(storage, store);
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, roomsDouble() as never);
-  const saved = new Map<string, Message[]>();
-  host.provide.use(memory, {
-    async saveMessage(sessionId: string, m: Message) {
-      saved.set(sessionId, [...(saved.get(sessionId) ?? []), m]);
-    },
-    async getFullHistory(sessionId: string) {
-      return saved.get(sessionId) ?? [];
-    },
-  } as never);
+  await app.plugins.register(memoryInMemoryPlugin);
+  const history = (id: string) => host.memory.use.getFullHistory(id);
   // 文件附件媒体服务不处理（描述由文件读取写），归档照常交给它
   host.provide.use(media, {
     lookupDescription: () => null,
@@ -155,10 +148,9 @@ async function boot() {
       async () => undefined,
     );
     await host.messageArchive.use.archiveIncoming(msg, { turnId: `t${before}`, entry: 'opened' });
-    return { msg, archived: saved.get(GROUP)?.at(-1)?.metadata?.[WellKnownMetadataKeys.Attachments] };
+    return { msg, archived: (await history(GROUP)).at(-1)?.metadata?.[WellKnownMetadataKeys.Attachments] };
   };
-  const inScope = (target: string) =>
-    attachmentInScope(target, { sessionId: GROUP }, { history: async (id: string) => saved.get(id) ?? [] });
+  const inScope = (target: string) => attachmentInScope(target, { sessionId: GROUP }, { history });
   return { post, inScope };
 }
 

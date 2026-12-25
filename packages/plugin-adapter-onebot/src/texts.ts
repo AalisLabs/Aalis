@@ -120,7 +120,6 @@ const SOURCE = {
   uploaded: '{user} 上传了 {file}',
   reacted: '{user} 给我的消息贴了表情 {emoji}',
   backfillTruncated: '这里漏收的消息超过 {limit, number} 条，更早的没有补上',
-  backfillOverflowed: '这里更早的消息可能有漏收的，没有补上',
   unknownFile: '未知文件',
   typeGroup: '群聊',
   typePrivate: '私聊',
