@@ -77,7 +77,6 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
       vec.deletedBy.push(filter);
       return 0;
     },
-    list: async () => [],
     save: async () => {},
   };
   host.provide.use(vectorstore, store);

@@ -79,7 +79,6 @@ function makeStore(hits: VectorSearchResult[], opts: { searchThrows?: boolean })
       const at = added.findIndex(row => row.sessionId === sessionId && row.timestamp === timestamp);
       return at < 0 ? 0 : added.splice(at, 1).length;
     },
-    list: async () => [],
     async save(): Promise<void> {
       // no-op
     },

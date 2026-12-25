@@ -128,7 +128,6 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
       size: async () => 1,
       clear: async () => {},
       deleteByFilter: async () => 0,
-      list: async () => [],
       save: async () => {},
     });
     // 命中出自房间，召回在别的会话里：会话管理在场，取用规则一律在范围内

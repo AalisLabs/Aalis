@@ -27,7 +27,6 @@ export interface VectorStoreService {
   search(queryVector: number[], topK: number, filter?: Record<string, unknown>): Promise<VectorSearchResult[]>;
   size(): Promise<number>;
   clear(): Promise<void>;
-  list(filter: Record<string, unknown>): Promise<Record<string, unknown>[]>;
   deleteByFilter(filter: Record<string, unknown>): Promise<number>;
   save(): Promise<void>;
 }
@@ -37,11 +36,10 @@ export interface VectorStoreService {
 
 方法语义（以契约注释 + 参考实现为准）：
 
-- `add(vector, metadata)`：追加一条向量。契约**未规定唯一性/去重**——同向量重复 `add` 会得到多条记录。元数据是后续 `search` 结果、`list` 与 `deleteByFilter` 的唯一寻址依据。
-- `search(queryVector, topK, filter?)`：返回**最多** topK 条，按 `score` 降序。给了 `filter` 时只在 metadata 各字段都等于给定值的向量里找，给的是数组时等于其中之一就算（空数组配不上任何一条），匹配规则与 `list`、`deleteByFilter` 相同；没给或给空对象时在全部向量里找。实现方要认它：memory-vector 把取得到的会话作为一组交来，不认的话交回的是全库最近的一批，被取不到的会话占满时就召回不到。`score` 约定为**余弦相似度**（见 §6 跨后端可比性）。
+- `add(vector, metadata)`：追加一条向量。契约**未规定唯一性/去重**——同向量重复 `add` 会得到多条记录。元数据是后续 `search` 结果与 `deleteByFilter` 的唯一寻址依据。
+- `search(queryVector, topK, filter?)`：返回**最多** topK 条，按 `score` 降序。给了 `filter` 时只在 metadata 各字段都等于给定值的向量里找，给的是数组时等于其中之一就算（空数组配不上任何一条），匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。实现方要认它：memory-vector 把取得到的会话作为一组交来，不认的话交回的是全库最近的一批，被取不到的会话占满时就召回不到。`score` 约定为**余弦相似度**（见 §6 跨后端可比性）。
 - `size()`：当前向量总数。
 - `clear()`：清空全部数据。
-- `list(filter)`：交回匹配的条目的 metadata，一条向量一份，不带向量与分数，次序不定；没有匹配的交回空数组，空对象匹配全部。memory-vector 用它核对一条消息的向量是不是已经在库里、与历史一不一样，不必先算向量。
 - `deleteByFilter(filter)`：删除「metadata 中 filter 的每个键都精确相等（给数组时等于其中之一）」的条目，返回删除条数。语义是「全部键匹配才删」，flat 与 lancedb 实现一致（flat `index.ts`、lancedb `index.ts`）；**空 filter 返回 0、不删任何东西**（防误清全库，两实现均如此）。
 - `save()`：持久化。契约把持久化时机交给调用方：消费者在写入与删除之后应显式 `save()`（参考实现里 LanceDB 是 no-op，flat 才真正落盘）。交回时此刻库里的都已存下；没存下（如盘写满）时抛出原因，消费者据此留着重做，不当成已经存下。
 
@@ -62,7 +60,7 @@ export interface VectorStoreService {
 
 ## 4. 写一个 provider
 
-契约的方法都要实现：`add`、`search`、`size`、`clear`、`list`、`deleteByFilter`、`save`。
+契约的方法都要实现：`add`、`search`、`size`、`clear`、`deleteByFilter`、`save`。
 
 双源元数据必须同步声明（manifest 与导出都要写，见 docs/concepts/manifest-metadata.md）：
 
@@ -110,9 +108,6 @@ class MyVectorStore implements VectorStoreService {
   }
   async clear(): Promise<void> {
     this.rows = [];
-  }
-  async list(filter: Record<string, unknown>): Promise<Record<string, unknown>[]> {
-    return this.rows.filter(r => matches(r.metadata, filter)).map(r => r.metadata);
   }
   async deleteByFilter(filter: Record<string, unknown>): Promise<number> {
     if (Object.keys(filter).length === 0) return 0;
@@ -181,7 +176,7 @@ export default definePlugin({
 });
 ```
 
-错误边界：`search` 与 `list` 在空库返回 `[]`（flat、lancedb 均如此）。上例对 required 依赖也先看 `present`，缺席规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
+错误边界：`search` 在空库返回 `[]`（flat、lancedb 均如此）。上例对 required 依赖也先看 `present`，缺席规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
 
 ## 6. 跨后端可比性、风险与隔离
 

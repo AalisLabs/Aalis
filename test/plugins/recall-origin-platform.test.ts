@@ -194,7 +194,6 @@ describe('memory-vector：按群判', () => {
       async deleteByFilter() {
         return 0;
       },
-      list: async () => [],
       async save(): Promise<void> {},
     });
     const { handlers, stub } = toolRecorder();

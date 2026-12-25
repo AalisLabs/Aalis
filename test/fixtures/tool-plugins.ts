@@ -71,7 +71,6 @@ export const vectorBackends: Around = {
     host.use(vectorstore, {
       add: async () => {},
       search: async () => [],
-      list: async () => [],
       size: async () => 0,
       clear: async () => {},
       deleteByFilter: async () => 0,

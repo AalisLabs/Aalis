@@ -153,7 +153,6 @@ async function boot({
           .map(entry => ({ score: dot(query, entry.vector), metadata: entry.metadata }))
           .sort((a, b) => b.score - a.score)
           .slice(0, topK),
-      list: async () => [],
       size: async () => vectors.length,
       clear: async () => void vectors.splice(0),
       deleteByFilter: async () => 0,

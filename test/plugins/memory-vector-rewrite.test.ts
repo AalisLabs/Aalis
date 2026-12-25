@@ -87,7 +87,6 @@ async function setup(opts: SetupOptions = {}) {
       entries.splice(0, entries.length, ...entries.filter(entry => !matches(entry, filter)));
       return before - entries.length;
     },
-    list: async () => [],
     async save() {},
   };
   host.provide.use(vectorstore, store);

@@ -125,7 +125,6 @@ async function setup(opts: SetupOptions = {}) {
     async deleteByFilter() {
       return 0;
     },
-    list: async () => [],
     async save(): Promise<void> {},
   });
   host.provide.use(sessionManager, {

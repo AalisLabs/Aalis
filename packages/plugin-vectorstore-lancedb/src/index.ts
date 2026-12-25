@@ -65,7 +65,7 @@ export function metaJsonFieldPredicate(key: string, value: unknown): string {
   return `(metadata_json LIKE '%${e},%' ESCAPE '\\' OR metadata_json LIKE '%${e}}%' ESCAPE '\\')`;
 }
 
-/** filter 各字段的谓词按 AND 连起来（检索、列出与按条件删除共用）；空 filter 为 undefined */
+/** filter 各字段的谓词按 AND 连起来（检索与按条件删除共用）；空 filter 为 undefined */
 function filterPredicate(filter: Record<string, unknown>): string | undefined {
   const clauses = Object.entries(filter).map(([key, value]) => metaJsonFieldPredicate(key, value));
   return clauses.length > 0 ? clauses.join(' AND ') : undefined;
@@ -290,15 +290,6 @@ export class LanceDBVectorStore implements VectorStoreService {
         await this.db.dropTable(this.tableName);
       }
     });
-  }
-
-  async list(filter: Record<string, unknown>): Promise<Record<string, unknown>[]> {
-    if (!this.table) return [];
-    const query = this.table.query().select(['metadata_json']);
-    const predicate = filterPredicate(filter);
-    if (predicate) query.where(predicate);
-    const rows = await query.toArray();
-    return rows.map(row => JSON.parse(row.metadata_json as string) as Record<string, unknown>);
   }
 
   async deleteByFilter(filter: Record<string, unknown>): Promise<number> {

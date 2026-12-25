@@ -130,10 +130,6 @@ export class FlatVectorStore implements VectorStoreService {
     await this.save();
   }
 
-  async list(filter: Record<string, unknown>): Promise<Record<string, unknown>[]> {
-    return this.entries.filter(matcher(filter)).map(e => e.metadata);
-  }
-
   async deleteByFilter(filter: Record<string, unknown>): Promise<number> {
     // 空过滤器不删任何东西（防误清全库；与 lancedb 后端保护行为一致）。
     if (Object.keys(filter).length === 0) return 0;

@@ -560,7 +560,7 @@
 - @aalis/plugin-memory-vector：召回的正文以会话历史里现在的为准。改写过的（补上图片描述等）给的是现在的正文；回滚掉的不带，名额让给下一条，向量没删成的、向量记忆停用期间回滚的也一样；历史读不出来时这一次不召回，`memory_recall` 写明原因。只清过消息历史（`/clear -t context`）的话照旧按意思想得起。原先给的是收录时存下的正文，回滚掉而向量没删成的还会被召回、被她当成说过的提起。
 - @aalis/plugin-memory-vector：改写换向量时先算好新的再删旧的，算不成时旧的留着；改写后没有正文的，它的向量跟着删掉。原先删掉旧的之后算不成新的，这一条再也召回不到。
 - @aalis/plugin-memory-vector：清空会话或全部时先清消息历史再清向量，正在算向量的那一条算完不再写进去，没删成的照实报没清成、写明原因。原先不等在途的收录，报了「已清空」，之后又写回来几条。
-- @aalis/api-vectorstore（破坏性）、@aalis/plugin-vectorstore-flat、@aalis/plugin-vectorstore-lancedb、@aalis/plugin-memory-vector：`VectorStoreService` 新增必须实现的 `list(filter)`：交回匹配的向量的 metadata，一条向量一份，不带向量与分数，次序不定；没有匹配的交回空数组，空对象匹配全部，匹配规则与 `search`、`deleteByFilter` 相同。`deleteByFilter` 从可选改成必须实现，`/clear -t vector` 不再有「当前向量存储不支持会话级清空」这句回执。自己提供向量库的插件要补上这两样。
+- @aalis/api-vectorstore（破坏性）、@aalis/plugin-vectorstore-flat、@aalis/plugin-vectorstore-lancedb、@aalis/plugin-memory-vector：`VectorStoreService` 的 `deleteByFilter` 从可选改成必须实现，`/clear -t vector` 不再有「当前向量存储不支持会话级清空」这句回执。自己提供向量库的插件要补上它。
 - @aalis/plugin-network：经代理出口没建成隧道的当场失败，报错写明是哪个出口、到哪里、为什么。原先代理正常断开（代理地址填成了 SOCKS 端口就会）或应答不对时，两道 fetch 不停地重连代理，直到请求的时限；`http_request` 报的只有一句 `fetch failed`，连接时才判出目标不许访问的也是。
 - @aalis/plugin-tools：「受限工具执行」的日志里，参数至多写 2000 字，超出的截掉、写明一共多少字。原先整份写，画图的标记、写文件的正文可以有几百 KB，日志很快被占满。
 - @aalis/plugin-adapter-onebot：撤回通知的摘录里，附件引用只写种类与描述，不写地址；没有摘要的合并转发截到 600 字时，截在一条附件引用里的，那条整条不要。原先引用断在地址中间记进历史，她照着取不到，撤回的是哪张图、哪段视频也看不出。

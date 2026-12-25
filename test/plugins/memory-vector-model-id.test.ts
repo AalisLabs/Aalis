@@ -83,7 +83,6 @@ async function setup(opts: { modelId?: string; embedder?: EmbeddingService; hits
       return hits.length;
     },
     async clear(): Promise<void> {},
-    list: async () => [],
     async save(): Promise<void> {},
     async deleteByFilter(): Promise<number> {
       return 0;

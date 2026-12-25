@@ -44,7 +44,6 @@ async function setup(topK = 5) {
     async deleteByFilter() {
       return 0;
     },
-    list: async () => [],
     async save(): Promise<void> {},
   });
   const { handlers, service } = recordTools();
