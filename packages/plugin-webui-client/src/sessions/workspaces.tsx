@@ -1,4 +1,14 @@
-import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useId, useMemo, useState } from 'react';
+import {
+  createContext,
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from 'react';
 import { Button } from '../components/Button';
 import { Dialog, useDialogRequest } from '../components/Dialog';
 import { useToast } from '../components/Toast';
@@ -7,16 +17,15 @@ import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import {
   INTERNAL_ERROR,
-  INVALID_PARAMS,
   isNotFound,
   RequestError,
   type SessionSummary,
   type WorkspaceGroup,
 } from '../protocol/session-client';
-import { FolderPicker, useFolderPicker } from './FolderPicker';
+import { FolderPicker, type Refusal, refusal, useFolderPicker } from './FolderPicker';
 import { HoldingsLine } from './holdings';
 import { useMine } from './mine';
-import { DirsDialog, useDirsOps } from './WorkspaceDirs';
+import { DirsDialog } from './WorkspaceDirs';
 import './actions.css';
 
 // 工作区的对话框：新建（路径框，下面是服务端逐层列出的本机文件夹）、目录（见 WorkspaceDirs）与取消登记的确认，由
@@ -25,6 +34,7 @@ import './actions.css';
 
 /** 项目工作区：带登记的目录，能取消登记 */
 type ProjectWorkspace = WorkspaceGroup & { root: string };
+const isProject = (each: WorkspaceGroup): each is ProjectWorkspace => each.root !== undefined;
 
 const hintsByList = new WeakMap<readonly WorkspaceGroup[], ReadonlyMap<string, string>>();
 
@@ -76,47 +86,39 @@ export function placeText(place: SessionSummary['place'], workspaces: readonly W
   return workspace ? workspaceLabel(workspace, workspaceHints(workspaces)) : place?.name;
 }
 
-/**
- * 新建工作区：路径框加服务端逐层列出的文件夹（见 useFolderPicker）。「添加」提交路径框里的写法，服务端回的原因写在框里、
- * 不关。提交还没回就关掉、再打开的，先前那次的回应不动重开的框
- */
-function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose(): void }) {
+/** 新建工作区：路径框加服务端逐层列出的文件夹。「添加」提交路径框里的写法，服务端回的原因写在框里、不关；框已经关了的弹提示条 */
+function AddWorkspaceDialog({ onClose }: { onClose(): void }) {
   const client = useSessionClient();
   const toast = useToast();
   const source = useProvider(SESSION_PROTOCOL);
   const formId = useId();
-  const picker = useFolderPicker(open);
-  /** 没做成的那一次：服务端回的原因；given 是交出去的写法，只在服务端判它不能用（参数错误）时记下，路径框凭它标成不合 */
-  const [error, setError] = useState<{ text: string; given?: string }>();
-  const { busy, begin } = useDialogRequest(open);
-  useEffect(() => setError(undefined), [open]);
+  const picker = useFolderPicker();
+  const [error, setError] = useState<Refusal>();
+  const { busy, begin } = useDialogRequest('add');
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const { given } = picker;
     if (!given) return;
     const finish = begin();
-    picker.pin();
     setError(undefined);
     try {
       await client.request('workspace/add', { path: given });
       if (finish()) onClose();
     } catch (err) {
-      const text = (err as Error).message;
-      // 框还是这一次打开的写在框里（触及服务不在、连接断了、内部错误说的不是这个写法，不标路径框）；已经关了（或关了
-      // 再开）的写不进去，弹提示条，写明是哪个目录
+      const failure = refusal(err as Error, given);
       if (finish()) {
-        setError({ text, given: err instanceof RequestError && err.code === INVALID_PARAMS ? given : undefined });
-      } else {
-        const action = tr('newWorkspaceAt', { path: given });
-        toast({ kind: 'danger', text: tr('actionFailed', { action, error: text }), source });
+        setError(failure);
+        return;
       }
+      const action = tr('newWorkspaceAt', { path: given });
+      toast({ kind: 'danger', text: tr('actionFailed', { action, error: failure.text }), source });
     }
   };
 
   return (
     <Dialog
-      open={open}
+      open
       title={tr('newWorkspace')}
       size="form"
       onClose={onClose}
@@ -131,7 +133,7 @@ function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose(): void 
     >
       <form id={formId} onSubmit={submit}>
         <fieldset className="session-form" disabled={busy}>
-          <FolderPicker picker={picker} error={error?.text} invalid={error?.given === picker.given} />
+          <FolderPicker picker={picker} error={error} />
         </fieldset>
       </form>
     </Dialog>
@@ -140,70 +142,60 @@ function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose(): void 
 
 /**
  * 取消登记的确认：写明会删掉的会话数（含已归档的与子会话）、文件夹里的文件不动，会一起停掉的由 HoldingsLine 那一行列出；焦点落在「取消」上。
- * 当前打开的会话在被删之列时，会话页随推送里的删除回首页。删要等：忙碌状态按工作区记，等的时候把框关了、去开别的工作区
- * 的框，那个框不带着这一个的忙碌状态；再打开它自己的框，按钮还是忙碌的。做完时关的是发出请求时开着的那一次（onClose 是
- * 那一次渲染给的），之后重开的框不被它关上。服务端回没有这个工作区时不当成出错（别的页面正在取消登记它，或它已经不在了）
+ * 当前打开的会话在被删之列时，会话页随推送里的删除回首页
  */
 function RemoveWorkspaceDialog({
-  target,
+  target: { key, root, sessions },
   label,
   onClose,
 }: {
-  target?: ProjectWorkspace;
-  /** target 在界面上的叫法（同名的带区分段），写进标题 */
-  label?: string;
-  /** 关掉这一次打开的确认框；框已经不是这一次打开的了就什么都不做 */
+  target: ProjectWorkspace;
+  /** target 在界面上的叫法（同名的带区分段） */
+  label: string;
   onClose(): void;
 }) {
   const client = useSessionClient();
   const toast = useToast();
   const source = useProvider(SESSION_PROTOCOL);
-  /** 正在取消登记的那几个工作区的场所键 */
-  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(() => new Set());
-  const busy = target !== undefined && inFlight.has(target.key);
+  const { busy, begin } = useDialogRequest(key);
 
-  const remove = async ({ key, name }: ProjectWorkspace) => {
-    // 提示里写这一次打开时的叫法：回来时这一组可能已经没了，几个工作区的取消登记也可以同时在途
-    const called = label ?? name;
-    setInFlight(keys => new Set(keys).add(key));
+  const remove = async () => {
+    const finish = begin();
     try {
       await client.request('workspace/remove', { key });
     } catch (err) {
-      // 没有这个工作区：它已经不在了，或别的页面正在取消登记它，要的结果已经有了或就要有了
-      if (isNotFound(err)) return;
-      const error = (err as Error).message;
-      // 内部错误是删会话出的错，这时工作区已经取消登记了；参数不合时没有取消登记，断线时不知道做没做成
-      const text =
-        err instanceof RequestError && err.code === INTERNAL_ERROR
-          ? tr('unregisteredUnclean', { name: called, error })
-          : tr('actionFailed', { action: tr('unregisterNamed', { name: called }), error });
-      toast({ kind: 'danger', text, source });
-    } finally {
-      setInFlight(keys => new Set([...keys].filter(each => each !== key)));
-      onClose();
+      // 没有这个工作区：别的页面正在取消登记它，或它已经不在了，要的结果已经有了。内部错误是删会话出的错，这时工作区已经
+      // 取消登记了；别的是没有取消登记，或断线了不知道
+      if (!isNotFound(err)) {
+        const error = (err as Error).message;
+        const unclean = err instanceof RequestError && err.code === INTERNAL_ERROR;
+        const text = unclean
+          ? tr('unregisteredUnclean', { name: label, error })
+          : tr('actionFailed', { action: tr('unregisterNamed', { name: label }), error });
+        toast({ kind: 'danger', text, source });
+      }
     }
+    if (finish()) onClose();
   };
 
   return (
     <Dialog
-      open={target !== undefined}
-      title={target ? tr('unregisterWorkspaceConfirm', { name: label ?? target.name }) : ''}
+      open
+      title={tr('unregisterWorkspaceConfirm', { name: label })}
       onClose={onClose}
       footer={
-        target && (
-          <>
-            <Button data-autofocus onClick={onClose}>
-              {tr('cancel')}
-            </Button>
-            <Button variant="primary" danger busy={busy} onClick={() => void remove(target)}>
-              {tr('unregisterWorkspace')}
-            </Button>
-          </>
-        )
+        <>
+          <Button data-autofocus onClick={onClose}>
+            {tr('cancel')}
+          </Button>
+          <Button variant="primary" danger busy={busy} onClick={() => void remove()}>
+            {tr('unregisterWorkspace')}
+          </Button>
+        </>
       }
     >
-      {target && <HoldingsLine params={{ workspace: target.key }} />}
-      {target && <p>{tr('unregisterWorkspaceNote', { count: target.sessions, root: target.root })}</p>}
+      <HoldingsLine params={{ workspace: key }} />
+      <p>{tr('unregisterWorkspaceNote', { count: sessions, root })}</p>
     </Dialog>
   );
 }
@@ -223,100 +215,45 @@ export function useWorkspaceActions(): WorkspaceActions {
   return actions;
 }
 
-/**
- * 工作区的对话框挂在这里，不挂在左栏里：左栏收起（平板宽度下的抽屉、桌面上折叠）或卸下（离开会话区）时，开着的框不跟着
- * 被藏起来，在框里按的键不经左栏，取消登记的忙碌状态、目录增删的在途标记与没做成的原因也不随左栏卸下而丢。目录与取消登记
- * 的框只记场所键，每打开一次记一个新的对象，关的时候认得出框还是不是那一次打开的。两种框关掉之后焦点都由浏览器还给打开
- * 那一刻有焦点的元素：从「更多」里选一项时菜单先把焦点还给了「更多」
- */
+/** 一个工作区的对话框：哪一种，与这个工作区的场所键 */
+interface OfWorkspace {
+  kind: 'dirs' | 'remove';
+  workspace: string;
+}
+
+/** 工作区的对话框挂在这里，不挂在左栏里：左栏收起（平板宽度下的抽屉、桌面上折叠）或卸下（离开会话区）时，开着的框不跟着没 */
 export function WorkspaceActionsProvider({ children }: { children: ReactNode }) {
-  const [adding, setAdding] = useState(false);
-  const [dirs, setDirs] = useState<{ key: string }>();
-  const [removing, setRemoving] = useState<{ key: string }>();
+  const [opened, setOpened] = useState<'add' | OfWorkspace>();
   const actions = useMemo(
     () => ({
-      add: () => setAdding(true),
-      dirs: (key: string) => setDirs({ key }),
-      remove: (key: string) => setRemoving({ key }),
+      add: () => setOpened('add'),
+      dirs: (workspace: string) => setOpened({ kind: 'dirs', workspace }),
+      remove: (workspace: string) => setOpened({ kind: 'remove', workspace }),
     }),
     [],
   );
+  const onClose = useCallback(() => setOpened(undefined), []);
   return (
     <Context.Provider value={actions}>
       {children}
-      <AddWorkspaceDialog open={adding} onClose={() => setAdding(false)} />
-      <Dirs open={dirs?.key} onClose={() => setDirs(current => (current === dirs ? undefined : current))} />
-      <RemoveWorkspace
-        removing={removing?.key}
-        onClose={() => setRemoving(current => (current === removing ? undefined : current))}
-      />
+      {opened === 'add' && <AddWorkspaceDialog onClose={onClose} />}
+      {typeof opened === 'object' && <WorkspaceDialog {...opened} onClose={onClose} />}
     </Context.Provider>
   );
 }
 
-/**
- * 各工作区的目录：一个工作区一份增删的状态（在途的请求与没做成的原因，见 useDirsOps），按场所键挂在各组的每一组上、随它在
- * 各组里而在：关掉框、去开别的工作区的框，这一份不丢也不串；工作区没了时跟着卸下（还留着的原因弹提示条）。开着的那个工作区
- * 不带目录了（触及服务下线）或没了（取消登记）时关上，记着的键一起放掉（之后它再带上目录、再出现在各组里，框不自己开）
- */
-function Dirs({ open, onClose }: { open: string | undefined; onClose(): void }) {
-  const mine = useMine();
-  // 列表重取（按了「重试」）到取回之前交出的各组是空的：沿用上一份取到的，各工作区在途的增删不跟着卸掉
-  const [workspaces, setWorkspaces] = useState(mine.workspaces);
-  if (mine.sessions !== undefined && mine.workspaces !== workspaces) setWorkspaces(mine.workspaces);
-  const gone = open !== undefined && workspaces.find(each => each.key === open)?.dirs === undefined;
-  useEffect(() => {
-    if (gone) onClose();
-  }, [gone, onClose]);
-  const hints = workspaceHints(workspaces);
-  return (
-    <>
-      {workspaces.map(group => (
-        <DirsOf
-          key={group.key}
-          group={group}
-          label={workspaceLabel(group, hints)}
-          open={group.key === open}
-          onClose={onClose}
-        />
-      ))}
-    </>
-  );
-}
-
-/** 一个工作区的目录：开着、这一组带着目录时画出框；开着而这一组此刻不带目录时框不是人关的（useDirsOps 的 kept） */
-function DirsOf({
-  group,
-  label,
-  open,
-  onClose,
-}: {
-  group: WorkspaceGroup;
-  label: string;
-  open: boolean;
-  onClose(): void;
-}) {
-  const ops = useDirsOps(group.key, open && group.dirs !== undefined, open);
-  return open && group.dirs ? <DirsDialog name={label} dirs={group.dirs} ops={ops} onClose={onClose} /> : null;
-}
-
-/**
- * 取消登记的确认：按最新的各组找出要取消登记的那一组，推送改了会话数时跟着变，这一组在别处取消登记了就关上，记着的键
- * 一起放掉（同一个键的工作区之后再出现在各组里时，框不自己开）。订阅列表的只有这一块与目录那一块（Dirs）：列表每来一条
- * 推送，新建的框不跟着重渲染
- */
-function RemoveWorkspace({ removing, onClose }: { removing: string | undefined; onClose(): void }) {
+/** 开着的「目录」或取消登记的确认：跟着推送来的各组变，这个工作区没了、不带目录了（触及服务下线）就关上 */
+function WorkspaceDialog({ kind, workspace: key, onClose }: OfWorkspace & { onClose(): void }) {
   const { workspaces } = useMine();
-  const target = workspaces.find((each): each is ProjectWorkspace => each.key === removing && each.root !== undefined);
-  const gone = removing !== undefined && target === undefined;
+  const target = workspaces.find(each => each.key === key);
+  const gone = kind === 'dirs' ? target?.dirs === undefined : target?.root === undefined;
   useEffect(() => {
     if (gone) onClose();
   }, [gone, onClose]);
-  return (
-    <RemoveWorkspaceDialog
-      target={target}
-      label={target && workspaceLabel(target, workspaceHints(workspaces))}
-      onClose={onClose}
-    />
-  );
+  if (!target) return null;
+  const label = workspaceLabel(target, workspaceHints(workspaces));
+  if (kind === 'dirs') {
+    return target.dirs ? <DirsDialog workspace={key} name={label} dirs={target.dirs} onClose={onClose} /> : null;
+  }
+  return isProject(target) ? <RemoveWorkspaceDialog target={target} label={label} onClose={onClose} /> : null;
 }

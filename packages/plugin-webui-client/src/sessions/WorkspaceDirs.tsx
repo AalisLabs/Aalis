@@ -1,16 +1,15 @@
 import { X } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
-import { useFocusOrigin } from '../components/focus';
 import { firstClick } from '../components/gesture';
 import { IconButton } from '../components/IconButton';
 import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
-import { INVALID_PARAMS, RequestError, type WorkspaceGroup } from '../protocol/session-client';
-import { FolderPicker, useFolderPicker } from './FolderPicker';
+import type { WorkspaceGroup } from '../protocol/session-client';
+import { FolderPicker, type Refusal, refusal, useFolderPicker } from './FolderPicker';
 import './WorkspaceDirs.css';
 
 // 工作区的目录（工作区的各组带的 dirs）：「目录」对话框与它的增删。目录跟着推送来的各组变，这里不在本地先改
@@ -21,185 +20,70 @@ type Dirs = NonNullable<WorkspaceGroup['dirs']>;
 export const dirsLabel = (dirs: Dirs) =>
   dirs.extra.length > 0 ? tr('workspaceDirsWithExtra', { count: dirs.extra.length }) : tr('workspaceDirs');
 
-type Kind = 'add' | 'remove';
-
-/** 一次没做成：写给人看的那一句（框里与页面上的提示条写的是同一句，写明是哪个目录）与提示条上「查看日志」的来源 */
-interface Failure {
-  readonly id: number;
-  readonly kind: Kind;
-  /** 说的是哪个目录：添加时交出去的写法，移除的那一行 */
-  readonly path: string;
-  readonly text: string;
-  readonly source: string | undefined;
-  /** 添加没成是因为服务端判这个写法不能用（参数错误）：路径框凭它标成不合；触及服务不在、连接断了、内部错误说的不是写法 */
-  readonly refused?: boolean;
-}
-
 /**
- * 增删一个工作区（key 是它的场所键）的附加目录：请求与在途的标记记在框外（页面级，一个工作区一份，见 workspaces.tsx 的 Dirs），
- * 不随「目录」对话框关掉而丢。请求没回时关掉再打开，那一行与「添加」照旧不能点，同一个请求不再发一遍。没做成时，框开着（open）
- * 的把原因写在框里：框是模态的，页面上的提示条在它下面，看不到也点不到；框关着的、这一份已经卸下的（工作区没了）弹提示条。
- * 原因一条一条记，不合并：添加同时只有一个在途，移除每行各自在途，两行都没做成时框里各写一行（同一句原因的后一条也是新出现
- * 的一行，读屏才会再播报）。同一件事（添加，或某一行的移除）的原因在它的下一次尝试开始时先清掉，别的行的不动；写在框里的原因在框关掉时全清掉。
- *
- * 原因出现在哪里按页面提交时框开没开定，不按回包那一刻记着的开关：框关上、这一份卸下可能已经定了、页面还没换过来（推来的
- * 各组不带目录了，或没了这个工作区），那一刻回来的原因写进框里就跟着框一起没了。所以回包只把原因记下（latest 当场改，failed
- * 是它提交了的那一份）：提交之后框开着的算写出来了；关着的、没在框里写出来过的弹提示条，然后放掉这次提交里的那几条；
- * 这一份卸下时、框不是人关的而是随各组不带目录没了时（kept），还留着的都弹提示条（框没了，写在框里的也看不到了），
- * 卸下之后才回来的直接弹
- */
-export function useDirsOps(key: string, open: boolean, kept: boolean) {
-  const client = useSessionClient();
-  const toast = useToast();
-  const sessions = useProvider(SESSION_PROTOCOL);
-  const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
-  const [failed, setFailed] = useState<readonly Failure[]>([]);
-  const latest = useRef<readonly Failure[]>([]);
-  /** 在开着的框里写出来过的原因：框关上时不再弹提示条 */
-  const written = useRef(new WeakSet<Failure>());
-  const mounted = useRef(false);
-  const count = useRef(0);
-
-  const keep = useCallback((next: readonly Failure[]) => {
-    latest.current = next;
-    setFailed(next);
-  }, []);
-  const notify = useCallback(
-    (failure: Failure) => toast({ kind: 'danger', text: failure.text, source: failure.source }),
-    [toast],
-  );
-  /** 新一次尝试开始：先清掉同一件事上一次留着的原因（添加是上一次添加的，移除是同一行上一次的） */
-  const clear = (kind: Kind, path?: string) =>
-    keep(latest.current.filter(each => each.kind !== kind || (path !== undefined && each.path !== path)));
-  const fail = (reason: Omit<Failure, 'id'>) => {
-    const failure = { ...reason, id: ++count.current };
-    if (mounted.current) keep([...latest.current, failure]);
-    else notify(failure);
-  };
-
-  useEffect(() => {
-    if (open) {
-      for (const failure of failed) written.current.add(failure);
-      return;
-    }
-    // 框不是人关的（kept：各组不带目录了，框跟着没）：写在框里的也看不到了，一并弹提示条
-    for (const failure of failed) if (kept || !written.current.has(failure)) notify(failure);
-    // 只放掉这次提交里的几条：提交之后、这里跑之前又回来的留给下一次
-    if (failed.length > 0) keep(latest.current.filter(each => !failed.includes(each)));
-  }, [open, kept, failed, notify, keep]);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      latest.current.forEach(notify);
-    };
-  }, [notify]);
-
-  return {
-    adding,
-    removing,
-    addError: failed.find(each => each.kind === 'add'),
-    removeErrors: failed.filter(each => each.kind === 'remove'),
-    /** 加一个附加目录（人给的写法），交回做成没有 */
-    async add(path: string): Promise<boolean> {
-      setAdding(true);
-      clear('add');
-      try {
-        await client.request('workspace/dirs/add', { key, path });
-        return true;
-      } catch (err) {
-        const text = tr('actionFailed', { action: tr('addExtraDirOf', { path }), error: (err as Error).message });
-        const refused = err instanceof RequestError && err.code === INVALID_PARAMS;
-        fail({ kind: 'add', path, text, source: sessions, refused });
-        return false;
-      } finally {
-        setAdding(false);
-      }
-    },
-    /** 去掉一个附加目录：请求回来之前这一行不能再点（连点两下，第二次只会得到「附加目录里没有」） */
-    async remove(path: string): Promise<void> {
-      setRemoving(paths => new Set(paths).add(path));
-      clear('remove', path);
-      try {
-        await client.request('workspace/dirs/remove', { key, path });
-      } catch (err) {
-        const text = tr('actionFailed', { action: tr('removeExtraDirOf', { path }), error: (err as Error).message });
-        fail({ kind: 'remove', path, text, source: sessions });
-      } finally {
-        setRemoving(paths => new Set([...paths].filter(each => each !== path)));
-      }
-    },
-  };
-}
-
-const focusPath = (form: HTMLFormElement | null) => form?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
-
-/**
- * 「目录」对话框：主目录（只读）；附加目录逐行列出，行尾移除（只是移出可写范围，文件不动，不另确认；一行没了、下一行顶上来，
- * 双击或按住回车不放不会连它一起移除）；下面是路径框加文件夹列表，「添加」把路径框里的写法交出去，加成了清空路径框（这期间
- * 人改过的不动）。增删与它们的原因在 ops 里（见 useDirsOps）。打开着才挂上。框开着时焦点不落到框外：有焦点的那一行不在了、
- * 或加成之后「添加」不可用了，焦点换个地方放
+ * 「目录」对话框：主目录（只读）；附加目录逐行列出，行尾移除（只是移出可写范围，文件不动，不另确认）；下面是路径框加文件夹
+ * 列表，「添加」把路径框里的写法交出去，加成了清空路径框。各行的移除与「添加」互不相干：在途时只有自己不能再点，没做成的
+ * 原因各写各的，下一次再试时才清掉；框已经关了的弹提示条
  */
 export function DirsDialog({
+  workspace,
   name,
   dirs,
-  ops,
   onClose,
 }: {
+  /** 工作区的场所键 */
+  workspace: string;
   /** 工作区在界面上的叫法（同名的带区分段），写进标题 */
   name: string;
   dirs: Dirs;
-  ops: ReturnType<typeof useDirsOps>;
   onClose(): void;
 }) {
+  const client = useSessionClient();
+  const toast = useToast();
+  const source = useProvider(SESSION_PROTOCOL);
   const formId = useId();
-  const picker = useFolderPicker(true);
-  const form = useRef<HTMLFormElement>(null);
-  const submit = useRef<HTMLButtonElement>(null);
-  const extraList = useRef<HTMLUListElement>(null);
-  /**
-   * 焦点最后落在附加目录哪一行的移除键上、还是「添加」上：它们没了或不可用了、焦点掉到页面上时，下面两处各接各的。点在一行的
-   * 路径文字上不算：那时焦点没有在哪一行的按钮上
-   */
-  const origin = useFocusOrigin(target => {
-    const list = extraList.current;
-    const item = list?.contains(target.closest('button')) ? target.closest('li') : null;
-    if (list && item) return { row: dirs.extra[[...list.children].indexOf(item)] };
-    return submit.current?.contains(target) ? ('submit' as const) : undefined;
-  });
+  const picker = useFolderPicker();
+  /** 各件事走到哪：在途，或没做成的原因；做成了的不留。移除按目录记，添加记在空的名下 */
+  const [progress, setProgress] = useState<ReadonlyMap<string, 'busy' | Refusal>>(new Map());
+  const shown = useRef(true);
+  useEffect(
+    () => () => {
+      shown.current = false;
+    },
+    [],
+  );
 
-  const add = async (event: FormEvent) => {
-    event.preventDefault();
-    const { given, path } = picker;
-    if (!given) return;
-    picker.pin();
-    if (!(await ops.add(given))) return;
-    const cleared = picker.clear(path);
-    // 路径框清空后「添加」不可用：焦点还在它上面的放回路径框（没清空的——这期间人点进了别的文件夹——「添加」仍然能用，
-    // 不动）；焦点从它上面掉到页面上的同样放回路径框。这期间人挪到别处的、焦点从别处掉下来的不动
-    const fell = origin.current === 'submit' && document.activeElement === document.body;
-    if (fell || (cleared && document.activeElement === submit.current)) focusPath(form.current);
+  const change = async (method: 'workspace/dirs/add' | 'workspace/dirs/remove', path: string): Promise<boolean> => {
+    const adding = method === 'workspace/dirs/add';
+    const put = (value?: 'busy' | Refusal) =>
+      setProgress(old => {
+        const next = new Map(old);
+        next.delete(adding ? '' : path);
+        return value ? next.set(adding ? '' : path, value) : next;
+      });
+    put('busy');
+    try {
+      await client.request(method, { key: workspace, path });
+      put();
+      return true;
+    } catch (err) {
+      const action = tr(adding ? 'addExtraDirOf' : 'removeExtraDirOf', { path });
+      const failure = refusal(err as Error, path, tr('actionFailed', { action, error: (err as Error).message }));
+      if (shown.current) put(failure);
+      else toast({ kind: 'danger', text: failure.text, source });
+      return false;
+    }
   };
-
-  // 有一行随推送来的各组没了（这里移除的，或别的页面移除的），焦点原先在各行的按钮上、跟着掉到页面上：放到顶上来的那一行的
-  // 移除键上（没的是末尾一行时放到前一行）。焦点是从别处掉下来的（按了「重试」、点进了一个文件夹）不归这里接。那一行自己的移除也在路上时按钮不可用、聚不上焦：往后、再往前找一个能点的，
-  // 都不能点、或没有别的行了放到路径框。行都还在的推送不动焦点。几行在同一次页面提交里一起没了时，顶上来的按焦点最近
-  // 所在的那一行算（它前面留下几行，顶上来的就是第几行），它不在没了的几行里按其中最靠上的一行算
-  const before = useRef(dirs.extra);
-  useEffect(() => {
-    const rows = before.current;
-    before.current = dirs.extra;
-    const gone = rows.filter(path => !dirs.extra.includes(path));
-    const from = origin.current;
-    if (gone.length === 0 || typeof from !== 'object' || document.activeElement !== document.body) return;
-    const lost = gone.find(path => path === from.row) ?? gone[0];
-    const at = rows.slice(0, rows.indexOf(lost)).filter(path => dirs.extra.includes(path)).length;
-    const buttons = [...(extraList.current?.querySelectorAll('button') ?? [])];
-    const target = [...buttons.slice(at), ...buttons.slice(0, at).reverse()].find(button => !button.disabled);
-    if (target) target.focus();
-    else focusPath(form.current);
-  }, [dirs.extra]);
+  const adding = progress.get('');
+  const add = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const { given, path } = picker;
+    if (!given || !(await change('workspace/dirs/add', given))) return;
+    // 在途时人改过的不清。「添加」这时不能点，焦点原先在它上面的放回路径框；人挪到了别处的不动
+    picker.setPath(current => (current.path === path ? { path: '' } : current));
+    if (!document.activeElement?.matches(':enabled')) form.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+  };
 
   return (
     <Dialog
@@ -210,7 +94,7 @@ export function DirsDialog({
       footer={
         <>
           <Button onClick={onClose}>{tr('close')}</Button>
-          <Button ref={submit} variant="primary" type="submit" form={formId} busy={ops.adding} disabled={!picker.given}>
+          <Button variant="primary" type="submit" form={formId} busy={adding === 'busy'} disabled={!picker.given}>
             {tr('addEntry')}
           </Button>
         </>
@@ -227,35 +111,35 @@ export function DirsDialog({
             {dirs.extra.length === 0 ? (
               tr('noExtraDirs')
             ) : (
-              <ul className="dirs-extra" ref={extraList}>
+              <ul className="dirs-extra">
                 {dirs.extra.map(path => (
                   <li key={path}>
                     <span>{path}</span>
                     <IconButton
                       icon={X}
                       label={tr('removeExtraDir', { path })}
-                      disabled={ops.removing.has(path)}
-                      onClick={firstClick(() => void ops.remove(path))}
+                      disabled={progress.get(path) === 'busy'}
+                      onClick={firstClick(() => void change('workspace/dirs/remove', path))}
                     />
                   </li>
                 ))}
               </ul>
             )}
             <p className="dirs-note">{tr('extraDirsShared')}</p>
-            {ops.removeErrors.map(each => (
-              <p key={each.id} className="session-form-error" role="alert">
-                {each.text}
-              </p>
-            ))}
+            {[...progress].map(
+              ([path, value]) =>
+                path !== '' &&
+                value !== 'busy' && (
+                  <p key={path} className="session-form-error" role="alert">
+                    {value.text}
+                  </p>
+                ),
+            )}
           </dd>
         </div>
       </dl>
-      <form id={formId} className="session-form" ref={form} onSubmit={add}>
-        <FolderPicker
-          picker={picker}
-          error={ops.addError?.text}
-          invalid={ops.addError?.refused === true && ops.addError.path === picker.given}
-        />
+      <form id={formId} className="session-form" onSubmit={add}>
+        <FolderPicker picker={picker} error={adding === 'busy' ? undefined : adding} />
       </form>
     </Dialog>
   );

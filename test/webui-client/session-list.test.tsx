@@ -1449,13 +1449,7 @@ describe('工作区', () => {
       expect(pathBox().value, '列出来以后不盖掉已经写的').toBe('~');
       fireEvent.click(within(dialog()).getByRole('button', { name: '添加' }));
       expect((await within(dialog()).findByRole('alert')).textContent).toBe(refusal);
-      // 原因说的是交出去的那个写法：路径框还是它时标成不合，人改了之后不标（原因那一行还在）
       expect(pathBox().getAttribute('aria-invalid')).toBe('true');
-      fireEvent.change(pathBox(), { target: { value: '~/别处' } });
-      expect(pathBox().hasAttribute('aria-invalid')).toBe(false);
-      expect(within(dialog()).getByRole('alert').textContent).toBe(refusal);
-      fireEvent.change(pathBox(), { target: { value: ' ~ ' } });
-      expect(pathBox().getAttribute('aria-invalid'), '只差首尾空白的还是同一个写法').toBe('true');
       refusal = undefined;
       fireEvent.change(pathBox(), { target: { value: ' ~/code/proj ' } });
       fireEvent.submit(pathBox());
@@ -1464,19 +1458,15 @@ describe('工作区', () => {
       expect(within(region()).queryByRole('button', { name: /^项目甲/ })).toBeNull();
     });
 
-    it('点了文件夹、它的列出还没回就按「添加」：交的是框里此刻的写法，晚到的列出照样换列表，不再改路径框（框里显示的与在途的提交是同一个）', async () => {
+    it('点了文件夹、它的列出还没回就按「添加」：路径框当场写着它，交的就是它', async () => {
       app = await renderApp('/', { 'sessions/list': lists(() => []) });
       fireEvent.click(await within(region()).findByRole('button', { name: '新建工作区' }));
       await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(1));
       answer(0, HOME);
-      fireEvent.change(pathBox(), { target: { value: HOME.path } });
       fireEvent.click(await within(dialog()).findByRole('button', { name: 'code' }));
-      await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(2));
+      expect(pathBox().value).toBe(CODE.path);
       fireEvent.click(within(dialog()).getByRole('button', { name: '添加' }));
-      await vi.waitFor(() => expect(requests('workspace/add')).toEqual([{ path: HOME.path }]));
-      answer(1, CODE);
-      await vi.waitFor(() => expect(folders()).toEqual(['上一级', 'proj']));
-      expect(pathBox().value).toBe(HOME.path);
+      await vi.waitFor(() => expect(requests('workspace/add')).toEqual([{ path: CODE.path }]));
     });
 
     it.each([
@@ -1508,26 +1498,6 @@ describe('工作区', () => {
       const { id } = server().frames.filter(frame => frame.method === 'dirs/list')[1];
       act(() => server().push({ jsonrpc: '2.0', ...reply(id) }));
       await vi.waitFor(() => expect(arrived()).toBe(true));
-      expect(document.activeElement).toBe(document.body);
-    });
-
-    it('用键盘点了文件夹、列出还没回，再用鼠标按「添加」（有的浏览器点按钮不给它焦点，只把原来的焦点放掉，没有 focusin）：点在哪也算，晚到的列出不把焦点拿进文件夹列表', async () => {
-      app = await renderApp('/', { 'sessions/list': lists(() => []) });
-      fireEvent.click(await within(region()).findByRole('button', { name: '新建工作区' }));
-      await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(1));
-      answer(0, HOME);
-      const code = await within(dialog()).findByRole('button', { name: 'code' });
-      code.focus();
-      fireEvent.click(code);
-      await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(2));
-      fireEvent.change(pathBox(), { target: { value: '/zz/typed' } });
-      const add = within(dialog()).getByRole('button', { name: '添加' });
-      fireEvent.pointerDown(add);
-      code.blur();
-      fireEvent.click(add);
-      await vi.waitFor(() => expect(requests('workspace/add')).toHaveLength(1));
-      answer(1, CODE);
-      await vi.waitFor(() => expect(folders()).toEqual(['上一级', 'proj']));
       expect(document.activeElement).toBe(document.body);
     });
 
@@ -1580,48 +1550,15 @@ describe('工作区', () => {
       expect(document.activeElement).toBe(notes);
     });
 
-    it('点选出来的写法在列表换了之后仍是点选出来的：名字以空格结尾的文件夹被拒之后，晚到的列出不改路径框，路径框照样标着不合，再交还是原样的写法', async () => {
-      const home = { path: '/zz/home', parent: '/zz', dirs: ['proj '] };
-      const spaced = { path: '/zz/home/proj ', parent: '/zz/home', dirs: ['sub'] };
-      const sub = { path: '/zz/home/proj /sub', parent: '/zz/home/proj ', dirs: [] };
-      const added: unknown[] = [];
-      app = await renderApp('/', {
-        'sessions/list': lists(() => []),
-        'workspace/add': params => {
-          added.push(params);
-          throw Object.assign(new Error('<不能当工作区>'), { rpc: RPC_ERROR_CODES.invalidParams });
-        },
-      });
-      fireEvent.click(await within(region()).findByRole('button', { name: '新建工作区' }));
-      await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(1));
-      answer(0, home);
-      fireEvent.click(await within(dialog()).findByRole('button', { name: 'proj' }));
-      await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(2));
-      answer(1, spaced);
-      await vi.waitFor(() => expect(pathBox().value).toBe(spaced.path));
-      fireEvent.click(await within(dialog()).findByRole('button', { name: 'sub' }));
-      await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(3));
-      fireEvent.click(within(dialog()).getByRole('button', { name: '添加' }));
-      await within(dialog()).findByRole('alert');
-      expect(added).toEqual([{ path: spaced.path }]);
-      answer(2, sub);
-      await vi.waitFor(() => expect(within(dialog()).getByText(sub.path)).toBeTruthy());
-      expect(pathBox().value).toBe(spaced.path);
-      expect(pathBox().getAttribute('aria-invalid')).toBe('true');
-      fireEvent.click(within(dialog()).getByRole('button', { name: '添加' }));
-      await vi.waitFor(() => expect(added).toEqual([{ path: spaced.path }, { path: spaced.path }]));
-    });
-
-    it('进了一个文件夹（点按没把焦点带走）：列表换了，滚动位置回到顶上', async () => {
+    it('进了一个文件夹：列表从顶上看起', async () => {
       app = await renderApp('/', { 'sessions/list': lists(() => []), 'dirs/list': serveDirs });
       fireEvent.click(await within(region()).findByRole('button', { name: '新建工作区' }));
       const code = await within(dialog()).findByRole('button', { name: 'code' });
-      const list = within(dialog()).getByRole('list', { name: '文件夹' });
-      list.scrollTop = 900;
+      const list = () => within(dialog()).getByRole('list', { name: '文件夹' });
+      list().scrollTop = 900;
       fireEvent.click(code);
       await vi.waitFor(() => expect(folders()).toEqual(['上一级', 'proj']));
-      expect(document.activeElement, '焦点还在路径框').toBe(pathBox());
-      expect(list.scrollTop).toBe(0);
+      expect(list().scrollTop).toBe(0);
     });
 
     it('会话在跑时按住 Esc 关掉对话框：框关上之后自动重复的那几下落在页面上，不去停这一轮；另按的一下才停', async () => {
@@ -1642,24 +1579,6 @@ describe('工作区', () => {
       expect(requests('turn/abort')).toEqual([]);
       fireEvent.keyDown(document.body, { key: 'Escape' });
       await vi.waitFor(() => expect(requests('turn/abort')).toEqual([{ sessionId: 's1', turnId: 't1' }]));
-    });
-
-    it.each([
-      ['触及服务不在', '<没有触及服务>', { code: 'unsupported' }],
-      ['内部错误', '<内部出错>', { rpc: RPC_ERROR_CODES.internalError }],
-    ] as const)('提交回的错说的不是写法（%s）：原因照样写在框里，路径框不标成不合', async (_kind, reason, error) => {
-      app = await renderApp('/', {
-        'sessions/list': lists(() => []),
-        'dirs/list': serveDirs,
-        'workspace/add': () => {
-          throw Object.assign(new Error(reason), error);
-        },
-      });
-      fireEvent.click(await within(region()).findByRole('button', { name: '新建工作区' }));
-      fireEvent.change(pathBox(), { target: { value: '/zz/home/code' } });
-      fireEvent.click(within(dialog()).getByRole('button', { name: '添加' }));
-      expect((await within(dialog()).findByRole('alert')).textContent).toBe(reason);
-      expect(pathBox().hasAttribute('aria-invalid')).toBe(false);
     });
 
     it('提交之后连接断了：原因照样写在框里，路径框不标成不合', async () => {
@@ -1745,18 +1664,17 @@ describe('工作区', () => {
       fireEvent.click(await within(region()).findByRole('button', { name: '新建工作区' }));
       await vi.waitFor(() => expect(folders()).toEqual(['上一级', 'code', 'notes']));
       fireEvent.click(within(dialog()).getByRole('button', { name: 'code' }));
-      await vi.waitFor(() => expect(pathBox().value).toBe(CODE.path));
-      fireEvent.click(within(dialog()).getByRole('button', { name: 'proj' }));
+      fireEvent.click(await within(dialog()).findByRole('button', { name: 'proj' }));
       expect((await within(dialog()).findByRole('alert')).textContent).toContain(
         '文件夹没取到：<读不了这个文件夹：/zz/home/code/proj>',
       );
-      expect(pathBox().value).toBe(CODE.path);
+      expect(pathBox().value, '写着点的那一个').toBe('/zz/home/code/proj');
       fireEvent.click(within(dialog()).getByRole('button', { name: '重试' }));
       await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(4));
       expect(requests('dirs/list').at(-1)).toEqual({ path: '/zz/home/code/proj' });
       await within(dialog()).findByRole('alert');
       fireEvent.click(within(dialog()).getByRole('button', { name: '添加' }));
-      await vi.waitFor(() => expect(added).toEqual([{ path: CODE.path }]));
+      await vi.waitFor(() => expect(added).toEqual([{ path: '/zz/home/code/proj' }]));
     });
 
     it('文件夹按界面语言的排法排，不分大小写地挨着：服务端给的先后（大写开头的全在前）不照搬', async () => {
@@ -1803,16 +1721,16 @@ describe('工作区', () => {
       fireEvent.click(await within(region()).findByRole('button', { name: '新建工作区' }));
       await vi.waitFor(() => expect(folders()).toEqual(['上一级', 'code', 'notes']));
       fireEvent.click(within(dialog()).getByRole('button', { name: 'code' }));
-      await vi.waitFor(() => expect(pathBox().value).toBe(CODE.path));
+      await vi.waitFor(() => expect(folders()).toContain('proj'));
       fireEvent.click(within(dialog()).getByRole('button', { name: 'proj' }));
       const retry = await within(dialog()).findByRole('button', { name: '重试' });
       retry.focus();
       fireEvent.click(retry);
       await vi.waitFor(() => expect(requests('dirs/list')).toHaveLength(4));
+      await vi.waitFor(() => expect(retry.isConnected, '再没列出来是重新出现的一行').toBe(false));
       await vi.waitFor(() =>
         expect(document.activeElement).toBe(within(dialog()).getByRole('button', { name: '重试' })),
       );
-      expect(retry.isConnected, '原来的那一行已经卸下，是重新出现的一行').toBe(false);
     });
 
     function expectEmptyWorkspaceDialog() {
@@ -2008,7 +1926,7 @@ describe('工作区', () => {
       expect(second()).not.toBeNull();
     });
 
-    it('这一个还在删时关掉它的框、再打开它自己的框：确认按钮是忙碌的；先前那次没做成，重开的框不被关上，按钮又能按', async () => {
+    it('这一个还在删时关掉它的框、再打开它自己的框：先前那次没做成的提示照弹，重开的框不被关上', async () => {
       app = await renderApp('/', { 'sessions/list': lists(() => [], [], [HOME_WORKSPACE, proj]) });
       const first = await openConfirm();
       fireEvent.click(within(first).getByRole('button', { name: '取消登记' }));
@@ -2016,15 +1934,12 @@ describe('工作区', () => {
       fireEvent.click(within(first).getByRole('button', { name: '取消' }));
       expect(screen.queryByRole('dialog')).toBeNull();
 
-      const confirm = () => within(screen.getByRole('dialog')).getByRole('button', { name: '取消登记' });
       await openConfirm();
-      expect((confirm() as HTMLButtonElement).disabled, '这个工作区还在删').toBe(true);
       const { id } = server().request('workspace/remove');
       const error = { code: RPC_ERROR_CODES.invalidParams, message: '<没做成>' };
       act(() => server().push({ jsonrpc: '2.0', id, error }));
       expect((await screen.findByRole('alert')).textContent).toContain('取消登记「项目甲」失败：<没做成>');
       expect(screen.queryByRole('dialog', { name: '取消登记工作区「项目甲」？' })).not.toBeNull();
-      expect((confirm() as HTMLButtonElement).disabled).toBe(false);
     });
 
     it('开着时这一组的会话数随推送变了：确认框写的数跟着变', async () => {
@@ -2127,21 +2042,6 @@ describe('工作区', () => {
       expect(left().contains(confirm), '不是左栏的后代').toBe(false);
       expect(fireEvent.keyDown(within(confirm).getByRole('button', { name: '取消' }), { key: 'Escape' })).toBe(true);
       expect(shell().dataset.drawer).toBe('left');
-    });
-
-    it('取消登记还在删时离开会话区（左栏卸下）再回来、重开它的确认框：按钮照旧是忙碌的', async () => {
-      app = await renderApp(['/settings', '/'], { 'sessions/list': lists(() => [], [], [HOME_WORKSPACE, proj]) });
-      const first = await openConfirm();
-      fireEvent.click(within(first).getByRole('button', { name: '取消登记' }));
-      await vi.waitFor(() => expect(requests('workspace/remove')).toHaveLength(1));
-      fireEvent.click(within(first).getByRole('button', { name: '取消' }));
-      app.back();
-      await vi.waitFor(() => expect(app?.where()).toMatch(/^\/settings/));
-      expect(screen.queryByRole('navigation', { name: '会话' }), '左栏的会话列表已卸下').toBeNull();
-      app.forward();
-      await vi.waitFor(() => expect(app?.where()).toBe('/'));
-      const again = await openConfirm();
-      expect(within(again).getByRole<HTMLButtonElement>('button', { name: '取消登记' }).disabled).toBe(true);
     });
   });
 });

@@ -73,6 +73,29 @@ export function Dialog({ open, title, onClose, size = 'confirm', footer, childre
       if (focused === document.body || dialog.contains(focused)) opener?.focus();
     };
   }, [open]);
+  // 有焦点的那一个被摘掉（移除了的一行、换掉的列表）：焦点放到顶上来的那一个上，没有就放回打开时的那一个，不掉出对话框
+  useLayoutEffect(() => {
+    if (!open) return;
+    const dialog = ref.current as HTMLDialogElement;
+    let focused: Node | null = document.activeElement;
+    const remember = (event: FocusEvent) => {
+      focused = event.target as Node;
+    };
+    const observer = new MutationObserver(records => {
+      const gone = records.find(({ removedNodes }) => [...removedNodes].some(node => node.contains(focused)));
+      if (!gone || document.activeElement !== document.body) return;
+      const { previousSibling: before, target } = gone;
+      const next = before ? (before.nextSibling ?? before) : target.firstChild;
+      const button = next instanceof Element ? next.querySelector<HTMLElement>('button:enabled') : null;
+      (button ?? dialog.querySelector<HTMLElement>('[data-autofocus]'))?.focus();
+    });
+    dialog.addEventListener('focusin', remember);
+    observer.observe(dialog, { childList: true, subtree: true });
+    return () => {
+      dialog.removeEventListener('focusin', remember);
+      observer.disconnect();
+    };
+  }, [open]);
   const armed = useArmed(open);
   const hold = (event: MouseEvent) => {
     if (armed(event) || !(event.target as Element).closest('button[data-danger][data-variant="primary"]')) return;
