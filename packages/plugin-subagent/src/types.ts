@@ -104,12 +104,9 @@ async function loadTypes(storage: Caps['storage']['use'], logger: Logger): Promi
   return { types, invalid };
 }
 
-/**
- * 跟随 storage 读类型目录：挂上即补建目录、挂监听、读一遍；目录变了重读，读完交给 onTypes。选中的存储换成另一家时先撤掉旧的一家
- * 上的监听再重挂。等最近挂上的那一遍读完才返回。重读串行：读着时又变了的，读完再读一遍。写坏的文件一份一条「需要处理」
- */
+/** 补建类型目录、挂监听、读一遍交给 onTypes；目录变了重读，一遍一遍来。写坏的文件一份一条「需要处理」 */
 export async function watchTypes(
-  caps: Pick<Caps, 'storage' | 'logger' | 'webui'>,
+  caps: Pick<Caps, 'storage' | 'logger' | 'webui' | 'lifecycle'>,
   onTypes: (types: ReadonlyMap<string, SubagentType>) => void,
 ): Promise<void> {
   const storage = caps.storage.use;
@@ -136,52 +133,24 @@ export async function watchTypes(
       notices.set(file, { text, handle });
     }
   };
-  let reading: Promise<void> | undefined;
-  let again = false;
-  const reread = (): Promise<void> => {
-    if (reading) {
-      again = true;
-      return reading;
-    }
-    reading = (async () => {
-      do {
-        again = false;
-        const { types, invalid } = await loadTypes(storage, logger);
-        onTypes(types);
-        if (invalid) report(invalid);
-      } while (again);
-    })().finally(() => {
-      reading = undefined;
+  let reading = Promise.resolve();
+  const read = (): Promise<void> => {
+    reading = reading.then(async () => {
+      const { types, invalid } = await loadTypes(storage, logger);
+      onTypes(types);
+      if (invalid) report(invalid);
     });
     return reading;
   };
-  let latest: Promise<void> | undefined;
-  caps.storage.follow(() => {
-    let off: (() => void) | undefined;
-    let cancelled = false;
-    latest = (async () => {
-      // 首启目录还不存在时监听会失败：先补建
-      try {
-        await storage.content.mkdir(TYPES_DIR);
-      } catch {
-        /* 建不了照旧：下面的监听给出原因 */
-      }
-      if (cancelled) return;
-      try {
-        off = storage.content.watch(TYPES_DIR, () => void reread());
-      } catch (err) {
-        logger.warn(`子代理类型目录监听不了，改了类型要重启本插件才生效：${err}`);
-      }
-      await reread();
-    })();
-    return () => {
-      cancelled = true;
-      off?.();
-    };
-  });
-  let read: Promise<void> | undefined;
-  do {
-    read = latest;
-    await read;
-  } while (read !== latest);
+  try {
+    // 首启目录还不存在时监听会失败：先补建
+    await storage.content.mkdir(TYPES_DIR);
+    caps.lifecycle.use.onDispose(
+      storage.content.watch(TYPES_DIR, () => void read()),
+      '撤子代理类型目录的监听',
+    );
+  } catch (err) {
+    logger.warn(`子代理类型目录监听不了，改了类型要重启本插件才生效：${err}`);
+  }
+  await read();
 }

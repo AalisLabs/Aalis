@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
@@ -118,13 +119,40 @@ describe('类型的读法', () => {
     expect(refused.error).toBe('没有类型 coder，可用的类型：general、reviewer');
   });
 
-  it('读着的时候目录又变了：读完再读一遍', async () => {
+  it('读着的时候目录又变了：读完再读一遍，先开始的一遍慢，也盖不掉后来的', async () => {
     const { hub, listed } = await setup();
-    const release = hub.holdReads();
+    const settled = () => new Promise(resolve => setTimeout(resolve, 20));
+    const releaseFirst = hub.holdReads();
     hub.touch({ 'types/one.md': typeFile(['description: <一>'], '<正文>') });
+    await settled();
+    const releaseSecond = hub.holdReads();
     hub.touch({ 'types/two.md': typeFile(['description: <二>'], '<正文>') });
-    release();
-    await vi.waitFor(() => expect(listed()).toEqual(expect.arrayContaining(['- one：<一>', '- two：<二>'])));
+    await settled();
+    releaseSecond();
+    await settled();
+    releaseFirst();
+    await settled();
+    expect(listed()).toEqual(expect.arrayContaining(['- one：<一>', '- two：<二>']));
+  });
+
+  it('类型目录还不存在时监听不了的存储：先补建，之后放进去的类型读得到', async () => {
+    const { hub, listed } = await setup();
+    const store = hub.host.services.use.get(storage)!;
+    const { mkdir, watch } = store;
+    const made = new Set<string>();
+    Object.assign(store, {
+      mkdir: async (uri: string) => {
+        made.add(uri);
+        await mkdir(uri);
+      },
+      watch: (...[uri, listener]: Parameters<NonNullable<typeof watch>>) => {
+        if (!made.has(uri)) throw new Error('<目录不存在>');
+        return watch!(uri, listener);
+      },
+    });
+    await hub.app.plugins.reload(subagent.name);
+    hub.touch({ 'types/coder.md': CODER });
+    await vi.waitFor(() => expect(listed()).toContain('- coder：<写代码的>'));
   });
 
   it('开始停用时还在读的一遍，读完不再登记 subagent_create', async () => {
