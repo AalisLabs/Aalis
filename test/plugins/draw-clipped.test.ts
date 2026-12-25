@@ -17,16 +17,13 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 内容高过上限、被裁掉一截时，两个工具都写明裁到多高、原来多高，画面跟着宽度缩放的把宽写成多少就画得全；比画布宽、右边没画
 //   进去的，写明画到多宽、原来多宽，图要写 width:100%；
 // - 动图被时长或帧数的上限截短时，写明原来多长、录了多长；
-// - 动图没给时长、又有自动时长没算上的动画时，写明有几个、要录全就给时长。
-// 都没有的不带 warnings。离线渲染与 ffmpeg 是替身，裁没裁、有几个没算上由离线渲染交回，它自己怎么裁、怎么数见
-// test/utils/offline-render-clip.test.ts 与 chromium-animation.test.ts。
+// 都没有的不带 warnings。离线渲染与 ffmpeg 是替身，裁没裁由离线渲染交回，它自己怎么裁见 test/utils/offline-render-clip.test.ts。
 // ════════════════════════════════════════════════════════════
 
 const fake = vi.hoisted(() => ({
   png: new Uint8Array(0),
   clippedFrom: undefined as number | undefined,
   clippedFromWidth: undefined as number | undefined,
-  inexactCount: 0,
   truncatedFrom: undefined as number | undefined,
 }));
 vi.mock(import('../../packages/util-chromium/src/index.js'), async importOriginal => ({
@@ -42,7 +39,6 @@ vi.mock(import('../../packages/util-chromium/src/index.js'), async importOrigina
       frames: [fake.png, fake.png],
       durationMs,
       animationCount: 1,
-      inexactCount: fake.inexactCount,
       truncatedFrom: fake.truncatedFrom,
       clippedFrom: fake.clippedFrom,
       clippedFromWidth: fake.clippedFromWidth,
@@ -110,20 +106,6 @@ it.each([
   expect((await draw()).warnings).toEqual([...warnings, expect.stringMatching(/高 3100px.*width 写成 590 /)]);
   fake.clippedFrom = undefined;
   fake.clippedFromWidth = undefined;
-});
-
-it('draw_animation：没给时长、又有自动时长没算上的动画时写明有几个、要录全就给 duration_seconds；给了的不写', async () => {
-  const draw = await setup('draw_animation');
-  fake.png = sizedPng(800, 100);
-  fake.inexactCount = 2;
-  const { warnings } = await draw();
-  expect(warnings).toEqual([expect.stringMatching(/2 个.*录了 1 秒.*duration_seconds/)]);
-  // 给得不对的（0、负数）照没给算
-  expect((await draw({ duration_seconds: 0 })).warnings).toEqual(warnings);
-  const given = await draw({ duration_seconds: 4 });
-  expect(given).toMatchObject({ duration_seconds: 4 });
-  expect(given).not.toHaveProperty('warnings');
-  fake.inexactCount = 0;
 });
 
 it('draw_animation：被上限截短的写明原来多长、录了多长、上限是多少，给没给时长都写', async () => {

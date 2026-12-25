@@ -38,7 +38,6 @@ vi.mock(import('../../packages/util-chromium/src/index.js'), async importOrigina
         frames: [png(), png()],
         durationMs: 1000,
         animationCount: 1,
-        inexactCount: 0,
         requested: requested(request),
       });
       dispose = async () => {};

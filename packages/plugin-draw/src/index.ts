@@ -444,10 +444,6 @@ function registerDraw(caps: Caps): void {
           warnings.push(
             `动画长 ${r.truncatedFrom / 1000} 秒，超过上限（${cfg.animMaxDurationSec} 秒、${cfg.animMaxFrames} 帧），只录了前 ${r.durationMs / 1000} 秒。请缩短动画，帧数超了的也可以降低 fps。`,
           );
-        if (durationMs === undefined && r.inexactCount > 0)
-          warnings.push(
-            `有 ${r.inexactCount} 个 SMIL 动画写了 end、min、max、几个开始时刻，或接在 endEvent 这类事件后面，自动时长没算上这些，录了 ${r.durationMs / 1000} 秒。与动画真正的长短对不上时，给 duration_seconds 重画。`,
-          );
         return JSON.stringify({
           ref: uri,
           width,

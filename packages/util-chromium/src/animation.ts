@@ -26,8 +26,6 @@ export interface FramesResult {
   truncatedFrom?: number;
   /** 探测到的动画数（SMIL 元素与 CSS/WAAPI 动画之和）；0 表示文档是静态的 */
   animationCount: number;
-  /** 其中写了 end、min、max、列了几个开始时刻，或接在事件后面的 SMIL 动画数：探测时长时没算上这些，它们演完的时间可能与探测的不同 */
-  inexactCount: number;
   /** 截图范围高过限高、被裁掉一截时，裁之前的高（CSS 像素）；没裁的不给 */
   clippedFrom?: number;
   /** 每一帧的内容都伸出截图范围右边时，最窄那一帧的内容的宽（CSS 像素）；有一帧没伸出的不给 */
@@ -37,12 +35,11 @@ export interface FramesResult {
 /** 在页面里求值，交回内容的宽：文档的滚动宽，至少是视口的宽，自己用 overflow 裁掉的不算 */
 export const CONTENT_WIDTH = 'document.documentElement.scrollWidth';
 
-/** 探测交回的：动画数、声明的时长、停在最后样子的（写了 fill，或生效之后不变的）各从几时起是那个样子、时长没算准的动画数 */
+/** 探测交回的：动画数、声明的时长、停在最后样子的（写了 fill，或生效之后不变的）各从几时起是那个样子 */
 export interface Probe {
   count: number;
   durationMs: number;
   settledMs: number[];
-  inexactCount: number;
 }
 
 /**
@@ -52,14 +49,13 @@ export interface Probe {
  * - 没有尽头的从开始录一遍，在零之前就开始的（错开相位的循环）从零录起、录得满一遍。没有单次时长的（<set> 之类，CSS 的时长为零）
  *   生效之后不变，一遍按 1 秒。
  * 不会自己开始的（等点击等，getStartTime 抛错）不算。SMIL 的 end、min、max 不看，列了几个开始时刻的只算当前这一次，接在别的动画的
- * 事件后面的（a.endEvent）事件发出之前没有开始时刻、算不进来，这样写的另外数出来（inexactCount）。
+ * 事件后面的（a.endEvent）事件发出之前没有开始时刻、算不进来：这样写的要调用方给时长。
  * 时长由浏览器解析：getSimpleDuration 只认 dur，没写或写成 indefinite 时抛错，repeatDur 换到副本的 dur 上取。
  */
 export const PAUSE_AND_PROBE = `(() => {
   let count = 0;
   let max = 0;
   const settled = [];
-  let inexactCount = 0;
   const include = (start, once, total, stays) => {
     const end = total < Infinity ? start + Math.max(total, 1000) : Math.max(0, start) + (once < Infinity ? once : 1000);
     max = Math.max(max, end);
@@ -74,7 +70,6 @@ export const PAUSE_AND_PROBE = `(() => {
   }
   for (const el of document.querySelectorAll('svg :is(animate,animateTransform,animateMotion,set)')) {
     count += 1;
-    const begin = el.getAttribute('begin');
     try {
       const start = el.getStartTime() * 1000;
       const once = simple(el);
@@ -84,10 +79,7 @@ export const PAUSE_AND_PROBE = `(() => {
       repeatDur.setAttribute('dur', el.getAttribute('repeatDur'));
       const total = Math.min(once * (repeat > 0 ? repeat : endless ? Infinity : 1), simple(repeatDur));
       include(start, once, total, el.getAttribute('fill') === 'freeze' || total === Infinity);
-      if (['end', 'min', 'max'].some(name => el.getAttribute(name)) || /;\\s*[^\\s;]/.test(begin)) inexactCount += 1;
-    } catch {
-      if (/(begin|end|repeat)Event|\\.repeat\\(/.test(begin)) inexactCount += 1;
-    }
+    } catch {}
   }
   for (const a of document.getAnimations()) {
     try {
@@ -98,7 +90,7 @@ export const PAUSE_AND_PROBE = `(() => {
       include(t.delay, once, once * t.iterations, t.fill === 'forwards' || t.fill === 'both');
     } catch {}
   }
-  return { count, durationMs: Math.round(max), settledMs: settled, inexactCount };
+  return { count, durationMs: Math.round(max), settledMs: settled };
 })()`;
 
 /**

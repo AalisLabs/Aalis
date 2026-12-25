@@ -243,40 +243,6 @@ describe('给的时长正好到没有单次时长的换上那一刻（真浏览�
 });
 
 describe('自动时长没算上的 SMIL 动画（真浏览器）', () => {
-  it('写了 end、max，列了几个开始时刻，或接在 endEvent 后面的另外数出来，不会自己开始的不算', async () => {
-    const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
-    const animate = (attrs: string) =>
-      `<circle r="9"><animate attributeName="cx" from="0" to="90" dur="1s" ${attrs}/></circle>`;
-    try {
-      const plan = resolveCanvas(
-        `<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg">${[
-          'repeatCount="indefinite" end="50s"',
-          'repeatCount="indefinite" max="50s"',
-          'begin="0s;30s"',
-          'begin="click" end="50s"',
-          'begin="0.5s" id="a"',
-          'begin="a.endEvent"',
-        ]
-          .map(animate)
-          .join('')}</svg>`,
-        200,
-        caps,
-      );
-      const {
-        frames: _,
-        requested: __,
-        ...drawn
-      } = await renderer.renderFrames(renderRequest(plan, 1, caps.maxPixels), {
-        fps: 2,
-        maxDurationMs: 8000,
-        maxFrames: 160,
-      });
-      expect(drawn).toEqual({ durationMs: 1500, animationCount: 6, inexactCount: 4 });
-    } finally {
-      await renderer.dispose();
-    }
-  }, 60_000);
-
   it('接在 endEvent 后面的，给了时长就录得到', async () => {
     const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
     try {

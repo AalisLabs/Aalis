@@ -245,7 +245,6 @@ export class OfflineRenderer {
         durationMs,
         truncatedFrom,
         animationCount: probe.count,
-        inexactCount: probe.inexactCount,
         clippedFrom,
         clippedFromWidth: beyondRight(contentWidth, box, req.viewport.width),
       };

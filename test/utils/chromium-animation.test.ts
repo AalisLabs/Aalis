@@ -9,7 +9,7 @@ it('嵌套 SVG 内的一项动画只应计一次', () => {
   Object.assign(doc.querySelector('animate')!, { getStartTime: () => 0, getSimpleDuration: () => 1.5 });
   Object.defineProperty(doc, 'getAnimations', { value: () => [] });
   const probed = runInNewContext(PAUSE_AND_PROBE, { document: doc });
-  expect(probed).toMatchObject({ count: 4, durationMs: 1500, inexactCount: 0 });
+  expect(probed).toMatchObject({ count: 4, durationMs: 1500 });
 });
 
 /** 一段 SMIL 动画：属性照写，开始由替身交回，不会自己开始的给 undefined */
@@ -65,7 +65,7 @@ it.each([
   ['没有单次时长、写了 repeatDur 的到它结束', [smil('repeatDur="3s"', 1, 'set')], 4000],
   ['不会自己开始的（等点击）不算，也不影响别的', [smil('dur="9s"'), smil('dur="1s"', 0), smil('dur="9s"')], 1000],
 ])('SMIL 动画的声明时长：%s', (_label, animations, durationMs) => {
-  expect(probe(animations)).toMatchObject({ count: animations.length, durationMs, inexactCount: 0 });
+  expect(probe(animations)).toMatchObject({ count: animations.length, durationMs });
 });
 
 it.each([
@@ -85,26 +85,7 @@ it.each([
     2000,
   ],
 ])('CSS 动画的声明时长：%s', (_label, animations, durationMs) => {
-  expect(probe([], animations)).toMatchObject({ count: animations.length, durationMs, inexactCount: 0 });
-});
-
-it.each([
-  ['写了 end', [smil('dur="1s" repeatCount="indefinite" end="5s"', 0), smil('end="3s"', 0, 'set')], 2],
-  ['列了几个开始时刻', [smil('begin="0s;3s" dur="1s"', 0), smil('begin="0s; b.end" dur="1s"', 0)], 2],
-  ['写了 min、max', [smil('dur="1s" min="5s"', 0), smil('dur="10s" max="2s"', 0)], 2],
-  [
-    '接在别的动画的事件后面，事件发出之前没有开始时刻',
-    ['a.endEvent', 'a.beginEvent+1s', 'a.repeatEvent', 'a.repeat(2)'].map(begin => smil(`begin="${begin}" dur="1s"`)),
-    4,
-  ],
-  ['只有一个开始时刻、end 是空的，不算', [smil('begin="1s;" end="" dur="1s"', 1)], 0],
-  [
-    '不会自己开始的（等点击）不算',
-    ['click', 'a.click', ''].map(begin => smil(`begin="${begin}" end="5s" dur="1s"`)),
-    0,
-  ],
-])('时长没算上的 SMIL 动画另外数出来：%s', (_label, animations, inexactCount) => {
-  expect(probe(animations)).toMatchObject({ count: animations.length, inexactCount });
+  expect(probe([], animations)).toMatchObject({ count: animations.length, durationMs });
 });
 
 it('SMIL 的时刻是单精度的：停住的结束的时刻比总时长多出的零头不算晚', () => {

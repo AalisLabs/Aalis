@@ -48,7 +48,7 @@ vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
         fake.seeks.push(work);
         fake.seekLoads.forEach(ask);
         if (work.includes('scrollWidth')) return fake.contentWidths.shift() ?? 800;
-        return { count: 3, durationMs: 500, settledMs: fake.settledMs, inexactCount: 2 };
+        return { count: 3, durationMs: 500, settledMs: fake.settledMs };
       },
       screenshot: async ({ clip }: { clip: Record<string, number> }) => {
         fake.clips.push(clip);
@@ -128,10 +128,10 @@ describe('离线渲染的截图范围', () => {
     expect((await renderer.renderFrames(req, anim)).clippedFromWidth).toBeUndefined();
   });
 
-  it('动画的个数、时长与没算上的个数照探测到的交回，被上限截短的带上原来的时长', async () => {
+  it('动画的个数与时长照探测到的交回，被上限截短的带上原来的时长', async () => {
     const { renderer, req } = request({ kind: 'viewport' }, undefined);
     const { frames: _, ...drawn } = await renderer.renderFrames(req, { fps: 4, maxFrames: 9, maxDurationMs: 1000 });
-    expect(drawn).toEqual({ animationCount: 3, durationMs: 500, inexactCount: 2, requested: [] });
+    expect(drawn).toEqual({ animationCount: 3, durationMs: 500, requested: [] });
     const cut = await renderer.renderFrames(req, { fps: 4, maxFrames: 9, maxDurationMs: 400 });
     expect(cut).toMatchObject({ durationMs: 400, truncatedFrom: 500 });
   });
