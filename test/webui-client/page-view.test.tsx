@@ -1093,7 +1093,7 @@ it('行字段与数字控件类型不符，空白的可选项不能暗中提交�
   expect(posts(path)[0]?.body).toEqual({ rowKey: '周报', input: {} });
 });
 
-it('重载时保留声明相同的动作表单和输入，声明变化时关闭并提示重新打开', async () => {
+it('重载时保留开着的动作表单和输入；声明变了的，再打开时是新的', async () => {
   let version = 1;
   const page = () => ({
     ...RELATIONS,
@@ -1110,7 +1110,6 @@ it('重载时保留声明相同的动作表单和输入，声明变化时关闭�
       { type: 'actions', actions: ['interval'] },
     ],
   });
-  const path = actionPath(RELATIONS, 'interval');
   app = await renderApp(
     pagePath(RELATIONS),
     {},
@@ -1133,9 +1132,8 @@ it('重载时保留声明相同的动作表单和输入，声明变化时关闭�
   await reload();
   expect(main().getByText('关系版本2')).toBeTruthy();
   expect(main().queryByText('说明版本2')?.textContent).toBe('说明版本2');
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.getByRole('region', { name: '通知' }).textContent).toContain('「设置刷新间隔」已变更，请重新打开');
-  expect(posts(path)).toEqual([]);
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '间隔（秒）' }).value).toBe('60');
+  fireEvent.click(dialog.getByRole('button', { name: '返回' }));
   fireEvent.click(main().getByRole('button', { name: '设置刷新间隔' }));
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '间隔（分）' }).value).toBe('');
 });

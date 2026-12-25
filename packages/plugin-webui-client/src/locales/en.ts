@@ -776,7 +776,6 @@ export default defineLocale<Source>()({
   pagesOutsideProvider: 'Pages are only available inside PagesProvider',
   defaultConfirm: 'This action cannot be undone.',
   pageScopeOutside: 'Page data is only available inside a page',
-  pageActionChanged: '“{action}” has changed. Open it again.',
   optionDefault: '{label} (default)',
   optionVision: '{label} (sees images)',
   optionLacks:

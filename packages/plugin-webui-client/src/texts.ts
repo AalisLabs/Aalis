@@ -754,7 +754,6 @@ const SOURCE = {
   pagesOutsideProvider: '只能在 PagesProvider 里取页面',
   defaultConfirm: '这个操作不能撤销。',
   pageScopeOutside: '只能在页面里取页面的数据',
-  pageActionChanged: '「{action}」已变更，请重新打开',
   optionDefault: '{label}（默认）',
   optionVision: '{label}（能看图）',
   optionLacks: '{label}（没登记{capability, select, vision {看图} other {这一项要的}}能力）',

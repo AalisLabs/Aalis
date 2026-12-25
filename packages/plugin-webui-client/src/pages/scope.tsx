@@ -7,7 +7,6 @@ import {
   useContext,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useReducer,
   useState,
@@ -20,7 +19,6 @@ import { tr } from '../language';
 import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
 import { pageBase, postJson, useJson } from '../rest';
-import { sameValue } from '../settings/field';
 import { ActionForm } from './ActionForm';
 
 // 一个打开着的声明式页面：取数与动作都按它的实例、key 与会话（会话面板）走。整页在手动刷新与每次管理连接建立后重取；
@@ -116,13 +114,6 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
   const [pending, setPending] = useState<Pending>();
   const begin = useLatestRequest(pending);
   const actions: Readonly<Record<string, Localized<ActionView>>> = page.actions ?? {};
-
-  useLayoutEffect(() => {
-    if (pending && !sameValue(pending.action, actions[pending.name])) {
-      setPending(undefined);
-      toast({ kind: 'danger', text: tr('pageActionChanged', { action: pending.action.label }) });
-    }
-  }, [pending, actions, toast]);
 
   /** 调一个动作，回来之前这个动作在这一行上算进行中；成功时 Toast 写插件给的结果，失败时把错误交给调用方 */
   const call = useCallback(
