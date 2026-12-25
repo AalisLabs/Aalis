@@ -5852,66 +5852,6 @@ describe('回合控制', () => {
     }
   });
 
-  it('重载时按 agent 的空闲通知接手在跑的会话，拒绝范围预览，空闲后推一次摘要', async () => {
-    const { sm, host, openTurn, reloadAndWatch } = await setup();
-    const { id: sessionId } = await sm.createSession({}, { createdFrom: 'webui' });
-    const gate = deferred();
-    const idle = vi.fn((id: string) => (id === sessionId ? gate.promise : Promise.resolve()));
-    host.provide.use(agentService, { idle } as never);
-    const turn = openTurn(sessionId);
-    await turn.think('思考');
-    const c = await reloadAndWatch();
-    try {
-      expect((await c.summary(sessionId)).running).toBe(true);
-      expect((await c.summary(ROOM)).running).toBe(false);
-      expect(idle.mock.calls.flat().sort()).toEqual([sessionId, ROOM].sort());
-      const params = { sessionId, turnId: 't', scope: 'code-and-chat' } as const;
-      expect((await c.fail('turn/rewind/preview', params)).data?.code).toBe('conflict');
-    } finally {
-      await turn.finish();
-    }
-    expect((await c.summary(sessionId)).running).toBe(true);
-    const from = c.notifications('sessions/changed').length;
-    gate.resolve();
-    await macrotask();
-    expect(c.notifications('sessions/changed').slice(from)).toMatchObject([
-      { upserts: [{ id: sessionId, running: false }] },
-    ]);
-    expect((await c.summary(sessionId)).running).toBe(false);
-  });
-
-  it('接手的会话删除后按同一 ID 补建，运行状态与空闲通知都不带到新会话', async () => {
-    const { host, sm, reloadAndWatch } = await setup();
-    const { id } = await sm.ensureSession('fixed');
-    const gate = deferred();
-    host.provide.use(agentService, {
-      idle: (key: string) => (key === id ? gate.promise : Promise.resolve()),
-      clearing: (_ids: string[], clear: () => Promise<void>) => clear(),
-    } as never);
-    const c = await reloadAndWatch();
-    expect((await c.summary(id)).running).toBe(true);
-    await sm.deleteSession(id);
-    await sm.ensureSession(id);
-    const running = (await c.summary(id)).running;
-    const from = c.notifications('sessions/changed').length;
-    gate.resolve();
-    await macrotask();
-    expect(running).toBe(false);
-    expect(c.notifications('sessions/changed').slice(from)).toEqual([]);
-  });
-
-  it('接手的会话在服务撤回时才空闲，不再向列表推送', async () => {
-    const { app, host, reloadAndWatch } = await setup();
-    const gate = deferred();
-    host.provide.use(agentService, { idle: () => gate.promise } as never);
-    const c = await reloadAndWatch();
-    expect((await c.summary(ROOM)).running).toBe(true);
-    host.sessionProtocol.follow(() => () => gate.resolve());
-    await app.plugins.disable(sessionServerPlugin.name);
-    await gate.promise;
-    expect(c.notifications('sessions/changed')).toEqual([]);
-  });
-
   it('turn/send 以连接的身份发入站消息；只有附件、没写文字的照常发出；会话不存在回 not-found', async () => {
     const { server, sm, host } = await setup();
     const s = await sm.createSession({ name: 'S' });

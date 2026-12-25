@@ -174,8 +174,7 @@ async function run(caps: Caps): Promise<void> {
       ? caps.reach.use.forCall({ sessionId, platform: identity.platform, people: [identity] })
       : undefined;
 
-  const inherited = new Set<string>();
-  const isRunning = (id: string) => inherited.has(id) || timeline.isRunning(id);
+  const isRunning = (id: string) => timeline.isRunning(id);
   const approvalsOf = (sessionId: string) => approval.service.list({ sessionId });
   const sessions = createSessions({
     sm,
@@ -334,25 +333,13 @@ async function run(caps: Caps): Promise<void> {
     titles.set(session, title);
     return renamed;
   };
-  const currentAgent = caps.agent.present ? caps.agent.use : undefined;
-  for (const session of sm.listSessions()) {
-    rememberTitle(session);
-    // 上线之前开始的回合没有本次激活的开轮登记。空闲的会话马上落定，在跑的等 agent 通知。
-    if (!currentAgent) continue;
-    const { id } = session;
-    inherited.add(id);
-    const finish = () => {
-      if (!signal.aborted && inherited.delete(id)) sessionChanged(id);
-    };
-    currentAgent.idle(id).then(finish, finish);
-  }
+  for (const session of sm.listSessions()) rememberTitle(session);
 
   const upsert = (session: SessionInfo) => sessionChanged(session.id, [], rememberTitle(session));
   events.use.on('session:created', upsert);
   events.use.on('session:updated', upsert);
   events.use.on('session:completed', upsert);
   events.use.on('session:deleted', id => {
-    inherited.delete(id);
     sessionChanged(undefined, [id]);
     server.unsubscribeAll(id);
     timeline.forget(id);
