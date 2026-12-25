@@ -4,10 +4,11 @@
 
 ## 启动
 
-机器上要有 Docker 和 Docker Compose（Docker Desktop 两样都带）。找一个空目录，取配置文件，然后启动（在 Windows 的 PowerShell 里把 `curl` 写成 `curl.exe`）：
+机器上要有 Docker 和 Docker Compose（Docker Desktop 两样都带）。找一个空目录，取两个配置文件，然后启动（在 Windows 的 PowerShell 里把 `curl` 写成 `curl.exe`）：
 
 ```bash
 curl -fLO https://aalis.acenyan.com/docker/compose.yaml
+curl -fLO https://aalis.acenyan.com/docker/seccomp.json
 docker compose up -d
 docker compose logs -f
 ```
@@ -39,13 +40,23 @@ docker compose exec aalis cat data/state/webui/access.txt
 
 让她处理机器上的文件夹：在 `volumes` 下加一行 `- /机器上的目录:/容器里的目录`，再在会话里用 `/dir add /容器里的目录` 加为附加目录。容器里的 Aalis 以 uid 1000 的普通用户运行，这个用户要有那个目录的读写权限。
 
-## 容器管什么，不管什么
+## 容器与命令沙箱各管什么
 
 容器管的是整个 Aalis 碰得到这台机器的哪些文件：只有它自己的卷和你挂进去的文件夹。容器不给任何特权（`cap_drop: [ALL]`），里面的程序以 uid 1000 的普通用户运行。
 
 网络它不拦：容器里跑的命令能上外网、连局域网，也能经 `host.docker.internal` 连这台机器上监听着的服务。没有登录的数据库、管理界面都在内，批命令时一并考虑。
 
-容器里面的东西，它不替你分开：她跑的命令与 Aalis 是同一个用户，读得到卷里的密钥和配置，也写得了你挂进去的文件夹。容器里没有命令沙箱，所以会话的档位是只读、隔离或工作区时，她跑的每条命令都要你批准，批之前看清楚它做什么；设成全权或开了免确认的不问你、直接跑。日志里那条「沙箱不能用」说的就是没有命令沙箱这件事。
+容器里面的东西，它不替你分开：她跑的命令与 Aalis 是同一个用户，容器分不出「Aalis 自己要读密钥」和「她跑的命令不该读密钥」。这由 Aalis 的[命令沙箱](../plugins/plugin-sandbox-os.md)管：会话的档位是只读、隔离或工作区时，她跑的命令读不到密钥和 `.env`，写不出工作区，不联网；设成全权的不经沙箱。
+
+命令沙箱在 Linux 上靠 bubblewrap，它要建自己的命名空间、在里面挂载，Docker 的缺省设置不许。`compose.yaml` 里有三行为它放开：
+
+- `seccomp=./seccomp.json`：在 Docker 缺省的系统调用清单（取自 moby 项目，Apache-2.0）上，另外放行建命名空间与挂载要用的几个。
+- `systempaths=unconfined`：不再遮住 `/proc` 与 `/sys` 下的几处，否则沙箱里挂不上新的 `/proc`。
+- `apparmor=unconfined`：宿主开着 AppArmor 的（Ubuntu、Debian 这类），不套 Docker 缺省的那一份，它禁止一切挂载。没有 AppArmor 的机器上这一行不起作用。
+
+代价是容器里的程序碰得到的内核功能多了一些。容器没有任何特权、不以 root 运行，这几个调用只能在它自己新建的命名空间里起作用，`/proc`、`/sys` 里要特权的仍读写不了。
+
+日志里有「沙箱不能用」的，是这台机器还不许建命名空间，之后只读、隔离、工作区三档里她跑的每条命令都要你批准，批之前看清楚它做什么。Ubuntu 24.04 起的宿主缺省就不许，照[Linux 上装好](../plugins/plugin-sandbox-os.md#linux-上装好)的第 2 步在宿主上加一条放行；有的 NAS 或托管平台不让改这三项，去掉它们 Aalis 照样能用。
 
 不要用 `privileged: true`，那等于把整台机器交给容器。
 
@@ -77,7 +88,7 @@ docker compose run --rm -T --entrypoint tar aalis -cz --exclude=./node_modules .
 docker compose start
 ```
 
-恢复到另一台机器：取好 `compose.yaml` 与备份，先不要启动，运行下面这一条，它解开备份、成功了再启动。插件照备份里的 `package.json` 重新下载。那台机器上已经启动过的，先用 `docker compose down -v` 清掉，那里原有的数据会一起删掉。
+恢复到另一台机器：取好那两个配置文件与备份，先不要启动，运行下面这一条，它解开备份、成功了再启动。插件照备份里的 `package.json` 重新下载。那台机器上已经启动过的，先用 `docker compose down -v` 清掉，那里原有的数据会一起删掉。
 
 ```bash
 docker compose run --rm -T --entrypoint tar aalis -xz < aalis-backup.tgz && docker compose up -d

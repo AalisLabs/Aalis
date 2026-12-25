@@ -19,6 +19,10 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+      # 下面三行让 Aalis 的命令沙箱在容器里起得来
+      - seccomp=./seccomp.json
+      - systempaths=unconfined
+      - apparmor=unconfined
     # 日志写满一定大小就轮换，Docker 缺省的那种一直涨
     logging:
       driver: local

@@ -1,9 +1,9 @@
 # 只带 Node 与系统工具，不带 Aalis：项目在第一次启动时由脚手架建进卷里，之后的升级、装插件都在项目里做。
 FROM node:24-bookworm-slim
 
-# git、ripgrep 与 python3 是她跑命令时常用的；tini 收孤儿进程、转发停止信号
+# bubblewrap：Linux 上的命令沙箱靠它；git、ripgrep 与 python3 是她跑命令时常用的；tini 收孤儿进程、转发停止信号
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates git python3 ripgrep tini \
+  && apt-get install -y --no-install-recommends bubblewrap ca-certificates git python3 ripgrep tini \
   && rm -rf /var/lib/apt/lists/*
 
 COPY entrypoint.sh /usr/local/bin/aalis-entrypoint
