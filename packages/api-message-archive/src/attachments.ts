@@ -19,12 +19,12 @@ function addressOf(value: string | undefined): string | undefined {
 }
 
 /**
- * 入站附件清单带上预处理识别出的描述。地址取 data，内联数据和本机路径取预处理写下的 ref。
+ * 入站附件清单带上预处理识别出的描述与识别的起止。地址取 data，内联数据和本机路径取预处理写下的 ref。
  * 附件判据把清单当作系统记下的引用，不能从可能含有群友所起文件名的描述里取地址。
  */
 export function archivedAttachments(incoming: IncomingMessage): ArchivedAttachment[] {
   return (incoming.attachments ?? []).map(attachment => {
-    const { kind, name, description, descriptionReused } = attachment;
+    const { kind, name, description, descriptionReused, recognition } = attachment;
     const ref = addressOf(attachment.data) ?? addressOf(attachment.ref);
     return {
       kind,
@@ -32,6 +32,7 @@ export function archivedAttachments(incoming: IncomingMessage): ArchivedAttachme
       ...(ref ? { ref } : {}),
       ...(description ? { description } : {}),
       ...(descriptionReused ? { descriptionReused } : {}),
+      ...(recognition ? { recognition } : {}),
     };
   });
 }

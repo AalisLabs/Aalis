@@ -42,9 +42,10 @@
 | `WellKnownKinds` | const 对象 | `index.ts` | 约定 kind 常量：`EventMarker`/`CrossSessionDelegation`/`OutboundImage`/`OutboundAudio`/`OutboundVideo`/`OutboundFile`/`HostNotice`/`IdlePrompt`/`OutboundDeliveryFailed`/`TurnStopped` |
 | `WellKnownKind` | type | `index.ts` | `WellKnownKinds` 值的联合 |
 | `WellKnownMetadataKeys` | const 对象 | `index.ts` | 跨插件约定的 `Message.metadata` 键，写方与读方都引用它：可见正文、发言人写的话、附件清单与随附的转发、发送者前缀的标签与被 @ 的人、说话人、说话所在的群与会话类型、平台侧的消息 id、来源、宿主通知的种类、id 与给界面的事实、回合与工具调用的 id、回复的模型与 token、发出附件原样的地址与名字、投递失败的原因；各键谁写谁读见 [schema-message 的「存档元数据的键」](../api/schema-message.md#存档元数据的键) |
-| `ArchivedAttachment` | interface | `index.ts` | 存档里提问带的一个附件（`WellKnownMetadataKeys.Attachments` 的一项）：`kind`/`name`/`ref`（存储地址或网址） |
-| `ForwardedChat` | interface | `index.ts` | 随入站消息转发来的一段聊天记录（`IncomingMessage.forwards` 的一项）：`id`、给模型的展开 `content`、给界面的事实 `facts` |
+| `ArchivedAttachment` | interface | `index.ts` | 存档里提问带的一个附件（`WellKnownMetadataKeys.Attachments` 的一项）：`kind`/`name`/`ref`（存储地址或网址）/`description`/`descriptionReused`/`recognition`（识别的起止） |
+| `ForwardedChat` | interface | `index.ts` | 随入站消息转发来的一段聊天记录（`IncomingMessage.forwards` 的一项）：`id`、给模型的展开 `content`、给界面的事实 `facts`、展开的起止 `expansion` |
 | `ForwardFacts` | interface | `index.ts` | 一段转发给界面的事实：`count`/`participants`（前 8 个）/`unlisted`/`text`（摘要或可能截断的原文）/`cutOff` |
+| `TimeSpan` | interface | `index.ts` | 做一件事的起止：`startedAt`/`endedAt`，毫秒时刻 |
 | `ArchivedForward` | type | `index.ts` | 存档记下的一段转发（`WellKnownMetadataKeys.Forwards` 的一项）：`ForwardedChat` 去掉 `content` |
 | `CONTROL_KINDS` | const 数组 | `index.ts` | 控制类 kind（当前仅 `EventMarker`）——**消费方拼装历史时须自行过滤**（并非 `prepareLLMMessages` 的职责） |
 | `DIRECTIVE_KINDS` | const 数组 | `index.ts` | 指令类 kind（`CrossSessionDelegation`、`HostNotice`、`IdlePrompt`）：宿主或系统撰写、不是任何人发言。归档消息属于它时抽取与记忆扩窗跳过；请求期 `metadata.injector` 属于它时是本轮指令块（见 [schema-message](../api/schema-message.md)） |

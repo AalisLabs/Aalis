@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forwardSender } from '../../packages/api-platform/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { isAddressed } from '../../packages/api-trigger/src/index.js';
@@ -227,6 +227,35 @@ describe('合并转发的 id 只认 forward 段', () => {
 });
 
 describe('合并转发的拉取与缓存', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it('每条记下这一次展开的起止：拉取失败的、展开不出内容的、展开出错的也记，用了上一次的记这一次的时刻并标明，关掉展开的不记', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const T0 = Date.now();
+    const { expander } = setup(async ({ id }) => {
+      vi.setSystemTime(Date.now() + 3_000);
+      if (id === 'bad') throw new Error('取不到');
+      if (id === 'broken')
+        return {
+          get messages(): never {
+            throw new Error('读不了');
+          },
+        };
+      return { messages: id === 'empty' ? [] : [node('一')] };
+    });
+    const receive = async (id: string) =>
+      (await expander.expandForwards(null, [forwardSeg(id)], 'onebot:1:group:2', noForwardMedia))[0].expansion;
+    expect(await receive('f1')).toEqual({ startedAt: T0, endedAt: T0 + 3_000 });
+    expect(await receive('bad')).toEqual({ startedAt: T0 + 3_000, endedAt: T0 + 6_000 });
+    expect(await receive('empty')).toEqual({ startedAt: T0 + 6_000, endedAt: T0 + 9_000 });
+    expect(await receive('f1')).toEqual({ startedAt: T0 + 9_000, endedAt: T0 + 9_000, reused: true });
+    expect(await receive('broken')).toEqual({ startedAt: T0 + 9_000, endedAt: T0 + 12_000 });
+
+    const off = setup(undefined, { enabled: false });
+    const [chat] = await off.expander.expandForwards(null, [forwardSeg('f1')], 's', noForwardMedia);
+    expect(chat).toEqual({ id: 'f1', content: marker('f1') });
+  });
+
   it('拉取失败时只按标准参数名 id 拉一次，不换参数键重试', async () => {
     const { expander, params } = setup(async () => {
       throw new Error('<占位原话>');

@@ -170,7 +170,7 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
 - 服务商登记模型时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`，未使用它的调用不进用量统计和会话累计。`chat` 返回用量时记账，最终抛出 `ChatFailureWithUsage` 时也按所带用量记账并抛出原始错误。`chatStream` 在流结束、中止或失败时按最后报告的用量记账。用量带 `attempts` 时逐次各发一条、记在那次的模型下，外层的不另记；没有时发一条，记在登记的模型下。没有用量时不记账。`startedAt` 是调用 `chat`、开始读 `chatStream` 的那一刻，失败重发与重发前的等待都算在内，各次尝试写同一个。事件发出后不等监听器。
 - **不经 `llm` 服务、自己调模型接口的插件**（如 [plugin-image-generation](../plugins/plugin-image-generation.md) 调图像模型）照样自己发一条 `llm:usage`，进同一份用量统计与会话累计；`startedAt` 写请求发出之前的时刻。用量用 `tokenUsage` 核成正常的数，服务商没报时不发。
 - **调用方：** `caller` 由 `llm` 的绑定接口按调用方这次激活填上，调用方自己填的不算。
-- **用途与会话：** 调用方在请求里带，可以缺。`purpose` 是给人看的短语，第一方的写法：对话代理的回合是「对话」，子会话里的回合是「子代理」；压缩服务的摘要是「摘要」；媒体识别看图（含视频与动图的帧）是「识图」，转写语音（含视频的音轨）是「转写」；图像模型画图、改图是「生成图片」。
+- **用途与会话：** 调用方在请求里带，可以缺。`purpose` 是给人看的短语，第一方的写法：对话代理的回合是「对话」，子会话里的回合是「子代理」；压缩服务的摘要是「摘要」；OneBot 适配器给合并转发写的摘要是「转发摘要」；媒体识别看图（含视频与动图的帧）是「识图」，转写语音（含视频的音轨）是「转写」；图像模型画图、改图是「生成图片」。
 
 **余额查询：** 服务商有余额接口时在模型上实现 `balance`，同一 provider 下所有 model entries 共享同一份，按 `providerId` 找任一 entry 调一次即可。返回一个币种一项；查不到（不可达、超时、认证失败、回应认不出）时抛错，消息带原因。
 

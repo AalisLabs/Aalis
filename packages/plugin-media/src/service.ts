@@ -21,7 +21,7 @@ import type { MemoryService } from '@aalis/api-memory';
 import { isStorageUri, isWebUrl, withoutLocations } from '@aalis/api-storage';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
 import { asText, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import type { IncomingMessage, MessageAttachment, SessionStepMessage } from '@aalis/schema-message';
+import type { IncomingMessage, MessageAttachment, SessionStepMessage, TimeSpan } from '@aalis/schema-message';
 import {
   ATTACHMENT_REF_KINDS,
   AttachmentRefKind,
@@ -161,11 +161,12 @@ type VisionRoute = 'images' | 'describe' | { reason: TextRef };
 
 /**
  * 一个附件写进描述位的结果：text 是写进去的话（没有的不写），description 是识别文字、reused 是它用了描述缓存里的（写回附件的
- * description 与 descriptionReused）；识图失败的记原因与引用，前台与后台写回时写法不同
+ * description 与 descriptionReused）；识图失败的记原因与引用，前台与后台写回时写法不同。recognition 是识别它的起止，没有识别的没有
  */
-type Outcome =
+type Outcome = (
   | { text: string | undefined; description?: string; reused?: true }
-  | { failure: string; ref: string | null };
+  | { failure: string; ref: string | null }
+) & { recognition?: TimeSpan };
 
 /** 一部分处理的结果：各附件的描述位结果与报告条目（按附件下标），拿到识别文字的个数 */
 interface UnitResult {
@@ -822,7 +823,19 @@ export class MediaServiceImpl implements MediaService {
           ? err.message
           : String(err);
     const result: UnitResult = { outcomes: new Map(), items: new Map(), success: 0 };
-    return { signal, within, failureReason, result, text: settleBy(context, within).catch(() => undefined) };
+    /** 第 i 个附件的识别落定：有结果的记下起止 */
+    const recognized = (i: number, startedAt: number) => {
+      const outcome = result.outcomes.get(i);
+      if (outcome) outcome.recognition = { startedAt, endedAt: Date.now() };
+    };
+    return {
+      signal,
+      within,
+      failureReason,
+      result,
+      recognized,
+      text: settleBy(context, within).catch(() => undefined),
+    };
   }
 
   private get animatedPrompt(): string {
@@ -865,7 +878,7 @@ export class MediaServiceImpl implements MediaService {
     return this.unit(sessionId, { start: t('recognizing'), done: t('recognized') }, undefined, async working => {
       using generation = descriptionGeneration();
       const { msg, attachments, context } = await sharing;
-      const { signal, within, failureReason, result, text } = this.unitContext(context, deadline);
+      const { signal, within, failureReason, result, recognized, text } = this.unitContext(context, deadline);
       const ctxText = await text;
       const plan = attachments.some(a => a.kind === 'video') ? this.videoPlan(settings) : undefined;
       let unrecognized = false;
@@ -875,6 +888,8 @@ export class MediaServiceImpl implements MediaService {
         const item: MediaProcessReport['items'][number] = { kind: att.kind };
         result.items.set(i, item);
         const run: RecognitionRun = { signal: within, generation, where: logWhere(sessionId, msg), working };
+        const usable = att.kind === 'video' ? plan : this.pickListener();
+        const startedAt = Date.now();
         try {
           if (att.kind === 'audio') {
             // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。没有文字的补上占位，让主 LLM 知情有附件但未能识别，
@@ -894,12 +909,12 @@ export class MediaServiceImpl implements MediaService {
             const video = await this.described('video', att.data, slot, run, data =>
               this.processVideo({ video: data }, within, plan, { hint: ctxText, sessionId }),
             );
-            const recognized = 'text' in video;
-            if (!recognized && video.error) throw video.error;
-            const text = recognized ? escapeMarkup(video.text) : video.failure;
+            const seen = 'text' in video;
+            if (!seen && video.error) throw video.error;
+            const text = seen ? escapeMarkup(video.text) : video.failure;
             item.description = text;
-            result.outcomes.set(i, { text, ...(recognized ? { description: text, reused: video.reused } : {}) });
-            if (recognized) result.success++;
+            result.outcomes.set(i, { text, ...(seen ? { description: text, reused: video.reused } : {}) });
+            if (seen) result.success++;
             else if (video.failure !== VIDEO_FAILURE_TEXTS.noSpeech) unrecognized = true;
             item.cap = 'vision';
           }
@@ -922,6 +937,7 @@ export class MediaServiceImpl implements MediaService {
             result.outcomes.set(i, { text: unrecognizedText(att.kind, null, reason) });
           }
         }
+        if (usable) recognized(i, startedAt);
       }
       return { result, unrecognized };
     });
@@ -942,7 +958,7 @@ export class MediaServiceImpl implements MediaService {
     return this.unit(sessionId, texts, model?.id, async working => {
       using generation = descriptionGeneration();
       const { msg, attachments, context, land } = await sharing;
-      const { signal, within, failureReason, result, text } = this.unitContext(context, deadline);
+      const { signal, within, failureReason, result, recognized, text } = this.unitContext(context, deadline);
       const ctxText = await text;
       // 带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用，否则会把 A 群语境搬进 B 群
       const contextSession = ctxText ? msg.sessionId : undefined;
@@ -959,6 +975,7 @@ export class MediaServiceImpl implements MediaService {
         /** 这张图落盘后的引用；识别失败时照留 */
         let imageRef: string | null = null;
         const run: RecognitionRun = { signal: within, generation, where, working };
+        const startedAt = Date.now();
         try {
           signal.throwIfAborted();
           // 落盘等待都受时限约束。到时只放弃尚未取得的引用，已有描述仍可用。
@@ -1012,6 +1029,7 @@ export class MediaServiceImpl implements MediaService {
             result.outcomes.set(i, { failure: reason, ref: imageRef });
           }
         }
+        if (model) recognized(i, startedAt);
       }
       return { result, unrecognized };
     });
@@ -1060,8 +1078,8 @@ export class MediaServiceImpl implements MediaService {
    * 文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖会把地址
    * 改回原始数据、把文件描述冲掉。识别期间输入阶段的中间件还可能增、删或换了附件的顺序：写回这一刻的附件按种类和 data 对上这次处理的
    * 附件（种类与 data 都相同的按先后一一对上），对不上的（删掉的、新加的、换了 data 的）不写。data 是附件内容的来源，本插件只读
-   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补落盘的地址（ref）与识别文字（description，连同
-   * 它是不是用了存下的 descriptionReused），描述位只填本插件写了的位（文件、直通音频等保留已有值）。后台写回不覆盖前台已经写好的
+   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补落盘的地址（ref）、识别文字（description，连同
+   * 它是不是用了存下的 descriptionReused）与写进描述位的那一次识别的起止（recognition，失败的也写），描述位只填本插件写了的位（文件、直通音频等保留已有值）。后台写回不覆盖前台已经写好的
    * 图位和描述。
    */
   private writeBack(
@@ -1083,16 +1101,19 @@ export class MediaServiceImpl implements MediaService {
     /** 写回这一刻的各个附件是这次处理的第几个；对不上的没有 */
     const origin = current.map(a => unclaimed.get(keyOf(a))?.pop());
     const slots = current.map((_, j) => target._attachmentDescriptions?.[j]);
-    const described = new Map<number, Pick<MessageAttachment, 'description' | 'descriptionReused'>>();
+    const written = new Map<number, Pick<MessageAttachment, 'description' | 'descriptionReused' | 'recognition'>>();
     const fill = (result: UnitResult, role: Role) => {
       origin.forEach((i, j) => {
         const outcome = i === undefined ? undefined : result.outcomes.get(i);
         if (!outcome) return;
         const text = outcomeText(outcome, role);
         if (text !== undefined) slots[j] = text;
-        if ('description' in outcome && outcome.description) {
-          described.set(j, { description: outcome.description, descriptionReused: outcome.reused });
-        }
+        written.set(j, {
+          ...('description' in outcome && outcome.description
+            ? { description: outcome.description, descriptionReused: outcome.reused }
+            : {}),
+          ...(outcome.recognition ? { recognition: outcome.recognition } : {}),
+        });
       });
     };
     fill(others, 'background');
@@ -1100,7 +1121,7 @@ export class MediaServiceImpl implements MediaService {
     target.attachments = current.map((a, j) => {
       const i = origin[j];
       if (i === undefined) return a;
-      return { ...a, ...(landed[i] ? { ref: landed[i] } : {}), ...described.get(j) };
+      return { ...a, ...(landed[i] ? { ref: landed[i] } : {}), ...written.get(j) };
     });
     target._attachmentDescriptions = slots;
   }

@@ -465,12 +465,12 @@ function createArchiveService(
     // 平台侧消息 ID（如 OneBot message_id），用于"引用回复"反查归档原文
     if (working.messageId) meta[WellKnownMetadataKeys.MessageId] = working.messageId;
     // 发言人写的话、附件清单与转发：归档正文拼进了发送者前缀、转发的展开、引用与附件描述（给模型看），读历史给人看的一方取
-    // 这三样；转发只记 id 与事实，展开已在归档正文里
+    // 这三样；转发不记展开的正文，它已在归档正文里
     if (working.content !== content) {
       meta[WellKnownMetadataKeys.SpokenContent] = working.content;
     }
     if (working.forwards?.length) {
-      meta[WellKnownMetadataKeys.Forwards] = working.forwards.map(({ id, facts }) => (facts ? { id, facts } : { id }));
+      meta[WellKnownMetadataKeys.Forwards] = working.forwards.map(({ content: _, ...kept }) => kept);
     }
     // 加了发送者前缀时记下用的标签：把归档正文重排给模型或界面看的一方按它去掉这一层
     const label = speaker && getSenderLabel(speaker.nickname, speaker.userId);

@@ -10,6 +10,8 @@
 
 ## 未发布
 
+- @aalis/schema-message、@aalis/plugin-media、@aalis/plugin-adapter-onebot、@aalis/plugin-message-archive、@aalis/api-message-archive：收到的图片、语音、视频，识别的起止时刻记在存档的附件清单上（`recognition`）；合并转发从开始展开到摘要写好的起止时刻记在存档的转发上（`expansion`）。失败的、超时的也记；用了存下的描述或展开的照样记这一次的时刻，转发另标 `reused`。只进元数据，她看到的正文、消息的时间戳与界面都不变；以前的消息没有这两项。
+- @aalis/plugin-adapter-onebot：合并转发的摘要请求带会话 id 与用途「转发摘要」：用量账本里分得出是哪个会话的，会话的 token 数算上它。原先账本里只有模型与 token。
 - @aalis/api-llm、@aalis/plugin-usage-stats、@aalis/plugin-image-generation（破坏性）：用量账本每行多 `startedAt`，记这次模型调用发出的时刻，与原有的 `at`（结束的时刻）相减就是用时，失败重发与重发前的等待算在内。以前记的行没有，照样读得出、照样计入统计。`llm:usage` 事件多同名的必填字段：自己发这条事件的插件要带上，登记模型时套 `metered` 的不用改。
 - @aalis/plugin-agent、@aalis/api-media、@aalis/plugin-media：原图交给主模型看的那一轮（看图方式是自动或主模型、主模型能看图），这一轮的正文里图只写引用，不再另给识图模型的描述，只有图时也不再带「系统预处理的附件描述」那段说明。原先描述在开轮之前就写好的（如按上下文判定的触发插件先等过识别、同一张图以前识别过），原图与描述一起交给它。聊天记录里照旧有描述，之后的几轮靠它；语音、视频与文件的文字，引用的那条里的图，主模型看不了图时的描述都不变。`TurnImages` 加 `originals`，提供 media 的插件给了它才这样做。
 - @aalis/plugin-webui-client、@aalis/plugin-agent、@aalis/plugin-session-server、@aalis/api-session-protocol、@aalis/schema-message：停止、被打断、出错的一轮，结局后面写模型与这一轮的 token，写法同回复下面的，刷新与重启之后照样在。收尾时最后一次请求没做完的，它的用量没算进来，界面写明。回合条目多 `model` 与 `unfinishedRequest`，回合记录多 `unfinishedRequest`，`ModelInfo` 也写在没有回复的一轮的回合记录那一条上。

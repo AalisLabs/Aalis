@@ -392,6 +392,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 同一读者（host），带标记的摘要照常进缓存
    */
   async function summarizeForward(
+    sessionId: string,
     text: string,
     hint: Pick<ExpandedForward, 'count' | 'participants' | 'unlisted'>,
   ): Promise<string | null> {
@@ -420,6 +421,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         ],
         temperature: 0.3,
         think: model.thinking?.background,
+        sessionId,
+        purpose: '转发摘要',
         signal,
       });
       const out = (resp.content ?? '').trim();
@@ -600,6 +603,11 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     // 各条转发并行取源、落盘，共享识别并发上限，后面的下载不等前面的识别。
     return Promise.all(
       Array.from(ids, async (id): Promise<ForwardedChat> => {
+        const startedAt = Date.now();
+        const settled = (chat: ForwardedChat, reused?: true): ForwardedChat => ({
+          ...chat,
+          expansion: { startedAt, endedAt: Date.now(), ...(reused ? { reused } : {}) },
+        });
         try {
           const entry = await receive(id);
           const view = entry?.views?.[sessionId] ?? entry;
@@ -630,17 +638,17 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
             if (stopped()) return pendingForward(id);
             if (fetchFailure !== undefined) {
               const reason = escapeMarkup(fetchFailure instanceof Error ? fetchFailure.message : String(fetchFailure));
-              return { id, content: `<forward id="${id}">[合并转发消息：拉取失败：${reason}]</forward>` };
+              return settled({ id, content: `<forward id="${id}">[合并转发消息：拉取失败：${reason}]</forward>` });
             }
-            if (expanded.count === 0) return { id, content: forwardedChat(expanded, null).content };
+            if (expanded.count === 0) return settled({ id, content: forwardedChat(expanded, null).content });
           }
           await Promise.all(expanded.nested.map(receive));
           if (stopped()) return pendingForward(id);
           if (cached) {
             logger.debug(`合并转发命中缓存 id=${id} | session=${sessionId}`);
-            return forwardedChat(expanded, view.summary);
+            return settled(forwardedChat(expanded, view.summary), true);
           }
-          const summary = await summarizeForward(expanded.fullText, expanded);
+          const summary = await summarizeForward(sessionId, expanded.fullText, expanded);
           if (stopped()) return pendingForward(id);
           const { id: _id, ...forward } = expanded;
           remember(id, sessionId, { expansion: { ...forward, summary } });
@@ -652,12 +660,12 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
               ` summary=${summary ? `${summary.length}字` : 'null'}${truncFlag} content="${fullPreview}"`,
           );
 
-          return forwardedChat(expanded, summary);
+          return settled(forwardedChat(expanded, summary));
         } catch (err) {
           // 被停用打断的这一段留占位，同一条消息里别的段照常交出
           if (stopped()) return pendingForward(id);
           logger.warn(`forward 展开失败 id=${id}: ${err}`);
-          return { id, content: `<forward id="${id}">[合并转发消息：展开过程出错]</forward>` };
+          return settled({ id, content: `<forward id="${id}">[合并转发消息：展开过程出错]</forward>` });
         }
       }),
     );

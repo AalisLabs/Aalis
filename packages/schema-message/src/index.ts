@@ -145,6 +145,12 @@ export interface ProviderReplay {
 
 // ----- 入站消息 -----
 
+/** 做一件事的起止（毫秒时刻）。随消息存档，事后查用了多久；不进给模型的正文，也不给界面 */
+export interface TimeSpan {
+  startedAt: number;
+  endedAt: number;
+}
+
 /** 多模态附件统一载体。 */
 export interface MessageAttachment {
   /** 媒介类型 */
@@ -166,6 +172,11 @@ export interface MessageAttachment {
   description?: string;
   /** 入站的描述用了同一内容以前识别存下的，这一次没有识别；随 description 一起写，存档的附件清单照记 */
   descriptionReused?: true;
+  /**
+   * 入站：预处理识别它的起止，识别失败的、用了以前识别存下的也写（记的都是这一次的），没有识别的不写；存档的附件清单照记，适配器
+   * 不填
+   */
+  recognition?: TimeSpan;
   /**
    * 稳定的地址（网址或存储地址）。出站：记进会话历史时用它，没有时取 data 里的地址（见 api-message-archive 的
    * outboundAddress），与平台落盘后改写的 data 无关。入站：预处理把 data 留着、另把附件落了盘时写的地址（如媒体识别存下
@@ -876,6 +887,8 @@ export interface ArchivedAttachment {
   description?: string;
   /** 描述用了以前识别存下的（入站附件的 descriptionReused） */
   descriptionReused?: true;
+  /** 识别它的起止（入站附件的 recognition），没有识别的不写 */
+  recognition?: TimeSpan;
 }
 
 /** 一段转发给界面的事实（{@link ForwardedChat.facts}）：适配器展开成功时有 */
@@ -900,6 +913,10 @@ export interface ForwardedChat {
   content: string;
   /** 给界面的事实；获取内容失败、展开出错与关掉展开时没有 */
   facts?: ForwardFacts;
+  /**
+   * 展开它的起止：取内容、识别里面的媒体与写摘要都在内，失败的也写，关掉展开时没有。reused 是用了以前展开存下的，起止仍是这一次的
+   */
+  expansion?: TimeSpan & { reused?: true };
 }
 
 /** 存档记下的一段转发（{@link WellKnownMetadataKeys}.Forwards 的一项）：展开已按原位置拼进归档正文，不另存 */
@@ -919,7 +936,7 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   `content`。合并转发的展开不在里面，只有它的占位。会话服务据此给出提问条目的正文，用户档案据此核对原话。
  * - `Attachments`：提问带的附件清单（{@link ArchivedAttachment} 的数组，按入站顺序），存档写；会话服务据此把文件还原成卡片、
  *   图片等按地址显示。没有附件时不写。
- * - `Forwards`：提问随附的转发（{@link ArchivedForward} 的数组：入站消息 forwards 的 id 与事实，不存展开），存档在有时写；
+ * - `Forwards`：提问随附的转发（{@link ArchivedForward} 的数组：入站消息的 forwards 去掉展开的正文），存档在有时写；
  *   会话服务据此把转发画成单独的块。
  * - `SenderLabel`：归档文本发送者前缀里的标签（字符串，{@link getSenderLabel} 的写法），存档只在加了前缀时写。把归档文本重排给
  *   模型或界面看的一方（向量记忆的召回片段、跨会话历史、撤回通知的摘录、引用反查）按它用 {@link stripSenderPrefix} 或 {@link archivedLine} 去掉这一层，没有这个键

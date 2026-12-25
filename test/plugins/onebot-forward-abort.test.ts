@@ -145,7 +145,7 @@ describe('合并转发展开途中停用', () => {
     h.controller.abort();
     reply.resolve('迟到的描述');
     expect(ready[0].content).toContain('hello');
-    expect(await batch).toEqual([...ready, PENDING]);
+    expect(await batch).toEqual([{ ...ready[0], expansion: expect.objectContaining({ reused: true }) }, PENDING]);
     expect(chat).not.toHaveBeenCalled();
     expect((await h.expander.getOrLoadForward('F1'))?.views?.other).toBeUndefined();
     expect(h.warns).toEqual([]);

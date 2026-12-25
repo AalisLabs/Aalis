@@ -338,7 +338,7 @@ export default definePlugin({
 2. `isStorageUri(data)` 命中（即 storage 路径，含 `data:/...`，适配器已落盘）→ 原样保留。
 3. 否则若是 base64 data-URI（可带 MIME 参数），解码后经会话附件服务写进这条消息所在会话的附件目录（来历记这条消息的平台与发来的人；会话附件服务不在时这一张落盘失败）。
 
-落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写。第 3 种落了盘的，地址另写在附件的 `ref` 上，message-archive 的附件清单按它记（不读描述）。服务把图片描述、视频识别文字（含音轨转写）与语音转写另写在对应附件的 `description` 上，用了[描述缓存](#描述缓存)里的另写 `descriptionReused`，存档的附件清单照记。只留引用和识别失败时不写这两个字段。
+落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写。第 3 种落了盘的，地址另写在附件的 `ref` 上，message-archive 的附件清单按它记（不读描述）。服务把图片描述、视频识别文字（含音轨转写）与语音转写另写在对应附件的 `description` 上，用了[描述缓存](#描述缓存)里的另写 `descriptionReused`；只留引用和识别失败时不写这两个字段。识别过的（失败的、用了描述缓存的也算）写 `recognition`：写进描述位的那一次的起止时刻，从轮到这个附件算起，等模型的时间在内。存档的附件清单照记这三样。
 
 ::: warning 先问 isStorageUri，再问 startsWith('data:')
 `data:/images/x.jpg`（storage 根 `data`）与 `data:image/png;base64,...`（浏览器 data-URI）只靠冒号后是否紧跟 `/` 区分。先判 `startsWith('data:')` 会把存储地址 `data:/images/x.jpg` 误判成 data-URI。完整文法见 [docs/concepts/storage-uri-grammar.md](../concepts/storage-uri-grammar.md)（§3 `data:/` 与 data-URI），它直接以本服务为示例。

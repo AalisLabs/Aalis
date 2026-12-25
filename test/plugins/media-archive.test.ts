@@ -50,6 +50,8 @@ async function setup(see: () => string | Promise<string>, video: 'frames-only' |
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const base = { sessionId: 's', platform: 'onebot', content: '' };
+/** 识别过的附件上记的起止 */
+const recognition = { startedAt: expect.any(Number), endedAt: expect.any(Number) };
 
 it('停用视频识别时，入站、主动描述和出站存档都不读取视频，出站只留引用', async () => {
   const see = vi.fn(() => '看见画面');
@@ -105,7 +107,7 @@ it.each(['入站', '补记'])('%s补描述保留转发和附件的人工改写�
   expect(after.metadata?.tag).toBe('保留');
   expect(after.metadata?.attachments).toEqual([
     { kind: 'image', ref: second },
-    { kind: 'image', ref: third, description: '自动描述' },
+    { kind: 'image', ref: third, description: '自动描述', recognition },
   ]);
   expect(archived).toEqual([after]);
 });
@@ -131,7 +133,7 @@ it.each(['更名', '去掉文件名'])('同一引用在转发里已有描述时�
   await tick();
   const [after] = await history();
   expect(after.content).toBe(`${forwarded}\n[图片: 本条描述 | ref:${ref}]`);
-  expect(after.metadata?.attachments).toEqual([{ kind: 'image', ref, ...name, description: '本条描述' }]);
+  expect(after.metadata?.attachments).toEqual([{ kind: 'image', ref, ...name, description: '本条描述', recognition }]);
 });
 
 it.each(['已填描述', '只加补注'])('出站补描述时历史%s，只通知实际写回的内容', async edit => {
@@ -190,8 +192,8 @@ it.each(['定稿前', '定稿后'])('%s改写一张图，存档保留人工说�
   );
   expect(after.metadata?.attachments).toEqual([
     { kind: 'image', ref: first },
-    { kind: 'image', ref: second, description: '自动$&' },
-    { kind: 'audio', ref: audio, description: '今天晴天' },
+    { kind: 'image', ref: second, description: '自动$&', recognition },
+    { kind: 'audio', ref: audio, description: '今天晴天', recognition },
   ]);
   expect(archived).toEqual([after]);
 });
@@ -267,8 +269,8 @@ it('定稿前已识别且清单被改写，存档保留人工描述并补上其�
   const [after] = await history();
   expect(after.metadata?.attachments).toEqual([
     attachments[0],
-    { ...attachments[1], description: '今天晴天' },
-    { ...attachments[2], description: '自动描述' },
+    { ...attachments[1], description: '今天晴天', recognition },
+    { ...attachments[2], description: '自动描述', recognition },
   ]);
   expect(after.content).toBe(
     row

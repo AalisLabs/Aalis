@@ -9,6 +9,7 @@ import { App, type Logger, pluginsService, provide, services } from '../../packa
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import {
+  forwardPlaceholder,
   type IncomingMessage,
   type Message,
   type MessageAttachment,
@@ -472,7 +473,29 @@ describe('附件识别没落定时归档不等它', () => {
     }
   });
 
-  it.each(['改写过', '没改写'])('描述用了存下的，附件清单照记（正文%s）', async how => {
+  it('转发记下 id、事实与展开的起止，展开的正文不另存', async () => {
+    const s = await setup();
+    const facts = { count: 1, participants: ['甲(1)'], text: '在吗' };
+    const expansion = { startedAt: 1_000, endedAt: 49_000, reused: true as const };
+    const message = {
+      ...say(`${forwardPlaceholder('F1')}${forwardPlaceholder('F2')}`),
+      forwards: [
+        { id: 'F1', content: '<信封>', facts, expansion },
+        { id: 'F2', content: '<拉取失败>', expansion },
+      ],
+    };
+    await s.archive.recordArrival(message);
+    await s.archive.archiveIncoming(message);
+    const [row] = await s.history();
+    expect(row.metadata?.forwards).toEqual([
+      { id: 'F1', facts, expansion },
+      { id: 'F2', expansion },
+    ]);
+    expect(row.content).toContain('<信封><拉取失败>');
+    expect(row.content).not.toContain('49');
+  });
+
+  it.each(['改写过', '没改写'])('描述用了存下的、识别的起止，附件清单照记（正文%s）', async how => {
     const gate = deferred<string[]>();
     const s = await setup({ recognize: () => gate.promise });
     const attachment: MessageAttachment = { kind: 'image', data: 'attachments:/s/a.png' };
@@ -486,11 +509,18 @@ describe('附件识别没落定时归档不等它', () => {
     if (how === '改写过') {
       await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, `补注\n${row.content}`, row.metadata ?? {});
     }
-    Object.assign(attachment, { description: '一只猫', descriptionReused: true });
+    const recognition = { startedAt: 1_000, endedAt: 8_000 };
+    Object.assign(attachment, { description: '一只猫', descriptionReused: true, recognition });
     gate.resolve(['[图片描述] 一只猫']);
     await s.settled();
     expect((await s.history())[0].metadata?.attachments).toEqual([
-      { kind: 'image', ref: 'attachments:/s/a.png', description: '一只猫', descriptionReused: true },
+      {
+        kind: 'image',
+        ref: 'attachments:/s/a.png',
+        description: '一只猫',
+        descriptionReused: true,
+        recognition,
+      },
       { kind: 'image', ref: 'attachments:/s/b.png' },
     ]);
   });

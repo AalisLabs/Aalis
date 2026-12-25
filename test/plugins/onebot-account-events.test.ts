@@ -942,7 +942,7 @@ it('截去超深引用后保留媒体服务写入存档的本条视频画面和�
   push(frame(3, '[CQ:reply,id=2]三'));
   await drain();
   expect(inbox[0].replyTo?.content).toBe(`二\n[视频 | ref:${ref}] ${video}`);
-  expect((await rows())[0].metadata?.attachments).toEqual([{ kind: 'video', ref, description: video }]);
+  expect((await rows())[0].metadata?.attachments).toMatchObject([{ kind: 'video', ref, description: video }]);
 });
 
 it('存档中的两种引用合计限深，补齐括号并保留本条的附件、描述与语音转写', async () => {
