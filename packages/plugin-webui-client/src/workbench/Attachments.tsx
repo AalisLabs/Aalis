@@ -22,7 +22,7 @@ type Attachment = Item<'user-message'>['attachments'][number];
 
 /** 内容判不出是不是 Markdown：名字只决定预览怎么渲染（这两种渲染出来、别的原样），不决定能不能预览 */
 const MARKDOWN_TYPES = new Set(['md', 'markdown']);
-/** 预览最多读这么大，再大的不读完、直接下载 */
+/** 预览最多这么大，再大的直接下载 */
 const PREVIEW_LIMIT = 512 * 1024;
 
 const extensionOf = (name: string) => {
@@ -146,11 +146,11 @@ function FileLine({ name }: { name: string }) {
   );
 }
 
-/** 点开时取到的：文本，或该直接下载的（不是文本的带着读到的字节，太大的没读完、按句柄下载） */
+/** 点开时取到的：文本，或该直接下载的（读完了的带着读到的字节，长度头写明太大的不读、按句柄下载） */
 type Opened = { text: string } | { download: Blob | undefined };
 
 /**
- * 取来按内容判：取不到的写服务端给的原因；超过上限的不读完；读到的字节按 UTF-8 解得开、不含 NUL 的是文本，与文件读取
+ * 取来按内容判：取不到的写服务端给的原因；长度头写明超过上限的不读；读到的字节按 UTF-8 解得开、不含 NUL 的是文本，与文件读取
  * 同一个判定
  */
 async function openFile(href: string, signal: AbortSignal): Promise<Opened> {
@@ -165,21 +165,9 @@ async function openFile(href: string, signal: AbortSignal): Promise<Opened> {
     await response.body?.cancel();
     return { download: undefined };
   }
-  const reader = response.body?.getReader();
-  const buffer = new Uint8Array(PREVIEW_LIMIT);
-  let length = 0;
-  while (reader) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    if (length + value.byteLength > buffer.length) {
-      await reader.cancel();
-      return { download: undefined };
-    }
-    buffer.set(value, length);
-    length += value.byteLength;
-  }
-  const bytes = buffer.subarray(0, length);
-  const text = decodeUtf8Text(bytes);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // 没有长度头的读完才知道大小
+  const text = bytes.length > PREVIEW_LIMIT ? null : decodeUtf8Text(bytes);
   return text === null ? { download: new Blob([bytes]) } : { text };
 }
 

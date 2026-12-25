@@ -2215,32 +2215,20 @@ describe('时间线', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('没有长度头时分块累计预览字节，超过 512 KB 取消读取并按句柄下载', async () => {
+  it('没有长度头时读完再判大小，超过 512 KB 的直接下载', async () => {
     const attachment = { kind: 'file' as const, src: 'h-big', name: 'big.txt' };
     const href = '/api/session-file?sessionId=s1&handle=h-big';
-    const cancel = vi.fn();
     const downloads = captureDownloads();
     app = await renderApp(
       '/s/s1',
       {
         'session/subscribe': () => snapshot([agentMessage('a1', '', { attachments: [attachment] })]),
       },
-      {
-        [href]: () =>
-          new Response(
-            new ReadableStream({
-              start(controller) {
-                controller.enqueue(new Uint8Array(512 * 1024).fill(65));
-                controller.enqueue(new Uint8Array([66]));
-              },
-              cancel,
-            }),
-          ),
-      },
+      { [href]: () => new Response(new Uint8Array(512 * 1024 + 1).fill(65)) },
     );
     fireEvent.click(await screen.findByRole('button', { name: /big.txt/ }));
-    await vi.waitFor(() => expect(downloads).toEqual([{ name: 'big.txt', href }]));
-    expect(cancel).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0].bytes).toHaveLength(512 * 1024 + 1);
     expect(document.querySelector('.attachment-preview')).toBeNull();
   });
 
