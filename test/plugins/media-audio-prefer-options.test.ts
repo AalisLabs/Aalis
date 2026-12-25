@@ -69,7 +69,11 @@ describe('音频识别后端的可选项', () => {
     expect(app.plugins.getPlugin(mediaPlugin.name)?.state).toBe('active');
     expect(await preferOptions(app), '激活时池是空的，只有「自动」').toEqual(['']);
 
-    const offAsr = host.provide.use(asr, { transcribe: async () => ({ text: '' }) }, { entryId: 'whisper' });
+    const offAsr = host.provide.use(
+      asr,
+      { model: 'm', transcribe: async () => ({ text: '' }) },
+      { entryId: 'whisper' },
+    );
     expect(await preferOptions(app)).toEqual(['', 'asr:whisper']);
 
     const model = { id: 'listener', capabilities: ['chat'], chat: async () => ({ content: '' }) };

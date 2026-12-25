@@ -152,6 +152,7 @@ function buildAsrService(
   activation: AbortSignal,
 ): ASRService {
   return {
+    model: cfg.model,
     async transcribe(input: TranscribeInput): Promise<TranscribeResult> {
       const signal = input.signal ? AbortSignal.any([input.signal, activation]) : activation;
       const { blob, filename } = await attachmentToBlob(input.attachment.data, proc, storage, network, signal);

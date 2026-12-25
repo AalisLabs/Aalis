@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RegisteredTool, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
 import { extractAudioTrack, transcodeAudioToWav } from '../../packages/plugin-media/src/ffmpeg.js';
 import type { TranscribeInput } from '../../packages/plugin-media/src/llm-adapter.js';
@@ -12,9 +13,14 @@ import { fixedRef, recognitionCaps, ref, visionLLM, visionMediaCaps } from '../f
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-const MP3 = Buffer.from('49443304000000000000', 'hex');
+/** 每例的内容各不相同：转写按内容缓存，缓存是模块级的 */
+let MP3: Buffer<ArrayBuffer>;
+let TRACK: Buffer<ArrayBuffer>;
+beforeEach(() => {
+  MP3 = Buffer.concat([Buffer.from('49443304000000000000', 'hex'), randomBytes(8)]);
+  TRACK = Buffer.concat([MP3, Buffer.alloc(256)]);
+});
 const MP4 = Buffer.from('0000000c6674797069736f6d', 'hex');
-const TRACK = Buffer.concat([MP3, Buffer.alloc(256)]);
 const AUDIO = 'attachments:/s/audio.mp3';
 const FILE = 'attachments:/s/file.bin';
 const VIDEO = 'attachments:/s/video.mp4';
@@ -294,7 +300,7 @@ describe('按需转写音频和视频', () => {
     }
     fetchUntrusted.mockResolvedValueOnce(new Response(null, { status: 404 }));
     expect(await call({ audio: WEB })).toEqual({ error: '音频或视频没取到（example.invalid）：上游返回 404' });
-    expect(hear).toHaveBeenCalledTimes(2);
+    expect(hear, '第二次取到的是同一段内容').toHaveBeenCalledTimes(1);
   });
 
   it('内联数据按文件头确定类型，忽略声明的类型', async () => {

@@ -7,6 +7,7 @@ import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { type IncomingMessage, parseAttachmentRefs } from '../../packages/schema-message/src/index.js';
 import { gif } from '../fixtures/file-heads.js';
+import { MP4 } from '../fixtures/onebot-media.js';
 import { PNG_BYTES, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,10 +31,10 @@ function cfg(): MediaConfigResolved {
   } as unknown as MediaConfigResolved;
 }
 
-/** 描述缓存是模块级的：每个用例各用一张图 */
-const png = (seed: string) =>
-  `data:image/png;base64,${Buffer.concat([PNG_BYTES, Buffer.from(seed)]).toString('base64')}`;
-const VIDEO = 'data:video/mp4;base64,AAAAIGZ0eXBpc29t';
+/** 描述缓存是模块级的：每个用例的内容各不相同 */
+const inline = (mime: string, head: Buffer, seed: string) =>
+  `data:${mime};base64,${Buffer.concat([head, Buffer.from(seed)]).toString('base64')}`;
+const png = (seed: string) => inline('image/png', PNG_BYTES, seed);
 
 /** 存储与进程服务的替身：写下的地址记在 written；ffprobe 数出一帧，ffmpeg 照常写出这一帧 */
 function landInMemory(): string[] {
@@ -110,6 +111,7 @@ function models(pace: { image?: Pace; video?: Pace; audio?: Pace }, answers = AN
     return paced(pace[kind] ?? 1, answers[kind], req.signal, signals);
   });
   const ear: ASRService = {
+    model: 'm',
     transcribe: input => {
       calls.audio++;
       return paced(pace.audio ?? 1, { text: answers.audio }, input.signal, signals);
@@ -137,8 +139,8 @@ const webui = (attachments: IncomingMessage['attachments']): IncomingMessage => 
 
 const ATTACHMENTS = {
   image: (seed: string) => ({ kind: 'image' as const, data: png(seed) }),
-  audio: (seed: string) => ({ kind: 'audio' as const, data: `data:audio/amr;name=${seed}.amr;base64,YQ==` }),
-  video: () => ({ kind: 'video' as const, data: VIDEO }),
+  audio: (seed: string) => ({ kind: 'audio' as const, data: inline('audio/amr', Buffer.from('#!AMR\n'), seed) }),
+  video: (seed: string) => ({ kind: 'video' as const, data: inline('video/mp4', MP4, seed) }),
 };
 
 /** 处理一条消息，交回报告与用了多久 */
@@ -162,7 +164,7 @@ describe('一条消息的识别共用一个上限', () => {
       ATTACHMENTS.image('sum'),
       ATTACHMENTS.audio('sum-1'),
       ATTACHMENTS.audio('sum-2'),
-      ATTACHMENTS.video(),
+      ATTACHMENTS.video('sum'),
     ]);
     const { report, elapsed } = await timed(s.svc, msg);
 
@@ -195,7 +197,7 @@ describe('一条消息的识别共用一个上限', () => {
     ['video', '不理会中止信号'],
   ] as const)('只有一样（%s）、它超过上限（%s）：在上限处落定，写失败、报告写识别超时', async (kind, how) => {
     const s = service({ [kind]: how === '卡到中止' ? 'hang' : 'ignore' });
-    const msg = webui([kind === 'video' ? ATTACHMENTS.video() : ATTACHMENTS[kind](`alone-${how}`)]);
+    const msg = webui([ATTACHMENTS[kind](`alone-${how}`)]);
     const { report, elapsed } = await timed(s.svc, msg);
 
     expect(elapsed).toBeLessThan(LIMIT_MS + 1_500);
@@ -206,7 +208,7 @@ describe('一条消息的识别共用一个上限', () => {
 
   it('上限内照常：图、语音、视频都识别完，不告警', async () => {
     const s = service({});
-    const msg = webui([ATTACHMENTS.image('within'), ATTACHMENTS.audio('within'), ATTACHMENTS.video()]);
+    const msg = webui([ATTACHMENTS.image('within'), ATTACHMENTS.audio('within'), ATTACHMENTS.video('within')]);
     const { report } = await timed(s.svc, msg);
     expect(report.successCount).toBe(3);
     expect(msg._attachmentDescriptions).toEqual([
@@ -224,7 +226,7 @@ describe('一条消息的识别共用一个上限', () => {
     const shown = (what: string) => forged(what).replace('[', '［');
     const line = (what: string) => shown(what).replace('\n', ' ').replace(']', '］');
     const s = service({}, answers);
-    const msg = webui([ATTACHMENTS.image('forged'), ATTACHMENTS.audio('forged'), ATTACHMENTS.video()]);
+    const msg = webui([ATTACHMENTS.image('forged'), ATTACHMENTS.audio('forged'), ATTACHMENTS.video('forged')]);
     await s.svc.processMessage(msg);
     expect(msg._attachmentDescriptions).toEqual([
       `[图片: ${line('图')} | ref:${s.written[0]}]`,
@@ -313,13 +315,13 @@ describe('报告里的成功数', () => {
   it('只数拿到识别文字的附件：只留引用的图、转写为空的语音、帧识别为空的视频不算，描述位照写', async () => {
     landInMemory();
     const { logger } = recorder();
-    const blank: ASRService = { transcribe: async () => ({ text: '' }) };
+    const blank: ASRService = { model: 'm', transcribe: async () => ({ text: '' }) };
     const caps = {
       ...visionMediaCaps(logger, [visionLLM('p/blank', () => '')]),
       asr: ref([{ instance: blank, contextId: 'blank-ear' }]),
     };
     const svc = new MediaServiceImpl(caps, { ...cfg(), vision: { ...cfg().vision, recognizeOnArrival: false } });
-    const msg = webui([ATTACHMENTS.image('count'), ATTACHMENTS.audio('count'), ATTACHMENTS.video()]);
+    const msg = webui([ATTACHMENTS.image('count'), ATTACHMENTS.audio('count'), ATTACHMENTS.video('count')]);
     const report = await svc.processMessage(msg);
 
     expect(msg._attachmentDescriptions).toEqual([

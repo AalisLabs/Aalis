@@ -11,7 +11,7 @@ import { type App, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
-import { descriptionSource, rememberDescription } from '../../packages/plugin-media/src/cache.js';
+import { rememberDescription } from '../../packages/plugin-media/src/cache.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -87,9 +87,9 @@ async function setup(language: string) {
   return { checks, ask: await roomCommands(app, ROOM, CHAT) };
 }
 
-/** 这个房间里带会话语境的一条图片描述（以存储地址为键） */
+/** 这个房间里带会话语境的一条图片描述 */
 const describeInRoom = (file: string) =>
-  rememberDescription('zz/eye', descriptionSource(`${sessionAttachmentsUri(ROOM)}/${file}`), '<描述>', ROOM);
+  rememberDescription('zz/eye', `${sessionAttachmentsUri(ROOM)}/${file}`, '<描述>', ROOM);
 
 const CASES = {
   en: {
@@ -122,10 +122,10 @@ describe('媒体识别给人看的出口按读者的语言', () => {
     const result = (await check.run()) as CheckResult;
     expect([renderIn(result.message, language), renderIn(result.detail, language)]).toEqual(expected.vision);
 
-    describeInRoom('a.jpg');
+    describeInRoom('a.aaaaaaaaaaaaaaaa.jpg');
     const one = await ask('/clear -t image');
-    describeInRoom('b.jpg');
-    describeInRoom('c.jpg');
+    describeInRoom('b.bbbbbbbbbbbbbbbb.jpg');
+    describeInRoom('c.cccccccccccccccc.jpg');
     expect([one, await ask('/clear -t image')]).toEqual([expected.clear(1), expected.clear(2)]);
   });
 });

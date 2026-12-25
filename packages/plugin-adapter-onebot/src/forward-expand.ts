@@ -487,7 +487,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         );
         // 落盘成功即登记「原始 URL → 落盘 ref」描述缓存别名：识别阶段按落盘 ref 写入的
         // 描述，此后经原始 URL（引用消息手里只有它）也查得到。
-        if (local && task.kind !== 'file') rememberLandedAlias(mediaSvc, task.kind, src, local);
+        if (local && task.kind !== 'file') rememberLandedAlias(mediaSvc, src, local);
         return local;
       } catch {
         return null;

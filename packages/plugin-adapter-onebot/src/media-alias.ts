@@ -5,7 +5,7 @@ import { isWebUrl } from '@aalis/api-storage';
 // 描述缓存别名（原始 URL → 落盘 ref）的登记与查询。
 //
 // QQ 媒体直链不含内容哈希，落盘后才有内容寻址路径；引用消息那条路径手里只有原始 URL，
-// 查不到描述时，引用里只留图片占位。直链里的 rkey 是访问密钥，定期轮换但
+// 查不到描述时，引用里只留图片占位。没落成盘、按原始 URL 识别时有别名的也不必再下载。直链里的 rkey 是访问密钥，定期轮换但
 // 不改变文件：get_msg 反查拿到的是换过 rkey 的另一条串，按完整串相等就永远不命中。
 // 登记时同时登记剥掉 rkey 的键，查询时也按剥掉 rkey 的键再查一次。
 // ============================================================
@@ -23,19 +23,13 @@ export function stripRkey(url: string): string {
 }
 
 /**
- * 附件落盘成功后登记「原始来源 → 落盘 ref」别名：原始 URL 一条，剥 rkey 后的键若不同再一条。
+ * 附件落盘成功后登记「原始 URL → 落盘 ref」别名：原始 URL 一条，剥 rkey 后的键若不同再一条。
  * media 未装即跳过。
  *
- * 只登记 http(s) 来源：适配器按原始来源查描述的只有引用消息里图片段的网址（见 lookupDescriptionByUrl），data URI 的别名
- * 适配器用不上；交给 media 落盘的 data URI 由 plugin-media 在落盘处登记。音频走转写、不进描述缓存，登记只会白占别名表一格。
+ * 只登记 http(s) 来源：别的来源自己定得出内容，不靠别名。
  */
-export function rememberLandedAlias(
-  media: MediaService | undefined,
-  kind: string,
-  source: string,
-  landedRef: string,
-): void {
-  if (!media || kind === 'audio' || !isWebUrl(source)) return;
+export function rememberLandedAlias(media: MediaService | undefined, source: string, landedRef: string): void {
+  if (!media || !isWebUrl(source)) return;
   media.rememberDescriptionAlias(source, landedRef);
   const stripped = stripRkey(source);
   if (stripped !== source) media.rememberDescriptionAlias(stripped, landedRef);

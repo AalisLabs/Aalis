@@ -6,7 +6,6 @@ import {
   stripRkey,
 } from '../../packages/plugin-adapter-onebot/src/media-alias.js';
 import {
-  descriptionSource,
   lookupCachedDescription,
   rememberDescription,
   rememberDescriptionAlias,
@@ -44,8 +43,8 @@ describe('落盘别名跨 rkey 轮换命中', () => {
   it('按 rkey=1 登记、识别写入落盘键，rkey=2 的引用消息查得到同一条描述；不同 fileid 不串', () => {
     const a = qq('EhQcat', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.0123456789abcdef.jpg';
-    rememberLandedAlias(media, 'image', a, landed);
-    rememberDescription(M, descriptionSource(a), '一只猫');
+    rememberLandedAlias(media, a, landed);
+    rememberDescription(M, a, '一只猫');
     expect(lookupCachedDescription(M, landed)).toBe('一只猫');
     expect(lookupDescriptionByUrl(media, qq('EhQcat', 'CAQSKAB2')), 'rkey 轮换后仍应命中').toBe('一只猫');
     expect(lookupDescriptionByUrl(media, a)).toBe('一只猫');
@@ -62,20 +61,22 @@ describe('落盘别名跨 rkey 轮换命中', () => {
       rememberDescriptionAlias,
     } as unknown as MediaService;
     const a = qq('EhQown', 'CAQSKAB1');
-    rememberLandedAlias(sessions, 'image', a, 'attachments:/onebot_1_group_3/image.1111111111111111.jpg');
-    rememberDescription('p/other', descriptionSource(a), '这个会话的模型写的');
+    rememberLandedAlias(sessions, a, 'attachments:/onebot_1_group_3/image.1111111111111111.jpg');
+    rememberDescription('p/other', a, '这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, a, 'onebot_1_group_3')).toBe('这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, qq('EhQown', 'CAQSKAB2'), 'onebot_1_group_3')).toBe('这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, a)).toBeNull();
     // 没有 rkey 的网址只查原串一次
     const plain = 'https://example.invalid/pic/own.jpg';
-    rememberDescription('p/other', descriptionSource(plain), '原串只查一次');
+    rememberDescriptionAlias(plain, 'attachments:/onebot_1_group_3/image.2222222222222222.jpg');
+    rememberDescription('p/other', plain, '原串只查一次');
     expect(lookupDescriptionByUrl(sessions, plain, 'onebot_1_group_3')).toBe('原串只查一次');
   });
 
-  it('先查原串：没登记过别名、只按原始 URL 写过描述的条目仍命中；换了 rkey 则不命中（无别名即无归一）', () => {
+  it('先查原串：只登记过原串的仍命中；换了 rkey 则不命中', () => {
     const raw = 'https://example.invalid/pic/only-raw.jpg?rkey=k1';
-    rememberDescription(M, descriptionSource(raw), '原串条目');
+    rememberDescriptionAlias(raw, 'attachments:/onebot_1_group_2/image.3333333333333333.jpg');
+    rememberDescription(M, raw, '原串条目');
     expect(lookupDescriptionByUrl(media, raw)).toBe('原串条目');
     expect(lookupDescriptionByUrl(media, 'https://example.invalid/pic/only-raw.jpg?rkey=k2')).toBeNull();
   });
@@ -83,27 +84,26 @@ describe('落盘别名跨 rkey 轮换命中', () => {
   it('会话私有描述（带对话语境）不经 URL 路径复用——rkey 归一不改变这一边界', () => {
     const a = qq('EhQctx', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.fedcba9876543210.jpg';
-    rememberLandedAlias(media, 'image', a, landed);
-    rememberDescription(M, descriptionSource(a), '带语境的描述', 'onebot:1:group:2');
+    rememberLandedAlias(media, a, landed);
+    rememberDescription(M, a, '带语境的描述', 'onebot:1:group:2');
     expect(lookupDescriptionByUrl(media, a)).toBeNull();
     expect(lookupDescriptionByUrl(media, qq('EhQctx', 'CAQSKAB2'))).toBeNull();
   });
 
-  it('音频与非 http 来源不登记（与登记面的既有约束一致）；无 rkey 的 URL 只登记一条', () => {
+  it('非 http 来源不登记；无 rkey 的 URL 只登记一条', () => {
     const calls: string[] = [];
     const spy = { rememberDescriptionAlias: (s: string) => calls.push(s) } as unknown as MediaService;
-    rememberLandedAlias(spy, 'audio', qq('EhQaud', 'CAQSKAB1'), 'attachments:/s/audio.0123456789abcdef.amr');
-    rememberLandedAlias(spy, 'image', 'data:image/png;base64,AAAA', 'attachments:/s/image.0123456789abcdef.png');
+    rememberLandedAlias(spy, 'data:image/png;base64,AAAA', 'attachments:/s/image.0123456789abcdef.png');
     expect(calls).toEqual([]);
-    rememberLandedAlias(spy, 'image', 'https://example.invalid/p.jpg', 'attachments:/s/image.0123456789abcdef.jpg');
+    rememberLandedAlias(spy, 'https://example.invalid/p.jpg', 'attachments:/s/image.0123456789abcdef.jpg');
     expect(calls).toEqual(['https://example.invalid/p.jpg']);
-    rememberLandedAlias(spy, 'image', qq('EhQtwo', 'CAQSKAB1'), 'attachments:/s/image.0123456789abcdef.jpg');
+    rememberLandedAlias(spy, qq('EhQtwo', 'CAQSKAB1'), 'attachments:/s/image.0123456789abcdef.jpg');
     expect(calls.slice(1)).toEqual([qq('EhQtwo', 'CAQSKAB1'), stripRkey(qq('EhQtwo', 'CAQSKAB1'))]);
   });
 
   it('media 未装即跳过：不抛（调用点在 try 内，抛出会连带丢掉已落盘的 ref）', () => {
     expect(() =>
-      rememberLandedAlias(undefined, 'image', qq('EhQnone', 'CAQSKAB1'), 'attachments:/s/image.0123456789abcdef.jpg'),
+      rememberLandedAlias(undefined, qq('EhQnone', 'CAQSKAB1'), 'attachments:/s/image.0123456789abcdef.jpg'),
     ).not.toThrow();
   });
 });

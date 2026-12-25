@@ -109,7 +109,7 @@ const image = (name: string) => ({
   kind: 'image' as const,
   data: `data:/images/onebot_10000_group_20001/onebot/${name}.jpg`,
 });
-const voice = (name: string) => ({ kind: 'audio' as const, data: `data:audio/amr;name=${name}.amr;base64,YQ==` });
+const voice = (name: string) => ({ kind: 'audio' as const, data: `data:audio/amr;base64,${btoa(name)}` });
 const said = (step: SessionStepMessage) => (step.text as TextRef).source;
 /** 等它的一轮：回合 id 是 turn-1，主模型不能看图（看图方式自动：要识图模型的描述） */
 const IN_TURN = { turn: { id: 'turn-1', acceptsImages: false } };

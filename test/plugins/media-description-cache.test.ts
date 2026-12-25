@@ -15,7 +15,6 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import {
-  descriptionSource,
   lookupCachedDescription,
   rememberDescription,
   VIDEO_FAILURE_TEXTS,
@@ -108,7 +107,7 @@ function msgWith(data: string): IncomingMessage {
 describe('描述缓存键空间一致性（裸描述入库、消费点包装）', () => {
   it('归档路径：缓存写入裸描述（不带 ref 标记），描述位仍是带 ref 的格式化文本', async () => {
     const { svc } = makeSvc();
-    const key = 'attachments:/onebot_t_group_1/cachetest1.jpg';
+    const key = 'attachments:/onebot_t_group_1/x.cace0001cace0001.jpg';
     const report = await svc.processMessage(msgWith(key));
     expect(report.items[0].description).toContain('猫在沙发上');
     expect(report.items[0].description).toContain('ref:');
@@ -192,9 +191,13 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
   /** 听语音的是模型 */
   const modelEar = () =>
     new MediaServiceImpl(visionMediaCaps(logger, [visionLLM('p/eye', see), visionLLM('p/ear', hear, ['audio'])]), both);
-  /** 语音识别的提供者可以撤下、放回 */
+  /** 语音识别的提供者可以撤下、放回；撤下之后手上的句柄不能再用，与真实的句柄一样 */
   const reloadable = () => {
-    const ear = { instance: { transcribe: async () => ({ text: hear() }) }, contextId: 'fake-audio' };
+    const transcribe = async () => {
+      if (ears.length === 0) throw new Error('无提供者');
+      return { text: hear() };
+    };
+    const ear = { instance: { model: 'm', transcribe }, contextId: 'fake-audio' };
     const ears = [ear];
     return {
       svc: new MediaServiceImpl({ ...recognitionCaps(logger, { see }), asr: ref(ears) }, both),
@@ -469,12 +472,10 @@ describe('来源 → 落盘 ref 别名', () => {
     expect(describeCount()).toBe(1);
 
     const remote = 'https://gchat.qpic.cn/download?fileid=abc&rkey=xyz';
-    const source = descriptionSource(remote);
     expect(svc.lookupDescription(remote), '未登记别名时原始 URL 查不到').toBeNull();
 
     // 适配器落盘成功处调的就是这个（MediaService.rememberDescriptionAlias）
     svc.rememberDescriptionAlias(remote, landed);
-    expect(lookupCachedDescription('p/eye', source), '登记别名不影响已确定的来源').toBeNull();
     expect(svc.lookupDescription(remote), '登记后原始 URL 落到落盘 ref 的内容哈希键').toBe('猫在沙发上');
   });
 });
@@ -617,7 +618,7 @@ describe('描述缓存按详略档分键', () => {
     // 内容哈希键同样分档：档位后缀加在哈希之后，跨会话共享与快照对各档一致
     const hashed = (group: number) => `attachments:/onebot_t_group_${group}/image.0123456789abcdef.jpg`;
     expect(lookupCachedDescription('p/eye', hashed(1), undefined, 'detailed')).toBeNull();
-    rememberDescription('p/eye', descriptionSource(hashed(1)), '详细版', undefined, 'detailed');
+    rememberDescription('p/eye', hashed(1), '详细版', undefined, 'detailed');
     expect(lookupCachedDescription('p/eye', hashed(2), undefined, 'detailed')).toBe('详细版');
     expect(lookupCachedDescription('p/eye', hashed(2))).toBeNull();
   });

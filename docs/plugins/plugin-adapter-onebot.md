@@ -84,7 +84,7 @@ export default definePlugin({
 | `forward.ts` | 合并转发展开与摘要信封构造 |
 | `forward-expand.ts` | 合并转发自动展开器（缓存、媒体识别、LLM 摘要、默认摘要 prompt） |
 | `last-received.ts` | 每个房间收到过哪些，落盘后供补存档认出，不当成漏收的补 |
-| `media-alias.ts` | 描述缓存的别名：附件落盘后登记「原始网址 → 落盘地址」，按原始网址查描述；QQ 直链的 rkey 剥掉后再登记、再查一次 |
+| `media-alias.ts` | 描述缓存的别名：图、语音、视频落盘后登记「原始网址 → 落盘地址」，按原始网址查描述；QQ 直链的 rkey 剥掉后再登记、再查一次 |
 | `sent-messages.ts` | 已发送消息记录（供撤回等工具查询） |
 
 ## 协议处理

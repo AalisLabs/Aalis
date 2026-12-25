@@ -19,8 +19,9 @@ export function needsFrames(bytes: Uint8Array): boolean {
   return detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.kind === 'video' || isAnimatedImage(bytes);
 }
 
-/** 读到的字节写成内联数据 */
-export function dataUrl(bytes: Uint8Array, mime: string): string {
+/** 读到的字节写成内联数据；不给类型时按文件头认，认不出的写 application/octet-stream */
+export function dataUrl(bytes: Uint8Array, mime?: string): string {
+  mime ??= detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.mime ?? 'application/octet-stream';
   return `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')}`;
 }
 
@@ -53,10 +54,15 @@ export class SourceUnread extends Error {
 }
 
 /**
- * 来源的字节：内联数据解码，文件、网址与存储地址分别由对应服务读。没取到时抛 {@link SourceUnread}（what 是取的什么），中止时抛
- * 中止原因
+ * 来源的字节：内联数据解码，文件、网址与存储地址分别由对应服务读，已读到的字节原样交回。没取到时抛 {@link SourceUnread}（what 是
+ * 取的什么），中止时抛中止原因
  */
-export async function readSourceBytes(data: string, what: string, signal?: AbortSignal): Promise<Uint8Array> {
+export async function readSourceBytes(
+  data: string | Uint8Array,
+  what: string,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  if (typeof data !== 'string') return data;
   try {
     const payload = inlineBase64(data);
     if (payload) return Buffer.from(payload, 'base64');
@@ -204,18 +210,18 @@ export async function materializeBytes(
 }
 
 /**
- * file:// 和存储地址直接返回本地路径，内联数据和网址内容写到临时文件。没取到时抛 {@link SourceUnread}（what 是取的什么），下载中止时
- * 抛中止原因
+ * file:// 和存储地址直接返回本地路径，内联数据、网址内容与已读到的字节写到临时文件。没取到时抛 {@link SourceUnread}（what 是取的
+ * 什么），下载中止时抛中止原因
  */
 export async function materializeAttachment(
-  data: string,
+  data: string | Uint8Array,
   what: string,
   signal?: AbortSignal,
 ): Promise<{ path: string; uri?: string; cleanup: () => Promise<void> }> {
-  if (data.startsWith('file://')) {
+  if (typeof data === 'string' && data.startsWith('file://')) {
     return { path: data.slice('file://'.length), cleanup: async () => {} };
   }
-  if (isStorageUri(data)) {
+  if (typeof data === 'string' && isStorageUri(data)) {
     try {
       const path = await getMediaRuntime().storage.resolveLocalPath(data, 'read');
       return { path, uri: data, cleanup: async () => {} };

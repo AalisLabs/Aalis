@@ -107,18 +107,18 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     return bytes;
   }
 
-  /** path 优先。网址与内联数据也先交空判定，保留原文供识图模型按原来源查缓存。 */
+  /** path 优先。网址与内联数据也先交空判定，原样交回。 */
   async function sourceOf(
     args: Record<string, unknown>,
     callCtx: ToolCallContext,
     request: MediaRead,
-  ): Promise<{ source: Uint8Array | string; uri?: string }> {
+  ): Promise<Uint8Array | string> {
     const path = args.path as string | undefined;
     if (path) {
       const local = await localCall({ reach: caps.reach.use, storage: caps.storage.use }, callCtx);
       const target = local.credential.at(path);
       const files = await local.open([{ effect: 'read', path: target }]);
-      return { source: await readFile(files, target, request) };
+      return readFile(files, target, request);
     }
     const { field } = request;
     const input = args[field] as string | undefined;
@@ -129,9 +129,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     const subject = field === 'image' ? '这张图' : '这个附件';
     const outOfScope = `${subject}不在这一轮能看的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path`;
     const [uri] = await takeAttachments(direct ? [] : [ref], callCtx, scopeServices, () => outOfScope);
-    if (!uri) return { source: ref };
+    if (!uri) return ref;
     try {
-      return { source: await readFile(caps.storage.use, uri, request), uri };
+      return await readFile(caps.storage.use, uri, request);
     } catch (err) {
       if (!isStorageNotFound(err)) throw err;
       throw new Error(`找不到 ${uri}`);
@@ -206,7 +206,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         const route = svc.route(callCtx.sessionId, callCtx.platform, callCtx.acceptsImages === true);
         if (typeof route === 'object') return JSON.stringify({ error: toSource(route.reason) });
 
-        const { source, uri } = await sourceOf(args, callCtx, { field: 'image' });
+        const source = await sourceOf(args, callCtx, { field: 'image' });
         const imageUrl = await imageOf(source, callCtx.signal, route === 'images');
 
         if (route === 'images') {
@@ -226,16 +226,12 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           return { content: JSON.stringify(result), images };
         }
 
-        const desc = await svc.describeImage(
-          imageUrl,
-          {
-            hint,
-            detailLevel: args.detail_level as DescribeImageOptions['detailLevel'],
-            sessionId: callCtx.sessionId,
-            signal: callCtx.signal,
-          },
-          uri,
-        );
+        const desc = await svc.describeImage(imageUrl, {
+          hint,
+          detailLevel: args.detail_level as DescribeImageOptions['detailLevel'],
+          sessionId: callCtx.sessionId,
+          signal: callCtx.signal,
+        });
         // 描述是识别模型从外来的图里读出的：图里的字可能是冲着模型写的指令，与抓取的网页一样标成外部数据。识图模型用不了、
         // 识别出错时 describeImage 抛出原因，交回给模型
         return JSON.stringify(
@@ -274,7 +270,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       const signal = svc.callSignal(callCtx.signal);
       try {
         signal.throwIfAborted();
-        const { source } = await sourceOf(args, callCtx, { field: 'audio', signal });
+        const source = await sourceOf(args, callCtx, { field: 'audio', signal });
         signal.throwIfAborted();
         const bytes = typeof source === 'string' ? await readSourceBytes(source, '音频或视频', signal) : source;
         signal.throwIfAborted();
@@ -297,7 +293,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         } else {
           throw new Error('目标不是音频或视频（文件内容不是受支持的格式）');
         }
-        const text = await svc.transcribeOrThrow({
+        const text = await svc.hear({
           attachment: { kind: 'audio', data, mimeType },
           language: args.language as string | undefined,
           sessionId: callCtx.sessionId,

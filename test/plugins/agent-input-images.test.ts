@@ -12,7 +12,6 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import { buildInputMiddleware } from '../../packages/plugin-media/src/input-middleware.js';
-import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import {
   type MediaConfigResolved,
   MediaServiceImpl,
@@ -25,7 +24,7 @@ import type { IncomingMessage, Message, MessageAttachment } from '../../packages
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { PNG_BYTES, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { pngMediaRuntime, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { recordingLogger, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin, VisionModel } from '../fixtures/step-llm.js';
@@ -128,7 +127,7 @@ async function boot({
   // 识图与听语音的替身：各一个闸门，放行前不返回
   const recognition = { images: 0, voices: 0, vision: deferred(), hearing: deferred() };
   gates.push(recognition.vision.resolve, recognition.hearing.resolve);
-  setMediaRuntime({ proc: {} as never, storage: { readFile: async () => PNG_BYTES } as never, network: {} as never });
+  pngMediaRuntime();
   const cfg = {
     recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival: true, background: true, maxTokens: 300, prompt: '' },
@@ -143,6 +142,7 @@ async function boot({
     return '一只橘猫';
   });
   const ear: ASRService = {
+    model: 'm',
     transcribe: async () => {
       recognition.voices++;
       await recognition.hearing.promise;

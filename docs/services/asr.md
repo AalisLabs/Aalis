@@ -17,6 +17,7 @@
 
 ```ts
 export interface ASRService {
+  readonly model: string;                 // 此刻转写用的模型：模型名或模型文件。media 按它存转写结果，换了它的同一段音频重新转写
   transcribe(input: TranscribeInput): Promise<TranscribeResult>;
 }
 ```
@@ -28,7 +29,7 @@ export interface TranscribeInput {
   attachment: MessageAttachment;          // 单条音频 attachment
   language?: string;                      // ISO 639-1，如 'zh'/'en'；不填由后端自检
   withTimestamps?: boolean;               // 是否需要时间戳分段
-  context?: string;                       // 仅 LLM-as-audio 后端有意义；传统 Whisper 忽略
+  context?: string;                       // 会话语境，传统 Whisper 忽略；media 服务不交（转写结果跨会话复用）
   signal?: AbortSignal;                   // 调用方的中止信号：下载、转码与识别随之停下，以中止原因拒绝；后端的超时照旧
 }
 ```
@@ -68,12 +69,13 @@ export interface TranscribeResult {
 唯一的内置消费方是 `@aalis/plugin-media`。它把 `asr` 声明为可选依赖（`plugin-media/src/index.ts` 的 `uses` 里 `asr: optional(asr)`），并在 `MediaServiceImpl.asrProcessors()` 里把**每个** asr provider 包成 `cap='audio'` 的 MediaProcessor，与「具备 audio 能力的 LLM」同池仲裁（`plugin-media/src/service.ts`）：
 
 ```ts
-private asrProcessors(): MediaProcessor[] {
+private asrProcessors(): AsrProcessor[] {
   return this.caps.asr.list().map(e => {
     const asr = e.use;
     const name = `asr:${e.id}`;
     return {
       name,
+      model: asr.model,
       capability: 'audio',
       displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
       priority: e.priority,
@@ -94,7 +96,7 @@ private asrProcessors(): MediaProcessor[] {
 
 ### 最小骨架（可编译）
 
-最小必须实现：一个返回 `{ text }` 的 `transcribe`，加 `apply`。`segments`/`language`/`meta` 全可选。
+最小必须实现：`model` 与一个返回 `{ text }` 的 `transcribe`，加 `apply`。`segments`/`language`/`meta` 全可选。
 
 ```ts
 import { asr } from '@aalis/api-asr';
@@ -114,6 +116,7 @@ export default definePlugin({
   },
   apply({ provide, logger, process, storage }) {
     const impl: ASRService = {
+      model: 'my-model',
       async transcribe(input: TranscribeInput): Promise<TranscribeResult> {
         // process / storage 是可选依赖：用前先看 present，再经 process.use / storage.use 调用
         void process.present;

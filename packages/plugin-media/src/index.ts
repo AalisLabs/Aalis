@@ -39,7 +39,7 @@ import { registerMediaTools } from './tools.js';
 const name = '@aalis/plugin-media';
 
 /** /clear 回执里描述缓存类型的称呼（字典键） */
-const DESCRIPTION_KIND_NOUNS = { image: 'kindImage', video: 'kindVideo' } as const;
+const DESCRIPTION_KIND_NOUNS = { image: 'kindImage', audio: 'kindAudio', video: 'kindVideo' } as const;
 
 const configSchema = defineConfig({
   // ----- 按会话字段：各层可覆盖，按消息所在的会话读 -----
@@ -290,7 +290,7 @@ const uses = {
   /** 看图和转写工具读本机文件按它判（缺席时用不了 path） */
   reach: optional(reach),
   doctor: optional(doctor),
-  /** 登记 /clear 的 image、video 类型，交「识别后端」下拉的可选项 */
+  /** 登记 /clear 的 image、video、audio 类型，交「识别后端」下拉的可选项 */
   contributions: optional(contributions),
   /** 内联交来的图存成会话附件；缺席时这些图存不下，描述不带引用 */
   attachments: optional(sessionAttachments),
@@ -345,15 +345,16 @@ function run(caps: Caps): void {
   // 描述缓存续命：识别一次动辄十几秒（动图近一分钟），纯内存缓存重启即全丢。
   // 启动时快照不存在可新建，其他读取失败使本次激活禁写，会话清理可能报错，内存缓存仍可用。
   void loadDescriptionCache(logger).then(n => {
-    if (n > 0) logger.info(`图片描述缓存已恢复 ${n} 条（跨重启复用，免去重复识别）`);
+    if (n > 0) logger.info(`描述缓存已恢复 ${n} 条（跨重启复用，免去重复识别）`);
   });
   caps.lifecycle.use.onDispose(() => closeDescriptionCache());
 
-  // 参与 memory:clear（/clear 与删除会话），按所选类型清描述缓存，各行标 type：视频描述（describeVideo 写入）归 video，其余
-  // 描述归 image，各回一行。全局清理删掉所选类型的内存条目与别名，两类都清时删掉快照、只清一类时重写快照；会话级只删键落在
-  // 本会话附件目录下的描述（带本会话语境的），内容哈希键跨会话共享、无从按会话归属，保留。
-  // 两个类型都登记，/clear -t 才选得中（会话附件也登记同名类型，帮助里只列一次）。
+  // 参与 memory:clear（/clear 与删除会话），按所选类型清描述缓存，各行标 type：语音的转写归 audio，视频的描述归 video，其余
+  // 描述归 image，各回一行。全局清理删掉所选类型的内存条目与别名，各类都清时删掉快照、只清一部分时重写快照；会话级只删带本会话
+  // 语境的描述，没带语境的跨会话共享、无从按会话归属，保留。
+  // 三个类型都登记，/clear -t 才选得中（会话附件也登记同名类型，帮助里只列一次）。
   caps.contributions.use.contribute('memory:clear-type', { id: 'image', label: t('clearTypeImage') });
+  caps.contributions.use.contribute('memory:clear-type', { id: 'audio', label: t('clearTypeAudio') });
   caps.contributions.use.contribute('memory:clear-type', { id: 'video', label: t('clearTypeVideo') });
   caps.hooks.use.middleware('memory:clear', async (data, next) => {
     const sessionId = data.scope === 'all' ? undefined : data.sessionId;

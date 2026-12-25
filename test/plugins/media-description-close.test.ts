@@ -3,7 +3,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import { descriptionSource, rememberDescription } from '../../packages/plugin-media/src/cache.js';
+import { rememberDescription } from '../../packages/plugin-media/src/cache.js';
 import media from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -16,7 +16,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const SNAPSHOT = 'data:/media/descriptions.json';
-const image = (hash: string) => descriptionSource(`data:/images/onebot_t_group_A/onebot/${hash}.jpg`);
+const image = (hash: string) => `attachments:/onebot_t_group_A/image.${hash}.jpg`;
 
 const apps: App[] = [];
 afterEach(async () => {

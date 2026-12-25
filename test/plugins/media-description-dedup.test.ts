@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  descriptionSource,
   flushDescriptionCache,
   loadDescriptionCache,
   lookupCachedDescription,
@@ -17,9 +16,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 图片描述去重：内容寻址键 + 落盘续命
 //
 // 会话附件的地址带会话目录（`attachments:/<会话目录>/<原文件名>.<sha256前16>.<ext>`），同一张表情包
-// 在两个群会落成两个地址 → 改前各识别一次。改后**无上下文**的描述取文件名里的内容
-// 哈希做键（api-media 的 contentHashOf），跨会话共用一条；**带会话上下文**的描述仍用存储地址
-// 做键，只在本会话内复用（否则 A 群的语境会随描述串到 B 群）。再加快照落盘，进程重启也不必重认。
+// 在两个群会落成两个地址。**无上下文**的描述取文件名里的内容哈希做键（api-media 的 contentHashOf），跨会话共用一条；
+// **带会话上下文**的描述另带会话附件目录，只在本会话内复用（否则 A 群的语境会随描述串到 B 群）。再加快照落盘，进程重启也不必重认。
 // 识别一次静态图十几秒、动图近一分钟，这是纯赚的算力。
 // ════════════════════════════════════════════════════════════
 
@@ -87,13 +85,12 @@ describe('带会话上下文的描述不跨会话共享（防语境串台）', (
     expect(describeCount()).toBe(2);
   });
 
-  it('同一张内联图（data URI）先后到 A 群、B 群：B 群重新识别，不经落盘别名拿到 A 群的描述', async () => {
-    // A 群落盘时登记了「这串 data URI → A 群附件地址」的别名；B 群按 data URI 查，别名会把它带到 A 群那条带语境的描述上
+  it('同一张内联图（data URI）先后到 A 群、B 群：B 群重新识别，拿不到 A 群的描述', async () => {
     const { svc, describeCount } = makeSvc({ contextHistory: { enabled: true, maxMessages: 4 } });
     const inline = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
     await svc.processMessage(msgIn('onebot:t:group:A', inline));
     await svc.processMessage(msgIn('onebot:t:group:B', inline));
-    expect(describeCount(), '带语境的描述不该经别名跨群命中').toBe(2);
+    expect(describeCount(), '带语境的描述不该跨群命中').toBe(2);
     await svc.processMessage(msgIn('onebot:t:group:B', inline));
     expect(describeCount(), '同一个群里照样复用').toBe(2);
   });
@@ -106,12 +103,14 @@ describe('带会话上下文的描述不跨会话共享（防语境串台）', (
     expect(describeCount()).toBe(2);
   });
 
-  it('带语境的描述只记在本会话附件目录下的地址上：别的存储地址不记、不查', async () => {
+  it('不在会话附件目录下的图同样只在本会话复用', async () => {
     const { svc, describeCount } = makeSvc({ contextHistory: { enabled: true, maxMessages: 4 } });
     const shared = 'workspace:/pics/cat.png';
     await svc.processMessage(msgIn('onebot:t:group:A', shared));
     await svc.processMessage(msgIn('onebot:t:group:B', shared));
-    expect(describeCount(), '不在会话附件目录下的地址不是哪个会话独有的').toBe(2);
+    expect(describeCount()).toBe(2);
+    await svc.processMessage(msgIn('onebot:t:group:A', shared));
+    expect(describeCount()).toBe(2);
   });
 });
 
@@ -130,7 +129,7 @@ describe('跨会话去重（真实 processMessage 全流）', () => {
     expect(second.items[0].description).toBe(`[图片: 一只橘猫 | ref:${hashPath('onebot_t_group_B')}]`);
   });
 
-  it('会话附件目录里文件名不是附件写法的（没有「.内容哈希.」那一段）按地址认：两个群各识别一次', async () => {
+  it('会话附件目录里文件名不是附件写法的（没有「.内容哈希.」那一段）读内容认，不当成哈希', async () => {
     const { svc, describeCount } = makeSvc();
     const drawn = (session: string) => `attachments:/${session}/draw-9999aaaabbbbcccc.png`;
     await svc.processMessage(msgIn('onebot:t:group:A', drawn('onebot_t_group_A')));
@@ -161,37 +160,39 @@ describe('落盘续命', () => {
   });
 
   it('flush 写出的是内容哈希键，重启后另一个会话也能命中', async () => {
-    rememberDescription(M, descriptionSource('attachments:/onebot_t_group_X/image.5555666677778888.gif'), '会跳舞的猫');
+    rememberDescription(M, 'attachments:/onebot_t_group_X/image.5555666677778888.gif', '会跳舞的猫');
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
     expect(dumped.some(([k, v]) => k === `${M}\n5555666677778888` && v === '会跳舞的猫')).toBe(true);
   });
 
-  it('带会话上下文的描述（存储地址键）、不是会话附件的存储地址与详略档键也进快照；base64 / 远端 URL 键不进', async () => {
-    // contextHistory 默认开启，到达识别走的是会话私有键（存储地址原串）；快照若只收内容哈希键，
-    // 这类描述重启即丢，缓存形同虚设。
+  it('带会话上下文的描述、内联的图与详略档都进快照；定不出内容的不记', async () => {
+    // contextHistory 默认开启，到达识别走的是会话私有键；快照若只收跨会话共享的键，这类描述重启即丢，缓存形同虚设。
     const privatePath = 'attachments:/onebot_t_group_Y/image.1234abcd1234abcd.jpg';
-    const stored = 'workspace:/pics/cat.png';
-    rememberDescription(M, descriptionSource(privatePath), '群里的截图', 'onebot:t:group:Y');
-    rememberDescription(M, descriptionSource(stored), '工作区里的猫');
-    rememberDescription(M, descriptionSource('data:image/png;base64,QUFBQQ=='), '上传的图');
-    rememberDescription(M, descriptionSource('https://example.invalid/pic/abcdef0123456789.jpg'), '远端图');
-    // 详略档后缀（`#detailed`）接在键尾，判定前须剥掉，否则两种键形态都认不出
-    rememberDescription(M, descriptionSource(privatePath), '群里的截图（详）', 'onebot:t:group:Y', 'detailed');
-    const shared = descriptionSource('attachments:/onebot_t_group_Y/image.c0ffee00c0ffee00.jpg');
+    const privateKey = `${M}\nattachments:/onebot_t_group_Y/1234abcd1234abcd`;
+    rememberDescription(M, privatePath, '群里的截图', 'onebot:t:group:Y');
+    rememberDescription(M, 'workspace:/pics/cat.png', '工作区里的猫');
+    rememberDescription(M, 'data:image/png;base64,QUFBQQ==', '上传的图');
+    rememberDescription(M, 'https://example.invalid/pic/abcdef0123456789.jpg', '远端图');
+    rememberDescription(M, privatePath, '群里的截图（详）', 'onebot:t:group:Y', 'detailed');
+    const shared = 'attachments:/onebot_t_group_Y/image.c0ffee00c0ffee00.jpg';
     rememberDescription(M, shared, '共享的图（详）', undefined, 'detailed');
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
-    expect(dumped.some(([k, v]) => k === `${M}\n${privatePath}` && v === '群里的截图')).toBe(true);
-    expect(dumped.some(([k, v]) => k === `${M}\n${stored}` && v === '工作区里的猫')).toBe(true);
-    expect(dumped.some(([k, v]) => k === `${M}\n${privatePath}#detailed` && v === '群里的截图（详）')).toBe(true);
-    expect(dumped.some(([k, v]) => k === `${M}\nc0ffee00c0ffee00#detailed` && v === '共享的图（详）')).toBe(true);
-    expect(dumped.some(([k]) => k.includes('data:image/'))).toBe(false);
-    expect(dumped.some(([k]) => k.includes('https://'))).toBe(false);
+    expect(dumped).toEqual(
+      expect.arrayContaining([
+        [privateKey, '群里的截图'],
+        [`${privateKey}#detailed`, '群里的截图（详）'],
+        [`${M}\nc0ffee00c0ffee00#detailed`, '共享的图（详）'],
+        [`${M}\n63c1dd951ffedf6f`, '上传的图'],
+      ]),
+    );
+    expect(dumped.map(([, v]) => v)).not.toEqual(expect.arrayContaining(['工作区里的猫']));
+    expect(dumped.map(([, v]) => v)).not.toEqual(expect.arrayContaining(['远端图']));
   });
 
   it('空串不入快照（识别失败的说明由调用方挡在外面，见 media-description-cache）', async () => {
-    rememberDescription(M, descriptionSource('attachments:/onebot_t_group_X/image.6666777788889999.gif'), '');
+    rememberDescription(M, 'attachments:/onebot_t_group_X/image.6666777788889999.gif', '');
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
     expect(dumped.some(([k]) => k.endsWith('6666777788889999'))).toBe(false);

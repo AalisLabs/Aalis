@@ -917,8 +917,8 @@ it('同账号备用连接在前，发送合并转发仍应取已上线连接的�
 
 it('截去超深引用后保留媒体服务写入存档的本条视频画面和音轨转写', async () => {
   const { host, inbox, rows } = await start();
-  videoFiles();
   const ref = 'attachments:/s/sea.mp4';
+  videoFiles().set(ref, Buffer.from('海边'));
   getMediaRuntime().storage.resolveLocalPath = async () => '/virtual/sea.mp4';
   const caps = recognitionCaps(silentLogger(), { see: () => '海边', hear: () => '明天见' });
   host.provide.use(

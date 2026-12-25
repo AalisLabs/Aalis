@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
 
 import type { Events } from '../../packages/api-events/src/index.js';
@@ -136,13 +137,19 @@ export const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 export const PNG_DATA_URL = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
 
 /**
- * 媒体运行时：存储里的任何地址读出来都是 {@link PNG_BYTES}（识图模型替身取图要读得出字节），写入的地址记进 written；不跑子进程、
- * 不取网址
+ * 媒体运行时：存储里的每个地址各是一张图，读出来是 {@link PNG_BYTES} 接地址本身（识图模型替身取图要读得出字节，描述缓存按内容认
+ * 图），写入的地址记进 written；不跑子进程、不取网址
  */
 export function pngMediaRuntime(written: string[] = []): string[] {
+  const readFile = async (uri: string) => Buffer.concat([PNG_BYTES, Buffer.from(uri)]);
   setMediaRuntime({
     proc: {} as never,
-    storage: { readFile: async () => PNG_BYTES, writeFile: async (uri: string) => void written.push(uri) } as never,
+    storage: {
+      readFile,
+      stat: async () => ({}),
+      createReadStream: async (uri: string) => ({ stream: Readable.from([await readFile(uri)]) }),
+      writeFile: async (uri: string) => void written.push(uri),
+    } as never,
     network: {} as never,
   });
   return written;
@@ -157,6 +164,7 @@ export function recognitionCaps(
   { see, hear }: { see?: () => string | Promise<string>; hear?: (input: TranscribeInput) => string | Promise<string> },
 ): MediaServiceCaps {
   const ear: ASRService | undefined = hear && {
+    model: 'm',
     transcribe: async (input: TranscribeInput) => ({ text: await hear(input) }),
   };
   return {

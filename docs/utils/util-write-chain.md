@@ -6,7 +6,7 @@
 
 `@aalis/util-write-chain` 给激活时整份读回、改了整份写回的插件落盘：任务表、禁言表、等级表、运行历史这类数据，每次改动都把整份快照写到同一个文件。手写这条写链容易出的错都收在这里：两次写交错写坏文件、快照取早了漏掉改动、一次写失败（或上报失败的日志抛错）让之后的写都不再发出、拆卸时没等写完、读不懂原文件时照样写把它盖掉。
 
-源码 `packages/util-write-chain/src/index.ts`，无依赖。消费者：scheduler（动态任务）、subagent（工作流的运行历史、once 记录与定义者）、authority（用户等级）、flow-control（禁言表）、tools（后台任务登记）、media（图片描述缓存的快照）、vectorstore-flat（向量库）。
+源码 `packages/util-write-chain/src/index.ts`，无依赖。消费者：scheduler（动态任务）、subagent（工作流的运行历史、once 记录与定义者）、authority（用户等级）、flow-control（禁言表）、tools（后台任务登记）、media（描述缓存的快照）、vectorstore-flat（向量库）。
 
 ## 导出 API
 

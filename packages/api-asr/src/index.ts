@@ -47,6 +47,8 @@ export interface TranscribeResult {
  * 多个 provider 由核心 DI 仲裁（偏好 > 优先级 > 位次）；消费方无需感知具体后端。
  */
 export interface ASRService {
+  /** 此刻转写用的模型：模型名或模型文件。消费方按它存转写结果，换了它的同一段音频重新转写 */
+  readonly model: string;
   transcribe(input: TranscribeInput): Promise<TranscribeResult>;
 }
 

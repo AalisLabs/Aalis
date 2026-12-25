@@ -42,7 +42,11 @@ export type MediaCapability =
  * 识图分前台与后台：前台是她要回、交给她之前要等描述的那一轮（带 turn 的 processMessage、看图工具），用识图模型；后台是一到就
  * 开始的识别、判定与归档等它、她发出的图补描述、转发里的图（不带 turn 的 processMessage、`describeImage` 的 background），用
  * 后台识图模型（留空跟随识图模型）。两个模型与看图方式按会话设；模型没选、不在、没在模型服务登记看图能力都算用不了，用不了不换
- * 别的模型。描述缓存按模型分键
+ * 别的模型。
+ *
+ * 识别出的文字进描述缓存，图片、视频与语音同一套规则：按内容认，同一段内容从别的网址、以别的写法（网址、data URI、存储地址）
+ * 再来时直接用，不再识别；换了识别它的模型或语音识别服务的重新识别；识别时用了会话语境的只在本会话复用，没用的跨会话复用；没识别
+ * 出来的、视频的画面与音轨只识别出一样的、没有人声的语音不进缓存。自最近一次写入或命中起保留 30 天，从快照恢复时重新计时
  */
 export interface MediaService {
   /**
@@ -51,7 +55,10 @@ export interface MediaService {
    */
   readonly recognitionTimeoutMs: number;
 
-  /** 转写单条音频。转不出文字（包括只返回空白）时为 undefined。调用方中止、提供方停用或停机时抛中止原因 */
+  /**
+   * 转写单条音频。转不出文字（包括只返回空白）时为 undefined。调用方中止、提供方停用或停机时抛中止原因。指定了 language 的不读写
+   * 描述缓存
+   */
   transcribe(attachment: MessageAttachment, opts?: TranscribeOptions): Promise<string | undefined>;
 
   /**
@@ -89,31 +96,27 @@ export interface MediaService {
    * 用不了时抛出原因；后台（background）用后台识图模型：关了生成描述或后台识图、看图方式不识别、模型用不了时返回空串（模型用不了
    * 的同一原因日志只告警一次）。
    * 识别结果为空时返回空串；识别过程出错（识别模型调用失败、图取不到等）时抛出，调用方需自行 try/catch。
-   * 描述自最近一次写入或命中起保留 30 天，从快照恢复时重新计时。缓存按模型分键，会话附件用文件名里的内容哈希（见 contentHashOf），
-   * 网址与 data URI 经别名使用落盘地址的键，没有别名的 data URI 按图的内容的摘要做键。有别名的网址图优先读落盘文件，读不到时
-   * 取网址但不缓存结果。带 hint 不读写缓存。
+   * 有别名的网址图优先读落盘文件，那份不在了时取网址。带 hint 不读写描述缓存。
    */
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>;
 
   /**
-   * 主动描述视频。本地视频在 videoUrl 传 file:// 地址。网址有落盘别名时优先读落盘文件，
-   * 读不到时取网址且不缓存结果。有后台识图模型时抽帧，可选音轨转写。停用视频识别或识别失败时返回空串。
+   * 主动描述视频。本地视频在 videoUrl 传 file:// 地址，它与带 hint 的不读写描述缓存。网址有落盘别名时优先读落盘文件，那份不在了时
+   * 取网址。有后台识图模型时抽帧，可选音轨转写。停用视频识别或识别失败时返回空串。
    */
   describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>;
 
   /**
-   * 查描述缓存（不触发识别）。未命中返回 null。传原始来源（网址、data URI、存储地址）；落盘方登记过别名的来源按
-   * 原始来源同样命中落盘后的描述。按 sessionId 所在会话（不给时全局层）的后台识图模型查，没有再按识图模型查。带会话语境识别的
-   * 描述只在本会话命中（键是落盘的存储地址），这里查不到
+   * 查图片的描述缓存（不触发识别、不取来源）。未命中返回 null，来源不取就定不出内容的（没落过盘也没识别过的网址、文件名不带内容
+   * 哈希的存储地址）也是。按 sessionId 所在会话（不给时全局层）的后台识图模型查，没有再按识图模型查。带会话语境识别的描述这里
+   * 查不到
    */
   lookupDescription(imageUrl: string, sessionId?: string): string | null;
 
   /**
-   * 登记「原始来源（网址、data URI）→ 落盘的存储地址」别名：由**落盘方**在落盘成功后调一次
-   * （如适配器把远端网址存成会话附件 `attachments:/…` 时）。
-   * 此后按**原始来源**查描述（lookupDescription）、识别后写描述都落到落盘地址的那条描述上——
-   * OneBot 引用消息只拿得到原始网址时也不必重认。别名按来源串相等命中；
-   * QQ 直链的 rkey 会轮换，由适配器在登记与查询两侧剥掉后再登记/再查一次。
+   * 登记「网址 → 落盘的存储地址」别名：由**落盘方**在落盘成功后调一次（如适配器把远端网址存成会话附件 `attachments:/…` 时）。
+   * 此后按这个网址查描述、识别都认得出是落盘的那一份，不必再下载——引用消息只拿得到原始网址时也不必重认。别名按网址相等命中；
+   * 网址里带着会轮换的访问密钥的，由适配器在登记与查询两侧剥掉后再登记、再查一次。别的来源不用登记
    */
   rememberDescriptionAlias(source: string, landedRef: string): void;
 }

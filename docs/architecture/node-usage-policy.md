@@ -174,7 +174,7 @@
 ### 媒体
 
 - **`plugin-media/src/cache.ts`** — `node:crypto`（`createHash`）
-  图片描述缓存与别名表的键里，data URI 换成图的内容的 SHA-256，不把整段内容存进键里。媒体服务的 `lookupDescription` 与 `rememberDescriptionAlias` 是同步的，键要当场算出，Web Crypto 的摘要只有异步接口。用行内的 `biome-ignore` 写明理由。
+  描述缓存的键里写内容的 SHA-256。存储地址里的视频按流读着算，不整份读进内存；媒体服务的 `lookupDescription` 是同步的，data URI 的要当场算出。Web Crypto 的 `digest` 只收整块数据、只有异步接口。用行内的 `biome-ignore` 写明理由。
 
 ### 触及
 

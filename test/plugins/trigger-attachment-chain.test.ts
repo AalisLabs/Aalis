@@ -349,7 +349,7 @@ describe('吞掉时不等识别', () => {
     await h.send(msg);
     expect(msg.triggerType).toBe('interval');
     expect(h.entered, '冷却中的 interval 被 flow 相位吞掉').toHaveLength(1);
-    expect(h.vision.calls, '识别在途').toBe(1);
+    expect(await eventually(() => h.vision.calls === 1), '识别在途').toBe(true);
     await flush();
     expect(h.archived, '识别没落定不发').toHaveLength(1);
 

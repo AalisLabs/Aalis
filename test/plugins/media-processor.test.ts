@@ -16,7 +16,7 @@ import { defineTexts, type TextRef } from '../../packages/schema-i18n/src/index.
 import type { IncomingMessage, MessageAttachment } from '../../packages/schema-message/src/index.js';
 import { sizedPng } from '../fixtures/file-heads.js';
 import { renderIn } from '../fixtures/host-language.js';
-import { emptyMediaCaps, PNG_DATA_URL, ref, visionConfig } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, PNG_DATA_URL, ref, visionConfig, visionLLM } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -53,6 +53,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
   function audioSvc(prefer?: string): MediaServiceImpl {
     // 一个 asr provider（whisper.cpp，pri 5）→ 被桥成 cap='audio' 的 processor
     const asrSvc: ASRService = {
+      model: 'm',
       transcribe: async i => ({ text: `[whisper] ${i.attachment.data}` }),
     };
     // 一个声明 audio 能力的模型（llm-adapter 包成的处理器不带 priority，按 0 排）：转写交回 [llm]
@@ -138,6 +139,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
   it('消息里的语音转写时带上消息所在的会话，供记账', async () => {
     const seen: TranscribeInput[] = [];
     const ear: ASRService = {
+      model: 'm',
       transcribe: async (input: TranscribeInput) => {
         seen.push(input);
         return { text: '你好' };
@@ -152,21 +154,23 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
       content: '',
       sessionId: 's1',
       platform: 'test',
-      attachments: [{ ...audioAtt(WAV_DATA_URL), name: 'a.wav' }],
+      attachments: [{ ...audioAtt(wavDataUrl('记账')), name: 'a.wav' }],
     } as IncomingMessage);
     expect(seen.map(input => input.sessionId)).toEqual(['s1']);
-    expect(seen[0].attachment).toEqual({ kind: 'audio', name: 'a.wav', data: WAV_DATA_URL });
+    expect(seen[0].attachment).toEqual({ kind: 'audio', name: 'a.wav', data: wavDataUrl('记账') });
   });
 
-  it('开着识别上下文：转写带上这条消息的语境，没有可写的语境时不带 context', async () => {
-    const seen: TranscribeInput[] = [];
-    const ear: ASRService = {
-      transcribe: async (input: TranscribeInput) => {
-        seen.push(input);
-        return { text: '你好' };
+  it('开着识别上下文：能听语音的模型转写时带上这条消息的语境，没有可写的语境时不带', async () => {
+    const seen: string[] = [];
+    const ear = visionLLM(
+      'zz/ear',
+      req => {
+        seen.push(String(req.messages[0].content));
+        return '你好';
       },
-    };
-    const s = new MediaServiceImpl(caps({ asr: ref([{ instance: ear, contextId: 'fake-audio' }]) }), {
+      ['audio'],
+    );
+    const s = new MediaServiceImpl(caps({ llm: ref([ear]) }), {
       ...cfg,
       audio: { mode: 'enabled', maxTokens: 1024 },
       contextHistory: { enabled: true, maxMessages: 0 },
@@ -176,11 +180,11 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
         content,
         sessionId: 's1',
         platform: 'test',
-        attachments: [audioAtt(WAV_DATA_URL)],
+        attachments: [audioAtt(wavDataUrl('语境'))],
       }) as IncomingMessage;
     await s.processMessage(voice('听这个'));
     await s.processMessage(voice(''));
-    expect(seen.map(input => input.context)).toEqual(['当前消息：听这个', undefined]);
+    expect(seen.map(prompt => prompt.split('上下文/最近对话：\n')[1])).toEqual(['当前消息：听这个', undefined]);
   });
 });
 
@@ -244,13 +248,16 @@ function stubMediaRuntime(): void {
   });
 }
 
-/** 一段最短的 WAV（文件头齐全），转写时原样交给模型 */
-const WAV_DATA_URL = `data:audio/wav;base64,${Buffer.concat([
-  Buffer.from('RIFF'),
-  Buffer.alloc(4),
-  Buffer.from('WAVE'),
-  Buffer.alloc(8),
-]).toString('base64')}`;
+/** 一段最短的 WAV（文件头齐全），转写时原样交给模型；seed 不同的内容不同 */
+const wavDataUrl = (seed: string) =>
+  `data:audio/wav;base64,${Buffer.concat([
+    Buffer.from('RIFF'),
+    Buffer.alloc(4),
+    Buffer.from('WAVE'),
+    Buffer.alloc(8),
+    Buffer.from(seed),
+  ]).toString('base64')}`;
+const WAV_DATA_URL = wavDataUrl('');
 
 describe('LLM 识别没写完就停下', () => {
   const CUT_OFF = '半截描述（已在长度上限处截断）';
@@ -394,7 +401,7 @@ describe('处理器的显示名', () => {
   });
 
   it('转写处理器（asr 桥）：同上', () => {
-    const asrSvc: ASRService = { transcribe: async () => ({ text: '' }) };
+    const asrSvc: ASRService = { model: 'm', transcribe: async () => ({ text: '' }) };
     const s = new MediaServiceImpl(
       caps({ asr: ref([{ instance: asrSvc, contextId: 'zz-third/ears', label: third('label') }]) }),
       cfg,

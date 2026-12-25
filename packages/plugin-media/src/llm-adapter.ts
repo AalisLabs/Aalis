@@ -24,6 +24,8 @@ export interface MediaProcessor {
   displayName?: string | TextRef;
   /** 音频未命中 prefer 时数值大者优先，默认 0。识图按配置的模型条目选择 */
   priority?: number;
+  /** 识别时把会话语境（各输入的 context）拼进去：结果掺着这个会话的聊天，只在本会话复用。没有的不看语境 */
+  usesContext?: boolean;
   /** 图片描述（含视频帧，用于 vision）：一次交回一段 */
   describe?(input: DescribeInput): Promise<string>;
   /**
@@ -67,8 +69,7 @@ export interface TranscribeInput {
   /** 期望语种（ISO 639-1，如 'zh' / 'en'）；不填由 backend 自检 */
   language?: string;
   /**
-   * 对话上下文文本（可选）：仅当 backend 为 LLM-as-audio（如 gemma4:e4b）时有意义；
-   * 传统 Whisper 类 ASR 端点会忽略。
+   * 对话上下文文本（可选）：能听语音的模型把它拼进提示词；语音识别服务只转写，不交给它（见 {@link MediaProcessor.usesContext}）
    */
   context?: string;
   /** 音频所在的会话：转写的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里转写时不填 */
@@ -272,6 +273,7 @@ export function wrapLLMAsProcessor(
     name,
     capability: cap,
     displayName: t('processorLabel', { label: asText(entry.label) ?? entry.id, cap }),
+    usesContext: true,
   };
 
   // 按能力挂方法：vision 只有 describe，audio 只有 transcribe（与 asr 桥接出的音频处理器同形）

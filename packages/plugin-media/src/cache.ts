@@ -1,18 +1,16 @@
 // ============================================================
-// cache.ts — 图片描述缓存（内容寻址键 + 落盘续命）
+// cache.ts — 描述缓存：图片、视频与语音的识别结果（内容寻址键 + 落盘续命）
 //
-// 同一张图片在多处被引用（聊天 + analyze_image + 引用消息 + 合并转发）时
-// 复用 vision 识别结果。值**只存裸描述**：ref 标记等包装由各消费点按自己的
-// 形态重建，存格式化文本会让另一侧拿到嵌套包装（[图片: [图片 | ref:...]]）。
+// 同一段内容在多处出现（聊天、看图工具、引用消息、合并转发、别的群再发一遍）时复用识别结果。值**只存裸文字**：ref 标记等包装由
+// 各消费点按自己的形态重建，存格式化文本会让另一侧拿到嵌套包装（[图片: [图片 | ref:...]]）。
 //
-// 键按识别它的模型分开：`<模型条目 id>\n<来源键>`，前台的识图模型与后台识图模型各存各的，换了模型的不拿别的模型写的描述。
-// 来源键：会话附件的存储地址带着会话目录（`attachments:/{会话目录}/{原文件名}.{内容哈希}.{扩展名}`，见 @aalis/api-media 的
-// 会话附件约定），同一张图在不同群会落成两个地址。**无上下文**的描述取文件名里的内容哈希（api-media 的 contentHashOf）
-// 做键，让表情包这类高频重复内容跨会话只识别一次；其他存储地址按完整来源区分。**带会话上下文**的描述（contextHistory
-// 开启、识别时带上了会话语境）只用这个会话附件目录下的存储地址做键，只在本会话内复用——否则等于把 A 群的语境搬进 B 群。
-// 网址按完整来源区分；data URI 按图的内容取摘要（`sha256:<十六进制>`，见 sourceKey），不把图的内容存进键里。这两类来源
-// **落盘后**就有存储地址了，落盘点登记一次「来源 → 落盘地址」别名（见 rememberDescriptionAlias），此后按原始来源查也落到
-// 落盘地址的键上。
+// 三种内容的键是同一种：`<识别它的>\n[<会话附件目录>/]<内容哈希>[#<变体>]`。
+//   - 识别它的：识图模型的条目 id、听语音的处理器名；带音轨的视频两样都写。换了的不拿别的写的。
+//   - 会话附件目录：识别时掺了会话语境的（contextHistory 开启、识别的一方用语境）带着，只在本会话复用，否则等于把 A 群的语境搬进
+//     B 群；清这个会话时按它删。没掺的不带，表情包这类高频重复内容跨会话只识别一次。
+//   - 内容哈希：与会话附件文件名里的同一种（api-media 的 contentHashOf），所以同一段内容不论从哪个网址、以哪种写法来都是同一个键
+//     （来源怎么得出它见 knownContent 与 readContent）。
+//   - 变体：图片的非默认详略档，视频看不看音轨，语音。
 //
 // 落盘：一次识别少则十几秒、动图要一分钟，而纯内存缓存进程一重启就全丢。
 // 快照写在 `data:/media/descriptions.json`，启动灌回、写入后防抖落盘。
@@ -20,18 +18,20 @@
 // /clear 与删除会话经 clearDescriptionCache 清理内存条目与快照（memory:clear 中间件在 index.ts）。
 // ============================================================
 
-// biome-ignore lint/style/noRestrictedImports: 来源键要当场算出：描述缓存的查与别名登记有同步的入口（媒体服务的 lookupDescription、rememberDescriptionAlias），Web Crypto 的摘要只有异步接口
-import { createHash } from 'node:crypto';
+// biome-ignore lint/style/noRestrictedImports: 内容的摘要要按流算（存储地址里的视频不整份读进内存），也要当场算（媒体服务的 lookupDescription 是同步的），Web Crypto 只收整份数据、只有异步接口
+import { createHash, type Hash } from 'node:crypto';
+import { addAbortSignal } from 'node:stream';
 import { contentHashOf, inlineBase64, sessionAttachmentsUri } from '@aalis/api-media';
-import { isStorageNotFound, isStorageUri } from '@aalis/api-storage';
+import { isStorageNotFound, isStorageUri, isWebUrl } from '@aalis/api-storage';
 import { TextError } from '@aalis/schema-i18n';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { MEDIA_FORMATS } from '@aalis/util-file-signature';
 import { createWriteChain, type WriteChain } from '@aalis/util-write-chain';
+import { readSourceBytes, SourceUnread } from './ffmpeg.js';
 import { getMediaRuntime } from './runtime.js';
 import { t } from './texts.js';
 
-/** 图片内容不会变，描述也就不会过期；长留才能让跨天复用的表情包命中缓存。 */
+/** 按内容认，描述不会过时；长留才能让跨天复用的表情包命中缓存。 */
 const TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30d
 const MAX_ENTRIES = 5000;
 const SNAPSHOT_URI = 'data:/media/descriptions.json';
@@ -41,11 +41,8 @@ const PERSIST_DEBOUNCE_MS = 30_000;
 const cache = createBoundedMap<string, string>({ max: MAX_ENTRIES, ttlMs: TTL_MS });
 
 /**
- * 「来源键 → 落盘 ref」别名表（来源键见 sourceKey）。网址与 data URI（内联的 base64）本身不是存储地址，
- * 落盘后才有存储地址可用。
- *
- * 键空间不变：别名只把来源映到落盘的存储地址，键照它的规则取（内容哈希或存储地址），
- * 不引入新键形态。纯派生、不进快照——快照里只有落盘的键，重启后由新一轮落盘重登记。
+ * 网址本身定不出内容：落过盘的记着落盘的存储地址（见 {@link rememberDescriptionAlias}），取过没落盘的记着取到的内容的哈希（见
+ * {@link readContent}）。不进快照，重启后由新一轮落盘或下载重新记
  */
 const aliases = createBoundedMap<string, string>({ max: MAX_ENTRIES, ttlMs: TTL_MS });
 
@@ -67,55 +64,90 @@ let snapshotDeleted = false;
  */
 let snapshotIO: Promise<void> = Promise.resolve();
 
-/** 清理时视频描述归 video，静态图和动图描述归 image。 */
-export const DESCRIPTION_KINDS = ['image', 'video'] as const;
+/** 描述缓存的种类（清理时按它选）：静态图和动图的描述归 image，语音的转写归 audio，视频的描述归 video */
+export const DESCRIPTION_KINDS = ['image', 'audio', 'video'] as const;
 type DescriptionKind = (typeof DESCRIPTION_KINDS)[number];
 
 function sessionPrefix(sessionId: string): string {
   return `${sessionAttachmentsUri(sessionId)}/`;
 }
 
-/** 来源中的网址片段不能与档位或视频后缀混淆。按目录清理时也用同一种编码。 */
+/** 会话目录名里的 `%`、`#` 不与变体的分隔混淆。按目录清理时也用同一种编码 */
 function encodeSource(source: string): string {
   return source.replaceAll('%', '%25').replaceAll('#', '%23');
 }
 
-// 在途识别一直登记到落定。会话清理只挡住该目录的写入，全局清理还要挡住共享哈希。
-type Generation = { directory: string; cleared?: string };
-const generations = { image: new Set<Generation>(), video: new Set<Generation>() };
+/** 一次在途的识别：cleared 是它期间的各次清理要删的键，识别完不写回这些键 */
+type Generation = { cleared: Array<(key: string) => boolean> };
+const generations = new Set<Generation>();
+
+/** 开始识别（取会话语境之前）时登记，识别落定后撤掉：期间的清理挡得住它的写入 */
+export function descriptionGeneration(): Generation & Disposable {
+  const generation: Generation = { cleared: [] };
+  generations.add(generation);
+  return Object.assign(generation, { [Symbol.dispose]: () => void generations.delete(generation) });
+}
+
+const contentHash = (hash: Hash): string => hash.digest('hex').slice(0, 16);
 
 /**
- * 来源键：data URI 换成图的内容的摘要 `sha256:<十六进制>`，别的来源原样。整段 data URI 可达数 MB，做键会按看过的图的大小
- * 长期占住内存
+ * 来源不用取就定得出的内容哈希：会话附件在文件名里，内联数据当场算，网址看落盘或取回时记下的；别的存储地址与没见过的网址没有。
+ * 内容哈希本身照样交回
  */
-function sourceKey(source: string): string {
-  const payload = inlineBase64(source);
-  return payload === undefined ? source : `sha256:${createHash('sha256').update(payload, 'base64').digest('hex')}`;
+export function knownContent(source: string): string | undefined {
+  const at = aliases.get(source) ?? source;
+  const payload = inlineBase64(at);
+  if (payload !== undefined) return contentHash(createHash('sha256').update(payload, 'base64'));
+  return contentHashOf(at) ?? (/^[0-9a-f]{16}$/.test(at) ? at : undefined);
 }
 
-/** 开始识别时固定落盘地址，识别期间同一网址可能指向另一张图。 */
-export function descriptionSource(key: string) {
-  const source = sourceKey(key);
-  return { source: aliases.get(source) ?? source };
+/** 取回的一份内容：data 是下载到的字节，或就地能读的来源；file:// 地址没有 hash（没有按流读它的办法），不进缓存 */
+export interface Content {
+  data: string | Uint8Array;
+  hash?: string;
 }
 
-type Source = ReturnType<typeof descriptionSource>;
-
-export function descriptionGeneration(kind: DescriptionKind, target: { sessionId: string } | Source) {
-  const directory =
-    'sessionId' in target ? sessionPrefix(target.sessionId) : (/^attachments:\/[^/]+\//.exec(target.source)?.[0] ?? '');
-  const current = generations[kind];
-  const generation = {
-    directory,
-    [Symbol.dispose]() {
-      current.delete(generation);
-    },
-  };
-  current.add(generation);
-  return generation;
+/**
+ * 取回一份来源的内容、定出它的哈希。known 是 {@link knownContent} 已定出的。网址落过盘的用盘上那份，那份不在了的与没落过盘的
+ * 下载，记下内容哈希；定不出哈希的存储地址按流读一遍算，不整份读进内存；别的原样交回。没取到时抛 {@link SourceUnread}
+ * （what 是取的什么）。中止时下载断开、读流关掉，由调用方按信号认
+ */
+export async function readContent(
+  source: string,
+  known: string | undefined,
+  what: string,
+  signal: AbortSignal,
+): Promise<Content> {
+  if (isWebUrl(source)) {
+    const landed = aliases.get(source);
+    if (landed && isStorageUri(landed)) {
+      const kept = await getMediaRuntime()
+        .storage.stat(landed)
+        .then(
+          () => true,
+          () => false,
+        );
+      if (kept) return readContent(landed, known, what, signal);
+      signal.throwIfAborted();
+    }
+    const data = await readSourceBytes(source, what, signal);
+    const hash = contentHash(createHash('sha256').update(data));
+    aliases.set(source, hash);
+    return { data, hash };
+  }
+  if (known !== undefined || !isStorageUri(source)) return { data: source, hash: known };
+  try {
+    const { stream } = await getMediaRuntime().storage.createReadStream(source);
+    const hash = createHash('sha256');
+    for await (const chunk of addAbortSignal(signal, stream)) hash.update(chunk);
+    return { data: source, hash: contentHash(hash) };
+  } catch (err) {
+    throw new SourceUnread(what, source, err);
+  }
 }
 
-/** 视频描述的键后缀，与详略档共用后缀位（见 cacheKey）。 */
+/** 语音转写与视频描述的变体，与图片的详略档共用一位（见 cacheKey） */
+export const AUDIO_VARIANT = 'audio';
 export const VIDEO_VARIANT = 'video';
 export const VIDEO_ASR_VARIANT = 'videoasr';
 
@@ -130,73 +162,50 @@ export const VIDEO_FAILURE_TEXTS = {
 } as const;
 
 /**
- * 登记「来源 → 落盘 ref」别名，按来源键（见 sourceKey）记。**落盘时调一次**（本插件 cacheImageRef 落盘成功处；
- * 适配器落远端 URL 时经 MediaService.rememberDescriptionAlias 调进来），
- * 查询和识别开始时按别名取得落盘 ref，写入时沿用识别开始时的来源。同一张图经不同来源
- * （内联的 base64 / 已落盘的存储地址）进来只识别一次，且描述能进快照续命
- * （快照只收落盘的键，data URI 的摘要做键的条目重启即丢）。
- *
- * 来源与 ref 相同（http URL 与存储地址原样返回）时不登记——恒等别名无意义。
- *
- * 登记**之前**已按原始来源串写入的条目不迁移：那要求登记时反查旧键搬运，而能走到这一步
- * 的只有「先识别、后落盘」的窄场景，代价是多识别一次，判跳。
+ * 登记「网址 → 落盘的存储地址」别名，由落盘方在落盘成功后调一次（适配器经 MediaService.rememberDescriptionAlias 调进来）：此后按这个
+ * 网址查与识别都不必再下载。别的来源自己定得出内容，不登记
  */
 export function rememberDescriptionAlias(source: string, landedRef: string): void {
-  if (!source || !landedRef || source === landedRef) return;
-  aliases.set(sourceKey(source), landedRef);
+  if (isWebUrl(source)) aliases.set(source, landedRef);
 }
 
 /**
- * 写入缓存（空串不缓存）。只交识别出的描述：识别失败的说明由调用方挡在外面（见 {@link VIDEO_FAILURE_TEXTS}）。
- *
- * contextSession 是描述里掺进的对话语境所在的会话（contextHistory 开启时 vision prompt 里带着它的近期聊天），没掺时不给。
- * 掺了的是「这张图在这个群此刻的解读」，复用到别的群等于把 A 群的语境搬进 B 群：只记在这个会话附件目录下的存储地址上
- * （见 cacheKey），来源经别名落不到那里的不记。
+ * 写入缓存（空串不缓存）。只交识别出的描述：识别失败的说明由调用方挡在外面（见 {@link VIDEO_FAILURE_TEXTS}）。by 是识别它的，
+ * content 是内容哈希或定得出它的来源，contextSession 是描述里掺进的对话语境所在的会话（没掺时不给），generation 是这次识别的
+ * （见 {@link descriptionGeneration}）
  */
 export function rememberDescription(
-  model: string,
-  key: Source,
+  by: string,
+  content: string,
   raw: string,
   contextSession?: string,
   variant?: string,
   generation?: Generation,
 ): void {
-  const k = cacheKey(model, key, contextSession, variant);
-  if (!raw || k === undefined) return;
-  // 清理的范围是会话目录（全局清理为空前缀）。内容哈希键跨会话共享，不受单个会话的清理影响。
-  if (generation?.cleared !== undefined && sourceKeyOf(k).startsWith(generation.cleared)) return;
-  cache.set(k, raw);
+  const key = cacheKey(by, content, contextSession, variant);
+  if (!raw || key === undefined || generation?.cleared.some(hit => hit(key))) return;
+  cache.set(key, raw);
   schedulePersist();
 }
 
-/** 查询缓存。命中且未过期返回字符串，否则返回 null（有界 Map 自行处理过期与淘汰）。contextSession 同 rememberDescription */
+/** 查询缓存。命中且未过期返回字符串，否则返回 null（有界 Map 自行处理过期与淘汰）。参数同 rememberDescription */
 export function lookupCachedDescription(
-  model: string,
-  key: string | Source,
+  by: string,
+  content: string,
   contextSession?: string,
   variant?: string,
 ): string | null {
-  const k = cacheKey(model, typeof key === 'string' ? descriptionSource(key) : key, contextSession, variant);
-  return k === undefined ? null : (cache.get(k) ?? null);
+  const key = cacheKey(by, content, contextSession, variant);
+  return key === undefined ? null : (cache.get(key) ?? null);
 }
 
-/**
- * 最终缓存键由模型条目 id、已解析的来源键和可选的变体后缀组成。没有语境的来源键：会话附件取文件名里的内容哈希（contentHashOf），
- * 跨会话共享；网址、data URI 的摘要与不是会话附件的存储地址原样做键（不认网址：远端直链的文件名也可能带着十六位十六进制）。
- * 带 contextSession 语境的来源键是落在这个会话附件目录下的存储地址本身，别的（落盘别名指到别的会话目录、不是会话附件的地址、
- * 还没落盘的网址与 data URI）没有键：别名表不分会话，A 群落盘登记的别名会把 B 群的同一个来源带到 A 群的条目上。
- * variant 是 describeImage 的非默认详略档（casual/detailed/professional）：同一张图按档位各存一条，
- * 默认档（auto）与不带前文的到达识别共用无后缀的那条。后缀加在来源键之后，别名与跨会话共享对各档同样生效。
- * describeVideo 启用音轨转写、又有能转写的处理器时用 {@link VIDEO_ASR_VARIANT} 后缀，只看画面时用 {@link VIDEO_VARIANT}。
- */
-function cacheKey(model: string, { source: src }: Source, contextSession: string | undefined, variant?: string) {
-  let base: string;
-  if (contextSession === undefined) base = contentHashOf(src) ?? src;
-  else if (src.startsWith(sessionPrefix(contextSession))) base = src;
-  else return undefined;
-  const source = encodeSource(base);
-  const id = model.replaceAll('%', '%25').replaceAll('\n', '%0A');
-  return `${id}\n${variant ? `${source}#${variant}` : source}`;
+/** 缓存键（形态见文件头）。定不出内容的来源没有键 */
+function cacheKey(by: string, content: string, contextSession?: string, variant?: string): string | undefined {
+  const hash = knownContent(content);
+  if (hash === undefined) return undefined;
+  const id = by.replaceAll('%', '%25').replaceAll('\n', '%0A');
+  const home = contextSession === undefined ? '' : encodeSource(sessionPrefix(contextSession));
+  return `${id}\n${home}${hash}${variant ? `#${variant}` : ''}`;
 }
 
 /**
@@ -218,7 +227,7 @@ export function loadDescriptionCache(logger: CacheLogger): Promise<number> {
       const saved = new Map<string, string>();
       for (const pair of parsed) {
         if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue;
-        if (isDurableKey(pair[0]) && !live.has(pair[0])) saved.set(pair[0], pair[1]);
+        if (isCacheKey(pair[0]) && !live.has(pair[0])) saved.set(pair[0], pair[1]);
       }
       const restored = [...saved].slice(Math.max(0, saved.size + live.size - MAX_ENTRIES));
       for (const [key, value] of restored) cache.set(key, value);
@@ -232,9 +241,9 @@ export function loadDescriptionCache(logger: CacheLogger): Promise<number> {
       if (isStorageNotFound(err)) {
         snapshotDeleted = true;
         if (closes === opened) writes = snapshotWrites(logger);
-        logger.debug(`图片描述缓存快照不存在，按首次运行处理: ${msg}`);
+        logger.debug(`描述缓存快照不存在，按首次运行处理: ${msg}`);
       } else {
-        logger.warn(`图片描述缓存快照读取失败，本次运行不落盘（避免覆盖磁盘上的旧快照）: ${msg}`);
+        logger.warn(`描述缓存快照读取失败，本次运行不落盘（避免覆盖磁盘上的旧快照）: ${msg}`);
       }
       return 0;
     }
@@ -265,14 +274,14 @@ export async function closeDescriptionCache(): Promise<void> {
 
 /**
  * 清理描述缓存里属于 kinds 的条目，按类型回删掉的条目数。/clear 与删除会话（memory:clear）用。
- * 条目按键归类（见 {@link kindOfKey}），别名按落盘地址的扩展名归类（视频格式的归 video）。
+ * 条目按键归类（见 {@link kindOfKey}），别名按落盘地址的扩展名归类。正在识别的，识别完不写回清掉的这些键。
  *
- * 不传会话即全局清理：删掉所选类型的全部条目与别名。两类都清时删掉快照文件；只清一类时重写快照，
- * 另一类留在快照里。本次运行因读快照失败而禁写时，全局清理一律删掉快照文件：读不出就无从只删一类，
- * 那份旧快照里也有要清的描述；另一类随之从磁盘上消失，代价只是重启后重新识别。
+ * 不传会话即全局清理：删掉所选类型的全部条目与别名。各类都清时删掉快照文件；只清一部分时重写快照，别的留在快照里。本次运行因读
+ * 快照失败而禁写时，全局清理一律删掉快照文件：读不出就无从只删一类，那份旧快照里也有要清的描述；别的类随之从磁盘上消失，代价只是
+ * 重启后重新识别。
  *
- * 传会话只删来源键与别名落在这个会话的附件目录下（`attachments:/<会话目录>/`）的：带该会话语境的描述以存储地址为键；
- * 内容哈希键跨会话共享，无从按会话归属，保留。别名不进快照。即使内存条目已过期，也要改写尚存的快照。禁写时磁盘上的旧快照无从改写，内存侧清完后抛错说明；本次运行里全局清理已删掉快照文件时不抛，
+ * 传会话只删带这个会话语境的条目，与落盘在它附件目录下的别名：没带语境的跨会话共享，无从按会话归属，保留。别名不进快照。即使内存
+ * 条目已过期，也要改写尚存的快照。禁写时磁盘上的旧快照无从改写，内存侧清完后抛错说明；本次运行里全局清理已删掉快照文件时不抛，
  * 那时磁盘上已没有会在重启时恢复的描述。
  *
  * signal 是本插件这次激活的中止信号：排到时已断（这次激活已开始关闭）的不清，抛它的中止原因。信号在关闭一开始就断，
@@ -287,21 +296,16 @@ export function clearDescriptionCache(
     signal.throwIfAborted();
     const prefix = sessionId === undefined ? '' : sessionPrefix(sessionId);
     const keyPrefix = encodeSource(prefix);
-    for (const kind of kinds) {
-      for (const generation of generations[kind]) {
-        if (generation.cleared !== '' && generation.directory.startsWith(prefix)) generation.cleared = keyPrefix;
-      }
-    }
-    const removed: Record<DescriptionKind, number> = { image: 0, video: 0 };
+    const hit = (key: string) => kinds.includes(kindOfKey(key)) && key.startsWith(keyPrefix, key.indexOf('\n') + 1);
+    for (const generation of generations) generation.cleared.push(hit);
+    const removed: Record<DescriptionKind, number> = { image: 0, audio: 0, video: 0 };
     for (const [key] of cache.entries()) {
-      const kind = kindOfKey(key);
-      if (kinds.includes(kind) && sourceKeyOf(key).startsWith(keyPrefix)) {
-        cache.delete(key);
-        removed[kind]++;
-      }
+      if (!hit(key)) continue;
+      cache.delete(key);
+      removed[kindOfKey(key)]++;
     }
-    for (const [source, ref] of aliases.entries()) {
-      if (kinds.includes(kindOfRef(ref)) && ref.startsWith(prefix)) aliases.delete(source);
+    for (const [source, at] of aliases.entries()) {
+      if (kinds.includes(kindOfAlias(at)) && at.startsWith(prefix)) aliases.delete(source);
     }
     if (sessionId === undefined && (!writes || DESCRIPTION_KINDS.every(k => kinds.includes(k)))) {
       try {
@@ -312,7 +316,7 @@ export function clearDescriptionCache(
       snapshotDeleted = true;
       return removed;
     }
-    const total = removed.image + removed.video;
+    const total = Object.values(removed).reduce((sum, count) => sum + count);
     if (!writes) {
       if (snapshotDeleted) return removed;
       throw new TextError(t('snapshotUnreadable', { count: total }));
@@ -322,29 +326,21 @@ export function clearDescriptionCache(
   });
 }
 
+/** 键属于哪一种，按变体认：没有变体与带详略档的都是图片 */
 function kindOfKey(key: string): DescriptionKind {
+  if (key.endsWith(`#${AUDIO_VARIANT}`)) return 'audio';
   return key.endsWith(`#${VIDEO_VARIANT}`) || key.endsWith(`#${VIDEO_ASR_VARIANT}`) ? 'video' : 'image';
 }
 
-/** 别名的落盘地址的种类：扩展名是视频格式的归 video，其余归 image */
-function kindOfRef(ref: string): DescriptionKind {
-  const ext = /\.([a-z0-9]+)$/.exec(ref)?.[1];
-  return Object.values(MEDIA_FORMATS).some(f => f.kind === 'video' && f.ext === ext) ? 'video' : 'image';
+/** 别名属于哪一种，按落盘地址的扩展名认；认不出的与只记着内容哈希的归图片 */
+function kindOfAlias(at: string): DescriptionKind {
+  const ext = /\.([a-z0-9]+)$/.exec(at)?.[1];
+  return Object.values(MEDIA_FORMATS).find(f => f.ext === ext)?.kind ?? 'image';
 }
 
-/** 键里的来源键（模型之后的部分） */
-function sourceKeyOf(key: string): string {
-  return key.slice(key.indexOf('\n') + 1);
-}
-
-/**
- * 可进快照的键：带模型、来源键是落盘的两种之一，内容哈希键与存储地址键（都可带详略档或视频后缀）。快照只灌回这种键：
- * 不带模型的条目查不到，不收
- */
-function isDurableKey(key: string): boolean {
-  const cut = key.indexOf('\n');
-  const base = key.slice(cut + 1).replace(/#[a-z]+$/, '');
-  return cut > 0 && (/^[0-9a-f]{16}$/.test(base) || isStorageUri(base));
+/** 快照只灌回这种形态的键（见文件头）：别的查不到，不收 */
+function isCacheKey(key: string): boolean {
+  return /^[^\n]+\n(?:attachments:\/[^/]+\/)?[0-9a-f]{16}(?:#[a-z]+)?$/.test(key);
 }
 
 function queueSnapshotIO<T>(op: () => Promise<T>): Promise<T> {
@@ -370,16 +366,11 @@ function schedulePersist(): void {
 function snapshotWrites(logger: CacheLogger): WriteChain {
   return createWriteChain({
     write: () => queueSnapshotIO(writeSnapshot),
-    onError: err =>
-      logger.warn(`图片描述缓存落盘失败（仅影响重启后的复用）: ${err instanceof Error ? err.message : err}`),
+    onError: err => logger.warn(`描述缓存落盘失败（仅影响重启后的复用）: ${err instanceof Error ? err.message : err}`),
   });
 }
 
 async function writeSnapshot(): Promise<void> {
-  // 只落落盘的键：内容哈希键，以及带会话上下文的描述、文件名不是内容哈希的描述所用的存储地址键
-  // （体积可控，重启后同会话重发的图照样命中）。
-  // 网址与 data URI 的摘要做键的条目只在内存里：网址指向的内容会变，data URI 落了盘的经别名用落盘的键。
-  const durable = cache.entries().filter(([k]) => isDurableKey(k));
-  await getMediaRuntime().storage.writeFile(SNAPSHOT_URI, JSON.stringify(durable));
+  await getMediaRuntime().storage.writeFile(SNAPSHOT_URI, JSON.stringify(cache.entries()));
   snapshotDeleted = false;
 }

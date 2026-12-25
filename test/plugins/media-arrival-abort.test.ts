@@ -96,6 +96,7 @@ async function boot(hang: Hang, frames = 2) {
   };
   const heard: TranscribeInput[] = [];
   const ears: ASRService = {
+    model: 'm',
     transcribe: input => {
       heard.push(input);
       return stopped('转写', input.signal);

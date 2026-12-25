@@ -2960,7 +2960,7 @@ function runAdapter(caps: Caps): void {
           // 拒收的内联图片不再交给媒体服务落盘。写入异常仍保留来源。
           if (!landed && att.kind === 'image' && /^data:/i.test(source)) att.url = '';
           if (landed) {
-            rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.url, landed);
+            rememberLandedAlias(media.present ? media.use : undefined, att.url, landed);
           }
           return landed;
         } catch (err) {
@@ -3934,7 +3934,7 @@ function runAdapter(caps: Caps): void {
               reason => logger.use.debug(`OneBot 出站附件没有缓存 [${att.kind}]: ${toSource(reason)}`),
             );
             if (local) {
-              rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.data, local);
+              rememberLandedAlias(media.present ? media.use : undefined, att.data, local);
               const address = outboundAddress(att);
               if (address) att.ref = address;
               att.data = local;

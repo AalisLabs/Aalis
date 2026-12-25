@@ -189,6 +189,7 @@ function buildAsrService(
   activation: AbortSignal,
 ): ASRService {
   return {
+    model: cfg.modelPath,
     async transcribe(input: TranscribeInput): Promise<TranscribeResult> {
       const signal = input.signal ? AbortSignal.any([input.signal, activation]) : activation;
       const { data } = input.attachment;

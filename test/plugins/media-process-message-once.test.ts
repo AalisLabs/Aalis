@@ -119,10 +119,10 @@ describe('processMessage 对同一条消息只处理一次', () => {
     expect(processed).toEqual([{ sessionId: msg.sessionId, report }]);
   });
 
-  it('处理被拒（附件的 data 不是字符串）：记一条告警，带到达序号与会话；同一个对象再调拿到同一次拒绝，不再记', async () => {
+  it('处理被拒（正文不是字符串）：记一条告警，带到达序号与会话；同一个对象再调拿到同一次拒绝，不再记', async () => {
     const { svc } = makeSvc();
     warns.length = 0;
-    const msg = { ...message([{ kind: 'image', data: 42 as never }]), arrival: 9 };
+    const msg = { ...message([{ kind: 'image', data: 'data:/refused.jpg' }]), content: 42 as never, arrival: 9 };
     for (let i = 0; i < 3; i++) await expect(svc.processMessage(msg)).rejects.toThrow(TypeError);
     expect(warns).toEqual([expect.stringMatching(/^附件识别出错 #9（session=.+）: TypeError/)]);
   });
@@ -150,7 +150,7 @@ describe('processMessage 对同一条消息只处理一次', () => {
   it('展开拷贝拿到原对象那一次的拒绝，不再记告警', async () => {
     const { svc } = makeSvc();
     warns.length = 0;
-    const msg = message([{ kind: 'image', data: 42 as never }]);
+    const msg = { ...message([{ kind: 'image', data: 'data:/refused.jpg' }]), content: 42 as never };
     await expect(svc.processMessage(msg)).rejects.toThrow(TypeError);
     await expect(svc.processMessage({ ...msg })).rejects.toThrow(TypeError);
     expect(warns).toHaveLength(1);
