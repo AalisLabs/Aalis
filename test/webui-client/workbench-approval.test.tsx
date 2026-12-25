@@ -528,7 +528,7 @@ describe('审批卡', () => {
     );
   });
 
-  it('工具行在没翻出的更早历史里（快照从一轮中间切开）的审批照样画出、排在最前；只换已有的推送带来结算后收起，工具行到了时间线上按时间线画、不重画', async () => {
+  it('工具行在没翻出的更早历史里（快照从一轮中间切开）的审批照样画出、排在最前；结算后收起，工具行到了时间线上按时间线画、不重画', async () => {
     const cut = approval('ap0', { tool: 'write', callId: 'c0' });
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([turn('t1'), exec], { approvals: [execApproval, cut] }),
@@ -543,22 +543,13 @@ describe('审批卡', () => {
     });
     expect(regions()).toHaveLength(2);
 
-    // 之后推出的审批，工具行同样不在时间线上：行的推送只换已有的
-    const read = toolCall('c9', 'read', { status: 'running', approvalId: 'ap9' });
-    act(() => push('started', read, 's1', { replace: true }));
-    act(() => server().notify('approval/requested', { approval: approval('ap9', { tool: 'read', callId: 'c9' }) }));
+    // 之后推出的审批，工具行同样不在时间线上：行的推送只换已有的，不新增
+    act(() => {
+      push('started', toolCall('c9', 'read', { status: 'running', approvalId: 'ap9' }), 's1', { replace: true });
+      server().notify('approval/requested', { approval: approval('ap9', { tool: 'read', callId: 'c9' }) });
+    });
     expect(regions()).toHaveLength(3);
-    // 同一调用又发起一次：只画工具行指着的那一张
-    const again = { ...read, approvalId: 'ap10' };
-    act(() => push('started', again, 's1', { replace: true }));
-    act(() => server().notify('approval/requested', { approval: approval('ap10', { tool: 'read', callId: 'c9' }) }));
-    expect(regions()).toHaveLength(3);
-    const at = Date.now();
-    act(() =>
-      push('completed', { ...again, status: 'denied', settlement: { state: 'expired', source: 'timeout', at } }, 's1', {
-        replace: true,
-      }),
-    );
+    act(() => server().notify('approval/settled', { approvalId: 'ap9' }));
     expect(regions()).toHaveLength(2);
 
     // 工具行到了时间线上：按时间线画，不另画一张
@@ -844,18 +835,6 @@ it('快照里的审批收到结算，工具条目更新丢失时也收起审批�
     server().notify('approval/settled', { approvalId: 'ap1', state: 'approved', source: 'answer', at: Date.now() }),
   );
   expect(main().queryAllByRole('region', { name: '审批' }).length).toBe(0);
-});
-
-it('订阅在途时收到审批结算，迟到的快照不能让审批卡重新可点', async () => {
-  app = await renderApp('/s/s1', {});
-  const row = toolCall('c1', 'exec', { status: 'running', approvalId: 'a1' });
-  const old = snapshot([turn('t1'), row], { approvals: [approval('a1')] });
-  act(() =>
-    server().notify('approval/settled', { approvalId: 'a1', state: 'approved', source: 'answer', at: Date.now() }),
-  );
-  await act(async () => server().reply('session/subscribe', old));
-  expect(main().getByRole('region', { name: '对话' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '批准' })).toBeNull();
 });
 
 it.each(['断线重连', '重订'])('%s后收到新快照之前不能批准，收到后只能操作当前审批', async cause => {

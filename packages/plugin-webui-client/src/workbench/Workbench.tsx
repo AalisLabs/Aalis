@@ -360,15 +360,13 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
     client.request('session/compress', { sessionId }).catch((err: Error) => reportFailure(t('compaction'), err));
 
   // 按时间线排，只画这条连接收到的审批。工具行带上结算或审批从连接与快照撤下，任一边先到都收卡。工具行还在没翻出的更早历史里的
-  // （快照从一轮中间切开时）排在最前，行的推送先存着的按存着的那一份收卡
+  // （快照从一轮中间切开时）排在最前
   const cards = [];
   if (live.current && (approvals.size || live.approvals.size)) {
     const rows = new Set(live.items.map(item => item.itemId));
     for (const approval of new Map([...live.approvals, ...approvals]).values()) {
-      if (approval.sessionId !== sessionId || approval.callId === undefined || rows.has(approval.callId)) continue;
-      const row = live.replacements.get(approval.callId);
-      if (row && !(row.kind === 'tool-call' && awaitingApproval(row) && row.approvalId === approval.id)) continue;
-      cards.push(approval);
+      if (approval.sessionId === sessionId && approval.callId !== undefined && !rows.has(approval.callId))
+        cards.push(approval);
     }
     for (const item of live.items) {
       if (item.kind !== 'tool-call' || !awaitingApproval(item)) continue;

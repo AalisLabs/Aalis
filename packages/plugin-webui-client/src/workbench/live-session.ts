@@ -4,7 +4,7 @@ import { tr } from '../language';
 import { isNotFound, type SessionItem, type SessionSummary } from '../protocol/session-client';
 
 // 打开会话时先取快照，随后按推送更新。相同 itemId 的条目原地替换，新增条目按 insertBefore 插入。
-// 标记 replace 的补写在时间线里已有对应条目时当场替换，还没翻到时先暂存，翻到那一页时放回原位。
+// 标记 replace 的补写只替换时间线里已有的条目；还没翻到的不用管，翻到那一页时取回的就是新的。
 // 会话里的一步做完就拿掉，增量接在正文或输出后面。
 // 摘要随 sessions/changed 更新。计划、用量、排着的输入与能回滚的回合每个会话一条、整份替换，不进时间线。重新订阅（重连、epoch
 // 变了、resync）时快照整份取代，之前翻出的更早历史一并丢掉。更早的历史按游标翻页，接在前面
@@ -24,8 +24,6 @@ interface LiveSession {
   current: boolean;
   summary?: SessionSummary;
   items: TimelineItem[];
-  /** 已收到补写、但正文还在更早历史里的条目 */
-  replacements: ReadonlyMap<string, TimelineItem>;
   /** started 之后还没 completed 的条目：正在输出的正文与思考 */
   streaming: ReadonlySet<string>;
   usage?: UsageItem;
@@ -47,7 +45,6 @@ const EMPTY: LiveSession = {
   snapshotId: 0,
   current: false,
   items: [],
-  replacements: new Map(),
   streaming: new Set(),
   approvals: new Map(),
   removed: false,
@@ -55,8 +52,8 @@ const EMPTY: LiveSession = {
 
 /**
  * 条目归位：计划、用量、排着的输入与能回滚的回合另放；会话里做完的一步拿掉（它不进聊天记录，刷新之后同样没有；结果在聊天记录
- * 里的另有一条，如压缩的分隔线）；其余同一 itemId 原地覆盖，新的排在 insertBefore 那一条之前，没有那一条时接在后面，replace 为
- * 真时先记下补写，等更早的历史到达再放回原位
+ * 里的另有一条，如压缩的分隔线）；其余同一 itemId 原地覆盖，新的排在 insertBefore 那一条之前，没有那一条时接在后面；replace
+ * 为真的不新增
  */
 function place(state: LiveSession, item: SessionItem, insertBefore?: string, replace?: boolean): LiveSession {
   if (item.kind === 'usage') return { ...state, usage: item };
@@ -68,7 +65,7 @@ function place(state: LiveSession, item: SessionItem, insertBefore?: string, rep
   }
   const index = state.items.findIndex(existing => existing.itemId === item.itemId);
   if (index >= 0) return { ...state, items: state.items.with(index, item) };
-  if (replace) return { ...state, replacements: new Map(state.replacements).set(item.itemId, item) };
+  if (replace) return state;
   const ahead = insertBefore === undefined ? -1 : state.items.findIndex(item => item.itemId === insertBefore);
   return { ...state, items: ahead < 0 ? [...state.items, item] : state.items.toSpliced(ahead, 0, item) };
 }
@@ -148,16 +145,8 @@ export function useLiveSession(sessionId: string) {
     setState(current => {
       if (current.snapshotId !== state.snapshotId || current.before !== before) return current;
       const known = new Set(current.items.map(item => item.itemId));
-      const replacements = new Map(current.replacements);
-      const earlier = page.items
-        .filter(inTimeline)
-        .filter(item => !known.has(item.itemId))
-        .map(item => {
-          const updated = replacements.get(item.itemId);
-          replacements.delete(item.itemId);
-          return updated ?? item;
-        });
-      return { ...current, replacements, items: [...earlier, ...current.items], before: page.before };
+      const earlier = page.items.filter(inTimeline).filter(item => !known.has(item.itemId));
+      return { ...current, items: [...earlier, ...current.items], before: page.before };
     });
   }, [client, sessionId, state]);
 

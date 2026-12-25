@@ -3100,16 +3100,6 @@ it.each(['首次订阅中', '首次订阅失败', '重新订阅失败'])('%s时�
   expect(requests('session/markSeen')).toEqual([]);
 });
 
-it('向前翻页时到达的补写优先于该页返回的正文', async () => {
-  app = await renderApp('/s/s1', {
-    'session/subscribe': () => snapshot([agentMessage('m2', '最近')], { before: 'older' }),
-  });
-  fireEvent.click(main().getByRole('button', { name: '更早的消息' }));
-  act(() => push('completed', userMessage('m1', '补完后的消息'), 's1', { replace: true }));
-  await act(async () => server().reply('session/history', { items: [userMessage('m1', '未补写的消息')] }));
-  expect(document.querySelector('[data-item="m1"]')?.textContent).toContain('补完后的消息');
-});
-
 it('撤回查找的历史页没有推进游标，按钮不能一直忙碌', async () => {
   app = await renderApp('/s/s1', {
     'session/subscribe': () =>

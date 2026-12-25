@@ -110,8 +110,8 @@ interface Subscription {
   listeners: Set<SubscriptionListener>;
   /** 最近一次快照的位置；等快照时为空，这期间的推送都丢掉，快照已包含它们 */
   position?: { epoch: string; seq: number };
-  /** 每次等待快照都用独立的集合记录已结算的审批，收到回执时也据此识别本次订阅。 */
-  settled?: Set<string>;
+  /** 正等着的那一次订阅：之后又重订、断线了的，迟到的快照不算 */
+  attempt?: symbol;
 }
 
 interface PushPosition {
@@ -193,28 +193,27 @@ export function createSessionClient(): SessionClient {
 
   function invalidate(subscription: Subscription) {
     subscription.position = undefined;
-    subscription.settled = undefined;
+    subscription.attempt = undefined;
     for (const listener of subscription.listeners) listener.invalidate();
   }
 
   function resubscribe(sessionId: string): void {
     const subscription = subscriptions.get(sessionId) as Subscription;
     invalidate(subscription);
-    const settled = new Set<string>();
-    subscription.settled = settled;
-    const current = () => subscriptions.get(sessionId)?.settled === settled;
+    const attempt = Symbol();
+    subscription.attempt = attempt;
+    const current = () => subscriptions.get(sessionId)?.attempt === attempt;
     request('session/subscribe', { sessionId }).then(
       snapshot => {
         if (!current()) return;
-        subscription.settled = undefined;
-        const approvals = snapshot.approvals.filter(approval => !settled.has(approval.id));
+        subscription.attempt = undefined;
         subscription.position = { epoch: snapshot.epoch, seq: snapshot.seq };
-        for (const listener of subscription.listeners) listener.snapshot({ ...snapshot, approvals });
+        for (const listener of subscription.listeners) listener.snapshot(snapshot);
       },
       (error: Error) => {
         // 断线时等重连后重订
         if (!current() || error instanceof ConnectionLostError) return;
-        subscription.settled = undefined;
+        subscription.attempt = undefined;
         for (const listener of subscription.listeners) listener.failed(error);
       },
     );
@@ -255,10 +254,6 @@ export function createSessionClient(): SessionClient {
         return;
       }
       default:
-        if (method === 'approval/settled') {
-          const { approvalId } = params as SessionNotificationParams<'approval/settled'>;
-          for (const subscription of subscriptions.values()) subscription.settled?.add(approvalId);
-        }
         // 握手之前推来的不记：这时没有握手的结果可改，握手的回应带着服务端处理握手时的功能位
         if (method === 'features/changed' && ready) {
           ready = { ...ready, features: (params as SessionNotificationParams<'features/changed'>).features };
