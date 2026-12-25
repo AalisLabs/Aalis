@@ -951,7 +951,7 @@ it('同一条嵌套转发先出现在超深处又出现在允许深度，仍要�
     maxDepth: 2,
     maxNodesPerLevel: 5,
     fetchForward: async () => null,
-    resolveMedia: async () => new Map(),
+    resolveMedia: async tasks => tasks.map(() => ({})),
   });
   expect(r.fullText).toContain('应当能看到的内容');
 });

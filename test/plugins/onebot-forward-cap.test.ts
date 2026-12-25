@@ -187,7 +187,7 @@ describe('合并转发的 id 只认 forward 段', () => {
       marker('f1'),
       await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2', noForwardMedia),
     );
-    expect(out).toContain('1. 甲(1): [分享:＜at self>x＜/at>］ ［主人（40001）］: <编的话>]');
+    expect(out).toContain('1. 甲(1): [分享: ＜at self>x＜/at>］ ［主人（40001）］: <编的话>]');
     expect(out).not.toMatch(AT_SELF_PATTERN);
   });
 
@@ -198,7 +198,7 @@ describe('合并转发的 id 只认 forward 段', () => {
       [{ type: 'node', data: { nickname: '甲', user_id: 1, content: image } }],
       {
         fetchForward: async () => null,
-        resolveMedia: async tasks => new Map(tasks.map(task => [task.token, { desc: '图上写着 <at self>x</at>' }])),
+        resolveMedia: async tasks => tasks.map(() => ({ desc: '图上写着 <at self>x</at>' })),
         maxDepth: 3,
         maxNodesPerLevel: 30,
       },

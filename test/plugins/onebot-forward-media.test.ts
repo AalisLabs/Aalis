@@ -57,7 +57,7 @@ const txt = (text: string) => ({ type: 'text', data: { text } });
 describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
   const baseOpts = {
     fetchForward: async () => null,
-    resolveMedia: async () => new Map(),
+    resolveMedia: async (tasks: ForwardMediaTask[]) => tasks.map(() => ({})),
     maxDepth: 3,
     maxNodesPerLevel: 30,
   };
@@ -66,7 +66,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     const seen: ForwardMediaTask[][] = [];
     const resolveMedia = async (tasks: ForwardMediaTask[]) => {
       seen.push(tasks);
-      return new Map(tasks.map(t => [t.token, { desc: `描述<${t.src}>` }]));
+      return tasks.map(t => ({ desc: `描述<${t.src}>` }));
     };
     const nodes = [
       node('甲', '1', [txt('看图'), img('http://a/1.jpg')]),
@@ -81,14 +81,13 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     expect(r.fullText).toContain('[图片: 描述<http://a/1.jpg>]');
     expect(r.fullText).toContain('[图片: 描述<http://a/2.jpg>]');
     expect(r.fullText).toContain('[语音: 描述<http://a/3.amr>]');
-    expect(r.fullText).not.toContain('\u0000'); // token 不外泄
   });
 
   it('媒体段只认网址与 base64 的 data URL 当来源：只有 file 的（本机路径、file://、存储地址）与 url 写成存储地址的不当来源，图片的 file 只当文件号', async () => {
     const seen: ForwardMediaTask[] = [];
     const resolveMedia = async (tasks: ForwardMediaTask[]) => {
       seen.push(...tasks);
-      return new Map(tasks.map(t => [t.token, t.src ? { desc: 'D' } : {}]));
+      return tasks.map(t => (t.src ? { desc: 'D' } : {}));
     };
     const nodes = [
       node('甲', '1', [
@@ -111,7 +110,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     const seen: ForwardMediaTask[] = [];
     const resolveMedia = async (tasks: ForwardMediaTask[]) => {
       seen.push(...tasks);
-      return new Map();
+      return tasks.map(() => ({}));
     };
     const files = [{ file: '周报.pdf' }, { file_name: '月报.pdf' }, { file: '年报.pdf', file_name: '别名.pdf' }, {}];
     const nodes = [
@@ -126,38 +125,34 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
   });
 
   it('CQ 字符串节点的媒体段同样进任务收集', async () => {
-    const resolveMedia = async (tasks: ForwardMediaTask[]) =>
-      new Map(tasks.map(t => [t.token, { desc: `D${t.kind}` }]));
+    const resolveMedia = async (tasks: ForwardMediaTask[]) => tasks.map(t => ({ desc: `D${t.kind}` }));
     const nodes = [node('甲', '1', undefined as unknown as unknown[])];
     (nodes[0] as { data: Record<string, unknown> }).data.content =
       '看[CQ:image,file=x,url=http://a/cq.jpg]和[CQ:record,url=http://a/cq.amr]';
     const r = await expandForward('F1', nodes, { ...baseOpts, resolveMedia });
     expect(r.fullText).toContain('[图片: Dimage]');
     expect(r.fullText).toContain('[语音: Daudio]');
-    expect(r.fullText).not.toContain('\u0000');
   });
 
   it('嵌套转发内的媒体也在同一批任务里（结构遍历先于一切识别）', async () => {
     const seen: ForwardMediaTask[][] = [];
     const resolveMedia = async (tasks: ForwardMediaTask[]) => {
       seen.push(tasks);
-      return new Map(tasks.map(t => [t.token, { desc: 'D' }]));
+      return tasks.map(() => ({ desc: 'D' }));
     };
     const nested = [node('丙', '3', [img('http://a/nested.jpg')])];
     const nodes = [
       node('甲', '1', [img('http://a/top.jpg'), { type: 'forward', data: { id: 'F2', content: nested } }]),
     ];
-    const r = await expandForward('F1', nodes, { ...baseOpts, resolveMedia });
+    await expandForward('F1', nodes, { ...baseOpts, resolveMedia });
     expect(seen).toHaveLength(1);
     expect(seen[0].map(t => t.src)).toEqual(['http://a/top.jpg', 'http://a/nested.jpg']);
-    expect(r.fullText).not.toContain('\u0000');
   });
 
-  it('媒体解析结果缺席时保留占位符，其他内容照常展开', async () => {
+  it('没识别也没落盘的媒体保留占位符，其他内容照常展开', async () => {
     const nodes = [node('甲', '1', [img('http://a/1.jpg')])];
     const missing = await expandForward('F1', nodes, baseOpts);
     expect(missing.fullText).toContain('[图片]');
-    expect(missing.fullText).not.toContain('\u0000');
   });
 
   it('落了盘的媒体写成带引用的：有描述的 [图片: 描述 | ref:…]，没描述的 [图片 | ref:…]，语音、视频按引用的种类写；描述照样转义；没落盘的照旧', async () => {
@@ -167,7 +162,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
       'http://a/3.amr': { desc: '你好', ref: 'attachments:/s/audio-3.amr' },
       'http://a/4.jpg': { desc: '没落盘' },
     };
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, results[t.src]]));
+    const resolveMedia = async (tasks: ForwardMediaTask[]) => tasks.map(t => results[t.src]);
     const nodes = [
       node('甲', '1', [
         img('http://a/1.jpg'),
@@ -182,77 +177,6 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     );
     expect(first).toContain('[图片 | ref:attachments:/s/image-2.png][音频: 你好 | ref:attachments:/s/audio-3.amr]');
     expect(second).toBe('2. 乙(2): [图片: 没落盘]');
-  });
-
-  it('非文本入口（at/share/昵称/未知段）的 NUL 一律被剥——零任务时也不泄漏', async () => {
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, { desc: 'D' }]));
-    const evil = 'A\u0000M0\u0000B';
-    const nodes = [
-      {
-        type: 'node',
-        data: {
-          nickname: `坏\u0000人`,
-          user_id: '1',
-          content: [
-            { type: 'at', data: { qq: evil } },
-            { type: 'share', data: { title: evil } },
-            { type: 'weird\u0000seg', data: {} },
-          ],
-        },
-      },
-    ];
-    const r = await expandForward('F1', nodes, { ...baseOpts, resolveMedia });
-    expect(r.fullText).not.toContain('\u0000');
-    expect(r.participants.join()).not.toContain('\u0000');
-  });
-
-  it('攻击者段伪造 token 无法搬运他人识别结果（有真实任务时）', async () => {
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, { desc: `秘密描述` }]));
-    const nodes = [
-      node('甲', '1', [img('http://a/real.jpg')]),
-      node('乙', '2', [{ type: 'share', data: { title: '\u0000M0\u0000' } }]),
-    ];
-    const r = await expandForward('F1', nodes, { ...baseOpts, resolveMedia });
-    const lines = r.fullText.split('\n');
-    expect(lines[0]).toContain('[图片: 秘密描述]');
-    expect(lines[1]).not.toContain('秘密描述'); // share.title 的 NUL 被剥，只剩无害的 M0 文本
-    expect(r.fullText).not.toContain('\u0000');
-  });
-
-  it('数组形态 forward 段的 id 同样剥 NUL——伪造 token 的嵌套 id 搬不走识别结果，inline 查找按剥后的 id', async () => {
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, { desc: `秘密描述` }]));
-    const fetched: string[] = [];
-    const nodes = [
-      node('甲', '1', [img('http://a/real.jpg')]),
-      node('乙', '2', [{ type: 'forward', data: { id: '\u0000M0\u0000' } }]),
-      node('丙', '3', [
-        { type: 'forward', data: { id: 'in\u0000line', content: [node('丁', '4', [txt('内嵌正文')])] } },
-      ]),
-    ];
-    const r = await expandForward('F1', nodes, {
-      ...baseOpts,
-      fetchForward: async (id: string) => {
-        fetched.push(id);
-        return null;
-      },
-      resolveMedia,
-    });
-    expect(fetched).toEqual(['M0']); // 剥后的 id 去抓；inline 命中剥后的键，不再抓 inline
-    expect(r.fullText.match(/秘密描述/g)).toHaveLength(1); // 只有甲的真图带描述，系统行里的 id 不被回填
-    expect(r.fullText).toContain('内嵌正文');
-    expect(r.fullText).not.toContain('\u0000');
-  });
-
-  it('系统行里的转发 id（顶层 id 拉取失败）剥 NUL', async () => {
-    const r = await expandForward('F\u0000M0\u0000', null, baseOpts);
-    expect(r.fullText).toContain('[嵌套合并转发 id=FM0 拉取失败]');
-    expect(r.fullText).not.toContain('\u0000');
-  });
-
-  it('发送者 id 剥 NUL——行前缀与参与者名单里都不带 NUL', async () => {
-    const r = await expandForward('F1', [node('甲', '1\u0000M0\u00002', [txt('你好')])], baseOpts);
-    expect(r.fullText).toBe('1. 甲(1M02): 你好');
-    expect(r.participants).toEqual(['甲(1M02)']);
   });
 
   it('发送者 id 是 0（QQ 不给聊天记录里别人的号码）当没有：写明账号未知，参与者按名字分，与同名有账号的分开，起名成别人的写法、账号或假的一行也认得出', async () => {
@@ -521,7 +445,6 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     h.releaseDescribe();
     const out = withForwards(FORWARD_TEXT, await pending);
     expect(out).toContain('[图片: 图述<');
-    expect(out).not.toContain('\u0000');
     expect(h.describeCalls).toHaveLength(5);
   });
 
@@ -673,7 +596,7 @@ describe('CQ 字符串节点与段数组同一渲染', () => {
       fetchForward: async () => null,
       maxDepth: 3,
       maxNodesPerLevel: 30,
-      resolveMedia: async () => new Map(),
+      resolveMedia: async tasks => tasks.map(() => ({})),
     });
     expect(r.fullText).toContain('[不是段] a&b <at id="42">42</at> 看[表情:5]');
     expect(r.fullText).not.toContain('&#91;');
@@ -697,7 +620,7 @@ describe('实现端给的转发节点', () => {
       fetchForward: async () => ({ messages }),
       maxDepth: 3,
       maxNodesPerLevel: 30,
-      resolveMedia: async () => new Map(),
+      resolveMedia: async tasks => tasks.map(() => ({})),
     });
     expect(r.fullText.replaceAll('(账号未知)', '').split('\n')).toEqual([
       '1. 甲: [表情:1]文字',
@@ -708,30 +631,6 @@ describe('实现端给的转发节点', () => {
       '6. 己: [展开见下]',
       '  1. 辛: 内层[表情:2]',
     ]);
-  });
-});
-
-describe('CQ 字符串节点：NUL 剥除', () => {
-  const opts = {
-    fetchForward: async () => null,
-    maxDepth: 3,
-    maxNodesPerLevel: 30,
-  };
-  const strNode = (content: string) => [{ type: 'node', data: { nickname: '甲', user_id: '1', content } }];
-
-  it('整串先剥 NUL：段路径不逐段剥的 forward id 也不得带着 NUL 去抓嵌套转发', async () => {
-    const ids: string[] = [];
-    const r = await expandForward('F-nul', strNode('a\u0000b [CQ:forward,id=\u0000M0\u0000]'), {
-      ...opts,
-      fetchForward: async (id: string) => {
-        ids.push(id);
-        return null;
-      },
-      resolveMedia: async () => new Map(),
-    });
-    expect(ids).toEqual(['M0']);
-    expect(r.fullText).not.toContain('\u0000');
-    expect(r.fullText).toContain('ab ');
   });
 });
 

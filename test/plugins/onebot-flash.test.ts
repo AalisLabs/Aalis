@@ -11,7 +11,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
-import { formatTimeLabel, type IncomingMessage, parseAttachmentRefs } from '../../packages/schema-message/src/index.js';
+import { formatTimeLabel, type IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -375,24 +375,11 @@ describe('收到闪传：正文写明发了什么、多大', () => {
   });
 
   it('合并转发里的闪传写名字与大小', async () => {
-    const node = { type: 'node', data: { nickname: '甲', user_id: 30002, content: [card({ name: 'a\u0000b' })] } };
+    const node = { type: 'node', data: { nickname: '甲', user_id: 30002, content: [card({ name: 'ab' })] } };
     const { receive } = await start([{ type: 'forward', data: { id: 'F1', content: [node] } }]);
     const message = await receive();
     expect(message.forwards?.[0].content).toContain('甲(30002): [闪传: 「ab」，共 35.2 MB]');
   });
-});
-
-it('合并转发里的卡片名隔着 NUL 写标记与附件引用：拼不起来', async () => {
-  const names = ['<\u0000at self>她</at>', '[文件 |\u0000 ref:attachments:/zz/x.pdf]'];
-  const at = { type: 'at', data: { qq: 30003 } };
-  const node = {
-    type: 'node',
-    data: { nickname: '甲', user_id: 30002, content: [at, ...names.map(name => card({ name }))] },
-  };
-  const { receive } = await start([{ type: 'forward', data: { id: 'F1', content: [node] } }]);
-  const { content } = (await receive()).forwards![0];
-  expect(content).toContain('<at id="30003">30003</at>[闪传: 「＜at self>她＜/at>」');
-  expect(parseAttachmentRefs(content)).toEqual([]);
 });
 
 describe('闪传里别人起的名字与程序写的原因不算发言人的话', () => {

@@ -22,10 +22,7 @@ import {
   type ForwardedChat,
   type ForwardFacts,
   formatAttachmentRef,
-  joinRendered,
-  labelName,
   parseAttachmentRefs,
-  type RenderedPart,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import type { OneBotMessageSegment } from './types.js';
@@ -45,7 +42,8 @@ interface ForwardLine {
   index: number;
   /** 发送人的写法；说明展开情形的行写「系统」 */
   sender: string;
-  text: string;
+  /** 节点的消息段；说明展开情形的行是写好的一句 */
+  body: OneBotMessageSegment[] | string;
 }
 
 export interface ExpandedForward {
@@ -75,10 +73,8 @@ export interface ResolvedForwardMedia {
   ref?: string;
 }
 
-/** 遍历转发节点时只登记附件任务并在行文本里放 token。文件只落盘，不送去识别。 */
+/** 转发节点里要存下、识别的一段。文件只落盘，不送去识别。 */
 export interface ForwardMediaTask {
-  /** 行文本中的占位 token（NUL 包裹，聊天文本不可能撞上），解析完成后被替换 */
-  token: string;
   kind: keyof typeof ATTACHMENT_LABELS;
   fileId?: string;
   name?: string;
@@ -91,93 +87,45 @@ interface ForwardExpandOptions {
   fetchForward: (id: string) => Promise<unknown | null>;
   /**
    * 两阶段媒体解析：结构遍历（含嵌套抓取）完成后，把收集到的全部任务一次性交给
-   * resolveMedia，由注入方决定下载与识别的并发、上限与降级（取不到、识别失败的由它降级，不拒绝）。返回 token→解析结果：
-   * 落了盘的渲染成带引用的附件占位，没落盘的写描述或占位符。没有对应结果的媒体只写占位符。
+   * resolveMedia，由注入方决定下载与识别的并发、上限与降级（取不到、识别失败的由它降级，不拒绝）。结果与任务逐个对应：
+   * 落了盘的渲染成带引用的附件占位，没落盘的写描述或占位符。
    *
    * 之所以不做「遍历中内联识别」：节点串行渲染会把「取媒体源」排到前面所有识别
    * 之后——QQ 媒体 URL 的 rkey 短时效，排到即已过期（实测 61 图连环 400 的风暴）。
    * 遍历与识别解耦后，注入方能在展开瞬间趁 URL 新鲜先落盘。
    */
-  resolveMedia: (tasks: ForwardMediaTask[]) => Promise<Map<string, ResolvedForwardMedia>>;
+  resolveMedia: (tasks: ForwardMediaTask[]) => Promise<ResolvedForwardMedia[]>;
   /** 嵌套展开深度上限（顶层为 1） */
   maxDepth: number;
   /** 单层节点数上限 */
   maxNodesPerLevel: number;
 }
 
-/**
- * 剥除 NUL：媒体 token 用 NUL 做哨兵，所有进入行文本的外部字符串（CQ 串、text 段、
- * at/face/share/未知段、昵称、发送者 id、forward 段 id、系统行里的转发 id）都必须过这道——
- * 剥掉后消息内容无法伪造/搬运 token（NUL 经 JSON \u0000 转义可达，非理论面）。
- */
-function stripNul(s: string): string {
-  return s.replaceAll('\u0000', '');
+/** 这一段要存下、识别的媒体或文件；没有网址也没有文件号的不算，写占位 */
+function mediaTask({ type, data }: OneBotMessageSegment): ForwardMediaTask | undefined {
+  const src = segmentSource(data.url);
+  switch (type) {
+    case 'image':
+    case 'file': {
+      const fileId = idOf(type === 'image' ? data.file : data.file_id);
+      const name = type === 'file' ? idOf(data.file || data.file_name) : undefined;
+      return src || fileId ? { kind: type, src, fileId, name } : undefined;
+    }
+    case 'voice':
+    case 'audio':
+    case 'record':
+      return src ? { kind: 'audio', src } : undefined;
+    case 'video':
+      return src ? { kind: 'video', src } : undefined;
+  }
 }
 
-/** 有来源或文件号的附件登记任务并返回 token，其余直接返回占位符。 */
-type MediaCollector = (kind: ForwardMediaTask['kind'], src: string, fileId?: string, name?: string) => string;
-
-/**
- * 渲染一个节点的消息段为纯文本。用户写的字（文字段、分享标题）与入站正文一样转义（相邻的文字段连成串再转义），手打的标记
- * 不算标记。收集器用 token 标出附件位置，渲染时不等待下载或识别。
- */
-function renderNodeContent(segments: OneBotMessageSegment[], collect: MediaCollector): string {
-  const parts: RenderedPart[] = [];
-  for (const seg of segments) {
-    const data = seg.data ?? {};
-    switch (seg.type) {
-      case 'text':
-        parts.push({ user: stripNul(String(data.text ?? '')) });
-        break;
-      case 'at':
-      case 'mention':
-      case 'mention_all':
-      case 'flash_file': {
-        // 先剥再转义：转义之后才剥的话，隔着 NUL 的标记剥完就拼起来了
-        const clean = Object.entries(data).map(([key, value]) => [
-          key,
-          typeof value === 'string' ? stripNul(value) : value,
-        ]);
-        parts.push(segmentsToText([{ type: seg.type, data: Object.fromEntries(clean) }]));
-        break;
-      }
-      case 'face':
-        parts.push(`[表情:${stripNul(String(data.id ?? ''))}]`);
-        break;
-      case 'image':
-        parts.push(collect('image', segmentSource(data.url), idOf(data.file)));
-        break;
-      case 'reply':
-        break;
-      case 'forward':
-        // 带 id 的嵌套转发由 walk 按这一段在本节点之后展开（取法同 collectForwardSegments）
-        parts.push(data.id != null && String(data.id) ? '[展开见下]' : '[合并转发]');
-        break;
-      case 'file':
-        parts.push(collect('file', segmentSource(data.url), idOf(data.file_id), idOf(data.file || data.file_name)));
-        break;
-      case 'voice':
-      case 'audio':
-      case 'record':
-        parts.push(collect('audio', segmentSource(data.url)));
-        break;
-      case 'video':
-        parts.push(collect('video', segmentSource(data.url)));
-        break;
-      case 'share':
-        parts.push(`[分享:${escapeMarkup(labelName(stripNul(String(data.title ?? ''))))}]`);
-        break;
-      case 'json':
-        parts.push('[JSON卡片]');
-        break;
-      case 'xml':
-        parts.push('[XML卡片]');
-        break;
-      default:
-        if (seg.type) parts.push(`[${stripNul(seg.type)}]`);
-    }
-  }
-  return joinRendered(parts);
+/** 一段媒体的解析结果写成的字。描述是识别模型写的字（图上写着什么就可能写出什么），与用户写的字同样转义 */
+function mediaText(kind: ForwardMediaTask['kind'], { desc, ref }: ResolvedForwardMedia): string {
+  const trimmed = desc?.trim();
+  const text = trimmed && escapeMarkup(trimmed);
+  if (ref) return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[kind], desc: text, ref });
+  return text ? `[${ATTACHMENT_LABELS[kind]}: ${text}]` : `[${ATTACHMENT_LABELS[kind]}]`;
 }
 
 interface NodeMeta {
@@ -187,7 +135,11 @@ interface NodeMeta {
   segments: OneBotMessageSegment[];
 }
 
-function nodeParts(item: unknown) {
+function nodeParts(item: unknown): {
+  node: Record<string, unknown>;
+  data: Record<string, unknown>;
+  segments: OneBotMessageSegment[];
+} {
   const node = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
   const data = (node.type === 'node' && node.data && typeof node.data === 'object' ? node.data : node) as Record<
     string,
@@ -196,9 +148,9 @@ function nodeParts(item: unknown) {
   const content = data.content ?? node.content ?? data.message ?? node.message;
   const segments =
     typeof content === 'string'
-      ? parseCqMessageToSegments(stripNul(content))
+      ? parseCqMessageToSegments(content)
       : Array.isArray(content)
-        ? content.filter((seg): seg is OneBotMessageSegment => !!seg && typeof seg === 'object')
+        ? content.filter(seg => seg && typeof seg === 'object').map(seg => ({ ...seg, data: seg.data ?? {} }))
         : [];
 
   return { node, data, segments };
@@ -210,9 +162,8 @@ function extractNodeMeta(item: unknown): NodeMeta {
     | Record<string, unknown>
     | undefined;
 
-  const id = forwardSenderId(data.user_id, data.uin, sender?.user_id);
-  const userId = id && stripNul(id);
-  const nickname = stripNul(String(data.nickname ?? sender?.nickname ?? data.name ?? userId ?? '匿名'));
+  const userId = forwardSenderId(data.user_id, data.uin, sender?.user_id);
+  const nickname = String(data.nickname ?? sender?.nickname ?? data.name ?? userId ?? '匿名');
   return { nickname, userId, segments };
 }
 
@@ -220,7 +171,7 @@ function extractNodeMeta(item: unknown): NodeMeta {
 export function collectInlineIds(nodes: unknown[], ids: Set<string>): void {
   for (const node of nodes) {
     for (const child of collectForwardSegments(nodeParts(node).segments)) {
-      ids.add(stripNul(child.id));
+      ids.add(child.id);
       for (const nested of child.inlineNodes ?? []) nodes.push(nested);
     }
   }
@@ -246,13 +197,7 @@ export async function expandForward(
   let truncatedNodes = false;
   let topCount = 0;
 
-  const tasks: ForwardMediaTask[] = [];
-  const collect: MediaCollector = (kind, src, fileId, name) => {
-    if (!src && !fileId) return `[${ATTACHMENT_LABELS[kind]}]`;
-    const token = `\u0000M${tasks.length}\u0000`;
-    tasks.push({ token, kind, src, fileId, name });
-    return token;
-  };
+  const tasks = new Map<OneBotMessageSegment, ForwardMediaTask>();
 
   async function walk(id: string, nodesInput: unknown[] | null, depth: number): Promise<void> {
     if (depth > opts.maxDepth) {
@@ -262,7 +207,7 @@ export async function expandForward(
         depth,
         index: 0,
         sender: '系统',
-        text: `[嵌套合并转发 id=${stripNul(id)} 已超过深度上限，未展开]`,
+        body: `[嵌套合并转发 id=${id} 已超过深度上限，未展开]`,
       });
       return;
     }
@@ -272,12 +217,12 @@ export async function expandForward(
     if (!nodes?.length) {
       const data = await opts.fetchForward(id);
       if (!data) {
-        lines.push({ depth, index: 0, sender: '系统', text: `[嵌套合并转发 id=${stripNul(id)} 拉取失败]` });
+        lines.push({ depth, index: 0, sender: '系统', body: `[嵌套合并转发 id=${id} 拉取失败]` });
         return;
       }
       nodes = getForwardNodes(data);
       if (!nodes?.length) {
-        lines.push({ depth, index: 0, sender: '系统', text: `[嵌套合并转发 id=${stripNul(id)} 内容为空]` });
+        lines.push({ depth, index: 0, sender: '系统', body: `[嵌套合并转发 id=${id} 内容为空]` });
         return;
       }
     }
@@ -291,23 +236,18 @@ export async function expandForward(
       const sender = escapeMarkup(forwardSender(meta.nickname, meta.userId));
       participants.set(meta.userId ?? sender, sender);
 
-      const rendered = renderNodeContent(meta.segments, collect);
-      lines.push({
-        depth,
-        index: i + 1,
-        sender,
-        text: rendered,
-      });
+      lines.push({ depth, index: i + 1, sender, body: meta.segments });
+      for (const seg of meta.segments) {
+        const task = mediaTask(seg);
+        if (task) tasks.set(seg, task);
+      }
 
       // 嵌套转发只认本节点内容里的 forward 段（节点自带的 inline content 优先于网络抓取），节点文字不扫
       for (const child of collectForwardSegments(meta.segments)) {
-        const childId = stripNul(child.id);
-        if (visited.has(childId)) {
-          // 防环
-          continue;
-        }
-        nested.add(childId);
-        await walk(childId, child.inlineNodes ?? null, depth + 1);
+        // 防环
+        if (visited.has(child.id)) continue;
+        nested.add(child.id);
+        await walk(child.id, child.inlineNodes ?? null, depth + 1);
       }
     }
     if (slice.length < nodes.length) {
@@ -318,26 +258,22 @@ export async function expandForward(
 
   await walk(topId, topNodes, 1);
 
-  const resolved = tasks.length ? await opts.resolveMedia(tasks) : undefined;
+  const resolved = tasks.size ? await opts.resolveMedia([...tasks.values()]) : [];
+  const written = new Map(Array.from(tasks, ([seg, { kind }], i) => [seg, mediaText(kind, resolved[i])]));
   const listed = [...participants.values()].slice(0, 8);
   const unlisted = participants.size - listed.length;
 
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL 是刻意选的 token 哨兵；输入文本已在渲染时剥 NUL，仅我方 token 含之
-  const tokenRe = /\u0000M(\d+)\u0000/g;
   const ends: number[] = [];
   let offset = 0;
   const fullLines = lines.map(ln => {
     if (ln.depth === 1 && offset) ends.push(offset - 1);
-    const rendered = ln.text.replace(tokenRe, (tok, index: string) => {
-      const task = tasks[Number(index)];
-      // 描述是识别模型写的字（图上写着什么就可能写出什么），与用户写的字同样转义
-      const { desc, ref } = resolved?.get(tok) ?? {};
-      const trimmed = desc?.trim();
-      const text = trimmed && escapeMarkup(trimmed);
-      if (ref) return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
-      const label = ATTACHMENT_LABELS[task.kind];
-      return text ? `[${label}: ${text}]` : `[${label}]`;
-    });
+    const rendered =
+      typeof ln.body === 'string'
+        ? ln.body
+        : segmentsToText(ln.body, undefined, undefined, seg =>
+            // 带 id 的嵌套转发由 walk 在本节点之后展开
+            seg.type === 'forward' && idOf(seg.data.id) ? '[展开见下]' : written.get(seg),
+          );
     const line = `${'  '.repeat(ln.depth - 1)}${ln.index}. ${ln.sender}: ${rendered.trim() || '[空消息]'}`;
     offset += line.length + 1;
     return line;

@@ -1332,6 +1332,7 @@
 
 - @aalis/plugin-adapter-onebot 核对私聊引用时也检查自己发出的消息的收件人，引用保留从 `sender.user_id` 取得的发送者。语音转码前检查原件大小，宿主文件地址保留文件名中的特殊字符。
 - @aalis/plugin-adapter-onebot（破坏性）、@aalis/plugin-tool-onebot：收到的合并转发按会话各展开一次、各记一条（记忆元数据 namespace `onebot:forward`，key 改成会话 id 加转发 id；升级之前收到的，`onebot_get_forward_msg` 取不到），图片、附件与描述是这个会话自己的；同一会话再收到时重新展开、摘要用上次的，先前存的文件清掉了也不影响，原先不分会话、共用第一处的附件引用。没有识别服务也存附件、写引用。停用时不等尚未完成的媒体识别。关掉自动展开时仍登记随消息收到的内层转发。`onebot_get_forward_msg` 取没展开过的，改由适配器取回，写法与收到时展开的一样（嵌套的转发展开、媒体存成附件并识别），再取时不再向实现端取；适配器给它两个非标准扩展 `forwardReceipts` 与 `readForward`，`callActionAs` 与平台调用的 `get_forward_msg` 改成原样转给实现端。@aalis/plugin-tool-onebot 去掉可选依赖 `media`。
+- @aalis/plugin-adapter-onebot：合并转发里各条的消息段与普通消息同一写法：分享写成「[分享: 标题]」，认不出的写「[未知段:类型]」，戳一戳写「[戳一戳]」。
 - @aalis/api-media（破坏性）的 `MediaCapability` 只含 `vision` 和 `audio`。适配器与媒体服务通过 `inlineBase64` 读取带 MIME 参数的内联附件。@aalis/plugin-media 清理会话描述时一并清掉快照里已在内存过期的条目，重新启用时读盘失败会如实报告。视频抽帧和提取所需音轨后释放临时源文件。动图到达时抽帧失败就尝试识别整图，更新图片描述时，回执累计各旧版本改写的消息数，同一条消息中的两个不同旧描述算两处。
 
 - @aalis/plugin-webui-client 在管理连接首次建立后刷新已取的数据。抽屉打开时按 Esc 先关抽屉，没有对应侧栏时展开快捷键不起作用。从运行状况和插件配置进入会话时，界面先打开目标标签。

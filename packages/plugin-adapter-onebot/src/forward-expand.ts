@@ -335,7 +335,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     store: StoreAttachment,
     sessionId: string,
     stop: AbortSignal,
-  ): (tasks: ForwardMediaTask[]) => Promise<Map<string, ResolvedForwardMedia>> {
+  ): (tasks: ForwardMediaTask[]) => Promise<ResolvedForwardMedia[]> {
     const mediaSvc = media.present ? media.use : undefined;
     // 全身 try：任何单点异常（含服务解析）都只降级本项为原始 src，绝不让整批 Promise.all 崩掉
     const download = createConcurrencyLimited(async (task: ForwardMediaTask): Promise<string | null> => {
@@ -394,23 +394,20 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       forwardCfg.imageRecognitionConcurrency,
     );
 
-    return async (tasks: ForwardMediaTask[]): Promise<Map<string, ResolvedForwardMedia>> => {
-      const results = new Map<string, ResolvedForwardMedia>();
+    return tasks => {
       const cap = forwardCfg.recognitionMaxItems;
       let count = 0;
-      const active = cap > 0 ? tasks.filter(task => task.kind === 'file' || ++count <= cap) : tasks;
-      if (active.length < tasks.length) {
+      const results = tasks.map(async (task): Promise<ResolvedForwardMedia> => {
+        if (task.kind !== 'file' && ++count > cap && cap > 0) return {};
+        const ref = (await download(task)) ?? undefined;
+        const src = ref ?? task.src;
+        const desc = src && task.kind !== 'file' ? await recognize({ kind: task.kind, src }) : undefined;
+        return { desc, ref };
+      });
+      if (cap > 0 && count > cap) {
         logger.info(`合并转发媒体识别超出上限（${count} 项 > ${cap}），后 ${count - cap} 项按占位符保留`);
       }
-      await Promise.all(
-        active.map(async task => {
-          const ref = (await download(task)) ?? undefined;
-          const src = ref ?? task.src;
-          const desc = src && task.kind !== 'file' ? await recognize({ kind: task.kind, src }) : undefined;
-          results.set(task.token, { desc, ref });
-        }),
-      );
-      return results;
+      return Promise.all(results);
     };
   }
 

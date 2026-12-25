@@ -231,7 +231,7 @@ export function nameOf(...candidates: unknown[]): string | undefined {
  * @param segments 消息段数组
  * @param selfId 机器人自身 ID，用于标记 <at self>
  * @param nicknameMap 可选的 userId→昵称 映射，用于丰富 <at> 标签
- * @param media 图片、语音、视频与文件段写什么：给了就写给的（如落盘后带存储地址的引用），没给写占位
+ * @param media 图片、语音、视频、文件与合并转发段写什么：给了就写给的（如落盘后带存储地址的引用），没给写占位
  */
 export function segmentsToText(
   segments: OneBotMessageSegment[],
@@ -261,7 +261,7 @@ export function segmentsToText(
           return ''; // 回复引用是元数据，不作为内联内容
         case 'forward': {
           const id = idOf(seg.data.id);
-          return id ? forwardPlaceholder(id) : '[合并转发消息]';
+          return media?.(seg) ?? (id ? forwardPlaceholder(id) : '[合并转发消息]');
         }
         case 'image':
         case 'record':

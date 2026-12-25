@@ -1272,7 +1272,7 @@ function runAdapter(caps: Caps): void {
       };
       let content = segmentsToText(segments, event.mentionSelfId, undefined, describe);
 
-      // 2. 嵌套合并转发：展开为信封 + 摘要（缓存有效时复用原文与摘要），换回占位的位置
+      // 2. 嵌套合并转发：展开为信封 + 摘要，换回占位的位置
       try {
         content = withForwards(content, await expandForwards(on, segments, sessionId, store, messageId));
       } catch (err) {
