@@ -43,6 +43,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { fieldsPlugin } from '../fixtures/session-settings.js';
+import { lastSaid } from '../fixtures/turn-input.js';
 import {
   aria,
   attentionRows,
@@ -147,7 +148,7 @@ function script(replies: Record<string, string>) {
   return (request: ChatModelRequest): ChatResponse => {
     if (!request.tools) return { content: '测试会话' };
     const { messages } = request;
-    const last = messages.at(-1);
+    const last = lastSaid(messages);
     const text = typeof last?.content === 'string' ? last.content : '';
     if (last?.role === 'tool') {
       if (text.includes('"taskId"')) return { content: MOVED };

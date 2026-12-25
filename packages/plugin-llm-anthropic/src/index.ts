@@ -277,8 +277,8 @@ function renameToolIds(messages: Message[]): Message[] {
  * - 开头那几条 system（人设、知识）。agent 拼的都带 metadata.injector，历史里的不带：历史开头的平台通知不算在内
  * - 她最近一轮的第一条之前。一轮的第一次请求里它在上一轮的输入那里，上一轮写在自己历史末尾的缓存在它往回几块：上一轮调了很多次
  *   工具，或之后别人又说了很多句时，从历史末尾往回看不到那里。没写明回合的（不是 agent 拼的请求）没有这一处，同第一处
- * - 历史末尾：开头之后第一条带 metadata.injector 的之前。每轮的材料都变，从它起下一轮都对不上；工具循环里这一处不动。没有材料的
- *   没有这一处，同第一处
+ * - 下一轮照样有的那一段的末尾：开头之后第一条只在这一轮有的之前，即带 metadata.injector 的（每轮的材料、指令块）与带图的（之后
+ *   在历史里只留文字）。从它起下一轮都对不上；工具循环里这一处不动。两样都没有的没有这一处，同第一处
  * - 最后一条：随对话往后挪，工具循环里下一次请求读得到上一次的全部
  */
 function cacheEnds(messages: readonly Message[]): number[] {
@@ -288,8 +288,8 @@ function cacheEnds(messages: readonly Message[]): number[] {
   while (messages[head]?.role === 'system' && injected(messages[head]) === injected(messages[0])) head++;
   const latest = turnId(messages.findLast(m => m.role === 'assistant'));
   const asked = latest === undefined ? head : messages.findIndex(m => m.role === 'assistant' && turnId(m) === latest);
-  const material = messages.findIndex((m, i) => i >= head && injected(m));
-  return [head, asked, Math.max(head, material), messages.length];
+  const passing = messages.findIndex((m, i) => i >= head && (injected(m) || !!m.images?.length));
+  return [head, asked, Math.max(head, passing), messages.length];
 }
 
 // ===== 模型能力 =====

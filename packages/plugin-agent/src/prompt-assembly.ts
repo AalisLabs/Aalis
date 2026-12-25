@@ -8,7 +8,7 @@
 // 同一全局键的贡献默认不再 build。返回 null 的贡献在下次组装时再试，超时的贡献等到下一回合。
 // 回合中途才交料的贡献（如 load_skill
 // 激活新技能）在下一次调用前增量物化，落在一次组装就会放的位置（placeOf）。
-// 有输入插进来时，turn-hint 锚位的按插进来的几条另组装一份，随它们追加；先前的不动。
+// 有输入插进来时，turn-hint 锚位的按插进来的几条另组装一份，排在它们之后；先前的不动。
 // ============================================================
 
 import type { PromptAnchor, PromptContribution, PromptContributionView } from '@aalis/api-agent';
@@ -33,8 +33,8 @@ export interface PromptAssemblyCaps {
 export const VOLATILE_INJECTOR = 'persona-volatile';
 /** 「对谁说的」那一块的 injector 标识 */
 export const AIM_INJECTOR = 'aim-guidance';
-/** agent 自己写在这一轮输入之前的各块（指令块另按 isDirectiveBlock 认） */
-const TURN_INJECTORS: readonly unknown[] = [VOLATILE_INJECTOR, 'system-other', AIM_INJECTOR];
+/** 格式重试的反馈的 injector 标识：裁剪不动它 */
+export const FEEDBACK_INJECTOR = 'reply-feedback';
 
 interface BuildOptions {
   /** 单个 build 的等待上限（毫秒），缺省或 0 不设限。 */
@@ -87,31 +87,33 @@ async function buildWithTimeout(
   }
 }
 
+/** 发出的列表里不是贡献块的两段：发出的历史，与这一轮开头 agent 自己写的（输入或指令块，与说明它们的各块）。快照没有后一段 */
+interface Sections {
+  readonly history: ReadonlySet<Message>;
+  readonly opening: ReadonlySet<Message>;
+}
+
 /** 各锚位在 messages 中的插入位置；返回 -1 = 本轮弃置该槽 */
-function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], history: ReadonlySet<Message>): number {
-  /** 这一轮自己的：输入、指令块与 agent 写在它们之前的各块。历史里的 user 不是这一轮的输入，块不插进历史 */
-  const ofTurn = (m: Message) =>
-    !history.has(m) && (m.role !== 'system' || isDirectiveBlock(m) || TURN_INJECTORS.includes(m.metadata?.injector));
+function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], { history, opening }: Sections): number {
   switch (anchor) {
     case 'identity':
       return messages.findIndex(m => m.role === 'system') + 1;
     case 'knowledge':
     case 'context': {
-      // 头部 system 区末尾：历史与这一轮的各块之前。两个锚位落在同一处，knowledge 排在 context 之前由 placeOf 保证：
+      // 头部 system 区末尾：历史与这一轮的之前。两个锚位落在同一处，knowledge 排在 context 之前由 placeOf 保证：
       // 这一锚位还没有块时排在已落位的后面锚位的块之前。
-      const idx = messages.findIndex(m => history.has(m) || ofTurn(m));
+      const idx = messages.findIndex(m => history.has(m) || opening.has(m));
       return idx === -1 ? messages.length : idx;
     }
     case 'turn-context': {
-      // 历史之后、这一轮的各块之前；回合外的快照没有这一轮的，落尾
-      const idx = messages.findIndex(ofTurn);
-      return idx === -1 ? messages.length : idx;
+      // 这一轮的输入之后、说明它们的各块之前；回合外的快照没有输入，落尾
+      const idx = messages.findLastIndex(m => opening.has(m) && (m.role !== 'system' || isDirectiveBlock(m)));
+      return idx === -1 ? messages.length : idx + 1;
     }
     case 'turn-hint': {
-      // 紧贴输入：没有当前 user 的指令轮贴指令
-      const directive = messages.findIndex(isDirectiveBlock);
-      if (directive >= 0) return directive;
-      return messages.findLastIndex(m => m.role === 'user' && !history.has(m));
+      // 说明输入的各块之后；回合外的快照没有输入，弃置
+      const idx = messages.findLastIndex(m => opening.has(m));
+      return idx === -1 ? -1 : idx + 1;
     }
   }
 }
@@ -121,30 +123,34 @@ type Rank = { readonly anchor: number; readonly order: number; readonly spec: Pr
 
 /**
  * 一份贡献（排位 rank）的落点，与 messages 里已落位的块对齐：同一锚位已有块时排在第一个排位比它大的之前，没有更大的就在这一锚位最后一块
- * 之后；这一锚位还没有块时取 anchorInsertAt，已落位的后面几个锚位的块在那之前时排在它们之前。一次组装里各块依次放下，
+ * 之后；这一锚位还没有块时取 anchorInsertAt，再收在已落位的前面几个锚位的块之后、后面几个锚位的块之前。一次组装里各块依次放下，
  * 与整槽一起放的结果相同；回合中途补进来的块落在下一轮重新组装时它会在的位置，头部的缓存只在补进来的那一次断。
- * 返回 -1 = 本轮弃置
+ * 只与这一轮开头的对齐：途中插进来的输入另有一份 turn-hint，在她的工具调用之后。返回 -1 = 本轮弃置
  */
 function placeOf(
   rank: Rank,
   messages: readonly Message[],
   ranks: ReadonlyMap<string, Rank>,
-  history: ReadonlySet<Message>,
+  sections: Sections,
 ): number {
   let afterSame = -1;
-  let laterAnchor = -1;
+  let afterEarlier = 0;
+  let beforeLater = messages.length;
+  const opened = messages.findLastIndex(m => sections.opening.has(m));
   for (let i = 0; i < messages.length; i++) {
+    if (i > opened && messages[i].role !== 'system') break;
     const injector = messages[i].role === 'system' ? messages[i].metadata?.injector : undefined;
     const placed = typeof injector === 'string' ? ranks.get(injector) : undefined;
     if (placed === undefined) continue;
     if (placed.anchor === rank.anchor) {
       if (placed.order > rank.order) return i;
       afterSame = i + 1;
-    } else if (placed.anchor > rank.anchor && laterAnchor < 0) laterAnchor = i;
+    } else if (placed.anchor < rank.anchor) afterEarlier = i + 1;
+    else beforeLater = Math.min(beforeLater, i);
   }
   if (afterSame >= 0) return afterSame;
-  const at = anchorInsertAt(ANCHOR_ORDER[rank.anchor]!, messages, history);
-  return laterAnchor >= 0 && laterAnchor < at ? laterAnchor : at;
+  const at = anchorInsertAt(ANCHOR_ORDER[rank.anchor]!, messages, sections);
+  return at < 0 ? at : Math.min(Math.max(at, afterEarlier), beforeLater);
 }
 
 /**
@@ -161,8 +167,10 @@ export async function assemblePromptContributions(
     messages: Message[];
     /** 这一轮给模型的工具（视图的 tools） */
     tools: readonly ToolDefinition[];
-    /** 发出的历史那一段：稳定贡献放在它之前（历史可能以系统记录开头），每轮材料不以其中的 user 作落点。 */
-    history: ReadonlySet<Message>;
+    /** 发出的历史那一段：稳定贡献放在它之前（历史可能以系统记录开头） */
+    history: Sections['history'];
+    /** 这一轮开头 agent 自己写的那一段：每轮材料放在其中的输入之后。途中插进来的单独组装时是随它们写下的各条，回合外的估算是空的 */
+    opening: Sections['opening'];
     sessionId?: string;
     platform?: string;
     dryRun?: boolean;
@@ -230,7 +238,7 @@ export async function assemblePromptContributions(
   for (const { key, blocks, spec } of built) {
     const rank = ranks.get(key);
     if (rank?.spec !== spec) continue;
-    const insertAt = placeOf(rank, messages, ranks, data.history);
+    const insertAt = placeOf(rank, messages, ranks, data);
     if (insertAt < 0) {
       caps.logger.use.debug(`agent:prompt 锚位「${spec.anchor}」本轮无落点，弃置贡献「${key}」`);
       continue;

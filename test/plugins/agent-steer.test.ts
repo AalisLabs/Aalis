@@ -53,7 +53,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 通道层：默认的进来方式下新消息从不打断在跑的一轮（另两种进来方式在文件末尾）。每个会话同一时刻最多一轮；真人消息插进由真人消息开、还收输入的一轮（每次调用模型之前，
 // 贡献组装与 agent:llm:before 之后、调用之前），插不进的排队；一轮结束后队首是真人消息时，队里的真人消息一起开下一轮，
-// 前面说明是上一轮进行期间到的；带来源的注入各自成一轮；一轮的工具调用按此刻已进了这一轮的各条输入拼这一轮的人，几个人的话同在时
+// 后面说明是上一轮进行期间到的；带来源的注入各自成一轮；一轮的工具调用按此刻已进了这一轮的各条输入拼这一轮的人，几个人的话同在时
 // 是这几个人的名单。逐条处理是一轮的第一步（见「逐条处理是这一轮的第一步」那一组）。
 // 输入在进入一轮时归档。能停下一轮的只有停止与设成打断时新来的话（都只停在跑的一轮）、
 // 连同排队项的停止（禁言、停机、会话删除、清消息历史），放掉的输入在那一轮收尾时归档（会话删除与清消息历史不归档，也不等
@@ -66,8 +66,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const PROBE = 'zz_steer_probe';
-const QUEUED_NOTE = '下面几条是你上一轮进行期间到的';
-const JOINED_NOTE = '下面几条是你这一轮进行期间到的。';
+const QUEUED_NOTE = '上面最后几条是你上一轮进行期间到的';
+const JOINED_NOTE = '上面最后几条是你这一轮进行期间到的。';
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 /** 没有停下的人时停下标记的那一句 */
 const STOPPED_NOTE = '就被停下了';
@@ -364,7 +364,7 @@ describe.each([
   ['WebUI 会话', WEBUI, false],
   ['onebot 群会话', GROUP, true],
 ] as const)('会话一视同仁：%s', (_kind, where, sessions) => {
-  it('不打断：唯一一次模型调用期间先后到的 B、C 排着，这一轮照常回；之后合成一轮、各一条，前面说明是上一轮进行期间到的', async () => {
+  it('不打断：唯一一次模型调用期间先后到的 B、C 排着，这一轮照常回；之后合成一轮、各一条，后面说明是上一轮进行期间到的', async () => {
     const s = await boot({ sessions });
     const held = s.model.hold(1);
     const a = s.say(where, '<甲>');
@@ -383,8 +383,8 @@ describe.each([
     const second = s.model.requests[1].messages;
     const note = second.findIndex(m => m.role === 'system' && text(m).includes(QUEUED_NOTE));
     expect(note, '由排着的真人消息开的一轮写明它们是上一轮进行期间到的').toBeGreaterThan(0);
-    const inputs = second.slice(note + 1).filter(m => m.metadata?.injector !== 'aim-guidance');
-    expect(inputs.map(shape)).toEqual(['<乙>', '<丙>']);
+    expect(second.slice(0, note).slice(-2).map(shape)).toEqual(['<乙>', '<丙>']);
+    expect(second.slice(note + 1).filter(m => m.role !== 'system')).toEqual([]);
     expect((await s.history(where.sessionId)).map(shape)).toEqual(['<甲>', '回1', '<乙>', '<丙>', '回2']);
   });
 
@@ -578,7 +578,7 @@ describe('插入与排队', () => {
     expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(['<甲>', '回1', '<乙>', '回2', '<通知>', '回3']);
   });
 
-  it('排着的几个人的话一起开下一轮：按到达先后，前面写明是上一轮进行期间到的', async () => {
+  it('排着的几个人的话一起开下一轮：按到达先后，后面写明是上一轮进行期间到的', async () => {
     const s = await boot();
     const held = s.model.hold(1);
     const where = { sessionId: 'zz-steer-room', platform: 'test' };
@@ -600,7 +600,8 @@ describe('插入与排队', () => {
     const second = s.model.requests[1].messages;
     const note = second.findIndex(m => m.role === 'system' && text(m).includes(QUEUED_NOTE));
     expect(note).toBeGreaterThan(0);
-    expect(second.slice(note + 1).map(shape)).toEqual(['<甲一>', '<乙一>', '<甲二>']);
+    expect(second.slice(0, note).slice(-3).map(shape)).toEqual(['<甲一>', '<乙一>', '<甲二>']);
+    expect(note).toBe(second.length - 1);
   });
 
   it('这一轮的工具调用按谁算：乙的话叠进来之前的调用按甲，之后的是甲、乙两人的名单；叠进来不另开一轮', async () => {
@@ -1054,11 +1055,11 @@ describe('插入与排队', () => {
     await settle();
     tool.release();
     await Promise.all([a, b]);
-    expect(s.model.requests[1].messages.slice(-1).map(shape)).toEqual(['<乙>']);
+    expect(s.model.requests[1].messages.slice(-2).map(shape)).toEqual(['<乙>', JOINED_NOTE]);
     expect(aimsIn(s.model.requests[1].messages)).toEqual([]);
   });
 
-  it('多方房间里插进来的：对谁说的不改旧的那块，在说明与插进来的之间另加一块，下一次请求以上一次请求为前缀', async () => {
+  it('多方房间里插进来的：对谁说的不改旧的那块，在说明之后另加一块，下一次请求以上一次请求为前缀', async () => {
     const s = await boot({
       sessions: true,
       decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
@@ -1076,10 +1077,10 @@ describe('插入与排队', () => {
     expect(first.some(m => m.metadata?.injector === 'aim-guidance')).toBe(true);
     expect(second.slice(0, first.length)).toEqual(first);
     const aimOrShape = (m: Message) => (m.metadata?.injector === 'aim-guidance' ? 'aim' : shape(m));
-    expect(second.slice(first.length).map(aimOrShape)).toEqual(['call', 'result', JOINED_NOTE, 'aim', '<乙>']);
+    expect(second.slice(first.length).map(aimOrShape)).toEqual(['call', 'result', '<乙>', JOINED_NOTE, 'aim']);
   });
 
-  it('贴着输入的提示（turn-hint）按各自那几条输入给：插进来的在它们之前另有一份，只写插进来的；开轮的那份不动，下一次请求以上一次请求为前缀', async () => {
+  it('turn-hint 按各自那几条输入给：插进来的在它们之后另有一份，只写插进来的；开轮的那份不动，下一次请求以上一次请求为前缀', async () => {
     const s = await boot({
       sessions: true,
       decide: (_r, n) => (n <= 2 ? callTool(PROBE) : { content: `回${n}` }),
@@ -1127,18 +1128,18 @@ describe('插入与排队', () => {
     const requests = s.model.requests.map(request => request.messages);
     const hintsOrShape = (m: Message) => (m.metadata?.injector === 'aim-guidance' ? 'aim' : shape(m));
     expect(requests[0].slice(1).map(hintsOrShape)).toEqual([
+      '<甲>',
       'context <甲>',
       'aim',
       'hint <甲>',
-      '<甲>',
+      '<乙>',
       JOINED_NOTE,
       'aim',
       'hint <乙>',
-      '<乙>',
     ]);
     const added = [
-      ['call', 'result', JOINED_NOTE, 'aim', '<丙>', 'hint <丙>+<丁>', '<丁>'],
-      ['call', 'result', JOINED_NOTE, 'aim', 'hint <戊>', '<戊>'],
+      ['call', 'result', '<丙>', '<丁>', JOINED_NOTE, 'aim', 'hint <丙>+<丁>'],
+      ['call', 'result', '<戊>', JOINED_NOTE, 'aim', 'hint <戊>'],
     ];
     for (const [i, expected] of added.entries()) {
       const [before, after] = [requests[i], requests[i + 1]];

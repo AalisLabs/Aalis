@@ -192,9 +192,13 @@ function audit(turns: Body[][]) {
   return turns.map(requests => requests.map(send));
 }
 
-/** 这次请求里每轮的材料之前有几块：系统提示、知识与历史 */
+/** 只在这一轮有的：每轮的材料、指令块，与带图的那一条（正文后面跟着图） */
+const passing = (block: string, i: number, blocks: string[]) =>
+  block.includes(MATERIAL) || /\[跨会话委派 — |\[宿主通知\]\\n/.test(block) || !!blocks[i + 1]?.includes('"image"');
+
+/** 这次请求里下一轮照样有的有几块：系统提示、知识、历史与这一轮的输入 */
 const pastOf = ({ blocks }: { blocks: string[] }) => {
-  const at = blocks.findIndex(block => block.includes(MATERIAL));
+  const at = blocks.findIndex(passing);
   expect(at, '有每轮的材料').toBeGreaterThan(0);
   return at;
 };
@@ -277,9 +281,7 @@ describe('两轮之间读得到上一轮的整段历史，工具循环里读得�
     const reads: Array<[number, number]> = [];
     for (const [t, [first, ...rest]] of turns.entries()) {
       for (const [i, { read }] of rest.entries()) expect(read, '工具循环').toBe(turns[t][i].blocks.length);
-      const past = t > 0 ? pastOf(turns[t - 1][0]) : 0;
-      // 第一轮没有历史，它的材料与开头那几块分不开
-      if (past > HEAD) reads.push([first.read, past]);
+      if (t > 0) reads.push([first.read, pastOf(turns[t - 1][0])]);
     }
     expect(reads.length).toBeGreaterThan(1);
     expect(reads.map(([read]) => read)).toEqual(reads.map(([, past]) => past));
@@ -302,8 +304,6 @@ describe('两轮之间读得到上一轮的整段历史，工具循环里读得�
     let cuts = 0;
     for (let i = 1; i < requests.length; i++) {
       const past = pastOf(requests[i - 1]);
-      // 第一轮没有历史，它的材料与开头那几块分不开
-      if (past === HEAD) continue;
       const kept = requests[i - 1].blocks.slice(0, past).every((block, at) => block === requests[i].blocks[at]);
       if (!kept) cuts++;
       expect(requests[i].read, `第 ${i} 轮${kept ? '' : '，裁短了'}`).toBe(kept ? past : HEAD);

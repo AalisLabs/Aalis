@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PromptContributionView } from '../../packages/api-agent/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { App, definePlugin, logger } from '../../packages/core/src/index.js';
-import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import {
+  assemblePromptContributions as assembleRaw,
+  type PromptAssemblyCaps,
+} from '../../packages/plugin-agent/src/prompt-assembly.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
@@ -88,129 +91,82 @@ describe('assemblePromptContributions', () => {
       await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
       layouts.push(messages.map(m => String(m.content)));
     }
-    // persona → identity → knowledge → context → 历史 →（最后一条 user 前）
-    // turn-context → turn-hint（hint 贴 user 最近，靠 ANCHOR_ORDER 串行 splice 保证）
-    expect(layouts[0]).toEqual(['persona', 'IDN', 'KN', 'CX', 'u1', 'a1', 'TC', 'TH', 'u2']);
+    // persona → identity → knowledge → context → 历史 → 这一轮的输入 → turn-context → turn-hint
+    expect(layouts[0]).toEqual(['persona', 'IDN', 'KN', 'CX', 'u1', 'a1', 'u2', 'TC', 'TH']);
     expect(layouts[1]).toEqual(layouts[0]);
   });
 
-  it('turn-context 落在历史之后、这一轮的各块之前：指令块、附件说明、易变块、对谁说的与输入，都没有时落尾', async () => {
-    // proactive 轮：历史里有旧 user 消息、没有当前 user 消息。
-    // 若按「最后一条 user」定位，材料会 splice 进历史内部——既割裂转录，
-    // 又在 append-only 区制造新的缓存断点（实测抓到过的回归）。
-    {
+  it('turn-context 落在这一轮的输入之后、说明输入的各块之前，turn-hint 落在说明之后；回合外的估算没有输入，前者落尾', async () => {
+    const layout = async (messages: Message[]) => {
       const h = await boot();
+      await h.contribute('p-context', spec('cx', 'context', 'CX'));
       await h.contribute('p-tctx', spec('tc', 'turn-context', 'TC'));
-      const messages: Message[] = [
-        { role: 'system', content: 'persona' },
+      await h.contribute('p-turn', spec('th', 'turn-hint', 'TH'));
+      await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
+      return messages.map(m => String(m.content));
+    };
+    const persona: Message = { role: 'system', content: 'persona' };
+    const block = (injector: string): Message => ({ role: 'system', content: injector, metadata: { injector } });
+    // 没有真人的话时指令块就是这一轮的输入，历史里旧的 user 不作数
+    expect(
+      await layout([
+        persona,
         { role: 'user', content: 'hist-u1' },
         { role: 'assistant', content: 'hist-a1' },
         { role: 'user', content: 'hist-u2' },
-        { role: 'system', content: '[跨会话委派] 任务', metadata: { injector: 'cross-session-delegation' } },
-      ];
-      await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
-      expect(messages.map(m => String(m.content))).toEqual([
-        'persona',
-        'hist-u1',
-        'hist-a1',
-        'hist-u2', // 历史完整，材料没有插进转录中间
-        'TC',
-        '[跨会话委派] 任务',
-      ]);
+        block('cross-session-delegation'),
+      ]),
+    ).toEqual(['persona', 'CX', 'hist-u1', 'hist-a1', 'hist-u2', 'cross-session-delegation', 'TC', 'TH']);
+    // 附件说明、易变块、说明与对谁说的，有哪几样都一样；几条一起开的轮排在最后一条之后
+    for (const blocks of [
+      ['system-other', 'persona-volatile', 'aim-guidance'],
+      ['persona-volatile'],
+      ['system-other'],
+      ['aim-guidance'],
+    ]) {
+      expect(
+        await layout([
+          persona,
+          { role: 'assistant', content: 'a1' },
+          { role: 'user', content: 'u2' },
+          { role: 'user', content: 'u3' },
+          ...blocks.map(block),
+        ]),
+        blocks.join(),
+      ).toEqual(['persona', 'CX', 'a1', 'u2', 'u3', 'TC', ...blocks, 'TH']);
     }
-    // 普通轮：材料落在历史与当前轮的分界线上，这一轮的各块与 turn-hint 保持先行语邻接，不被整批材料隔断
-    {
-      const h = await boot();
-      await h.contribute('p-tctx', spec('tc', 'turn-context', 'TC'));
-      await h.contribute('p-turn', spec('th', 'turn-hint', 'TH'));
-      const messages: Message[] = [
-        { role: 'system', content: 'persona' },
-        { role: 'user', content: 'u1' },
-        { role: 'assistant', content: 'a1' },
-        { role: 'system', content: '附件的说明', metadata: { injector: 'system-other' } },
-        { role: 'system', content: '当前时间…', metadata: { injector: 'persona-volatile' } },
-        { role: 'system', content: '【对谁说的】', metadata: { injector: 'aim-guidance' } },
-        { role: 'user', content: 'u2' },
-      ];
-      await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
-      expect(messages.map(m => String(m.content))).toEqual([
-        'persona',
-        'u1',
-        'a1',
-        'TC',
-        '附件的说明',
-        '当前时间…',
-        '【对谁说的】',
-        'TH',
-        'u2',
-      ]);
-    }
-    // 易变块、说明与对谁说的，哪一样排在最前都一样
-    for (const injector of ['persona-volatile', 'system-other', 'aim-guidance']) {
-      const h = await boot();
-      await h.contribute('p-tctx', spec('tc', 'turn-context', 'TC'));
-      const messages: Message[] = [
-        { role: 'system', content: 'persona' },
-        { role: 'assistant', content: 'a1' },
-        { role: 'system', content: injector, metadata: { injector } },
-        { role: 'user', content: 'u2' },
-      ];
-      await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
-      expect(messages.map(m => String(m.content))).toEqual(['persona', 'a1', 'TC', injector, 'u2']);
-    }
-    // 全列表无 user（空历史特殊形状）：落尾，材料仍可用
-    {
-      const h = await boot();
-      await h.contribute('p-tctx', spec('tc', 'turn-context', 'TC'));
-      const messages: Message[] = [{ role: 'system', content: 'persona' }];
-      await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
-      expect(messages.map(m => String(m.content))).toEqual(['persona', 'TC']);
-    }
+    expect(await layout([persona])).toEqual(['persona', 'CX', 'TC']);
   });
 
-  it('前缀稳定性：turn-context 内容每轮变，历史结尾之前的序列逐字节不变（缓存命中的守卫）', async () => {
-    // 这条测试守的是新锚位存在的全部理由：per-turn 材料放历史后，相邻两轮
-    // 请求在「历史最后一条」之前的序列必须完全一致——provider 前缀缓存从
-    // 第 0 个 token 逐位比对，此性质破坏即退回 12.7% 命中率。
-    //
-    // 断言锚在**历史尾（'assistant a1'）**而非材料自身：首版锚在材料位置，
-    // 材料错标回 context（正是要防的回归）时截断点跟着前移，比较范围缩到
-    // 头部稳定块、断言恒真——实测证伪，据此重写。
-    const build = async (turnMaterial: string, extraHistory: Message[]): Promise<Message[]> => {
+  it('前缀稳定性：turn-context 内容每轮变，这一轮到输入为止的序列是下一轮的前缀', async () => {
+    const build = async (turnMaterial: string, history: Message[], input: string): Promise<string[]> => {
       const h = await boot();
       await h.contribute('p-knowledge', spec('kn', 'knowledge', 'KN-技能清单'));
       await h.contribute('p-context', spec('cx', 'context', 'CX-会话摘要'));
       await h.contribute('p-tctx', spec('tc', 'turn-context', turnMaterial));
       const messages: Message[] = [
         { role: 'system', content: 'persona' },
-        { role: 'user', content: 'u1' },
-        { role: 'assistant', content: 'a1' },
-        ...extraHistory,
-        { role: 'user', content: '当前消息' },
+        ...history,
+        { role: 'user', content: input },
       ];
       await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
-      return messages;
+      return messages.map(m => `${m.role} ${String(m.content)}`);
     };
+    const history: Message[] = [
+      { role: 'user', content: 'u1' },
+      { role: 'assistant', content: 'a1' },
+    ];
+    const a = await build('检索片段：关于出游的记忆', history, 'u2');
+    const b = await build(
+      '检索片段：关于记账的记忆',
+      [...history, { role: 'user', content: 'u2' }, { role: 'assistant', content: 'a2' }],
+      'u3',
+    );
 
-    // 第 N 轮与第 N+1 轮：历史 append 了一对消息，turn 材料完全不同
-    const turnA = await build('检索片段：关于出游的记忆', []);
-    const turnB = await build('检索片段：关于记账的记忆', [
-      { role: 'assistant', content: 'a2' },
-      { role: 'user', content: 'u3' },
-    ]);
-
-    const serialize = (ms: Message[]) => ms.map(m => `${m.role} ${String(m.content)}`);
-    const a = serialize(turnA);
-    const b = serialize(turnB);
-
-    // 判别力的来源：材料必须在历史尾之后（错标回 context 时这条直接翻红）
-    const histEndA = a.indexOf('assistant a1');
-    expect(a.indexOf('system 检索片段：关于出游的记忆')).toBeGreaterThan(histEndA);
-
-    // 截断点锚在历史尾：第 N 轮到历史尾为止的序列必须是第 N+1 轮的严格前缀
-    const cut = histEndA + 1;
-    expect(cut).toBeGreaterThan(1);
-    expect(b.slice(0, cut)).toEqual(a.slice(0, cut));
+    // 锚在输入而不是材料：材料错放到前面时比较的范围不会跟着缩
+    const upToInput = a.slice(0, a.indexOf('user u2') + 1);
+    expect(upToInput).toHaveLength(6);
+    expect(b.slice(0, upToInput.length)).toEqual(upToInput);
   });
 
   it('筛选贡献只读一次保留块的键，待刷新的块和同名的用户消息不占位', async () => {
@@ -269,9 +225,53 @@ describe('assemblePromptContributions', () => {
 
     const nextTurn = baseMessages();
     await assemblePromptContributions(h.caps, { messages: nextTurn, sessionId: 's' }, []);
-    const layout = ['persona', 'I1', 'I2', 'K1', 'K2', 'K3', 'K4', 'C', 'u1', 'a1', 'T1', 'T2', 'T3', 'u2'];
+    const layout = ['persona', 'I1', 'I2', 'K1', 'K2', 'K3', 'K4', 'C', 'u1', 'a1', 'u2', 'T1', 'T2', 'T3'];
     expect(nextTurn.map(m => String(m.content))).toEqual(layout);
     expect(midTurn.map(m => String(m.content))).toEqual(layout);
+  });
+
+  it('有工具调用、又有话插进来之后才补进来的每轮材料，仍落在这一轮开头那一段，不落到插进来的那一段里', async () => {
+    const h = await boot();
+    await h.contribute('p-h2', spec('x', 'turn-hint', 'H2'));
+    const [persona, u1, a1, u2] = baseMessages();
+    const aims: Message = { role: 'system', content: '对谁说的', metadata: { injector: 'aim-guidance' } };
+    const messages: Message[] = [
+      persona,
+      u1,
+      a1,
+      u2,
+      aims,
+      { role: 'assistant', content: '调用' },
+      { role: 'tool', content: '结果', toolCallId: 'c1' },
+      { role: 'user', content: 'u3' },
+      { role: 'system', content: 'H2（u3 的）', metadata: { injector: 'p-h2/x' } },
+    ];
+    for (const [name, anchor, out] of [
+      ['p-t', 'turn-context', 'T'],
+      ['p-h1', 'turn-hint', 'H1'],
+      ['p-h3', 'turn-hint', 'H3'],
+    ]) {
+      await h.contribute(name, spec('x', anchor, out));
+    }
+    await assembleRaw(
+      h.caps,
+      { messages, sessionId: 's', history: new Set([u1, a1]), opening: new Set([u2, aims]), tools: [] },
+      [],
+    );
+    expect(messages.map(m => String(m.content))).toEqual([
+      'persona',
+      'u1',
+      'a1',
+      'u2',
+      'T',
+      '对谁说的',
+      'H1',
+      'H3',
+      '调用',
+      '结果',
+      'u3',
+      'H2（u3 的）',
+    ]);
   });
 
   it('单个 build 抛错仅自身缺席，不记为超时', async () => {
@@ -305,7 +305,7 @@ describe('assemblePromptContributions', () => {
     expect(messages.some(m => String(m.metadata?.injector ?? '').endsWith('/n'))).toBe(false);
   });
 
-  it('dryRun 透传给 view；无 user 消息时 turn-hint 弃置', async () => {
+  it('dryRun 透传给 view；没有这一轮的输入时 turn-hint 弃置', async () => {
     const h = await boot();
     const seen: boolean[] = [];
     await h.contribute('p-a', {
@@ -439,11 +439,11 @@ describe('build 超时与取消', () => {
     await h.contribute('p-tctx', { id: 'tc', anchor: 'turn-context', build: other });
     await h.contribute('p-turn', spec('th', 'turn-hint', 'TH'));
     const messages: Message[] = [
-      { role: 'system', content: '说明', metadata: { injector: 'system-other' } },
       { role: 'user', content: 'u3' },
+      { role: 'system', content: '说明', metadata: { injector: 'system-other' } },
     ];
     await assemblePromptContributions(h.caps, { messages, sessionId: 's', only: 'turn-hint' }, []);
-    expect(messages.map(m => m.content)).toEqual(['说明', 'TH', 'u3']);
+    expect(messages.map(m => m.content)).toEqual(['u3', '说明', 'TH']);
     expect(other).not.toHaveBeenCalled();
   });
 

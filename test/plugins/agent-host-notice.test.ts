@@ -17,7 +17,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 宿主通知回合（plugin-agent 渲染面）：宿主撰写的事件通知不是任何人的发言。
 // 当轮以 system 通知呈现（正文 + 注入方包好的不可信段），不产出 user 消息；
 // 归档只留宿主正文，不可信段不进历史，之后的回合看不到它；
-// 每轮材料（turn-context、turn-hint）落在通知之前、全部历史之后。
+// 每轮材料（turn-context、turn-hint）落在通知之后。
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'onebot:10000:group:20001';
@@ -81,6 +81,7 @@ async function boot(opts: { probes?: boolean; replies?: string[] } = {}) {
     outbound,
     send: (msg: IncomingMessage) => host.agent.use.handleMessage(msg),
     history: () => host.memory.use.getHistory(SESSION, 50),
+    save: (message: Message) => host.memory.use.saveMessage(SESSION, message),
   };
 }
 
@@ -193,7 +194,7 @@ describe('plugin-agent：宿主通知回合', () => {
     expect(JSON.stringify(archived)).not.toContain(SENTINEL);
   });
 
-  it('turn-context 与 turn-hint 落在通知之前、全部历史之后', async () => {
+  it('通知就是这一轮的输入：排在全部历史之后，turn-context 与 turn-hint 依次落在它之后', async () => {
     const h = await boot({ probes: true });
     await h.send(humanMessage);
     await h.send(hostNotice());
@@ -208,10 +209,32 @@ describe('plugin-agent：宿主通知回合', () => {
       msgs.findIndex(m => m.role === 'assistant' && text(m) === '收到'),
     );
     expect(lastHistory).toBeGreaterThan(0);
-    expect(tc).toBeGreaterThan(lastHistory);
-    expect(th).toBeGreaterThan(tc);
-    expect(notice).toBe(th + 1);
-    expect(notice).toBe(msgs.length - 1);
+    expect([notice, tc, th]).toEqual([lastHistory + 1, lastHistory + 2, lastHistory + 3]);
+    expect(msgs).toHaveLength(th + 1);
+  });
+
+  it('只转述的通知：转述要求接在通知原来的位置上，仍排在这一轮的材料之前，只有这一份；历史里的工具调用与结果不带', async () => {
+    const h = await boot({ probes: true });
+    await h.save({
+      role: 'assistant',
+      content: null,
+      toolCalls: [{ id: 'c1', type: 'function', function: { name: 'zz_task', arguments: '{}' } }],
+      timestamp: 1000,
+    });
+    await h.save({ role: 'tool', content: '已受理', toolCallId: 'c1', timestamp: 1001 });
+    await h.save({ role: 'assistant', content: '在做了', timestamp: 1002 });
+    await h.send(reportOnly('任务做完了'));
+    const msgs = h.recorder[0].messages;
+    expect(msgs.map(m => m.role)).toEqual(['system', 'assistant', 'system', 'system', 'system']);
+    expect(text(msgs[1])).toBe('在做了');
+    expect(msgs.slice(-3).map(m => text(m).split('\n')[0])).toEqual([
+      expect.stringMatching(/^\[宿主通知\]/),
+      'TURN-CONTEXT-BLOCK',
+      'TURN-HINT-BLOCK',
+    ]);
+    expect(text(msgs.at(-3)!)).toContain('任务做完了');
+    expect(text(msgs.at(-3)!)).toContain('本轮只转述以上已确认的结果');
+    expect(msgs.filter(m => text(m).includes('任务做完了'))).toHaveLength(1);
   });
 
   it('回复宿主通知时照转发 hostNotice 的写法带上它的 replyTo；不带 replyTo 的通知与真人消息的回复都不带', async () => {

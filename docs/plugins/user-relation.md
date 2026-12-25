@@ -295,7 +295,7 @@ $$
 | `evictTargetPct` | number | `0.8` | 淘汰回落目标 (0.1~1)：开始淘汰后删到上限的这个比例为止。如上限 500、滞回 0.2、该值 0.8 时，到 600 开始淘汰，一次删到 400。 |
 | `weightDecayHalfLifeDays` | number | `180` | 权重时间衰减半衰期（天）：淘汰与排序时，权重随多久没被强化而衰减，每过这么多天减半。0 = 不衰减。 |
 | `weightDecayFloor` | number | `0.3` | 权重衰减下限因子 (0~1)：衰减后的权重不低于原权重的这个比例。默认 0.3。 |
-| `agentInjection` | boolean | `true` | 向 agent 注入关系上下文：把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与 `/relation` 指令不归它管。按会话设（见上）。能取哪些会话里记下的事件与关系，看会话管理的「自动带进来的会话」 |
+| `agentInjection` | boolean | `true` | 向 agent 注入关系上下文：把当前发言者的关系图速览注入提示词，放在当前消息之后；关系图工具与 `/relation` 指令不归它管。按会话设（见上）。能取哪些会话里记下的事件与关系，看会话管理的「自动带进来的会话」 |
 | `injectionMaxDepth` | number | `2` | 注入：BFS 最大深度：0=仅起点；1=直接邻居；2=同事件其他参与者 / 朋友的朋友。token 敏感，默认 2 |
 | `injectionMaxBreadth` | number | `10` | 注入：单节点展开邻居上限：按 weight 降序展开。默认 10 |
 | `maxInjectedEvents` | number | `5` | 注入：事件条数上限 |

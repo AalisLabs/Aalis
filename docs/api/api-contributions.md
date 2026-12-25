@@ -100,7 +100,7 @@ interface ContributionRegistry {
 
 | 贡献点 | owner | spec | 说明 |
 |---|---|---|---|
-| `agent:prompt` | `@aalis/plugin-agent` | `PromptContribution`（`@aalis/api-agent`） | LLM 提示词块；锚位 `identity` / `knowledge` / `context` / `turn-context` / `turn-hint`（前三者在历史前、供会话级稳定材料，`turn-context` 在历史后、供每轮取材的材料——分界依据见概念文档《消息与 LLM 管线》），`build(view)` 返回 `string | string[] | null` |
+| `agent:prompt` | `@aalis/plugin-agent` | `PromptContribution`（`@aalis/api-agent`） | LLM 提示词块；锚位 `identity` / `knowledge` / `context` / `turn-context` / `turn-hint`（前三者在历史前、供会话级稳定材料，`turn-context` 与 `turn-hint` 在这一轮的输入之后、供每轮取材的材料——分界依据见概念文档《消息与 LLM 管线》），`build(view)` 返回 `string | string[] | null` |
 | `authority:scope` | `@aalis/plugin-authority` | `ScopeContribution`（`@aalis/api-authority`） | 工具的 `touches` 引用的一种范围：`{ id, label, rule, field?, where? }`，`id` 写成「对象:动作」（如 `session:read`），判这种范围、给判定写 `inRange` 的插件登记；权限页按它列出怎么算在范围内、现在怎么设（`field` 是登记方自己的一个会话设置字段）与去哪改，工具碰的范围按 `label` 写，没登记的写原样 |
 | `checkpoint:state` | `@aalis/plugin-checkpoint` | `CheckpointState`（`@aalis/api-checkpoint`） | 不在消息里、却进下一次请求的会话状态：`{ id, derived?, read(sessionId), write(sessionId, value) }`，存着它的插件登记；每轮开始与结束时读，回滚对话时写回 |
 | `i18n:pack` | `@aalis/plugin-i18n` | `LanguagePack`（`@aalis/schema-i18n`） | 语言包：`{ id, language, entries }`，给字典补它没有的语言；`entries` 按字典名与键给译文，各带翻译时原文的指纹，原文改过的当作缺失。`@aalis/plugin-webui-server` 也收它，补插件前端的字典 |

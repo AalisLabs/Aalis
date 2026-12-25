@@ -72,7 +72,7 @@ const SOURCE = {
   floorDescription: '衰减后的权重不低于原权重的这个比例。默认 0.3。',
   injectionLabel: '向 agent 注入关系上下文',
   injectionDescription:
-    '把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与指令 relation 不归它管，各由「向 Agent 暴露 dig 工具」「注册指令 relation」开关。能取哪些会话里记下的事件与关系，看会话管理的「自动带进来的会话」',
+    '把当前发言者的关系图速览注入提示词，放在当前消息之后；关系图工具与指令 relation 不归它管，各由「向 Agent 暴露 dig 工具」「注册指令 relation」开关。能取哪些会话里记下的事件与关系，看会话管理的「自动带进来的会话」',
   injectionDepthLabel: '注入：BFS 最大深度',
   injectionDepthDescription: '0=仅起点；1=直接邻居；2=同事件其他参与者 / 朋友的朋友。token 敏感，默认 2',
   injectionBreadthLabel: '注入：单节点展开邻居上限',

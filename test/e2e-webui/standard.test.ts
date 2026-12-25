@@ -18,6 +18,7 @@ import {
 } from '../../packages/create-aalis/src/cli.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { lastSaid } from '../fixtures/turn-input.js';
 import {
   aria,
   attentionRows,
@@ -82,7 +83,7 @@ function script(request: ChatModelRequest): ChatResponse {
   const said = request.messages.findLast(message => message.role === 'user')?.content;
   const flow = Object.entries(FLOWS).find(([words]) => typeof said === 'string' && said.includes(words))?.[1];
   if (!flow) return { content: GREETING };
-  const last = request.messages.at(-1);
+  const last = lastSaid(request.messages);
   const call = (name: string, args: Record<string, unknown>): ChatResponse => ({
     content: null,
     toolCalls: [{ id: `call-${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }],

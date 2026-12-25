@@ -77,7 +77,7 @@ export default defineLocale<Source>()({
   floorDescription: 'Decayed weight never drops below this fraction of the original weight. Default 0.3.',
   injectionLabel: 'Inject relation context for the agent',
   injectionDescription:
-    "Injects an overview of the current speaker's relation graph into the prompt, after the history and before the current message; the relation tools and the relation commands are not governed by this and are switched by “Expose the dig tools to the agent” and “Register the relation commands”. Which sessions' events and relationships can be taken is set by session management's “Sessions brought in automatically”",
+    "Injects an overview of the current speaker's relation graph into the prompt, after the current message; the relation tools and the relation commands are not governed by this and are switched by “Expose the dig tools to the agent” and “Register the relation commands”. Which sessions' events and relationships can be taken is set by session management's “Sessions brought in automatically”",
   injectionDepthLabel: 'Injection: maximum BFS depth',
   injectionDepthDescription:
     '0 = the start node only; 1 = direct neighbors; 2 = other participants of the same events / friends of friends. Costs tokens; default 2',

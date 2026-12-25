@@ -627,6 +627,7 @@ describe('放不下时，切点只由头部与历史定', () => {
 describe('接在末尾的 system 块', () => {
   it.each([
     ['zz/touched', '末尾（如刚碰到的目录里的指令）', undefined],
+    ['system-other', '末尾（同这一轮的说明）', undefined],
     ['system-other', '中间', '<收尾>'],
   ])('一轮中间由钩子接上的一大块 %s，在%s：照注入的块截短，这一轮照样答完', async (injector, _where, after) => {
     const s = await boot((_r, n) => (n === 1 ? callTool(PROBE) : { content: '<答>' }));
@@ -645,19 +646,27 @@ describe('接在末尾的 system 块', () => {
     expect(block?.content).toMatch(/^令+\n\.\.\. \[内容已缩减\]$/);
   });
 
-  it('格式重试的反馈：头部的注入块照截，它一字不动', async () => {
+  it('格式重试的反馈：头部的注入块照截，几次重试的各条反馈一字不动', async () => {
     const s = await boot();
     s.headBlock('摘'.repeat(1300));
-    const feedback = '改'.repeat(500);
     s.host.hooks.use.middleware('agent:reply:before', async (data, next) => {
-      if (!data.attempt) Object.assign(data, { rejection: '不合格', retryFeedback: feedback, maxRetries: 1 });
+      const { attempt = 0 } = data;
+      if (attempt < 2) {
+        const retryFeedback = `${attempt}${'改'.repeat(300)}`;
+        Object.assign(data, { rejection: '不合格', retryFeedback, maxRetries: 2 });
+      }
       await next();
     });
     await s.say('<问>');
 
-    expect(s.model.requests).toHaveLength(2);
-    const { messages } = s.model.requests[1];
-    expect(messages.at(-1)?.content).toBe(feedback);
+    expect(s.model.requests).toHaveLength(3);
+    const { messages } = s.model.requests[2];
+    expect(messages.slice(-4).map(m => m.content)).toEqual([
+      '<答1>',
+      `0${'改'.repeat(300)}`,
+      '<答2>',
+      `1${'改'.repeat(300)}`,
+    ]);
     expect(messages.find(m => m.content?.startsWith('摘'))?.content).toContain('[内容已缩减]');
   });
 });

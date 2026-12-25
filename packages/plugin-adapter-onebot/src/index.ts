@@ -3713,8 +3713,8 @@ function runAdapter(caps: Caps): void {
     return address.selfId === 'unknown' || states.every(s => s.selfId == null);
   }
 
-  // 群提示 + 事件提示同属 turn-hint 槽（落点：本轮指令块之前，没有时本轮最后一条 user 消息之前），合成**一个**贡献返回多块。
-  // 一轮可以有几条输入，落点后面挨着的不一定是事件提示说的那条，所以提示里写明是谁、哪个时刻的。幂等由组装器按全局键保障。
+  // 群提示 + 事件提示同属 turn-hint 槽（落在本轮的输入与说明它们的各块之后），合成**一个**贡献返回多块。
+  // 一轮可以有几条输入，最后一条不一定是事件提示说的那条，所以提示里写明是谁、哪个时刻的。幂等由组装器按全局键保障。
   contributions.use.contribute('agent:prompt', {
     id: 'platform-hint',
     anchor: 'turn-hint',

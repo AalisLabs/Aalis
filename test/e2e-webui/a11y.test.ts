@@ -8,6 +8,7 @@ import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { definePlugin, type PluginDefinition } from '../../packages/core/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { lastSaid } from '../fixtures/turn-input.js';
 import {
   aria,
   framePackage,
@@ -38,7 +39,7 @@ const FRAMES = 'zz-a11y-frames';
 /** 假模型：辅助调用回标题；「后台跑」叫可转后台的工具并带 runInBackground，「部署」叫要批准的工具 */
 function script(request: ChatModelRequest): ChatResponse {
   if (!request.tools) return { content: '无障碍检查' };
-  const last = request.messages.at(-1);
+  const last = lastSaid(request.messages);
   if (last?.role === 'tool') return { content: String(last.content).includes('"taskId"') ? MOVED : '好的。' };
   const said = String(last?.content ?? '');
   const call = (name: string, args: Record<string, unknown>) => ({

@@ -15,6 +15,7 @@ import type { IncomingMessage, Message } from '../../packages/schema-message/src
 import { passingReach } from '../fixtures/reach.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
+import { lastSaid } from '../fixtures/turn-input.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -56,7 +57,7 @@ async function setup({
   const gates = new Map(holds.map(mark => [mark, deferred()]));
   const release = (mark: string) => gates.get(mark)?.resolve();
   const model = new StepModel(({ messages }) => {
-    const said = JSON.stringify(messages.at(-1));
+    const said = JSON.stringify(lastSaid(messages));
     if (said.includes('<出错的活>')) throw new Error('<坏了>');
     if (said.includes('<不用回的活>')) return { content: '' };
     return { content: said.includes('<答别的>') ? '<别的回复>' : '<回复>' };
@@ -64,7 +65,7 @@ async function setup({
   const stream = model.chatStream.bind(model);
   Object.assign(model, {
     async *chatStream(request: Parameters<typeof stream>[0]) {
-      const said = JSON.stringify(request.messages.at(-1));
+      const said = JSON.stringify(lastSaid(request.messages));
       const gate = holds.find(mark => said.includes(mark));
       const cut = new Promise<void>(resolve => {
         request.signal?.addEventListener('abort', () => resolve(), { once: true });

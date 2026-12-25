@@ -534,7 +534,7 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
   const layout = (messages: readonly Message[]) =>
     messages.map(m => (String(m.content).startsWith('ZZ-') ? m.content : (m.metadata?.injector ?? m.role)));
 
-  it('空闲开话题：提示以 system 指令块交给模型，前面照常有易变块；材料与提示的落点同普通轮，不插进历史', async () => {
+  it('空闲开话题：提示以 system 指令块交给模型，后面照常有易变块；材料与提示的落点同普通轮，不插进历史', async () => {
     const messages = await idleTurn([
       { role: 'user', content: '早', timestamp: 1000 },
       { role: 'assistant', content: '早呀', timestamp: 1001 },
@@ -546,12 +546,12 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
       'ZZ-context',
       'user',
       'assistant',
+      'idle-prompt',
       'ZZ-turn-context',
       'persona-volatile',
       'ZZ-turn-hint',
-      'idle-prompt',
     ]);
-    const prompt = messages[messages.length - 1];
+    const prompt = messages[5];
     expect(prompt.role).toBe('system');
     expect(String(prompt.content)).toContain('开个话题');
   });
@@ -563,10 +563,10 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
       'persona',
       'ZZ-knowledge',
       'ZZ-context',
+      'idle-prompt',
       'ZZ-turn-context',
       'persona-volatile',
       'ZZ-turn-hint',
-      'idle-prompt',
     ]);
   });
 });

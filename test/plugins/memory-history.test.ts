@@ -296,8 +296,7 @@ describe('plugin-memory-history', () => {
 
     const messages: Message[] = [
       { role: 'system', content: 'sys' },
-      // 带一轮历史：没有它时「第一条非 system」与「最后一条 user」重合，
-      // turn-context 与旧 context 锚位落点相同，位置断言失去判别力。
+      // 带一轮历史：没有它时材料落在历史之后还是之前看不出来
       { role: 'user', content: 'old-q' },
       { role: 'assistant', content: 'old-a' },
       { role: 'user', content: 'now' },
@@ -307,15 +306,13 @@ describe('plugin-memory-history', () => {
     expect(messages.length).toBe(5);
     expect(messages[0].role).toBe('system');
     // 跨会话片段随其它会话的消息滚动、准每轮变（实测 46h 内注入 540 次），
-    // 必须落在历史之后才不掐断前缀缓存（turn-context 锚位）
-    expect(messages[1].content).toBe('old-q');
-    expect(messages[2].content).toBe('old-a');
-    expect(String(messages[3].metadata?.injector)).toMatch(/\/memory-history$/);
-    expect(messages[3].content).toContain('[TEST-HEADER]');
-    expect(messages[3].content).toContain('A1');
-    expect(messages[3].content).toContain('B1');
-    expect(messages[3].content).toContain('A2');
-    expect(messages[4].role).toBe('user');
+    // 必须落在这一轮的输入之后才不掐断前缀缓存（turn-context 锚位）
+    expect(messages.slice(1, 4).map(m => m.content)).toEqual(['old-q', 'old-a', 'now']);
+    expect(String(messages[4].metadata?.injector)).toMatch(/\/memory-history$/);
+    expect(messages[4].content).toContain('[TEST-HEADER]');
+    expect(messages[4].content).toContain('A1');
+    expect(messages[4].content).toContain('B1');
+    expect(messages[4].content).toContain('A2');
   });
 
   it('自动带进来的只勾 onebot 的群：只注入 onebot 群里的消息', async () => {
@@ -332,11 +329,9 @@ describe('plugin-memory-history', () => {
       excludeCurrentSession: false,
     });
 
-    const messages = await assembleHistory(host);
-    expect(messages.length).toBe(2);
-    expect(messages[0].role).toBe('system');
-    expect(messages[0].content).toContain('ONE');
-    expect(messages[0].content).not.toContain('WEB');
+    const block = await historyBlock(host, 'current');
+    expect(block).toContain('ONE');
+    expect(block).not.toContain('WEB');
   });
 
   it('取不到的会话最活跃时不占取回的条数：范围外的刷满之后，能取的会话里更早的几条照样都取到', async () => {
@@ -402,10 +397,9 @@ describe('plugin-memory-history', () => {
     ]);
 
     await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
-    const messages = await assembleHistory(host);
-    expect(messages.length).toBe(2);
-    expect(messages[0].content).toContain('OTHER');
-    expect(messages[0].content).not.toContain('SELF');
+    const block = await historyBlock(host, 'current');
+    expect(block).toContain('OTHER');
+    expect(block).not.toContain('SELF');
   });
 
   it('被动注入按会话开关：某个会话关掉时那里不注入，别的会话照注入', async () => {
@@ -533,9 +527,9 @@ describe('plugin-memory-history', () => {
       maxAgeMinutes: 5,
       excludeCurrentSession: false,
     });
-    const messages = await assembleHistory(host);
-    expect(messages[0].content).toContain('NEW');
-    expect(messages[0].content).not.toContain('OLD');
+    const block = await historyBlock(host, 'current');
+    expect(block).toContain('NEW');
+    expect(block).not.toContain('OLD');
   });
 
   it('重复触发 hook 不重复注入', async () => {
@@ -579,8 +573,7 @@ describe('plugin-memory-history', () => {
       perSessionLimit: 3,
     });
 
-    const messages = await assembleHistory(host);
-    const block = messages[0].content as string;
+    const block = (await historyBlock(host, 'current')) ?? '';
     // s-spam 只允许 3 条
     const spamCount = (block.match(/spam-/g) ?? []).length;
     expect(spamCount).toBe(3);
@@ -652,7 +645,7 @@ describe('recent_messages 整个结果放不进上限时', () => {
   it('自动带进来的那一段不归工具结果的上限管，不截', async () => {
     const { app, host, memory } = await bootTools();
     await memory.saveMessage('other', said('长'.repeat(5000), Date.now() - 1000));
-    expect((await assembleHistory(host))[0].content).toContain('长'.repeat(5000));
+    expect(await historyBlock(host, 'current')).toContain('长'.repeat(5000));
     await app.stop();
   });
 });

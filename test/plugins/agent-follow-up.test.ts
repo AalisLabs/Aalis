@@ -578,15 +578,15 @@ describe('每轮材料的落点：正常一轮与现组', () => {
     return s.sent.at(-1)!.messages;
   };
 
-  it('正常一轮：turn-context 与 turn-hint 的块落在这一轮的输入之前、全部历史之后', async () => {
+  it('正常一轮：turn-context 与 turn-hint 的块依次落在这一轮的输入之后', async () => {
     const s = await twoTurns('turn-context', 'turn-hint');
     expect(layout(s.turnCalls().at(-1)!.messages)).toEqual([
       'system',
       'user',
       'assistant',
+      'user',
       'ZZ-turn-context',
       'ZZ-turn-hint',
-      'user',
       LIVE,
     ]);
   });

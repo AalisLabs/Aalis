@@ -328,6 +328,24 @@ describe('看不了：不等，另成一块写明是哪一条带的与原因，�
         .filter(m => m.role === 'system' && m.content?.startsWith('这一轮的图里有没交给你的'))
         .map(m => [...m.content!.matchAll(/附了 (\d) 张图/g)].map(([, count]) => count).join());
     expect(s.model.requests.map(blocks)).toEqual([[], ['1,2'], ['1,2', '1']]);
+    // 说明都排在它们说的那几条之后
+    const start = ({ role, content }: Message) =>
+      role === 'tool'
+        ? '工具结果'
+        : content
+          ? content.match(/看看这个|还有这两张|再看这张|^上面最后几条|^这一轮的图里/)?.[0]
+          : '调用';
+    expect(s.model.requests[2].messages.slice(3).map(start)).toEqual([
+      '看看这个',
+      '还有这两张',
+      '上面最后几条',
+      '这一轮的图里',
+      '调用',
+      '工具结果',
+      '再看这张',
+      '上面最后几条',
+      '这一轮的图里',
+    ]);
   });
 });
 

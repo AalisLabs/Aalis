@@ -4,7 +4,6 @@ import {
   agent as agentService,
   type FollowUpAsk,
   type FollowUpReply,
-  type PromptAnchor,
   type TokenUsageEvent,
   type TurnInput,
 } from '@aalis/api-agent';
@@ -120,7 +119,7 @@ import {
   tokenPrefixLength,
   unseenImagesNote,
 } from './helpers.js';
-import { AIM_INJECTOR, assemblePromptContributions, VOLATILE_INJECTOR } from './prompt-assembly.js';
+import { AIM_INJECTOR, assemblePromptContributions, FEEDBACK_INJECTOR, VOLATILE_INJECTOR } from './prompt-assembly.js';
 import { SessionQueues, type StopOptions, type Turn } from './session-queue.js';
 import { t } from './texts.js';
 
@@ -1364,6 +1363,8 @@ class DefaultAgent implements AgentService {
         llm.id,
       );
       let base = built.messages;
+      /** 这一轮开头 agent 自己写的：输入或指令块，与说明它们的各块。每轮的材料按它们定落点 */
+      const opening = new Set(base.slice(1 + built.history.size));
       /** 会话历史的条数：这一轮开头的活跃条数（含没发给模型的），加本回合追加的工具调用、结果与插进来的输入 */
       let historyMessages = built.historyMessages;
       /** 会话里到这里为止，已经定稿的都交给过这一轮的模型 */
@@ -1380,17 +1381,18 @@ class DefaultAgent implements AgentService {
           : [];
 
       const buildOptions = { buildTimeoutMs: this.promptBuildTimeoutMs, signal, timedOut: new Set<string>() };
-      const assemble = (messages: Message[], given: readonly TurnInput[], only?: PromptAnchor) =>
+      const assemble = (messages: Message[], given: readonly TurnInput[], added?: ReadonlySet<Message>) =>
         assemblePromptContributions(
           this.caps,
           {
             messages,
             tools: originalTools,
             history: built.history,
+            opening: added ?? opening,
             sessionId,
             platform,
             contextWindow: llm.contextLength,
-            only,
+            only: added && 'turn-hint',
           },
           given,
           buildOptions,
@@ -1414,21 +1416,18 @@ class DefaultAgent implements AgentService {
         let data = await prepareCall();
         if (reportOnly) {
           data.tools = [];
-          // 这是结果汇报，不续跑历史工具链。保留人设与对话，去掉会诱发继续查任务的工具协议。
-          data.messages = data.messages.filter(
-            message =>
-              message.role !== 'tool' &&
-              !message.toolCalls?.length &&
-              message.metadata?.injector !== WellKnownKinds.HostNotice,
-          );
-          // 放在钩子之后、消息末尾，确保裁剪仍保留本次结果及转述要求。
-          data.messages.push({
+          const report: Message = {
             role: 'system',
             content:
               `${noticeBody(first)}\n\n` +
               '本轮只转述以上已确认的结果。沿用当前人设和回复格式，向当前会话自然地说明结果，保留通知中的链接；' +
               '不要调用工具、重新查询状态或继续执行，不把编号、内部流程当成回复正文，也不要编造通知里没有的细节。请给出非空回复。',
             metadata: { injector: WellKnownKinds.HostNotice },
+          };
+          // 这是结果汇报，不续跑历史工具链。保留人设与对话，去掉会诱发继续查任务的工具协议；通知换成连同转述要求的那一份
+          data.messages = data.messages.flatMap(message => {
+            if (message.role === 'tool' || message.toolCalls?.length) return [];
+            return message.metadata?.injector === WellKnownKinds.HostNotice ? report : message;
           });
         }
 
@@ -1444,10 +1443,7 @@ class DefaultAgent implements AgentService {
           }
           inputs.push(...joined);
           const given = await this.inputMessages(joined, acceptsImages);
-          const added = [joinedNote()];
-          if (given.unseen) added.push(given.unseen);
-          const aims = multiParty ? this.aimsOf(joined) : null;
-          if (aims) added.push(aims);
+          const added: Message[] = [];
           // 读上文时已经记下的已计入这一轮开头的历史条数
           const count = (at: number | undefined) => {
             if (at === undefined || at > built.readThrough) historyMessages++;
@@ -1469,8 +1465,12 @@ class DefaultAgent implements AgentService {
             added.push(given.messages[i]);
             count(recordedAt ?? input.archived?.timestamp);
           }
-          // 贴着输入的提示按插进来的这几条另给一份，先前的不动
-          await assemble(added, joined, 'turn-hint');
+          added.push(joinedNote());
+          if (given.unseen) added.push(given.unseen);
+          const aims = multiParty ? this.aimsOf(joined) : null;
+          if (aims) added.push(aims);
+          // 贴着这一轮的提示按插进来的这几条另给一份，先前的不动
+          await assemble(added, joined, new Set(added));
           base.push(...added);
           data = await prepareCall();
         }
@@ -2023,7 +2023,7 @@ class DefaultAgent implements AgentService {
         base.push({
           role: 'system',
           content: responseData.retryFeedback ?? '上一次回复未能通过格式校验，请严格按照系统提示中规定的格式重新输出。',
-          metadata: { injector: 'system-other' },
+          metadata: { injector: FEEDBACK_INJECTOR },
         });
         await assemble(base, inputs);
         ({ response } = await requestModel({ messages: base, tools: sentTools }, 'none'));
@@ -2162,8 +2162,9 @@ class DefaultAgent implements AgentService {
    * 构建发送给 LLM 的消息列表。历史按会话的条数线成段丢弃（见 readHistory）：historyLimit 为 0 时发全部活跃历史，
    * 跳过这一轮各条输入的归档与截断点 cut 之后一到就记下、还没判完的各条（见 modelHistory）。historyMessages 是会话活跃历史里对话
    * 消息的条数（事件标记不算；含已归档的这一轮的输入与没发给模型的部分），与之后的清洗、裁剪无关；history 是发出的历史那一段的消息
-   * 对象，硬裁剪按它认出历史；readThrough 是已计数历史的末尾时间戳（含跳过的），unsettled 是其中还没判完、跳过了的。历史之后依次是易变块、
-   * 由排着的真人消息开的一轮的说明、多方房间里各条输入对谁说的、各条输入。acceptsImages 是这一轮的主模型能不能看图，
+   * 对象，硬裁剪按它认出历史；readThrough 是已计数历史的末尾时间戳（含跳过的），unsettled 是其中还没判完、跳过了的。历史之后先是各条输入
+   * （或指令块），再是附件描述怎么用、易变块、由排着的真人消息开的一轮的说明、看不了的图、多方房间里各条输入对谁说的：每轮都变的排在
+   * 输入之后，到输入为止的那一段下一轮原样排在最前面，服务商存下的前缀接得上。acceptsImages 是这一轮的主模型能不能看图，
    * media 缺席时由它定当轮的图交不交；model 是这一轮的主模型的 id，写进系统提示
    */
   private async buildMessages(
@@ -2244,6 +2245,9 @@ class DefaultAgent implements AgentService {
     }
 
     // 普通用户消息分支
+    const said = await this.inputMessages(inputs, acceptsImages);
+    messages.push(...said.messages);
+
     // 本轮附件有描述正文（媒体识别的描述、文件说明）时，引导 LLM 综合作答而非逐项转述
     if (inputs.some(input => hasAttachmentDescriptions(input.message))) {
       messages.push({
@@ -2256,7 +2260,7 @@ class DefaultAgent implements AgentService {
       });
     }
 
-    // 当前时间、会话环境与上一轮状态放在历史之后，避免它们的变化影响前面的提示和历史。
+    // 当前时间、会话环境与上一轮状态
     const persona = this.caps.persona.present ? this.caps.persona.use : undefined;
     const volatileCtx = persona?.getVolatilePrompt?.(personaOpts);
     if (volatileCtx) {
@@ -2266,14 +2270,11 @@ class DefaultAgent implements AgentService {
     // 由排着的真人消息开、上一轮也跑了的一轮：说明它们是那一轮进行期间到的
     if (turn.queued && turn.human) messages.push(queuedNote());
 
-    const said = await this.inputMessages(inputs, acceptsImages);
     if (said.unseen) messages.push(said.unseen);
 
-    // 多方房间里，紧贴在这一轮的输入之前逐条写明对谁说的
+    // 多方房间里逐条写明对谁说的
     const aims = multiParty ? this.aimsOf(inputs) : null;
     if (aims) messages.push(aims);
-
-    messages.push(...said.messages);
 
     return { messages, historyMessages, history, readThrough, unsettled, readReply };
   }
@@ -2443,7 +2444,7 @@ class DefaultAgent implements AgentService {
     const past = new Set(history.messages);
     await assemblePromptContributions(
       this.caps,
-      { ...llmBeforeData, history: past, contextWindow: contextLength },
+      { ...llmBeforeData, history: past, opening: new Set(), contextWindow: contextLength },
       [],
       {
         buildTimeoutMs: this.promptBuildTimeoutMs,
@@ -2625,7 +2626,7 @@ class DefaultAgent implements AgentService {
    * 只为改动的消息创建副本，交来的列表不动。
    *
    * 列表分三段：头部（历史之前的 system 消息，如人设、技能、摘要）、历史（history 里的消息对象，即
-   * 读出、清洗后发出的那段）、本轮（其余：易变块、本轮材料与提示、本轮的输入、本轮追加的工具调用与结果）。消息放得进可用空间
+   * 读出、清洗后发出的那段）、本轮（其余：本轮的输入、材料与说明、本轮追加的工具调用与结果）。消息放得进可用空间
    * 就原样发出，放不下才依次裁，裁到放得下为止。available 与 contextWindow 按服务商实报的输入 token 算，先照 measure 换成装得下估算
    * 多大的一份，之后各步都只比估算；合计还不超过 limit（估算）。交回的 used 是实占，tokenBudget 不随 limit 变。
    *  1. 历史先丢到上次丢到的那一条，还放不下才从开头按单位成段丢到给本轮留出一个单位：两次移动之间切点不动。切点落在工具调用组
@@ -2697,10 +2698,10 @@ class DefaultAgent implements AgentService {
       const gone = result.splice(at, count, next);
       estimated -= estimateTokens(gone) - estimateMsgTokens(next);
     };
-    /** 注入的 system 块在哪几个位置：首条之后、不是本轮指令块也不是格式重试的反馈（agent 自己写在末尾的）的 */
+    /** 注入的 system 块在哪几个位置：首条之后、不是本轮指令块也不是格式重试的反馈的 */
     const injectedAt = () =>
       result.flatMap((m, i) => {
-        const isFeedback = i === result.length - 1 && m.metadata?.injector === 'system-other';
+        const isFeedback = m.metadata?.injector === FEEDBACK_INJECTOR;
         return i > 0 && m.role === 'system' && !isDirectiveBlock(m) && !isFeedback ? [i] : [];
       });
     /** 注入的 system 块合计超过额度时按比例缩 */
@@ -2712,7 +2713,7 @@ class DefaultAgent implements AgentService {
       const kept = allowance / total;
       for (const i of injected) {
         const m = result[i];
-        // 「对谁说的」逐条对着后面的输入，截掉一半会让后几条没有着落：不截，仍放不下时整块去掉
+        // 「对谁说的」逐条对着前面的输入，截掉一半会让后几条没有着落：不截，仍放不下时整块去掉
         if (!m.content || m.content.length <= 200 || m.metadata?.injector === AIM_INJECTOR) continue;
         const targetLen = Math.max(200, Math.floor(m.content.length * kept));
         swap(i, 1, { ...m, content: truncateChars(m.content, targetLen, '\n... [内容已缩减]') });
@@ -2807,7 +2808,7 @@ class DefaultAgent implements AgentService {
     dropPast(onGrid(dropped + estimated - budget));
     if (estimated <= budget) return finish();
 
-    // === 4. 注入的 system 块：按额度缩，仍放不下时从前往后删，尽量保留紧邻当前输入的提示 ===
+    // === 4. 注入的 system 块：按额度缩，仍放不下时从前往后删，历史之前的先删，贴着这一轮的提示最后删 ===
     if (!headHeavy) shrinkInjected();
     let removed = 0;
     for (const i of injectedAt()) {

@@ -1,5 +1,5 @@
 import type { TurnInput } from '../../packages/api-agent/src/index.js';
-import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
+import { type IncomingMessage, isDirectiveBlock, type Message } from '../../packages/schema-message/src/index.js';
 
 /**
  * 一轮里的一条输入：没写的几项取占位（会话 s1、平台 onebot、空正文）；给了 archived 的带上归档的那一条。直接构造提示词
@@ -19,4 +19,12 @@ export function turnInput(message: Partial<IncomingMessage> = {}, archived?: Mes
 export function inputFromLastUser(messages: readonly Message[]): TurnInput[] {
   const last = messages.findLast(m => m.role === 'user');
   return last ? [turnInput({ content: typeof last.content === 'string' ? last.content : '' }, last)] : [];
+}
+
+/**
+ * 请求里最后一条不是材料的：这一轮的输入（没有真人的话时是指令块），或它之后的工具结果。按最后说了什么决定怎么答的模型替身用它：
+ * 这一轮的材料排在输入之后
+ */
+export function lastSaid(messages: readonly Message[]): Message | undefined {
+  return messages.findLast(m => m.role !== 'system' || isDirectiveBlock(m));
 }

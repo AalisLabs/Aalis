@@ -9,6 +9,7 @@ import { type TodoItem, todoList } from '../../packages/api-todo-list/src/index.
 import { type BackgroundTask, backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
 import { definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
+import { lastSaid } from '../fixtures/turn-input.js';
 import {
   aria,
   onViewport,
@@ -81,7 +82,7 @@ const CHARTS_REPLY = [
 /** 假模型：没带工具定义的辅助调用回固定标题；「排版」与「画图」回各自的回复，别的叫发起审批的测试工具，工具返回之后照结果收尾 */
 function script(request: ChatModelRequest): ChatResponse {
   if (!request.tools) return { content: '替身会话' };
-  const last = request.messages.at(-1);
+  const last = lastSaid(request.messages);
   if (last?.role === 'user' && String(last.content).includes(LAYOUT)) return { content: LAYOUT_REPLY };
   if (last?.role === 'user' && String(last.content).includes(CHARTS)) return { content: CHARTS_REPLY };
   if (last?.role === 'tool') return { content: last.content === '已发布' ? '发布好了。' : '没有发布。' };

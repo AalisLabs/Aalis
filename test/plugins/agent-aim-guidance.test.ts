@@ -121,6 +121,7 @@ describe('对谁说的', () => {
     const named = await said('group', { content: '小艾在吗', triggerType: 'immediate' });
     expect(named).toContain('在叫你、要你做事的，顺着前面在说的回');
     for (const note of [you, unsaid, named]) {
+      expect(note).toContain('上面最后这几条各是对谁说的（按时间与发送者标注认）：');
       expect(note).toContain('不要改用第三人称讲对方');
       expect(note).toContain('不要把说这话的人当成评价的对象');
     }
@@ -208,7 +209,9 @@ describe('对谁说的与这一轮别的各块', () => {
     vi.setSystemTime(Date.now() + 5 * 60_000);
     await s.host.agent.use.handleMessage(late);
     for (const { messages } of s.model.requests) {
-      const [, time, account] = String(messages.at(-1)!.content).match(/^\((.+?)\) \[(?:甲\()?(\d+)\)?\]: /)!;
+      const [, time, account] = String(messages.findLast(m => m.role === 'user')!.content).match(
+        /^\((.+?)\) \[(?:甲\()?(\d+)\)?\]: /,
+      )!;
       expect(aimsIn(messages)[0]).toContain(`- (${time}) ${account}：`);
     }
   });
@@ -219,13 +222,13 @@ describe('对谁说的与这一轮别的各块', () => {
     expect(aimsIn(s.model.requests[0].messages)).toEqual([]);
   });
 
-  it('没装人设、几条一起开轮：按当前轮取材的材料排在这一轮的各块之前，不夹进来', async () => {
+  it('没装人设、几条一起开轮：按当前轮取材的材料排在这一轮的话之后、说明它们的各块之前', async () => {
     const s = await bootArchived();
     s.host.contributions.use.contribute('agent:prompt', { id: 'tc', anchor: 'turn-context', build: () => '<材料>' });
     const messages = await s.together([{ content: '<一>' }, { content: '<二>' }]);
     const from = messages.findIndex(m => m.content === '<材料>');
-    expect(messages[from - 1].role, '紧跟在历史后面').toBe('assistant');
-    expect(shapeOf(messages.slice(from + 1))).toEqual(['system-other', 'aim-guidance', 'user', 'user']);
+    expect(shapeOf(messages.slice(from - 3, from))).toEqual(['assistant', 'user', 'user']);
+    expect(shapeOf(messages.slice(from + 1))).toEqual(['system-other', 'aim-guidance']);
   });
 
   it('注入的块要按比例缩时，它不截成半块', async () => {

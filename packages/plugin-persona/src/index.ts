@@ -334,7 +334,7 @@ class PersonaServiceImpl implements PersonaService {
    * 与 {@link getSystemPrompt} 分开，是为了让静态人设与历史进得了 provider 的前缀缓存
    * ——前缀从第一个 token 起逐位比对，开头有一处变化后面就整条作废。这三块原本混在
    * 人设卡开头，导致每个新回合命中率恒为 0（实测 271/271）。调用方须把本方法的结果放在
-   * 历史消息之后、当前用户消息之前。
+   * 历史消息与这一轮的输入之后。
    */
   getVolatilePrompt(options?: PersonaSessionOptions): string {
     void options;

@@ -58,7 +58,7 @@ async function setup(config: Record<string, unknown> = {}) {
 
 /**
  * 主发言者 u1 的默认对话消息（携带 userId / platform 元数据，供「其他参与者」扫描）。
- * 前置两条 system（persona + guard）用于核对 turn-context 锚位：块落在头部 system 之后、这条用户消息之前。
+ * 前置两条 system（persona + guard）用于核对 turn-context 锚位：块落在这条用户消息之后，不进头部的 system 区。
  */
 function baseMessages(extra: Message[] = []): Message[] {
   return [
@@ -182,12 +182,9 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
     expect(content).toContain('## 职业身份');
     expect(content).toContain('关系强度：12.5/100');
     expect(content).toContain('累计互动：7 次');
-    // turn-context 锚位：块落在头部 system 区之后、最后一条 user 之前
-    //（档案按当前发言者取材、换人即变，放历史前会掐断前缀缓存）
-    expect(messages[0].content).toBe('persona');
-    expect(messages[1].content).toBe('guard');
-    expect(messages[2]).toBe(blocks[0]);
-    expect(messages[3]).toMatchObject({ role: 'user', content: '在吗' });
+    // turn-context 锚位：块落在这一轮的输入之后（档案按当前发言者取材、换人即变，放在前面会掐断前缀缓存）
+    expect(messages.slice(0, 3).map(m => m.content)).toEqual(['persona', 'guard', '在吗']);
+    expect(messages[3]).toBe(blocks[0]);
   });
 
   it('分组事实依次展示时间线索、记录日期和临时状态，缺项不留分隔符', async () => {
@@ -245,13 +242,9 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
     expect(keys.size).toBe(1);
     expect([...keys][0]).toMatch(/\/user-profile$/);
 
-    // 两块连续落在头部 system 区之后、最后一条 user 之前（turn-context 锚位），
-    // 中间不夹别的消息。档案按当前发言者取材、换人即变——放历史前会掐断
-    // 前缀缓存，故必须在历史后（见 api-agent 的 PromptAnchor 契约注释）。
-    const first = messages.indexOf(blocks[0]);
-    expect(first).toBe(3);
-    expect(messages.slice(first, first + 2)).toEqual(blocks);
-    expect(messages[first + 2], '两块之后紧跟当前 user 消息').toMatchObject({ role: 'user', content: '在吗' });
+    // 两块连续落在这一轮的输入之后（turn-context 锚位），中间不夹别的消息
+    expect(messages[3]).toMatchObject({ role: 'user', content: '在吗' });
+    expect(messages.slice(4)).toEqual(blocks);
   });
 
   it('一轮两条点名的输入：两位各给完整档案，在场参与者摘要里不再有他们', async () => {

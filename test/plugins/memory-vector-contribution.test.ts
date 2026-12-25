@@ -301,8 +301,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     await app.plugins.register(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
 
     // 检索词取这一轮输入归档的正文，不带 agent 发给模型时加的时间标签（"(刚刚) "）。
-    // fixture 带一轮历史：没有它时"第一条非 system"与"最后一条 user"重合，
-    // context 与 turn-hint 落点相同、锚位断言对 turn-hint 恒真。
+    // 带一轮历史：没有它时材料落在历史之后还是之前看不出来。
     const messages: Message[] = [
       { role: 'system', content: '人设' },
       { role: 'user', content: '旧问' },
@@ -314,19 +313,20 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     ]);
 
     expect(messages).toHaveLength(6);
-    // turn-context 锚位落在历史**之后**、最后一条 user 之前——这是缓存命中的
-    // 前提：检索片段按当前消息取材、每轮必变，放历史前会让 append-only 的
-    // 历史永远命不中前缀缓存（实测 12.7%）。knowledge 探针留在头部区可判伪
-    // 「错标回 context/knowledge」的回归。
-    expect(messages[0].content).toBe('人设');
-    expect(messages[1].content, 'knowledge 槽仍在头部区').toBe('KN');
-    expect(messages[2], 'turn-context 槽必须在历史之后').toMatchObject({ role: 'user', content: '旧问' });
-    expect(messages[3].content).toBe('旧答');
-    expect(messages[4].role).toBe('system');
-    expect(String(messages[4].metadata?.injector ?? '').endsWith('/memory-vector')).toBe(true);
-    expect(messages[5], '检索块须在最后一条 user 之前').toMatchObject({ role: 'user' });
+    // turn-context 锚位落在这一轮的输入**之后**——这是缓存命中的前提：检索片段按当前
+    // 消息取材、每轮必变，放在前面会让它之后的内容命不中前缀缓存（放历史前实测 12.7%）。
+    // knowledge 探针留在头部区可判伪「错标回 context/knowledge」的回归。
+    expect(messages.slice(0, 5).map(m => m.content)).toEqual([
+      '人设',
+      'KN',
+      '旧问',
+      '旧答',
+      '(刚刚) 还记得我上次说的吗',
+    ]);
+    expect(messages[5].role).toBe('system');
+    expect(String(messages[5].metadata?.injector ?? '').endsWith('/memory-vector')).toBe(true);
 
-    const block = String(messages[4].content);
+    const block = String(messages[5].content);
     expect(block).toContain('以下是从长期记忆中检索到的相关聊天记录片段');
     expect(block).toContain('我最喜欢吃火锅');
     expect(block).toContain('周末去爬山了');

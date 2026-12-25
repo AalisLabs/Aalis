@@ -271,7 +271,7 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
   };
 }
 
-/** 会话表里这是群：这一轮的输入之前写明对谁说的（aim-guidance） */
+/** 会话表里这是群：这一轮的输入之后写明对谁说的（aim-guidance） */
 const incoming = (content: string): IncomingMessage => ({
   content,
   sessionId: SESSION,
@@ -317,16 +317,16 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
       expect(String(sent[0].content)).toContain('PERSONA-BASE-PROMPT');
 
       // 逐位布局：persona → identity → knowledge → context（会话摘要）→
-      // turn-context（跨会话片段，准每轮变，落历史后）→ turn-hint → user
+      // 这一轮的输入 → turn-context（跨会话片段，准每轮变）→ turn-hint
       expect(layoutOf(sent)).toEqual([
         'persona',
         'identity-probe',
         'knowledge-probe',
         'memory-summary',
+        'user',
         'memory-history',
         'aim-guidance',
         'turn-hint-probe',
-        'user',
       ]);
 
       // 组装先于链：agent:llm:before 进链时全部贡献块已物化，链上看到的就是送入 LLM 的成品布局
@@ -346,10 +346,7 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
       expect(String(injectedBy(sent, 'memory-history')[0].content)).toContain('CROSS-SESSION-SEED');
       expect(String(injectedBy(sent, 'memory-summary')[0].content)).toContain('SUMMARY-SEED');
 
-      // 最后一条是本轮用户消息，turn-hint 紧贴其前
-      expect(sent[sent.length - 1].role).toBe('user');
-      expect(String(sent[sent.length - 1].content)).toContain('你好');
-      expect(String(sent[sent.length - 2].metadata?.injector).endsWith('/turn-hint-probe')).toBe(true);
+      expect(String(sent[4].content)).toContain('你好');
     } finally {
       await stack.dispose();
     }
@@ -404,10 +401,10 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
         'knowledge-probe',
         'midturn-probe',
         'memory-summary',
+        'user',
         'memory-history',
         'aim-guidance',
         'turn-hint-probe',
-        'user',
         'assistant',
         'tool',
       ]);
@@ -424,7 +421,7 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
     }
   });
 
-  it('第二轮对话：贡献块重新物化于新 messages，稳定块在历史前、每轮块在历史后', async () => {
+  it('第二轮对话：贡献块重新物化于新 messages，稳定块在历史前、每轮块在输入后', async () => {
     const stack = await loadStack([{ content: 'REPLY-1' }, { content: 'REPLY-2' }]);
     try {
       await stack.agent.handleMessage(incoming('第一句'));
@@ -435,9 +432,9 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
 
       // 第二轮是全新 messages（buildMessages 重建），贡献块须重新物化：
       // persona → identity → knowledge → context（摘要）→ 上轮历史 →
-      // turn-context（跨会话片段）→ turn-hint → 本轮 user。
-      // memory-history 在历史**之后**是缓存命中的前提：它随其它会话滚动、
-      // 准每轮变，放历史前会让 append-only 的历史永远命不中前缀缓存。
+      // 本轮 user → turn-context（跨会话片段）→ turn-hint。
+      // memory-history 在本轮 user **之后**是缓存命中的前提：它随其它会话滚动、
+      // 准每轮变，放在前面会让它之后的内容在下一轮命不中前缀缓存。
       expect(layoutOf(sent)).toEqual([
         'persona',
         'identity-probe',
@@ -445,10 +442,10 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
         'memory-summary',
         'user',
         'assistant',
+        'user',
         'memory-history',
         'aim-guidance',
         'turn-hint-probe',
-        'user',
       ]);
       for (const id of CONTRIBUTION_IDS) {
         expect(injectedBy(sent, id)).toHaveLength(1);
@@ -458,7 +455,7 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
       expect(firstNonSystem).toBe(4);
       expect(String(sent[4].content)).toContain('第一句');
       expect(String(sent[5].content)).toContain('REPLY-1');
-      expect(String(sent[9].content)).toContain('第二句');
+      expect(String(sent[6].content)).toContain('第二句');
       // 每轮组装一次 → identity 探针共两次
       expect(stack.views).toHaveLength(2);
     } finally {

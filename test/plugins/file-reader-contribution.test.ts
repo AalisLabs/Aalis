@@ -254,8 +254,7 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
       await fx.app.plugins.register(anchorProbe('probe-identity', 'idn', 'identity', 'IDN'));
       await fx.app.plugins.register(anchorProbe('probe-knowledge', 'kn', 'knowledge', 'KN'));
 
-      // 带一轮历史：没有它时"第一条非 system"与"最后一条 user"重合，
-      // context 与 turn-hint 落点相同，锚位断言对 turn-hint 恒真。
+      // 带一轮历史：没有它时清单落在历史之后还是之前看不出来
       const { messages, injected } = await assemble(fx, {
         sessionId: 's-1',
         lastUser: '刚才那些文件讲了啥',
@@ -277,17 +276,15 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
       expect(text).toContain('read_uploaded_file');
       expect(text).toContain('list_uploaded_files');
 
-      // IDN 和 KN 在历史前。文件清单随本轮输入的附件变化，放在历史之后、最后一条用户消息之前，保留可缓存的前缀。
+      // IDN 和 KN 在历史前。文件清单随本轮输入的附件变化，放在本轮的输入之后，保留可缓存的前缀。
       const idnIdx = messages.findIndex(m => String(m.content) === 'IDN');
       const knIdx = messages.findIndex(m => String(m.content) === 'KN');
       const frIdx = messages.indexOf(injected as Message);
       const firstHistIdx = messages.findIndex(m => m.role !== 'system');
       expect(idnIdx).toBe(1);
       expect(knIdx, 'knowledge 探针留在头部区').toBeLessThan(firstHistIdx);
-      expect(frIdx, '文件清单须在历史之后').toBeGreaterThan(firstHistIdx);
       expect(messages[frIdx].role).toBe('system');
-      expect(messages[messages.length - 1].role).toBe('user');
-      expect(frIdx, '文件清单须在最后一条 user 之前').toBeLessThan(messages.length - 1);
+      expect(messages[frIdx - 1].content, '文件清单须在本轮的输入之后').toBe('刚才那些文件讲了啥');
     } finally {
       await fx.dispose();
     }

@@ -72,7 +72,7 @@ const AIM_LABELS: Record<Aim, string> = {
 };
 
 /**
- * 多方房间里这几条输入对谁说的，紧贴在它们之前，按时间与发送者账号逐条列出（正文里不另加标记：之后它们进历史时正文不变），再写各种
+ * 多方房间里这几条输入对谁说的，排在它们之后，按时间与发送者账号逐条列出（正文里不另加标记：之后它们进历史时正文不变），再写各种
  * 怎么回，只写用得上的。叫到她的另写怎么应对一直叫她、逗她的人：程序不自动禁言，由她自己看着办。末一段管两样常见的错：改用第三人称
  * 讲对方；群里多人说一件事、有人 @ 她「你怎么看」时，把说这话的人当成评价的对象，而不是那件事。没有要列的为 null
  */
@@ -83,7 +83,7 @@ export function aimGuidance(inputs: readonly { who: string; aim: Aim }[]): Messa
     role: 'system',
     content: [
       '【对谁说的】',
-      '下面这几条各是对谁说的（按时间与发送者标注认）：',
+      '上面最后这几条各是对谁说的（按时间与发送者标注认）：',
       ...inputs.map(({ who, aim }) => `- ${who}：${AIM_LABELS[aim]}`),
       ...(has('you')
         ? [
@@ -111,16 +111,16 @@ export function aimGuidance(inputs: readonly { who: string; aim: Aim }[]): Messa
 export function queuedNote(): Message {
   return {
     role: 'system',
-    content: '下面几条是你上一轮进行期间到的。',
+    content: '上面最后几条是你上一轮进行期间到的。',
     metadata: { injector: 'system-other' },
   };
 }
 
-/** 插进这一轮的输入的说明：排在它们与夹在中间的话（见 index.ts 的 heardBetween）之前，写明是这一轮进行期间到的 */
+/** 插进这一轮的输入的说明：排在它们与夹在中间的话（见 index.ts 的 heardBetween）之后，写明是这一轮进行期间到的 */
 export function joinedNote(): Message {
   return {
     role: 'system',
-    content: '下面几条是你这一轮进行期间到的。',
+    content: '上面最后几条是你这一轮进行期间到的。',
     metadata: { injector: 'system-other' },
   };
 }
