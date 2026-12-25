@@ -180,6 +180,8 @@ describe('withoutLocations', () => {
     // 本机绝对路径：什么文字都认，留末段
     ['spawn /Users/zz/bin/whisper-cli ENOENT', 'spawn whisper-cli ENOENT'],
     ['spawn /模型/小型/whisper-cli ENOENT', 'spawn whisper-cli ENOENT'],
+    ['spawn /Users/zz/Library/Application Support/a/b.bin ENOENT', 'spawn b.bin ENOENT'],
+    ['C:\\Users\\zz yy\\a.wav 转成 /Users/zz/b.wav 没成，第 1/2 步', 'a.wav 转成 b.wav 没成，第 1/2 步'],
     ['/zz/tmp/audio.bin: Invalid data', 'audio.bin: Invalid data'],
     ['找不到：/zz/资料(1)/b.bin（/zz/c/d.bin）', '找不到：b.bin（d.bin）'],
     ['/zz/资料（1）/【旧】/b.bin 读不到', 'b.bin 读不到'],
@@ -307,6 +309,7 @@ describe('withoutLocations', () => {
     ['一串左括号', '/zz(('],
     ['一串网址', 'https://a.invalid/x?q=test，返回404\n'],
     ['一串盘符', 'c:/'],
+    ['一串带空格的路径', ' a=/'],
   ])('二十万字的报错当场处理完（%s）', (_what, unit) => {
     const text = unit.repeat(Math.ceil(200_000 / unit.length));
     const start = performance.now();

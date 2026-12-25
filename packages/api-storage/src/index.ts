@@ -317,9 +317,11 @@ export function isHostAbsolutePath(input: string): boolean {
 const PATH_START = String.raw`(?:(?<![a-z])(?:(?:file:\/{2,3})?[a-z]:[\\/]|file:\/\/)|(?<=^|[\s'"\x60(\[{<>=:,;|]|(?![!-~\p{Pe}\p{Pf}])\p{P})(?:\/|\\\\))`;
 /** 名字里的一个字：不是空白、引号、尖括号、圆括号、中文标点与 stops 里的 */
 const nameChar = (stops: string) => String.raw`(?!(?![!-~])\p{P})[^\s'"\x60<>()${stops}]`;
-/** 没引号的一段到哪里止。名字里的撇号（`it's`）、里面没有斜杠而后面还接着名字的一对括号（`资料(1)/a`）不断开 */
-const nameRun = (stops = '') =>
-  String.raw`(?:${nameChar(stops)}|'(?=\w)|\p{Ps}(?:${nameChar(String.raw`${stops}\\/`)})*\p{Pe}(?=[\w.?&=\\/%#-]))*`;
+/** 没引号的一段到哪里止，more 是另外不断开的。名字里的撇号（`it's`）、里面没有斜杠而后面还接着名字的一对括号（`资料(1)/a`）不断开 */
+const nameRun = (stops = '', more = '') =>
+  String.raw`(?:${nameChar(stops)}|'(?=\w)|\p{Ps}(?:${nameChar(String.raw`${stops}\\/`)})*\p{Pe}(?=[\w.?&=\\/%#-])${more})*`;
+/** 没引号的路径：后面那个词里还有斜杠的空格也不断开（`Application Support/a.wav`） */
+const PATH_REST = nameRun(',;:', String.raw`| (?=(?:${nameChar(String.raw`,;:\\/`)})+[\\/])`);
 /** 引号里的一整段。后面还接着字的不是配对的引号，是名字里的撇号 */
 const QUOTED_PATHS = ["''", '""', '``', '“”', '‘’', '「」', '『』'].map(([open, close]) => {
   const end = String.raw`${close}(?![\p{Script=Latin}\d_])`;
@@ -329,7 +331,7 @@ const QUOTED_PATHS = ["''", '""', '``', '“”', '‘’', '「」', '『』'].
 const LOCATION = [
   String.raw`https?:\/\/${nameRun()}`,
   ...QUOTED_PATHS,
-  PATH_START + nameRun(',;:'),
+  PATH_START + PATH_REST,
   String.raw`(?<![\w-])(?:[a-z][\w-]*:\/\/|(?:${STORAGE_ROOTS.join('|')}):\/)${nameRun(',;:')}`,
 ].join('|');
 
@@ -353,7 +355,7 @@ export function withoutLocations(reason: string | TextRef, ...addresses: string[
     .filter(a => isWebUrl(a) || isStorageUri(a) || (isHostAbsolutePath(a) && lastSegment(a) !== a))
     .map(a => {
       const literal = a.replace(/[\\^$.*+?()[\]{}|/]/g, String.raw`\$&`);
-      return String.raw`(?:file:\/{2,3})?${literal}${nameRun(isWebUrl(a) ? '' : ',;:')}`;
+      return String.raw`(?:file:\/{2,3})?${literal}${isWebUrl(a) ? nameRun() : PATH_REST}`;
     });
   const shown = source.replace(new RegExp([...known, LOCATION].join('|'), 'giu'), found => {
     if (isWebUrl(found)) return URL.parse(found)?.hostname ?? '…';
