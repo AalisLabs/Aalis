@@ -22,13 +22,17 @@ import type { Caps } from './index.js';
 import { t } from './texts.js';
 import { GENERAL, type SubagentType } from './types.js';
 
-/** 本插件的几项上限（配置） */
+/** 启动时读一次的配置 */
+interface Settings {
+  idleDeleteHours: number;
+  maxTokens: number;
+}
+
+/** 改了当场生效的几项上限（配置），用时现读 */
 interface Limits {
   maxWaitMs: number;
-  idleDeleteHours: number;
   maxDepth: number;
   maxConcurrent: number;
-  maxTokens: number;
   maxHops: number;
 }
 
@@ -222,12 +226,13 @@ const unfinished = (turn: Outcome) => halted(turn) || turn?.outcome === 'none';
  */
 export function registerSubagents(
   caps: Caps,
-  cfg: Limits,
+  cfg: Settings,
+  limits: () => Limits,
   fields: ModelField,
   { onRunSpent, onAnchorStopped }: { onRunSpent(runId: string): void; onAnchorStopped(workflowId: string): void },
 ) {
   const { tools, events, hooks, logger, sessionManager, agent, sessionSettings, gateway, backgroundTasks } = caps;
-  const { lifecycle, contributions, authority } = caps;
+  const { lifecycle, contributions, authority, document } = caps;
   const closing = lifecycle.use.signal;
   const manager = () => (sessionManager.present ? sessionManager.use : undefined);
 
@@ -257,6 +262,8 @@ export function registerSubagents(
   const changed = () => {
     for (const watcher of [...watchers]) watcher();
   };
+  // 并发上限改大了：排着等名额的工作流节点当场接上来，不等下一次忙闲变化
+  document.follow(own => own.watch(changed));
 
   /** 忙：有回合在跑，或有发给它的送达还没落定 */
   const busy = (id: string) => [...works].some(({ to }) => to === id);
@@ -285,22 +292,22 @@ export function registerSubagents(
     });
   }
 
-  /** 同一棵会话树（根会话 rootId）里忙的子代理加在建的，达到上限 */
-  function treeFull(sm: SessionManagerService, rootId: string): boolean {
+  /** 同一棵会话树（根会话 rootId）里忙的子代理加在建的达到上限时，不能再派的原因 */
+  function treeFull(sm: SessionManagerService, rootId: string): string | undefined {
+    const { maxConcurrent } = limits();
     const building = [...reserved].filter(each => each.rootId === rootId).length;
     const active = new Set([...works].map(({ to }) => to));
-    return (
-      cfg.maxConcurrent > 0 &&
-      building + descendantsOf(sm, rootId).filter(({ id }) => active.has(id)).length >= cfg.maxConcurrent
-    );
+    return maxConcurrent > 0 &&
+      building + descendantsOf(sm, rootId).filter(({ id }) => active.has(id)).length >= maxConcurrent
+      ? `同时在跑的子代理已有 ${maxConcurrent} 个，等前面的交回再派`
+      : undefined;
   }
-  const fullText = () => `同时在跑的子代理已有 ${cfg.maxConcurrent} 个，等前面的交回再派`;
   function messageRefusal(sm: SessionManagerService, target: SessionInfo) {
     if (recordOf(target).workflow !== undefined) return '工作流的锚会话不收消息';
     if (target.parentId === undefined) return;
     if (spent(branchOf(sm, target).unit)) return `${nameOf(target)} 用完了 token 预算，不再收消息`;
     const rootId = rootSessionOf(target, id => sm.getSession(id))?.id;
-    if (!busy(target.id) && rootId !== undefined && treeFull(sm, rootId)) return fullText();
+    if (!busy(target.id) && rootId !== undefined) return treeFull(sm, rootId);
   }
 
   // ---- 送达与结果 ----
@@ -762,14 +769,16 @@ export function registerSubagents(
 
     const parent = sm.getSession(parentId);
     const branch = parent && branchOf(sm, parent);
-    if (branch && branch.depth >= cfg.maxDepth) {
-      return `子代理最多 ${cfg.maxDepth} 层，这里不能再派：请直接完成当前任务`;
+    const { maxDepth, maxHops } = limits();
+    if (branch && branch.depth >= maxDepth) {
+      return `子代理最多 ${maxDepth} 层，这里不能再派：请直接完成当前任务`;
     }
-    const limit = hopLimit(caller, cfg.maxHops);
+    const limit = hopLimit(caller, maxHops);
     if (limit) return limit;
     if (spent(branch?.unit)) return '这个子代理用完了 token 预算，不能再派';
     const rootId = rootSessionOf(parent, id => sm.getSession(id))?.id ?? parentId;
-    if (treeFull(sm, rootId)) return fullText();
+    const full = treeFull(sm, rootId);
+    if (full) return full;
 
     const path = request.workflowPath ?? toolPath(parentId);
     const building = [...reserved].filter(each => each.parentId === parentId);
@@ -881,7 +890,7 @@ export function registerSubagents(
             ids: { type: 'array', items: { type: 'string' }, description: '子代理 id 列表' },
             timeout_seconds: {
               type: 'number',
-              description: `最多等多少秒，不填取插件配置的上限（当前 ${Math.round(cfg.maxWaitMs / 1000)} 秒），填了取二者较小者；0 即不等`,
+              description: '最多等多少秒，不填取插件配置的上限，填了取二者较小者；0 即不等',
             },
           },
           required: ['ids'],
@@ -892,14 +901,15 @@ export function registerSubagents(
     handler: async (args, callCtx) => {
       if (!sessionManager.present) return failed(NO_SESSIONS);
       const sm = sessionManager.use;
-      const { ids, timeout_seconds: seconds = cfg.maxWaitMs / 1000 } = args as {
+      const { maxWaitMs } = limits();
+      const { ids, timeout_seconds: seconds = maxWaitMs / 1000 } = args as {
         ids: string[];
         timeout_seconds?: number;
       };
       if (!ids.length || ids.some(id => !id.trim())) return failed('缺少 ids。写法：{ "ids": ["<子代理 id>"] }');
       if (!Number.isFinite(seconds) || seconds < 0) return failed('timeout_seconds 须为非负数');
       const { signal } = callCtx;
-      const timeout = Math.min(seconds * 1000, cfg.maxWaitMs);
+      const timeout = Math.min(seconds * 1000, maxWaitMs);
       await waitUntil(() => !ids.some(id => directChild(sm, id, callCtx.sessionId) && busy(id)), timeout, signal);
       if (signal?.aborted) return failed('调用已中止，不再等');
       if (closing.aborted) return failed(CLOSED);
@@ -1183,6 +1193,7 @@ export function registerSubagents(
     handler: async (args, callCtx) => {
       if (!sessionManager.present) return failed(NO_SESSIONS);
       const sm = sessionManager.use;
+      const { maxHops, maxWaitMs } = limits();
       const { to, message: text, wait = false } = args as { to: string; message: string; wait?: boolean };
       if (!text.trim()) return failed('缺少要传的话');
       const target = resolve(sm, to, callCtx.sessionId, callCtx.people);
@@ -1196,11 +1207,11 @@ export function registerSubagents(
       if (!gateway.present) return failed(NO_GATEWAY);
       const refusal = messageRefusal(sm, target);
       if (refusal) return failed(refusal);
-      const limit = hopLimit(callCtx, cfg.maxHops);
+      const limit = hopLimit(callCtx, maxHops);
       if (limit) return failed(limit);
       const delivery = deliver(target.id, text, MESSAGE_SOURCE, callCtx, wait);
       if (!wait) return json({ sent: true, to: target.id });
-      await waitUntil(() => delivery.done === true, cfg.maxWaitMs, callCtx.signal);
+      await waitUntil(() => delivery.done === true, maxWaitMs, callCtx.signal);
       // 等不到了：之后的结果按没人等交回
       if (!delivery.done) {
         delivery.waiting = false;
@@ -1377,7 +1388,7 @@ export function registerSubagents(
     async createSubagent(caller, request, signal) {
       const full = () => {
         const sm = manager();
-        return sm !== undefined && treeFull(sm, caller.sessionId);
+        return sm !== undefined && treeFull(sm, caller.sessionId) !== undefined;
       };
       // 锚会话是根会话，树按它算。空出的名额可能先被同时等着的别的节点占上，再等
       while (full() && !signal.aborted && !closing.aborted) await waitUntil(() => !full(), undefined, signal);

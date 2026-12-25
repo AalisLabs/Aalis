@@ -484,7 +484,7 @@ enabled: true   # 开着
     const file = join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json');
     const store = new RunStore(
       { readFile: async () => readFileSync(file, 'utf-8') } as unknown as PluginDirStorage,
-      200,
+      () => 200,
       silentLogger(),
       { notify: () => ({ clear() {} }) },
     );

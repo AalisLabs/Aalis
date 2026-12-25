@@ -14,6 +14,7 @@
 - @aalis/plugin-tool-system、@aalis/plugin-custom-tools、@aalis/api-sandbox：命令的输出太长时给开头与末尾，中间写明略去多少字。原先只给开头，写在末尾的报错与汇总她看不到。`maxOutputSize` 改为按字数算，原先按字节算。
 - @aalis/api-tools（破坏性）：`BackgroundTaskService.output` 改为返回 Promise；`ToolService` 加 `keepResult`，自己实现工具注册表的要补上；调用上下文加 `keep`，结果只给得出一部分的工具用它留下写进 `output` 的全文。
 - @aalis/plugin-session-server：新指令 `/continue`，接着做本会话里被打断的最近一轮（同 WebUI 的「继续」），终端、QQ 等各平台都能用。那一轮里说过话的人与 owner 能用，不看等级；续的那一轮仍算原来那些人的。不排队，接不上时当场说明原因。被打断之后清掉了消息历史的没有可接着做的：`/continue` 与「继续」都不再开轮，会话列表也不再标着被打断。@aalis/api-session-manager、@aalis/plugin-session-manager：清了消息历史时去掉 `lastTurn.origin`、发 `session:updated`。
+- @aalis/plugin-subagent：改子代理的层数、并发、传话链、单次等待时长与保留运行条数（`maxDepth`、`maxConcurrent`、`maxHops`、`maxWaitMs`、`maxRuns`）当场生效，不再重启这个插件；并发上限改大时，排着等名额的工作流节点当场接上来。原先改一次，在跑的工作流全部记成被打断，正等着子代理的调用当场报错。`subagent_wait` 的说明不再写上限此刻是多少秒。
 - @aalis/plugin-reach：改隔离档里命令的四项上限（`limitSeconds`、`limitCpuSeconds`、`limitFolderMegabytes`、`limitFolderEntries`）当场生效，下一次工具调用起的命令按新的，已经在跑的照原来的。原先改一次就重启这个插件与必需它的五个（系统工具、用户工具、用户技能、Office 文档工具、发布审核），在跑的命令停掉。
 - @aalis/schema-config、@aalis/core：配置的顶层条目（字段、分组、数组）可以写 `live: true`，改了当场生效、不重载插件，插件用 @aalis/core 的 `liveConfig(schema, caps)` 现读。`parseConfig` 与 `ConfigOf` 不含这类条目；宿主提供配置文档时，运行态配置（`caps.config`、`getPlugin(id).config`）里也没有。写了 `session` 的字段本来就不重载，不用再写。schema-config 另新增 `isLiveEntry`、`withoutLiveEntries`、`liveConfigReader` 与类型 `LiveConfigOf`。写法见 [改了当场生效的配置](docs/core/config.md#改了当场生效的配置)。
 - @aalis/core：插件正在启动，或启动失败、回滚还没做完时，手改配置文件或经 `applyPluginConfig` 改了它的配置都按新值重来，改的只是可按会话覆盖的字段、或密钥换指到值相同的另一个键也一样。原先运行态比不出变化时不重来：手改的一律如此，`applyPluginConfig` 只在回滚做完、显示 `error` 之后才重试。
@@ -21,7 +22,7 @@
 - @aalis/runtime：macOS 与 Linux 上，停机、重启或出了致命错误时还有文件读写不返回的（断开的网络盘、没有写端的命名管道），再等 1 秒就带着原来的退出码退出；读写线程全被这样的读写占满、日志也写不出去时，另等 5 秒，最后几条日志不在文件里。数据目录本身就在断开的盘上的，等盘接回来才退。原先进程一直不退，以服务运行时重启之后没有新的起来。
 - @aalis/runtime：手改 `aalis.config.yaml` 与 `secrets.yaml` 不再漏掉：改成每 0.3 秒看一次文件有没有变，不靠系统的文件事件。原先 macOS 上正好有插件重载、别的监听挂上或撤掉的那一刻改的，与放在网络盘、容器挂载目录里收不到事件的，要再改一次或重启才生效，之前界面上的保存一直被拒。
 - @aalis/plugin-adapter-onebot：合并转发发完马上引用它问她的，摘要只写一次，原先正在写时又写一次；一份转发里同一张图发了几次的，只识别一次。
-- @aalis/plugin-subagent：改这个插件的任何一项配置、停用它或从市场更新它时，派它的会话还没收到的结果当场交出，几件合成一条（它正在跑一轮的，等那一轮结束）；给别的会话传的话还在跑的、订了空闲通知还没等到的，写明之后不再通知、去看对方的会话。自己的子代理在跑的那一轮，重载之后做完了照样交回。`subagent_wait` 与带 `wait` 的 `session_send` 等着时重载，照旧当场回错误，写明没有通知送来的话去看它的会话。原先重载时这些全丢掉，派它的会话一直等不到结果，也没有人告诉它。
+- @aalis/plugin-subagent：改这个插件要重载的配置、停用它或从市场更新它时，派它的会话还没收到的结果当场交出，几件合成一条（它正在跑一轮的，等那一轮结束）；给别的会话传的话还在跑的、订了空闲通知还没等到的，写明之后不再通知、去看对方的会话。自己的子代理在跑的那一轮，重载之后做完了照样交回。`subagent_wait` 与带 `wait` 的 `session_send` 等着时重载，照旧当场回错误，写明没有通知送来的话去看它的会话。原先重载时这些全丢掉，派它的会话一直等不到结果，也没有人告诉它。
 - @aalis/plugin-media：她要回的那一轮识别完之后，这条消息的各份拷贝写回的都是这一轮的描述。没见过的网址从开始取就报「正在识图」「正在识别附件」，取回来才认出以前识别过的也报。读识别用的前文、内联交来的图落盘不再受识别时限约束。
 - @aalis/plugin-media：到达的动图与看图工具看动图用同一种做法：描述不再以「[画面] 」开头；看了帧、识图模型没返回内容的，看图工具也退回整图再识别一次。当图片发来的视频按视频的帧数上限（`video.maxFrames`）抽帧。视频没抽出音轨的一律当成没有音轨，描述照样进缓存。
 - @aalis/plugin-media：描述缓存读完快照才提供媒体服务，第一条消息来时就用得上。快照读不懂的从空的开始，之后照样存；读不出的之后每次存盘前再读一次，读得出就合着存，原先那次运行都不再存。清理时正在识别的，识别完照样进缓存。落过盘、没识别过的网址，识别时从网址取。

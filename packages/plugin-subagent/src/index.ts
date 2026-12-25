@@ -12,7 +12,16 @@ import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+} from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { registerSubagents } from './subagents.js';
 import { t } from './texts.js';
@@ -27,7 +36,7 @@ import { registerWorkflows } from './workflow/index.js';
 
 const configSchema = defineConfig({
   enabled: { type: 'boolean', label: t('enabledLabel'), default: true, onInvalid: 'error' },
-  maxWaitMs: { type: 'number', label: t('maxWaitMsLabel'), default: 300000, min: 0 },
+  maxWaitMs: { type: 'number', label: t('maxWaitMsLabel'), default: 300000, min: 0, live: true },
   // 按会话字段：按派子代理的会话解析，能按群设；1 级可改
   model: {
     type: 'llm-ref',
@@ -44,6 +53,7 @@ const configSchema = defineConfig({
     default: 3,
     min: 1,
     integer: true,
+    live: true,
   },
   maxConcurrent: {
     type: 'number',
@@ -52,6 +62,7 @@ const configSchema = defineConfig({
     default: 4,
     min: 0,
     integer: true,
+    live: true,
   },
   maxTokens: {
     type: 'number',
@@ -68,8 +79,9 @@ const configSchema = defineConfig({
     default: 16,
     min: 1,
     integer: true,
+    live: true,
   },
-  maxRuns: { type: 'number', label: t('maxRunsLabel'), description: t('maxRunsDescription'), default: 200 },
+  maxRuns: { type: 'number', label: t('maxRunsLabel'), description: t('maxRunsDescription'), default: 200, live: true },
 });
 
 const uses = {
@@ -95,7 +107,7 @@ const uses = {
   sessionSettings: optional(sessionSettings),
   /** 任务与传话经它送达（落定时知道）；不在时发不出。结果与空闲通知也只有它收 */
   gateway: optional(gateway),
-  /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
+  /** 按会话字段的全局层与改了当场生效的几项上限：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   /** 子会话在跑的后台任务：有的不到期销毁；不在时没有 */
   backgroundTasks: optional(backgroundTasks),
@@ -119,19 +131,26 @@ export default definePlugin({
   configSchema,
   uses,
   async apply(caps) {
-    const parsed = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    if (!parsed.enabled) return;
-    const limits = { ...parsed, maxWaitMs: parsed.maxWaitMs || configSchema.maxWaitMs.default };
+    const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
+    if (!cfg.enabled) return;
+    const live = liveConfig(configSchema, caps);
+    const limits = () => {
+      const { maxWaitMs, maxRuns, ...rest } = live();
+      return {
+        ...rest,
+        maxWaitMs: maxWaitMs || configSchema.maxWaitMs.default,
+        maxRuns: maxRuns > 0 ? maxRuns : configSchema.maxRuns.default,
+      };
+    };
     // 节点子代理用完预算、全部停止点在锚会话上时取消运行：运行只在工作流读回之后才有
     let workflows: Awaited<ReturnType<typeof registerWorkflows>> | undefined;
     const fields = caps.sessionSettings.use.fields(configSchema, caps);
-    const subagents = registerSubagents(caps, limits, fields, {
+    const subagents = registerSubagents(caps, cfg, limits, fields, {
       onRunSpent: runId => workflows?.overBudget(runId),
       onAnchorStopped: workflowId => workflows?.cancelRuns(workflowId),
     });
     // 类型扫完第一遍才登记 subagent_create（它的说明里列出各类型）、才读工作流（节点按类型建子代理）
     await watchTypes(caps, types => subagents.setTypes(types));
-    const maxRuns = parsed.maxRuns > 0 ? parsed.maxRuns : configSchema.maxRuns.default;
-    workflows = await registerWorkflows(caps, maxRuns, subagents.nodes);
+    workflows = await registerWorkflows(caps, () => limits().maxRuns, subagents.nodes);
   },
 });

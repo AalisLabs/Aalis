@@ -224,7 +224,7 @@ describe('并发', () => {
 });
 
 describe('配置', () => {
-  it('子代理模型是按会话字段（owner 会话与房间，1 级可改）；几个上限是普通配置', () => {
+  it('子代理模型是按会话字段（owner 会话与房间，1 级可改）；几个上限不能按会话设', () => {
     const schema = subagent.configSchema as unknown as Record<string, Record<string, unknown>>;
     expect(schema.model).toMatchObject({
       type: 'llm-ref',

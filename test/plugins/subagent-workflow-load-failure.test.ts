@@ -42,7 +42,7 @@ function runStoreWith(read: () => Promise<string>) {
     },
     uri: (path: string) => path,
   } as unknown as PluginDirStorage;
-  const store = new RunStore(storage, 100, logger, noNotices);
+  const store = new RunStore(storage, () => 100, logger, noNotices);
   return { store, writes: () => writes };
 }
 
@@ -122,7 +122,7 @@ describe('RunStore 运行历史里的坏条目', () => {
     });
     const store = new RunStore(
       { readFile: async () => file, writeFile: async () => {} } as unknown as PluginDirStorage,
-      100,
+      () => 100,
       recording,
       noNotices,
     );

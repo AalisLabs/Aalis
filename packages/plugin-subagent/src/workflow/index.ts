@@ -130,7 +130,7 @@ interface Workflows {
  * 读定义与运行历史、挂触发器、登记工作流页与工具。返回 cancelRuns（取消一个工作流在飞的各次运行）与 overBudget（一次运行的节点
  * 子代理用完预算时调，运行按取消收尾、原因写用完预算）
  */
-export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Nodes) {
+export async function registerWorkflows(caps: Caps, maxRuns: () => number, nodes: Nodes) {
   const { events, lifecycle, webui } = caps;
   const storage = caps.storage.use;
   const logger = caps.logger.use.child('workflow');

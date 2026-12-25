@@ -50,7 +50,8 @@ const isRun = (v: unknown): v is WorkflowRun =>
 
 export class RunStore {
   private storage: PluginDirStorage;
-  private maxRuns: number;
+  /** 保留几条：至少 10，裁剪时现取 */
+  private maxRuns: () => number;
   private logger: Logger;
   private webui: Pick<BoundWebui, 'notify'>;
   private runs: WorkflowRun[] = [];
@@ -102,9 +103,9 @@ export class RunStore {
     onError: err => this.logger.warn(`写入运行历史失败: ${err}`),
   });
 
-  constructor(storage: PluginDirStorage, maxRuns: number, logger: Logger, webui: Pick<BoundWebui, 'notify'>) {
+  constructor(storage: PluginDirStorage, maxRuns: () => number, logger: Logger, webui: Pick<BoundWebui, 'notify'>) {
     this.storage = storage;
-    this.maxRuns = Math.max(10, maxRuns);
+    this.maxRuns = () => Math.max(10, maxRuns());
     this.logger = logger;
     this.webui = webui;
   }
@@ -170,7 +171,7 @@ export class RunStore {
           this.definers[id] = { people, sha256: entry.sha256 };
         }
       }
-      if (this.runs.length > this.maxRuns) this.persist();
+      if (this.runs.length > this.maxRuns()) this.persist();
     } catch (err) {
       this.refuse('runsLoadFailedContent', err);
     }
@@ -193,7 +194,7 @@ export class RunStore {
   }
 
   persist(): void {
-    let excess = this.runs.length - this.maxRuns;
+    let excess = this.runs.length - this.maxRuns();
     if (excess > 0) this.runs = this.runs.filter(r => r.status === 'running' || excess-- <= 0);
     this.writes.request();
   }
