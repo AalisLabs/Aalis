@@ -926,10 +926,7 @@ it.each([
   { target: JOBS, refresh: false },
   { target: NOTES, refresh: true },
   { target: JOBS, refresh: true },
-])('页面表晚到时仅按条件会话面板的失效通知更新标签，页面为 $target.key，重取为 $refresh', async ({
-  target,
-  refresh,
-}) => {
+])('页面表还在取时来的失效通知照样重取适用的页面，页面为 $target.key，重取为 $refresh', async ({ target, refresh }) => {
   let waiting = !refresh;
   const pending = deferred<unknown>();
   let applicable = false;
@@ -963,6 +960,6 @@ it.each([
     }),
   );
   await act(async () => pending.resolve({ pages: [NOTES, JOBS] }));
-  expect(gets(path)).toBe(target === NOTES ? initial + 1 : initial);
-  expect(screen.getAllByRole('tab').some(tab => tab.textContent === '笔记')).toBe(target === NOTES);
+  expect(gets(path)).toBe(initial + 1);
+  expect(screen.getAllByRole('tab').some(tab => tab.textContent === '笔记')).toBe(true);
 });
