@@ -14,6 +14,7 @@
 - @aalis/plugin-tool-system、@aalis/plugin-custom-tools、@aalis/api-sandbox：命令的输出太长时给开头与末尾，中间写明略去多少字。原先只给开头，写在末尾的报错与汇总她看不到。`maxOutputSize` 改为按字数算，原先按字节算。
 - @aalis/api-tools（破坏性）：`BackgroundTaskService.output` 改为返回 Promise；`ToolService` 加 `keepResult`，自己实现工具注册表的要补上；调用上下文加 `keep`，结果只给得出一部分的工具用它留下写进 `output` 的全文。
 - @aalis/plugin-session-server：新指令 `/continue`，接着做本会话里被打断的最近一轮（同 WebUI 的「继续」），终端、QQ 等各平台都能用。那一轮里说过话的人与 owner 能用，不看等级；续的那一轮仍算原来那些人的。不排队，接不上时当场说明原因。被打断之后清掉了消息历史的没有可接着做的：`/continue` 与「继续」都不再开轮，会话列表也不再标着被打断。@aalis/api-session-manager、@aalis/plugin-session-manager：清了消息历史时去掉 `lastTurn.origin`、发 `session:updated`。
+- @aalis/plugin-trigger-laya：点名的认法、别名、禁言关键词与时长（`triggerOnAt`、`triggerOnPoke`、`triggerNames`、`muteKeywords`、`muteTimeSeconds`）可以按平台、群与会话设，与 @aalis/plugin-trigger-policy 的同名几项一样，例如只给某个群设别的禁言关键词；没另设的会话照旧用插件配置。改它们与窗口行数、请求超时（`historyRows`、`timeoutMs`）当场生效，下一条消息按新的，不再重启这个插件。原先改一次，托管的侧车停掉，再起来要约 11 秒，这期间群里只回点名。
 - @aalis/plugin-tool-browser：改「最大内容长度」（`maxContentLength`）当场生效，下一次取正文按新的，不再重启这个插件。原先改一次，浏览器关掉，各会话开着的页面与登录态全丢。
 - @aalis/plugin-skills：改这个插件的配置都当场生效，不再重启它：清单列不列、最多列几个（`discoveryEnabled`、`maxListed`）与已加载技能的总量上限（`loadedMaxRatio`）从下一次组装提示起按新的，`SKILL.md` 的大小上限（`maxSkillBytes`）改了当场重读各目录。原先改一次，各会话已加载的技能全部丢掉，要重新加载。
 - @aalis/plugin-subagent：改子代理的层数、并发、传话链、单次等待时长与保留运行条数（`maxDepth`、`maxConcurrent`、`maxHops`、`maxWaitMs`、`maxRuns`）当场生效，不再重启这个插件；并发上限改大时，排着等名额的工作流节点当场接上来。原先改一次，在跑的工作流全部记成被打断，正等着子代理的调用当场报错。`subagent_wait` 的说明不再写上限此刻是多少秒。

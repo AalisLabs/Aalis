@@ -3,7 +3,7 @@
 //
 // 经本机 HTTP 问 laya-listener 侧车"这条消息 Aalis 此刻该不该开口"，侧车返回 logit，logit ≥ 阈值即开口。
 // 自成一体：是 trigger 服务的胜者时，本插件在 inbound:trigger 相位判定生效范围内的消息（禁言、禁言关键词、
-// 点名识别、附件识别、模型判定），没有计数；不是胜者时对每条消息直接放行，什么都不做。生效范围与阈值按会话现读。
+// 点名识别、附件识别、模型判定），没有计数；不是胜者时对每条消息直接放行，什么都不做。生效范围、阈值、点名与禁言关键词的几项按会话现读。
 // @ 与叫名字不强制开口，开不开口由模型决定；点名只决定开口后的类别、授权主体与兜底。指令接着走的那条（预设了 immediate）
 // 已定为点名她，不问模型、直接开口。
 // 模型判定不了时兜底：只回点名，其余吞掉并归档，不回退到别的触发插件。判定不可用（侧车熔断、memory 缺席、
@@ -38,7 +38,17 @@ import {
   trigger,
 } from '@aalis/api-trigger';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
 import { parseConfig } from '@aalis/schema-config';
 import { type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import {
@@ -49,7 +59,7 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { toWellFormedText } from '@aalis/util-text-normalize';
-import { configSchema, normalizeConfig } from './config.js';
+import { configSchema, normalizeConfig, normalizeSettings } from './config.js';
 import { createSelfCheck } from './self-check.js';
 import { type Sidecar, sidecarTarget, superviseSidecar } from './sidecar.js';
 import { t } from './texts.js';
@@ -141,9 +151,9 @@ const uses = {
   sessionManager: optional(sessionManager),
   // 当前消息的发送者前缀判谁是 owner（与存档同一规则）；缺席时没有人是 owner
   authority: optional(authority),
-  /** 按会话读生效范围与阈值；缺席时取插件配置里的值 */
+  /** 按会话读生效范围、阈值、点名与禁言关键词的几项；缺席时取插件配置里的值 */
   sessionFields: optional(sessionFields),
-  /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
+  /** 宿主配置文档里本实例的那一段：按会话字段的全局层与改了当场生效的几项从这里现读 */
   document: optional(ownHostConfig),
   // 连判定侧车（endpoint）按本实例的出口走，侧车在本机回环上时直连。必需：它不在时发不了判定请求
   network,
@@ -170,6 +180,7 @@ export default definePlugin({
 function run(caps: Caps): void {
   const { logger } = caps;
   const cfg = normalizeConfig(parseConfig(configSchema, caps.config.use, logger.use));
+  const live = liveConfig(configSchema, caps);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
   const url = `${cfg.endpoint}/v1/score`;
 
@@ -314,6 +325,7 @@ function run(caps: Caps): void {
     names: readonly string[],
     threshold?: number,
   ): Promise<Verdict> {
+    const { historyRows, timeoutMs } = live();
     const fallback = (why: string): Verdict => ({ speak: addressed, fallback: why });
     // 侧车按机器人账号认出窗口里哪些是她自己说的：取消息上收到它的账号；消息不带（适配器没填）时取房间建档时记下的
     // （子会话取根会话的），都没有的判定不了
@@ -355,7 +367,7 @@ function run(caps: Caps): void {
     const sid = message.sessionId;
     // 窗口是这一条之前最近 historyRows 条 user / assistant 且正文是字符串的行：这一条一到就记进了聊天记录的，截到它之前
     // （它本身与判定期间之后到的话已在历史里）
-    const history = await recentBefore(mem, sid, { before: message.recordedAt, limit: cfg.historyRows, keep: isRow });
+    const history = await recentBefore(mem, sid, { before: message.recordedAt, limit: historyRows, keep: isRow });
     // 当前消息与归档用同一个 incomingContent 的拼法。带附件的先等这句的识别落定（识别完或失败；一条
     // 消息的识别由媒体服务限时，出错由它记告警），看了内容再判；识别一到就已开始，这里命中同一次。两边仍可能不一致（识别出错、文件描述
     // 晚写入等），由运行期自检计数
@@ -406,7 +418,7 @@ function run(caps: Caps): void {
 
     // 发请求并读完响应体，整体落在同一个超时窗口内（只限响应头的话，迟迟不发体的对端会绕过超时）；本插件停用、停机时同样停下
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), cfg.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let status: number;
     let text: string;
     try {
@@ -422,7 +434,7 @@ function run(caps: Caps): void {
       // 停用、停机时中止不是侧车的故障：不计失败
       if (caps.lifecycle.use.signal.aborted) return fallback('已中止');
       if (sidecar?.state !== state) return fallback('侧车重启中');
-      fail(controller.signal.aborted ? t('timeout', { ms: cfg.timeoutMs }) : textOf(err));
+      fail(controller.signal.aborted ? t('timeout', { ms: timeoutMs }) : textOf(err));
       return fallback('侧车请求失败');
     } finally {
       clearTimeout(timer);
@@ -473,17 +485,17 @@ function run(caps: Caps): void {
 
     // 生效范围外直接放行；必须在禁言关键词之前，否则群聊的关键词会作用到私聊等范围外的会话
     const sid = message.sessionId;
-    const { audience, threshold } = fields.get(sid, { platform: message.platform });
-    if (!audienceIncludes(audience, chat.multiParty)) return next();
+    const settings = normalizeSettings(fields.get(sid, { platform: message.platform }));
+    if (!audienceIncludes(settings.audience, chat.multiParty)) return next();
 
     const flow = caps.flowControl.present ? caps.flowControl.use : undefined;
     // 禁言期：放行给 flow 相位吞掉并归档；不再识别禁言关键词，避免缩短平台禁言
     if (flow?.isMuted(sid)) return next();
 
     // 禁言关键词：设置自禁言，吞掉本条
-    if (hitsMuteKeyword(message, cfg.muteKeywords)) {
-      logger.use.info(`[laya] mute 关键词命中 → swallow + setMuted(${cfg.muteTimeSeconds}s): ${sid}`);
-      flow?.setMuted(sid, cfg.muteTimeSeconds, message.platform);
+    if (hitsMuteKeyword(message, settings.muteKeywords)) {
+      logger.use.info(`[laya] mute 关键词命中 → swallow + setMuted(${settings.muteTimeSeconds}s): ${sid}`);
+      flow?.setMuted(sid, settings.muteTimeSeconds, message.platform);
       data.keep();
       return; // swallow
     }
@@ -491,13 +503,13 @@ function run(caps: Caps): void {
     // 预设了 immediate 的（指令服务的接着走）已定为点名她，要她开口：不问模型
     if (message.triggerType === 'immediate') return next();
 
-    const names = botNames(cfg.triggerNames, message);
-    const addressed = isAddressed(message, names, cfg) && !flow?.noteCall(message, chat.multiParty);
+    const names = botNames(settings.triggerNames, message);
+    const addressed = isAddressed(message, names, settings) && !flow?.noteCall(message, chat.multiParty);
 
     const started = Date.now();
     let verdict: Verdict;
     try {
-      verdict = await judge(message, addressed, names, threshold);
+      verdict = await judge(message, addressed, names, settings.threshold);
     } catch (err) {
       // 取历史失败等意外：本条兜底，不计侧车失败
       logger.use.warn(`[laya] 判定异常，本条按后备判定只回点名: ${err}`);
@@ -527,7 +539,7 @@ function run(caps: Caps): void {
   async function probe(signal: AbortSignal): Promise<{ version: string } | { error: string }> {
     try {
       const res = await caps.network.use.fetchFixed(`${cfg.endpoint}/health`, {
-        signal: AbortSignal.any([AbortSignal.timeout(cfg.timeoutMs), signal]),
+        signal: AbortSignal.any([AbortSignal.timeout(live().timeoutMs), signal]),
       });
       const text = await res.text();
       if (!res.ok) return { error: `HTTP ${res.status}${errorCode(text)}` };

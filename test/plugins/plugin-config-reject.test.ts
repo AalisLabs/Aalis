@@ -21,7 +21,6 @@ import browser from '../../packages/plugin-tool-browser/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import toolSession from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
-import laya from '../../packages/plugin-trigger-laya/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
@@ -259,8 +258,6 @@ describe('没有意义的 0 与负数由配置校验报出', () => {
     [toolOnebot, 'sessionHistory.defaultLimit', 1, 20],
     [toolSession, 'maxLimit', 1, 100],
     [toolSession, 'defaultLimit', 1, 20],
-    [laya, 'muteTimeSeconds', 1, 60],
-    [laya, 'timeoutMs', 1, 1000],
   ];
 
   it.each(

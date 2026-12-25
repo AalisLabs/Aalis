@@ -8,7 +8,7 @@ import { configSchema, normalizeConfig } from '../../packages/plugin-trigger-lay
 import laya from '../../packages/plugin-trigger-laya/src/index.js';
 import { createSelfCheck } from '../../packages/plugin-trigger-laya/src/self-check.js';
 import { sidecarTarget } from '../../packages/plugin-trigger-laya/src/sidecar.js';
-import { parseConfig } from '../../packages/schema-config/src/index.js';
+import { liveConfigReader, parseConfig } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -106,13 +106,16 @@ it('托管地址显式指定 HTTP 的默认端口时保留 80', () => {
 
 // 计时器只认整数毫秒，最长 2147483647；取不了的由配置校验报出，按缺省的 1000 算
 it.each([
+  [-1, 1000, 1],
+  [0, 1000, 1],
   [0.1, 1000, 1],
+  [1, 1, 0],
   [1000.5, 1000, 1],
   [2147483647, 2147483647, 0],
   [2147483648, 1000, 1],
 ])('超时写成 %s 毫秒时按 %s 算，告警 %s 条', (timeoutMs, expected, count) => {
   const warnings: string[] = [];
-  const parsed = parseConfig(configSchema, { timeoutMs }, { warn: message => warnings.push(message) });
-  expect(normalizeConfig(parsed).timeoutMs).toBe(expected);
+  const live = liveConfigReader(configSchema)({ timeoutMs }, { warn: message => warnings.push(message) });
+  expect(live.timeoutMs).toBe(expected);
   expect(warnings).toEqual(Array(count).fill(expect.stringContaining('timeoutMs')));
 });

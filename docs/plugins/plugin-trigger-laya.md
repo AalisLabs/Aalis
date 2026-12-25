@@ -18,7 +18,7 @@
 
 ## 依赖
 
-- 服务：`lifecycle`、`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`network`（连侧车按本实例的出口走）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言，同一个人叫得太勤的按没点名的判）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings` 与 `host-config`（按会话读生效范围与阈值，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。
+- 服务：`lifecycle`、`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`network`（连侧车按本实例的出口走）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言，同一个人叫得太勤的按没点名的判）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings`（按会话读可按会话设的几项，缺席时取插件配置）、`host-config`（这几项的全局层与改了当场生效的两项从它现读，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。
 - 侧车 laya-listener：本机 HTTP 服务，只监听 127.0.0.1。默认由本插件启动并托管（见「托管侧车」），要填 `sidecarDir`；打开 `externalSidecar` 时侧车由外部启动，本插件只按 `endpoint` 连接。连接经 [network 服务](../services/network.md)按本实例的出口走，`endpoint` 在本机回环上时直连。构建、换版本与回滚见侧车目录里的 README.md。
 
 ## 判定流程
@@ -87,7 +87,7 @@
 - 侧车意外退出（崩溃、自愈退出、启动失败、启动超时）或没能启动侧车进程（没有 process 服务、找不到 python）后重启，间隔从 1 秒起每次翻倍，封顶 60 秒；就绪后稳定运行满 60 秒才退出的，算新一轮故障，间隔回到 1 秒。退出算判定不可用（见「后备判定与故障观测」），原因里写明退出码的含义与侧车标准错误的最后一行（截到 200 字）。退出时此前的失败计数与熔断作废；重启期间按后备判定、不发请求。
 - Aalis 被强杀、来不及关侧车时，侧车在主循环里发现父进程已不在（被系统收养），约 0.5 秒内自行退出，不留孤儿进程。加载模型期间不核对：这期间 Aalis 被强杀的，侧车加载完第一次写日志时因管道已断退出，早于绑定端口。
 - 侧车的标准错误是它自己的 JSON 日志行（事件名、计数、耗时、错误码与异常类型名，不含消息内容）与 faulthandler 的回溯（文件、行号与函数名），按行记为 debug 日志；标准输出只有就绪行，记为上面那条 info。
-- 更改配置会重载本插件。插件先停掉托管的侧车，重新生效后等第一次需要模型判定消息时再启动。
+- 改 `endpoint`、`externalSidecar`、`sidecarDir` 会重载本插件：插件先停掉托管的侧车，重新生效后等第一次需要模型判定消息时再启动。改别的项不重载，侧车接着用。
 - 从系统服务迁移：先卸载旧的 LaunchAgent（`launchctl bootout gui/$(id -u)/com.aalis.laya-listener`，再删掉 `~/Library/LaunchAgents/com.aalis.laya-listener.plist`），再配 `sidecarDir` 并重启 Aalis。要继续用系统服务或手动启动的侧车，打开 `externalSidecar`。
 
 ## 后备判定与故障观测
@@ -114,18 +114,18 @@
 |---|---|---|---|
 | `audience` | select | `multiParty` | 生效范围：不生效（`off`）、多方房间（`multiParty`）、一对一房间（`oneToOne`）、全部房间（`all`），可按会话设。范围外的消息直接放行，由 flow 与 agent 照常处理。私聊默认不在内（模型只用群聊训练） |
 | `threshold` | number | 留空 | 开口阈值，`logit ≥ 阈值` 即开口，可按会话设；没设用侧车返回的模型阈值（随模型版本给出） |
-| `triggerOnAt` | boolean | `true` | @ 自己算点名 |
-| `triggerOnPoke` | boolean | `true` | 戳一戳算点名 |
-| `triggerNames` | string | `''` | 点名别名（逗号、顿号或换行分隔），在用的人设按本会话取的名字与昵称自动合并；同一份名字表作为 `selfNames` 发给侧车 |
-| `muteKeywords` | string | `''` | 禁言关键词（逗号、顿号或换行分隔） |
-| `muteTimeSeconds` | number | `60` | 禁言关键词命中时长（秒），不小于 1 |
+| `triggerOnAt` | boolean | `true` | @ 自己算点名，可按会话设 |
+| `triggerOnPoke` | boolean | `true` | 戳一戳算点名，可按会话设 |
+| `triggerNames` | string | `''` | 点名别名（逗号、顿号或换行分隔），在用的人设按本会话取的名字与昵称自动合并；同一份名字表作为 `selfNames` 发给侧车。可按会话设 |
+| `muteKeywords` | string | `''` | 禁言关键词（逗号、顿号或换行分隔），可按会话设 |
+| `muteTimeSeconds` | number | `60` | 禁言关键词命中时长（秒），不小于 1，可按会话设 |
 | `endpoint` | string | `'http://127.0.0.1:17878'` | 侧车 HTTP 地址；声明 `format: 'base-url'`，不是 http 或 https 的完整地址、带查询串或片段（`?` 或 `#` 之后的部分：插件在它后面拼路径）或带用户名或密码时由配置校验报错，激活时拒绝，不连接侧车 |
 | `externalSidecar` | boolean | `false` | 侧车由外部启动（系统服务或手动启动的）：打开后本插件不启动侧车进程，只按 `endpoint` 连接；关着时由本插件启动并托管侧车 |
 | `sidecarDir` | string | `''` | 侧车目录的绝对路径（布局见「侧车目录」）。`externalSidecar` 关着时必填，由本插件托管侧车，端口取 `endpoint` 的（见「托管侧车」）；打开时不用 |
-| `timeoutMs` | number | `1000` | 单次请求的超时（毫秒，1 到 2147483647 的整数），含读完响应体；超时计一次失败。诊断项探活用同一个超时 |
-| `historyRows` | number | `80` | 窗口行数，只计正文是字符串的 `user` 和 `assistant` 行（取法见「判定流程」第 8 步） |
+| `timeoutMs` | number | `1000` | 单次请求的超时（毫秒，1 到 2147483647 的整数），含读完响应体；超时计一次失败。诊断项探活用同一个超时。改了当场生效，正在等的那次照原来的 |
+| `historyRows` | number | `80` | 窗口行数，只计正文是字符串的 `user` 和 `assistant` 行（取法见「判定流程」第 8 步）。改了当场生效 |
 
-生效范围与开口阈值可按会话设（平台档、平台类型档、场所、本会话，见会话设置），每条消息按会话现读；其余字段只在插件配置里。
+写着可按会话设的几项只适用于房间，另可按平台档、平台类型档、场所与本会话设（见会话设置），例如只给某个群设别的禁言关键词；每条消息按会话现读，改了不重载插件，下一条消息起生效。其余字段只在插件配置里。
 
 ## 日志
 

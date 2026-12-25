@@ -1,49 +1,43 @@
 import { describe, expect, it } from 'vitest';
+import { resolveFields } from '../../packages/api-session-settings/src/index.js';
 import { trigger } from '../../packages/api-trigger/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
-import { configSchema, normalizeConfig } from '../../packages/plugin-trigger-laya/src/config.js';
+import { configSchema, normalizeConfig, normalizeSettings } from '../../packages/plugin-trigger-laya/src/config.js';
 import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
-import { parseConfig } from '../../packages/schema-config/src/index.js';
+import { liveConfigReader, parseConfig } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const readConfig = (raw: unknown) => normalizeConfig(parseConfig(configSchema, raw));
+/** 只有全局层（插件配置）时一个会话的参数：与插件按会话读的同一解析 */
+const readSettings = (raw: Record<string, unknown>, warn: (message: string) => void = () => {}) =>
+  normalizeSettings(resolveFields(configSchema, raw, { parts: [] }, warn).values as never);
 
 describe('trigger-laya 配置解析', () => {
-  it('保留默认 sidecar 管理方式与逗号名单派生；生效范围与阈值按会话读，不在插件配置的解析结果里', () => {
-    expect(readConfig({})).toMatchObject({
+  it('侧车的缺省与地址、目录的整理；按会话读的与改了当场生效的不在插件配置的解析结果里', () => {
+    expect(readConfig({ audience: 'all', threshold: 0.5, triggerNames: 'a', historyRows: 3 })).toEqual({
       endpoint: 'http://127.0.0.1:17878',
       externalSidecar: false,
       sidecarDir: '',
-      triggerNames: [],
-      muteKeywords: [],
     });
     for (const endpoint of ['', '  ']) {
       expect(readConfig({ endpoint }).endpoint, JSON.stringify(endpoint)).toBe('http://127.0.0.1:17878');
     }
-    expect(readConfig({ audience: 'all', threshold: 0.5 })).not.toHaveProperty('audience');
-    expect(readConfig({ threshold: 0.5 })).not.toHaveProperty('threshold');
-    expect(
-      readConfig({
-        endpoint: ' http://127.0.0.1:17879/ ',
-        sidecarDir: ' /tmp/fake-sidecar/ ',
-        triggerNames: 'a, b',
-        muteKeywords: '静音\n停止',
-        muteTimeSeconds: 0,
-      }),
-    ).toMatchObject({
+    expect(readConfig({ endpoint: ' http://127.0.0.1:17879/ ', sidecarDir: ' /tmp/fake-sidecar/ ' })).toMatchObject({
       endpoint: 'http://127.0.0.1:17879',
       sidecarDir: '/tmp/fake-sidecar',
-      triggerNames: ['a', 'b'],
-      muteKeywords: ['静音', '停止'],
-      muteTimeSeconds: 60,
     });
   });
 
-  it('别名与禁言关键词的全角逗号、顿号也算分隔', () => {
-    expect(readConfig({ triggerNames: '小艾，艾艾、阿艾', muteKeywords: '闭嘴， 安静、停,别说' })).toMatchObject({
+  it('别名与禁言关键词拆成名单，不写时是空的；逗号、顿号（全角的也算）与换行都是分隔', () => {
+    expect(readSettings({})).toMatchObject({ triggerNames: [], muteKeywords: [] });
+    expect(readSettings({ triggerNames: 'a, b', muteKeywords: '静音\n停止' })).toMatchObject({
+      triggerNames: ['a', 'b'],
+      muteKeywords: ['静音', '停止'],
+    });
+    expect(readSettings({ triggerNames: '小艾，艾艾、阿艾', muteKeywords: '闭嘴， 安静、停,别说' })).toMatchObject({
       triggerNames: ['小艾', '艾艾', '阿艾'],
       muteKeywords: ['闭嘴', '安静', '停', '别说'],
     });
@@ -51,17 +45,20 @@ describe('trigger-laya 配置解析', () => {
 
   it.each([0, -3, 2.5])('历史行数 %j 不是正整数时用默认的 80 行，写一条告警', historyRows => {
     const warnings: string[] = [];
-    expect(
-      normalizeConfig(parseConfig(configSchema, { historyRows }, { warn: w => warnings.push(w) })).historyRows,
-    ).toBe(80);
+    const live = liveConfigReader(configSchema)({ historyRows }, { warn: w => warnings.push(w) });
+    expect(live.historyRows).toBe(80);
     expect(warnings).toEqual([expect.stringContaining('historyRows')]);
   });
 
-  it('小于一秒的禁言时长按缺省的 60 秒算，写一条告警', () => {
+  it.each([
+    [-1, 60, 1],
+    [0, 60, 1],
+    [0.5, 60, 1],
+    [1, 1, 0],
+  ])('禁言时长写成 %s 秒时按 %s 秒算，告警 %s 条', (muteTimeSeconds, expected, count) => {
     const warnings: string[] = [];
-    const parsed = parseConfig(configSchema, { muteTimeSeconds: 0.5 }, { warn: w => warnings.push(w) });
-    expect(normalizeConfig(parsed).muteTimeSeconds).toBe(60);
-    expect(warnings).toEqual([expect.stringContaining('muteTimeSeconds')]);
+    expect(readSettings({ muteTimeSeconds }, w => warnings.push(w)).muteTimeSeconds).toBe(expected);
+    expect(warnings).toEqual(Array(count).fill(expect.stringContaining('muteTimeSeconds')));
   });
 
   it('坏地址提前拒绝', () => {
