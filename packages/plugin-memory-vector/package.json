@@ -66,11 +66,11 @@
         "hooks",
         "lifecycle",
         "logger",
+        "memory",
         "session-settings",
         "vectorstore"
       ],
       "optional": [
-        "memory",
         "tools",
         "session-manager",
         "host-config",

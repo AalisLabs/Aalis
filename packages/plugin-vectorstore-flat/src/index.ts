@@ -59,7 +59,7 @@ export class FlatVectorStore implements VectorStoreService {
   /** 维度不匹配只告警一次，避免每次召回刷屏 */
   private warnedDimMismatch = false;
   /**
-   * 整库写盘。并发索引（默认 concurrency=10）会并发调 save()，裸 writeFile 同路径并发写可交错损坏 JSON，下次 init 只能按空库
+   * 整库写盘。save() 会被并发调，裸 writeFile 同路径并发写可交错损坏 JSON，下次 init 只能按空库
    * 启动，写链让同一时刻只有一个写在跑。写失败（含库里混进 BigInt、循环引用这类序列化不了的值，或库涨到字符串上限）重标脏，
    * 等着它的 save 抛出原因，下次 save 重试。init 读不懂数据文件（不是「文件不存在」的读失败、解析失败、不是数组）时拒写（clear 也
    * 不例外），原文件留在原位等人修；本次运行只在内存里工作

@@ -26,13 +26,6 @@ const SOURCE = {
   windowDescription: '命中前后各取 N 条消息。0 = 仅命中本身，建议 2~5',
   crossSessionLabel: '跨会话也扩展',
   crossSessionDescription: '命中消息来自其他会话时，是否对那个会话也取上下文',
-  indexingLabel: '索引设置',
-  indexingDescription: '控制后台向量索引的削峰与并发。搜索路径不受该队列影响。',
-  concurrencyLabel: '最大并发索引数',
-  concurrencyDescription: '同时进行的后台收录任务上限。正小数向上取整，0 或负数不限制。建议 2 到 10。',
-  maxQueueSizeLabel: '最大索引队列长度',
-  maxQueueSizeDescription:
-    '同时排队等候收录的位置数上限，不含在途任务。同一会话同一毫秒的消息占一个位置。队满时暂停读取历史，有空位后继续，不丢消息。正小数向上取整，0 或负数不限制。',
   recallRolesLabel: '召回角色范围',
   recallRolesDescription:
     'AI 自己过去的回复是否作为命中参与召回。「只召回对方」只让对方的消息作为命中，命中前后扩展出的消息不过滤；不论哪档，召回的 AI 回复都标明是 AI 自己说的。',
@@ -44,9 +37,6 @@ const SOURCE = {
   clearedAll: '所有向量记忆已清空',
   clearedSession: '向量记忆已清空（{count, number} 条）',
   clearFailed: '向量清空失败：{error}',
-  clearWithoutMemory: '没有记忆后端，记不下清到了哪里，向量没动',
-  clearWhileStopping: '向量记忆正在停用，向量没动',
-  clearSwitched: '清空的途中记忆后端换了或停了，没有做完，可以再清一次',
 } as const;
 export type Source = typeof SOURCE;
 

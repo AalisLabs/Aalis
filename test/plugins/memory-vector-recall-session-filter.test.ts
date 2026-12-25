@@ -5,6 +5,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
@@ -78,6 +79,7 @@ async function setup(
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
+  await app.plugins.register(memoryInMemory);
   const host = app.bind({ provide });
   const assembly = app.bind({ contributions, logger });
   await app.plugins.register(sessionValuesPlugin({}));
@@ -94,9 +96,6 @@ async function setup(
       const matches = Object.entries(honorsFilter ? (filter ?? {}) : {});
       return all.filter(h => matches.every(([key, value]) => [value].flat().includes(h.metadata[key]))).slice(0, topK);
     },
-    async list() {
-      return [];
-    },
     async size(): Promise<number> {
       return all.length;
     },
@@ -104,6 +103,7 @@ async function setup(
     async deleteByFilter() {
       return 0;
     },
+    list: async () => [],
     async save(): Promise<void> {},
   });
   const provideManager = (table: readonly Record<string, unknown>[]) =>
@@ -120,7 +120,6 @@ async function setup(
   await app.plugins.register(memoryVector, {
     search: { topK: 2, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0.1 },
     contextExpand: { window: 0, crossSession: true },
-    indexing: { concurrency: 1, maxQueueSize: 10 },
     crossSessionRecall,
     recallRoles: 'all',
   });

@@ -33,9 +33,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //   - context 管会话级短期上下文：消息（含归档）、摘要、待办；全局时另清 OneBot 合并转发原文。
 //   - 向量、用户档案、关系图属跨会话长期层，只在显式指定类型或不带类型的
 //     /clear all 时清；会话级 /clear 不动档案与关系图。
-//   - 会话表（sessions）、第三方绑定（maimai-binding）与向量收录的进度（memory-vector-progress，
-//     及向量记忆激活时记进 memory-vector 的 progress-floor）任何类型都不清：进度记的是哪些消息已经
-//     交给过收录，删了它，下次启动会把清掉的又补收回来。
+//   - 会话表（sessions）、第三方绑定（maimai-binding）与向量收录首次启用的时刻（memory-vector 的 progress-floor）
+//     任何类型都不清。会话清掉了消息历史的，它的收录进度（memory-vector-progress）一起去掉：历史空了，没有可重收的。
 // 记忆后端的 clearAll 只清消息；各命名空间由归属插件的 memory:clear 中间件清理。
 // ════════════════════════════════════════════════════════════
 
@@ -48,7 +47,7 @@ const SEED: Record<string, string[]> = {
   'user:profile': ['onebot:u1'],
   'user-relation': ['person:onebot:u1'],
   'user-relation-vec': ['event:e1'],
-  'memory-vector': ['legacy-model'],
+  'memory-vector': [],
   'memory-vector-progress': ['s-cur', 's-other'],
   sessions: ['s-cur', 's-other'],
   'maimai-binding': ['onebot:u1'],
@@ -70,7 +69,6 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
   const store: VectorStoreService = {
     add: async () => {},
     search: async () => [],
-    list: async () => [],
     size: async () => 0,
     clear: async () => {
       vec.cleared++;
@@ -79,6 +77,7 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
       vec.deletedBy.push(filter);
       return 0;
     },
+    list: async () => [],
     save: async () => {},
   };
   host.provide.use(vectorstore, store);
@@ -100,7 +99,6 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
     app.plugins.register(memoryVector, {
       search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: true },
-      indexing: { concurrency: 1, maxQueueSize: 10 },
       recallRoles: 'all',
     }),
     app.plugins.register(todoList, {}),
@@ -189,7 +187,6 @@ describe('/clear 按层清理', () => {
         'user:profile',
         'user-relation',
         'user-relation-vec',
-        'memory-vector',
       ),
       messages: { 's-cur': 0, 's-other': 0 },
     });
@@ -211,7 +208,12 @@ describe('/clear 按层清理', () => {
     const out = await run('clear');
     expect(out).not.toMatch(/档案|关系图/);
     expect(await snapshot()).toEqual({
-      namespaces: { ...without(), summary: ['s-other'], 'todo-list': ['s-other'] },
+      namespaces: {
+        ...without(),
+        summary: ['s-other'],
+        'todo-list': ['s-other'],
+        'memory-vector-progress': ['s-other'],
+      },
       messages: { 's-cur': 0, 's-other': 3 },
     });
     expect(vec).toEqual({ cleared: 0, deletedBy: [{ sessionId: 's-cur' }] });

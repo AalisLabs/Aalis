@@ -5,6 +5,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { tools } from '../../packages/api-tools/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import vector from '../../packages/plugin-memory-vector/src/index.js';
 import { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -27,6 +28,7 @@ async function setup(topK?: number, { timeWeight = 0, crossSessionRecall = false
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
+  await app.plugins.register(memoryInMemory);
   const host = app.bind({ provide, contributions });
   const store = new FlatVectorStore(memoryStorage(new Map()), 'data:/vectors.json');
   const search = vi.spyOn(store, 'search');
@@ -91,6 +93,18 @@ it('对自己的负相似度命中加权不应让原本排第一的消息反而�
   expect((await winner('c')).text).toContain('自己的消息');
   expect(await winner('a')).toMatchObject({ text: expect.stringContaining('自己的消息'), score: -0.05 });
   expect(await winner('b')).toMatchObject({ text: expect.stringContaining('别人的消息'), score: -0.075 });
+});
+
+it('时间权重：很久以前更像的，排在刚说的不太像的后面', async () => {
+  const w = await setup(undefined, { timeWeight: 0.3 });
+  const now = Date.now();
+  await w.add(at(0.9), 'b', '很久以前的', now - 60 * 86_400_000);
+  await w.add(at(0.7), 'b', '刚说的', now);
+  const { results } = await w.recall('a');
+  expect(results.map(({ text }: { text: string }) => text)).toEqual([
+    expect.stringContaining('刚说的'),
+    expect.stringContaining('很久以前的'),
+  ]);
 });
 
 it('零阈值仍要剔除维度不符的向量', async () => {

@@ -92,7 +92,7 @@ const cases: Array<[string, PluginDefinition, PluginDefinition, PluginDefinition
     '向量记忆：会话设置不在时按全局的范围检索，某个会话设的只检索本会话被绕过',
     memoryVectorPlugin,
     settings,
-    [vectorDeps],
+    [vectorDeps, memoryInMemoryPlugin],
   ],
   ['工具：会话设置不在时按全局的工具分组，比某个会话设的宽', toolsPlugin, settings],
   [

@@ -694,9 +694,9 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
   });
 
   it.each([
-    ['存档停用期间网关处理完了它（agent 必需存档，随之关，派发时交不进去）', 'archive', 0],
-    ['网关在处理它的途中被停用（存档一直在）', 'gateway', 1],
-  ] as const)('一到就记下、还在判定里的一句，%s：之后一轮的上文里有它且只一次，压缩压过它', async (_name, which, indexed) => {
+    ['存档停用期间网关处理完了它（agent 必需存档，随之关，派发时交不进去）', 'archive'],
+    ['网关在处理它的途中被停用（存档一直在）', 'gateway'],
+  ] as const)('一到就记下、还在判定里的一句，%s：之后一轮的上文里有它且只一次，压缩压过它', async (_name, which) => {
     const s = await boot({ summary: true, vector: { window: 0, topK: 5 } });
     const held = s.holdAtTrigger('<猫>');
     const handled = s.ingress('<猫>').catch(() => {});
@@ -711,9 +711,9 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     await turn(s, '<狗>', which === 'archive' ? 1 : 2);
     expect(inLastTurn(s, '<猫>')).toBe(1);
     expect(await summarized(s)).toContain('<猫>');
-    // 经 archiveIncoming 记成最终样子的才发入站已归档、才收录（派发时交不进去的没经过它）
+    // 没定稿的后面有了别的话就不再等，照记下的样子收一次
     await new Promise(resolve => setTimeout(resolve, 20));
-    expect(s.vectors.filter(entry => String(entry.metadata.content).includes('<猫>'))).toHaveLength(indexed);
+    expect(s.vectors.filter(entry => String(entry.metadata.content).includes('<猫>'))).toHaveLength(1);
   });
 
   it('存档与 agent 都关了之后才交给之前拿到的 agent 实例：没记成也照样交回', async () => {

@@ -71,9 +71,9 @@ Ollama 实现（`packages/plugin-embedding-ollama/src/index.ts`）：
 ### 典型消费点
 
 **参考消费者 `@aalis/plugin-memory-vector`**（向量记忆，硬依赖）：
-- 声明依赖：`uses: { vectorstore, embedding, memory: optional(memory) }`（`packages/plugin-memory-vector/src/index.ts`），并同步写在 `package.json` 的 `aalis.service.required`。
+- 声明依赖：`uses: { vectorstore, embedding, memory }`（`packages/plugin-memory-vector/src/index.ts`），并同步写在 `package.json` 的 `aalis.service.required`。
 - 取用与调用点：索引与查询各取一次选中那一条的 `use` 固定下来，用它 `embed`，得到的向量交给 `vectorstore` 写入或检索。
-- 模型标识：写入的向量 metadata 带同一句柄读到的 `modelId`；检索只保留与查询向量同模型的候选，升级前不带 `modelId` 的存量向量按记忆元数据里的存量标记认定模型（见 [plugin-memory-vector](../plugins/plugin-memory-vector.md)）。
+- 模型标识：写入的向量 metadata 带同一句柄读到的 `modelId`；检索只保留与查询向量同模型的候选，不带 `modelId` 的旧向量按记忆元数据里的存量标记认定模型（见 [plugin-memory-vector](../plugins/plugin-memory-vector.md)）。
 
 **可选消费者 `@aalis/plugin-user-relation`**（实体 / 事件去重的语义召回，软依赖）：
 - 取用：`const embedding = this.embedding?.present ? this.embedding.use : undefined`（构造时传入 `caps.embedding`，`packages/plugin-user-relation/src/service.ts`）。
@@ -190,7 +190,7 @@ const vec = await embedding.use.embed(text);
 
 ### 错误边界
 
-`embed()` 会抛（网络错误 / 非 2xx）。消费者批量索引时要自己兜异常，不要让单条失败中断整批——memory-vector 是逐条入队 + 后台并发索引（`indexing.concurrency`，`index.ts`、默认 10），并提示「过高可能压垮本地向量化服务」。
+`embed()` 会抛（网络错误 / 非 2xx）。消费者批量索引时要自己兜异常，不要让单条失败中断整批——memory-vector 在后台一条接一条地收，单条收不进的记一条 warn、再试一次仍不行才越过去，连着几条都收不进时停下，之后从那里接着收。
 
 ## 6. 能力 / 风险 → 影响
 
@@ -202,7 +202,7 @@ const vec = await embedding.use.embed(text);
 ## 7. 注意事项与边界情形
 
 - **「注册成功 ≠ 可用」**：连通性自检失败只 warn（§3），服务照样注册。消费者第一次 `embed` 才会真正暴露端点不可达 / key 错误，要做好首调错误处理。
-- **无批量 API**：契约只有单条 `embed`。大批量索引靠消费者并发，注意限流（memory-vector 的 `indexing.concurrency` / `maxQueueSize`）以免压垮本地服务。
+- **无批量 API**：契约只有单条 `embed`。大批量索引由消费者自己排，并发高了可能压垮本地服务（memory-vector 一条接一条地算）。
 - **Ollama 的模型下拉语义弱**：可选项来源 `embedding-ollama` 把 `/api/tags` 的**所有**模型原样返回，刻意不按名字筛（选错模型的代价小于选不到，模型不可用由 doctor 检查项报出，见 `plugin-embedding-ollama/src/index.ts` 的注释），下拉里会混入非 embedding 模型，用户可能选错。
 - **OpenAI 端点路径固定**：openai provider 在 `baseUrl`（完整前缀）后拼 `/embeddings`，仅适配 OpenAI 兼容协议；非兼容服务要单独写 provider。
 - **维度漂移**（承 §6）：换模型后老向量与新查询向量不可比，余弦相似度结果无意义；这是运维层最常见的问题，文档 / 配置项应显式提醒重建。
@@ -211,4 +211,4 @@ const vec = await embedding.use.embed(text);
 
 - 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 同名竞争）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin 双源）、[security-model](../concepts/security-model.md)（SSRF / fetchUntrusted）。
 - 核心：[core/service](../core/service.md)、[core/context](../core/context.md)、[core/plugin](../core/plugin.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)。
-- 相关服务：`vectorstore`（向量存储与检索，embedding 的直接下游）、`memory`（消息历史，memory-vector 的 optional 依赖）。
+- 相关服务：`vectorstore`（向量存储与检索，embedding 的直接下游）、`memory`（消息历史，memory-vector 从它读要收录的消息）。

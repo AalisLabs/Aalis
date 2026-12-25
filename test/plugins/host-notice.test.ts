@@ -290,7 +290,6 @@ async function setupVector(hits: VectorSearchResult[] = []) {
   await app.plugins.register(memoryVector, {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 2, crossSession: true },
-    indexing: { concurrency: 1, maxQueueSize: 10 },
     recallRoles: 'all',
   });
   expect(app.plugins.getPlugin(memoryVector.name)?.state).toBe('active');

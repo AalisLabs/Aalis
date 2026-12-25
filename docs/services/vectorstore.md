@@ -56,8 +56,8 @@ export interface VectorStoreService {
 
 - `@aalis/plugin-memory-vector`（向量记忆）：`packages/plugin-memory-vector/src/index.ts`
   - 声明依赖：`uses` 中 `vectorstore`、`embedding` 为必需。
-  - 取服务：单次调用（`search`、`size`）经业务句柄 `vectorstore.use`（活句柄，每次访问成员重新解析）；一段操作（核对、删旧写新再落盘，清空再落盘）取 `list()` 里选中那一条的 `use` 固定在同一家，选不到时退回 `vectorstore.use`。
-  - 典型调用：收录时 `list` 核对库里已有的，不一样才 `deleteByFilter` 删旧的、`add` 写新的，再 `save`；回滚与按会话清空用 `deleteByFilter` + `save`；清库 `clear` + `save`；检索 `search`，并对结果做 `score >= minScore` 过滤。
+  - 取服务：单次调用（`search`、`size`）经业务句柄 `vectorstore.use`（活句柄，每次访问成员重新解析）；一段操作（删旧写新、清空再落盘）取 `list()` 里选中那一条的 `use` 固定在同一家，选不到时退回 `vectorstore.use`。
+  - 典型调用：收录时先算好向量，再 `deleteByFilter` 删这一处旧的、`add` 写新的，一批收完 `save`；回滚与按会话清空用 `deleteByFilter` + `save`；清库 `clear` + `save`；检索 `search`，并对结果做 `score >= minScore` 过滤。
 - `@aalis/plugin-commands` 仅探测可用性：`services.use.get('vectorstore') !== undefined`（`packages/plugin-commands/src/index.ts`）。
 
 ## 4. 写一个 provider

@@ -3,6 +3,7 @@ import { embedding } from '../../packages/api-embedding/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -23,6 +24,7 @@ async function setup(topK = 5) {
   } as unknown as Logger;
   const app = new App({ logger });
   await registerHubs(app);
+  await app.plugins.register(memoryInMemory);
   const host = app.bind({ provide });
   host.provide.use(embedding, {
     async embed(_text: string, opts?: { signal?: AbortSignal }): Promise<number[]> {
@@ -35,9 +37,6 @@ async function setup(topK = 5) {
     async search() {
       return [];
     },
-    async list() {
-      return [];
-    },
     async size(): Promise<number> {
       return 1;
     },
@@ -45,6 +44,7 @@ async function setup(topK = 5) {
     async deleteByFilter() {
       return 0;
     },
+    list: async () => [],
     async save(): Promise<void> {},
   });
   const { handlers, service } = recordTools();
@@ -54,7 +54,6 @@ async function setup(topK = 5) {
   await app.plugins.register(memoryVector, {
     search: { topK, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 0, crossSession: true },
-    indexing: { concurrency: 1, maxQueueSize: 10 },
   });
   const recall = handlers.get('memory_recall');
   if (!recall) throw new Error('memory_recall 未注册');

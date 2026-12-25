@@ -187,9 +187,6 @@ describe('memory-vector：按群判', () => {
       async search(_q: number[], topK: number): Promise<VectorSearchResult[]> {
         return all.slice(0, topK);
       },
-      async list() {
-        return [];
-      },
       async size(): Promise<number> {
         return all.length;
       },
@@ -197,6 +194,7 @@ describe('memory-vector：按群判', () => {
       async deleteByFilter() {
         return 0;
       },
+      list: async () => [],
       async save(): Promise<void> {},
     });
     const { handlers, stub } = toolRecorder();
@@ -207,7 +205,6 @@ describe('memory-vector：按群判', () => {
     await app.plugins.register(memoryVector, {
       search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: true },
-      indexing: { concurrency: 1, maxQueueSize: 10 },
       recallRoles: 'all',
     });
     requireActive(app, sessionManagerPlugin.name);

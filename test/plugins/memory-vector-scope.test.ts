@@ -97,7 +97,7 @@ async function setup(opts: SetupOptions = {}) {
   await registerHubs(app);
   const host = app.bind({ provide, services });
   const assembly = app.bind({ contributions, logger });
-  if (opts.window) await app.plugins.register(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await app.plugins.register(sessionValuesPlugin(opts.sessions ?? {}, opts.platforms ?? {}));
   let listed = SESSIONS;
   let verdicts = VERDICTS;
@@ -118,9 +118,6 @@ async function setup(opts: SetupOptions = {}) {
       const matches = Object.entries(filter ?? {});
       return all.filter(h => matches.every(([key, value]) => [value].flat().includes(h.metadata[key]))).slice(0, topK);
     },
-    async list() {
-      return [];
-    },
     async size(): Promise<number> {
       return all.length;
     },
@@ -128,6 +125,7 @@ async function setup(opts: SetupOptions = {}) {
     async deleteByFilter() {
       return 0;
     },
+    list: async () => [],
     async save(): Promise<void> {},
   });
   host.provide.use(sessionManager, {
@@ -143,13 +141,12 @@ async function setup(opts: SetupOptions = {}) {
   await app.plugins.register(memoryVector, {
     search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0, ...opts.search },
     contextExpand: { window: opts.window ?? 0, crossSession: true },
-    indexing: { concurrency: 1, maxQueueSize: 10 },
     recallRoles: 'all',
     ...(opts.global === undefined ? {} : { crossSessionRecall: opts.global }),
   });
   // required 依赖缺席时插件停在 pending 且不报错，「不注入」类断言会恒真
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('plugin-memory-vector 未激活');
-  const memory = opts.window ? host.services.use.get(memoryService) : undefined;
+  const memory = host.services.use.get(memoryService)!;
 
   /** 在这个会话里跑一次被动召回（这一轮的发言者是 speaker，入口平台是 platform），返回注入块正文（没有注入时为空串） */
   async function passive(sessionId = CUR, speaker?: string, platform = 'onebot'): Promise<string> {
