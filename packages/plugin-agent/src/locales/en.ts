@@ -29,6 +29,7 @@ export default defineLocale<Source>()({
   turnError: '[Error] {error}',
   turnInterrupted: '[Interrupted] {error}',
   agentStopped: 'The plugin handling messages stopped',
+  modelStopped: 'The model plugin was disabled or reloaded',
   llmNone: 'No model with the chat capability was found — none of the enabled model providers offers a chat model.',
   llmNotFound: 'The model the configuration points to does not exist: {wanted}. Available now: {models, list}{more}.',
   llmMore: ' ({count, number} in total; use the model command to see all)',

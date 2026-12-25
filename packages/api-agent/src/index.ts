@@ -35,8 +35,9 @@ import type { IncomingMessage, Message, TurnRecord } from '@aalis/schema-message
  *   打断的一轮在历史里已有这一轮的输入或工具调用时，参考实现在回合记录之前另落一条停下标记（schema-message 的 TurnStopped，被停下
  *   的有 abort 交来的 by 时写是谁，被打断的写原因），只给下一轮的模型看，会话服务不画它。
  * - 一轮被打断（结局 interrupted）：参考实现停下时（停机、重载、停用）还在跑的一轮，与模型请求抛出 api-llm 的 TransientError（重试
- *   用尽，或流式交出一块之后断开）的一轮。被停下（停止键、/stop、打断、禁言等，结局 aborted）与出错（别的错误，结局 error）都不算。
- *   断网的那一种往会话发一句「[被打断] 原因」（只转述的宿主通知那一轮不发），停下时的不发
+ *   用尽，或流式交出一块之后断开）的一轮，做到一半时模型的插件停用或重载了、别的模型还在的一轮。被停下（停止键、/stop、打断、禁言
+ *   等，结局 aborted）与出错（别的错误，结局 error）都不算。后两种往会话发一句「[被打断] 原因」（只转述的宿主通知那一轮不发），参考
+ *   实现停下时的不发
  */
 export interface AgentService {
   /**

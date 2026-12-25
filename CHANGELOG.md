@@ -594,7 +594,7 @@
 - @aalis/util-chromium：`renderPng`、`renderFrames` 的结果多一项 `requested`，是页面要过的网址，浏览器自己挡掉的本机文件也算。
 - @aalis/util-file-signature：新增 `displayedImageSize`，按显示出来的方向的宽高：JPEG 与 PNG 的 EXIF 写着转 90 度的，宽高对调；新增 `displayedOrientation`，显示时照着转的方向。`completeImageSize` 与浏览器画出来的一致：JPEG 有几个帧头时取第一个（原先取最后一个），GIF 的第一帧超出逻辑屏幕时取到装得下它（原先只取逻辑屏幕）。
 - @aalis/plugin-memory-summary：新增「闲时压缩」（`compressWhenIdle`，缺省关）：没到压缩线的一轮结束后，过 `idleSeconds` 秒（缺省 240）没有新的一轮就在后台压一次，省得模型服务的提示缓存过期后，下一句把整份历史按原价重读一遍。秒数要比缓存留的时间短。用量到自动压缩线的 `idleCompressAt`（缺省 0.5）才压，大半压不掉的、子会话都不压。三项都可以按会话设。
-- @aalis/plugin-agent：还装着别的模型插件时，会话该用的模型所在的插件正在重载（改了它的配置、换了代码），这时开的轮先等它起来（至多 30 秒）再答，包括排在被它打断的那一轮后面的话。原先得一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答。
+- @aalis/plugin-agent：还装着别的模型插件时，会话该用的模型所在的插件正在重载（改了它的配置、换了代码），这时开的轮先等它起来（至多 30 秒）再答，包括排在被它打断的那一轮后面的话；做到一半它才停用或重载的那一轮记成被打断，可以点「继续」接着做。原先得一句「配置指向的模型不存在」，跟随偏好的会话则由别的模型答；做到一半的回一句「[错误] 服务 "llm" 不可用」这样的内部报错，没有「继续」。
 - @aalis/api-llm、@aalis/plugin-media、@aalis/plugin-agent、@aalis/plugin-webui-client：选识图模型、后台识图模型时，没登记看图能力的模型在下拉里标「没登记看图能力」，选上之后写明这一项用不上它、去哪加（提供它的插件的「单模型能力覆盖」里把它的能力写全、带上 `vision`；那里没有这一栏的换一个）；照样选得上。原先只有登记了的标「能看图」，选错了要等来了图才在日志里报。看不了图的原因里也写到这一栏，原先只说「在模型服务里标上看图」。声明模型字段的插件用新的 `modelCapability` 写明要哪种能力。
 - @aalis/plugin-message-archive：语音、视频、文件在聊天记录里都留着引用（如 `[音频 | ref:<地址>]`），识别出的话与没识别成的说明写在它后面，她知道有人发过，按需去听、去看、去读。原先没有描述的（没开识别、提供描述的插件没装，或没识别成）一个字都不留，只发一段语音时她收到的是一条空消息；识别成了的语音与视频只有识别出的话，没有地址，要完整转写、要转发时找不到它。同一段语音一条里发几次、识别落定前正文又被改写的，各处各跟一句转写，原先都写在第一处。
 - @aalis/api-message-archive：新增 `incomingContent`，交回一条入站消息此刻的归档正文（发送者前缀、附件的引用与描述都在内）；新增 `archivedAttachments`、`archivedDescriptions`、`attachmentPointer`、`withPointer`。@aalis/plugin-trigger-laya 发给侧车的当前消息与 @aalis/plugin-agent 给没有归档的输入拼的正文都改用 `incomingContent`，与聊天记录逐字相同，没识别的附件也看得到引用。

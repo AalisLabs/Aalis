@@ -29,6 +29,7 @@ const SOURCE = {
   turnError: '[错误] {error}',
   turnInterrupted: '[被打断] {error}',
   agentStopped: '处理消息的插件停下了',
+  modelStopped: '模型插件停用或重载了',
   llmNone: '未找到任何具备 chat 能力的模型 —— 启用着的模型提供者都没有能对话的模型。',
   llmNotFound: '配置指向的模型不存在：{wanted}。当前可用：{models, list}{more}。',
   llmMore: ' 等 {count, number} 个（用指令 model 查看全部）',

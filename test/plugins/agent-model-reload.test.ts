@@ -21,11 +21,11 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
-import { StepModel } from '../fixtures/step-llm.js';
+import { callTool, StepModel } from '../fixtures/step-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // 该用的模型的提供者正在重载（改了它的配置、换了代码）时开的轮：等它起来由它答，不报「模型不存在」、也不换别的模型答；起不来的、停用
-// 了的照模型不在办。请求途中它停下的报它自己说的那一句，收到了的回复照发。只装了它一家时 agent 随它停下，由网关等 agent 回来
+// 了的照模型不在办。做到一半它停下的记成被打断，报它自己说的那一句，收到了的回复照发。只装了它一家时 agent 随它停下，由网关等 agent 回来
 // ════════════════════════════════════════════════════════════
 
 const PROVIDER = 'zz-models';
@@ -180,7 +180,33 @@ it.each<[Wants, number]>([
   await vi.waitFor(() => expect(cut).toBe(1));
   const queued = b.say();
   await Promise.all([b.app.plugins.reload(PROVIDER), first, queued]);
-  expect([cut, b.sent]).toEqual([1, [expect.stringMatching(`^\\[错误\\] ${STOPPED}$`), '该用的答']]);
+  expect([cut, b.sent]).toEqual([1, [`[被打断] ${STOPPED}`, '该用的答']]);
+});
+
+it('跑着工具时它重载：这一轮记成被打断，接着做时看得到工具已经做过', async () => {
+  const seen: unknown[] = [];
+  const b = await boot('session', 'starting', {
+    model: () =>
+      new StepModel(({ messages }) => {
+        const done = messages.filter(m => m.role === 'tool').length;
+        seen.push(done);
+        return done ? { content: '该用的答' } : callTool('zz');
+      }),
+  });
+  let reloading: Promise<unknown> | undefined;
+  b.host.events.use.on('tool:execute', async ({ phase }) => {
+    if (phase === 'end') reloading ??= b.app.plugins.reload(PROVIDER) || undefined;
+  });
+  const outcomes: string[] = [];
+  b.host.hooks.use.middleware('agent:turn:after', async ({ outcome }, next) => {
+    outcomes.push(outcome);
+    await next();
+  });
+  await b.say();
+  await reloading;
+  expect([outcomes, b.sent]).toEqual([['interrupted'], ['[被打断] 模型插件停用或重载了']]);
+  await b.say();
+  expect([outcomes.at(-1), b.sent.at(-1), seen]).toEqual(['replied', '该用的答', [0, 1]]);
 });
 
 it('不论它关到、起到哪一拍开的轮：不报模型不存在、不由别的模型答，也不会没有回音', async () => {
@@ -191,9 +217,9 @@ it('不论它关到、起到哪一拍开的轮：不报模型不存在、不由�
     for (let i = 0; i < beat; i++) await Promise.resolve();
     await Promise.all([b.app.plugins.reload(PROVIDER), said]);
   }
-  // 取到模型之后才开始关的，那一轮报一句错；别的都由它答
+  // 取到模型之后才开始关的，那一轮记成被打断；别的都由它答
   expect(b.sent).toHaveLength(beats);
-  expect(b.sent.filter(text => text !== '该用的答' && !text.startsWith('[错误]'))).toEqual([]);
+  expect(b.sent.filter(text => text !== '该用的答' && !text.startsWith('[被打断]'))).toEqual([]);
 });
 
 it.each<[Wants, unknown]>([

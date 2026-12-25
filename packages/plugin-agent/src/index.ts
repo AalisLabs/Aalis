@@ -1207,6 +1207,8 @@ class DefaultAgent implements AgentService {
     }
     // 上下文长度、输出上限与推理档位每次现读：服务商重取模型列表（如换了账号）时就地换
     const { llm, name: answeredBy } = resolved;
+    /** 它的插件停下或重载了：手里这条登记已经撤下，读它的值、发请求都抛错 */
+    const isWithdrawn = () => !this.caps.llm.list().some(({ use }) => use === llm);
 
     try {
       const { maxToolIterations, historyLimit } = settings;
@@ -1414,9 +1416,7 @@ class DefaultAgent implements AgentService {
             response = await this.consumeStream(llm, request, platform, reportOnly ? undefined : turnId, onChunk);
             break;
           } catch (err) {
-            // 登记撤下了的是它的插件停下，不是太长
-            const isWithdrawn = !this.caps.llm.list().some(({ use }) => use === llm);
-            if (answering || signal.aborted || isWithdrawn || isTransient(err)) throw err;
+            if (answering || signal.aborted || isWithdrawn() || isTransient(err)) throw err;
             const limit = contextLength - maxTokens;
             const next = SHORTER.find(each => each < share);
             if (isDenied(err) || (repeated && !next)) throw err;
@@ -1996,9 +1996,11 @@ class DefaultAgent implements AgentService {
       }
 
       this.queues.finish(turn);
-      // 模型请求瞬时失败（重试也没成，或流式交出一块之后断开）的是被打断，别的是出错
-      const outcome = isTransient(err) ? 'interrupted' : 'error';
-      const error = textOf(err);
+      // 模型的插件停下、模型请求瞬时失败（重试也没成，或流式交出一块之后断开）的是被打断，别的是出错。插件停下时请求正在途中的，照它自己
+      // 说的那一句
+      const withdrawn = isWithdrawn();
+      const outcome = withdrawn || isTransient(err) ? 'interrupted' : 'error';
+      const error = withdrawn && (err as Error).name === 'ServiceUnavailableError' ? t('modelStopped') : textOf(err);
       if (outcome === 'interrupted') this.logger.warn(`这一轮被打断: ${toSource(error)}`);
       else this.logger.error(`处理消息失败: ${toSource(error)}`);
 

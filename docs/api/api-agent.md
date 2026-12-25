@@ -160,6 +160,6 @@ export default definePlugin({
 ## 相关
 
 - `IncomingMessage` / `Message` 定义在 [schema-message](./schema-message.md)
-- `agent:turn:after` 的 `outcome` 字段是 `replied | silent | aborted | interrupted | error`（五条退出路径都会触发，供生命周期订阅方收口）；结局为 `replied` 时最终回复已写进会话历史（存档写入失败时除外：实现者记一条警告，回复照发），它在最后一次模型调用之后落库，不在那次用量的 `historyMessages` 里，其余结局不落库最终回复；结局为 `error` 时 `error` 是一句原因（默认实现只填原因，发到会话的消息另加 `[错误]`，解析不出模型时另加 `[系统]`），结局为 `interrupted` 时同样带一句原因（默认实现填模型请求的瞬时失败的原因，或「处理消息的插件停下了」），会话管理记进 `SessionInfo.lastTurn`，其余结局不带。`aborted` 是有人或规则让它停（停止键、`/stop`、打断、禁言、清历史、删会话等），`interrupted` 是这一轮本身没出错、外部条件让它没做完：默认实现在 agent 停下（停机、重载、停用）时还在跑的一轮，与模型请求抛出 api-llm 的 `TransientError`（重试用尽，或流式交出一块之后断开）的一轮；`error` 是别的错误
+- `agent:turn:after` 的 `outcome` 字段是 `replied | silent | aborted | interrupted | error`（五条退出路径都会触发，供生命周期订阅方收口）；结局为 `replied` 时最终回复已写进会话历史（存档写入失败时除外：实现者记一条警告，回复照发），它在最后一次模型调用之后落库，不在那次用量的 `historyMessages` 里，其余结局不落库最终回复；结局为 `error` 时 `error` 是一句原因（默认实现只填原因，发到会话的消息另加 `[错误]`，解析不出模型时另加 `[系统]`），结局为 `interrupted` 时同样带一句原因（默认实现填模型请求的瞬时失败的原因、「处理消息的插件停下了」，或模型的插件停用、重载了的那一句），会话管理记进 `SessionInfo.lastTurn`，其余结局不带。`aborted` 是有人或规则让它停（停止键、`/stop`、打断、禁言、清历史、删会话等），`interrupted` 是这一轮本身没出错、外部条件让它没做完：默认实现在 agent 停下（停机、重载、停用）时还在跑的一轮，与模型请求抛出 api-llm 的 `TransientError`（重试用尽，或流式交出一块之后断开）的一轮；`error` 是别的错误
 - token 自检见 [plugin-prompt-budget](../plugins/plugin-prompt-budget.md)
 - 关闭时默认实现在 `lifecycle.use.onDispose` 里停下进行中的回合并等它落定，见 [services/agent](../services/agent.md)
