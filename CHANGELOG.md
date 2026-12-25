@@ -614,7 +614,6 @@
 - @aalis/plugin-llm-openai-account：登记的模型报输出上限 32768。原先不报，按 4096 算，压缩出来的摘要至多两千七百多个 token，再长的对话也只留这么点；对话给回复留的位置也只有 4096。
 - @aalis/schema-message、@aalis/plugin-gateway、@aalis/api-gateway（破坏性）、@aalis/plugin-message-archive、@aalis/api-message-archive、@aalis/plugin-adapter-onebot：收到的每句话按收到的时刻记进历史，等过前面一条指令、等过清空才记下的，一到就记时存储出错、开轮时再记的也是；清空途中收到的不早于清空的时刻。QQ 漏收的几句补在它们前后两条之间，原先等着的几句记下时挤在相邻的一两毫秒里，漏收的排到了后说的后面。`IncomingMessage` 多 `receivedAt`（收到的时刻）、`takenAsCommand`（在指令相位里处理掉的）与 `cleared`（随清空放掉的，消息存档不再写进历史），由网关写，自己实现网关服务的要写上；`placeOf` 没有 `recordedAt` 时取 `receivedAt`。
 - @aalis/plugin-adapter-onebot：平台的钟比本机快几秒时，刚漏收的几句照补，时间按此刻算。原先跳过，之后也补不上。
-- @aalis/plugin-adapter-onebot、@aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：补一个群漏收的消息，补到一半才清空它的历史的，也不让别的群与停用、重载适配器等着，清完再从头补它。`SessionManagerService` 加必需的方法 `isClearing(sessionId)`，自己实现这个服务的要补上。
 - @aalis/plugin-agent、@aalis/api-agent：`/clear` 没清成时（如记忆后端连不上），已经排在她那里的提醒与通知照常交给她，你排着的话留在历史里、她不回。原先都没了，历史里也没有。清消息历史时还没进一轮的注入，`AgentService.handleMessage` 交回 `'returned'`，自己实现 agent 服务的照做。
 - @aalis/plugin-message-archive、@aalis/api-message-archive：群里的话还在判要不要回，这时别处敲了 `/clear all`，判下来不回的不再写回刚清空的历史。`archiveIncoming` 收到一到就记过、那一条已被删掉、又没给回合的，交回 `undefined`、不另记，自己实现这个服务的照做。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/util-content-dirs：删工具、技能的附属文件，那里是符号链接的，批了就删掉链接本身。原先看的是它指到的地方：指到不在了的，`custom_tool_update` 说已更新、`skill_remove_file` 说文件不存在，链接都还在；指到她读不得的，批了删不掉，回的话里写着它指到哪；指到目录的当成目录拒绝。util-content-dirs 加 `itemAt`。
@@ -697,7 +696,7 @@
 - @aalis/plugin-commands：QQ 群里敲 `/skills 名字 后面的话`，禁言关键词只查后面的话里发言人写的字。原先查的是整条指令原文：技能名里有禁言关键词时，这句话没交给她，群也跟着禁言。别的交回 `continueWith` 的指令同样。
 - @aalis/plugin-adapter-onebot：清空历史之前漏收的消息不再补回来，不论什么时候清的：正在补、还没轮到、适配器停用着或正在重载。清空之后漏收的从清空的时刻往后照补。原先补存档靠适配器自己听到清空：停用着时清空的，再启用后刚清空的历史里又冒出清空之前别人说的话；清空之后只收到一条就又掉线的，漏收的补不回来，也没有提示。
 - @aalis/plugin-session-manager、@aalis/api-session-manager、@aalis/plugin-gateway、@aalis/plugin-adapter-onebot：清空一个 QQ 群、历史已经清掉、还在等它的子代理停下时，号上线补漏收的消息等到整次清空做完再写。原先历史一清掉就写：这期间收到、还被按着没记的一条，之后才记进历史，先说的排到了后说的后面。
-- @aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：`SessionInfo` 加 `historyClearedAt`（最近一次清成消息历史的时刻，随会话落盘，不收调用方传值），`SessionManagerService` 加必需方法 `clearing(sessionId, clear)` 与 `betweenClears(sessionId, step)`：前者包着整次清空，后者在两次清消息历史之间做一步，正在清的等整次清空做完再做，做着时开始的清空等它落定才清；早就在做的一步直接交它的 Promise，正在清的那次不等它，之后的都等。往历史里写旧消息的一方据它们与清空错开。
+- @aalis/api-session-manager、@aalis/plugin-session-manager：`SessionInfo` 加 `historyClearedAt`（最近一次清成消息历史的时刻，随会话落盘，不收调用方传值），往历史里补旧消息的一方据它不补清掉之前的。
 - @aalis/plugin-tools、@aalis/api-tools：可转后台的工具返回之后，结束的任务的输出不再变。命令自己放到后台的子进程（命令里写了 `&`、`nohup`）在这次调用结束之后写的字不再收进来，要留日志就让它写进文件。原先照收：任务已经结束，输出还在变长，最后一行与最后输出时间却停着。
 - @aalis/plugin-session-server：agent 停着（停用、在重载）时点「继续」，当场提示没有 agent 服务。原先受理了却没有任何回音，再点报「上一次接着做还没结束」。
 - @aalis/plugin-subagent：「全部停止」或 `subagent_stop` 停下的子代理，停下之前刚结束的后台任务的结束通知这时才到的，只记进它的历史，不再开一轮；有人再叫它时看得到。它订的空闲通知撤掉。原先它为这些通知又跑起来，那一轮结束时还把派它的会话也叫醒。

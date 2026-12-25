@@ -216,19 +216,6 @@ interface Loaded {
   places: Map<string, PlaceRecord>;
 }
 
-/** 在做的一件事：管到哪个会话（没有时管全部），做完时兑现（成败都算） */
-interface Ongoing {
-  sessionId?: string;
-  done: Promise<unknown>;
-}
-
-/** 把 work 记进 ongoing，做完去掉 */
-function track<T>(ongoing: Set<Ongoing>, sessionId: string | undefined, work: Promise<T>): Promise<T> {
-  const entry: Ongoing = { sessionId, done: Promise.allSettled([work]).then(() => ongoing.delete(entry)) };
-  ongoing.add(entry);
-  return work;
-}
-
 class SessionManager implements SessionManagerService {
   private readonly sessions: Map<string, SessionInfo>;
   /** 场所记录：键 → 记录。与会话表一同加载与落盘 */
@@ -264,9 +251,6 @@ class SessionManager implements SessionManagerService {
     string,
     { sessionId: string; session?: SessionInfo; outcome?: TurnOutcome; error?: string | TextRef; origin?: FromTurn }
   >();
-  /** 正在清的消息历史与在做的 betweenClears 的各步：互相等 */
-  private readonly clears = new Set<Ongoing>();
-  private readonly steps = new Set<Ongoing>();
   /** 正在解析所属实例的会话记录：同一条记录不并发解析，后到的调用不等它、直接返回 */
   private resolving = new WeakSet<SessionInfo>();
   /**
@@ -834,17 +818,15 @@ class SessionManager implements SessionManagerService {
       results: [],
     };
     try {
-      await this.clearing(id, () =>
-        this.caps.hooks.use.run('memory:clear', clearData, async () => {
-          try {
-            await this.store.clearSession(id);
-            clearData.results.push({ source: 'memory', type: 'context', success: true, message: '会话消息历史已清空' });
-          } catch (err) {
-            const message = t('historyClearFailed', { error: textOf(err) });
-            clearData.results.push({ source: 'memory', type: 'context', success: false, message });
-          }
-        }),
-      );
+      await this.caps.hooks.use.run('memory:clear', clearData, async () => {
+        try {
+          await this.store.clearSession(id);
+          clearData.results.push({ source: 'memory', type: 'context', success: true, message: '会话消息历史已清空' });
+        } catch (err) {
+          const message = t('historyClearFailed', { error: textOf(err) });
+          clearData.results.push({ source: 'memory', type: 'context', success: false, message });
+        }
+      });
     } finally {
       for (const { source, success, message } of clearData.results) {
         if (success) continue;
@@ -866,39 +848,12 @@ class SessionManager implements SessionManagerService {
     return this.removeAll(targets);
   }
 
-  /** 正在清这个会话的一次；没有在清时没有 */
-  private clearOf(sessionId: string): Ongoing | undefined {
-    return [...this.clears].find(({ sessionId: id }) => id === undefined || id === sessionId);
+  isClearing(): boolean {
+    return false;
   }
 
-  isClearing(sessionId: string): boolean {
-    return this.clearOf(sessionId) !== undefined;
-  }
-
-  async betweenClears<T>(sessionId: string, step: Promise<T> | (() => Promise<T>)): Promise<T> {
-    // 早就在做的当场登记，这次调用不等清空：正在做的那次清空不等它，之后的才等得到它
-    if (typeof step !== 'function') return track(this.steps, sessionId, step);
-    for (let clear = this.clearOf(sessionId); clear; clear = this.clearOf(sessionId)) await clear.done;
-    return track(this.steps, sessionId, step());
-  }
-
-  /**
-   * 等到管到的会话没有在做的步才登记这次清空，等着的时候新来的步照做，每个会话只这样等一回，步一件接一件的也轮得到。登记之后
-   * 还没开始做的步等这次清空；早就在做的照样登记进来，这次清空也等它们：不会互相等，它们不等清空
-   */
-  async clearing<T>(sessionId: string | undefined, clear: () => Promise<T>): Promise<T> {
-    const steps = () => [...this.steps].filter(step => sessionId === undefined || step.sessionId === sessionId);
-    const waited = new Set<string | undefined>();
-    for (let fresh = steps(); fresh.length > 0; fresh = steps().filter(step => !waited.has(step.sessionId))) {
-      for (const step of fresh) waited.add(step.sessionId);
-      await Promise.all(fresh.map(({ done }) => done));
-    }
-    // 没有在做的步与开始清在同一拍：隔一拍的话，agent 恰在这一拍里停下，清理看不到它，不等它的收尾写完
-    const idle = async () => {
-      for (let rest = steps(); rest.length > 0; rest = steps()) await Promise.all(rest.map(({ done }) => done));
-      return clear();
-    };
-    return track(this.clears, sessionId, idle());
+  betweenClears<T>(_sessionId: string, step: Promise<T> | (() => Promise<T>)): Promise<T> {
+    return typeof step === 'function' ? step() : step;
   }
 
   /**
@@ -1228,13 +1183,8 @@ class SessionManager implements SessionManagerService {
    * 回合结束时的收口（{@link endTurn}）在这之前：agent 必需本插件，停机或单独停下本插件时 agent 先关完，停下的那一轮先经钩子
    * 记下结局。这里收的是回合钩子没收口的 active：没装 agent、或回合不经 agent 收尾时的；装了 agent 也有：建会话不给状态时
    * 一建就是 active（createChildSession 建的子会话即是），首轮还没开始就停机的由这里收成 completed。
-   *
-   * 先等在跑的清空清完：它记下的时刻与它接着删的子会话随这一次落盘。
    */
   async shutdown(): Promise<void> {
-    // 还在等各步的清空没登记，它先于这里认出各步做完
-    while (this.steps.size + this.clears.size)
-      await Promise.all([...this.steps, ...this.clears].map(({ done }) => done));
     while (this.removals.size) await Promise.allSettled(this.removals);
     for (const session of this.sessions.values()) {
       if (session.status !== 'active') continue;

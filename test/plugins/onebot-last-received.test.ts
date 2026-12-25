@@ -2690,22 +2690,20 @@ describe('补存档进行中清空历史', () => {
     });
     await reached.promise;
     const room = await roomId();
-    /** 像 /clear 那样跑一遍清理链，只清别的类型时不经会话管理的 clearing；cleared 为假时消息历史没清成 */
+    /** 像 /clear 那样跑一遍清理链；cleared 为假时消息历史没清成 */
     const clear = (data: { scope: 'session' | 'all'; sessionId?: string; types?: string[] }, cleared = true) => {
       const results: HookContextMap['memory:clear']['results'] = [];
-      const run = () =>
-        second.host.hooks.use.run('memory:clear', { ...data, results }, async () => {
-          if (cleared) await store.clearSession(room);
-          results.push({ source: 'memory', type: 'context', success: cleared, message: '' });
-        });
-      return data.types ? run() : second.host.sessionManager.use.clearing(data.sessionId, run);
+      return second.host.hooks.use.run('memory:clear', { ...data, results }, async () => {
+        if (cleared) await store.clearSession(room);
+        results.push({ source: 'memory', type: 'context', success: cleared, message: '' });
+      });
     };
     return { ...second, room, clear, go: () => go.resolve() };
   }
 
-  it.each(['read', 'write'] as const)('清掉之前漏收的不写回来（停在 %s）：清这个会话、清全部', async step => {
+  it('清掉之前漏收的不写回来：清这个会话、清全部', async () => {
     for (const scope of ['session', 'all'] as const) {
-      const t = await backfilling(step);
+      const t = await backfilling('read');
       const cleared = t.clear({ scope, ...(scope === 'session' && { sessionId: t.room }) });
       await settle();
       t.go();
@@ -2777,15 +2775,12 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
         await held.promise;
         if (broken) throw new Error('清理链断了');
       });
-    const { agent, sessionManager } = t.host;
-    const chain = sessionManager.use
-      .clearing<unknown>(data.sessionId, () =>
-        viaAgent ? agent.use.clearing(data.sessionId ? [data.sessionId] : undefined, run) : run(),
-      )
-      .then(
-        () => '清完',
-        () => '断了',
-      );
+    const chain = (
+      viaAgent ? t.host.agent.use.clearing(data.sessionId ? [data.sessionId] : undefined, run) : run()
+    ).then(
+      () => '清完',
+      () => '断了',
+    );
     await reached.promise;
     return async () => {
       held.resolve();
@@ -2819,15 +2814,6 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     const rooms = [await roomId(), await roomId(String(GROUP + 1))];
     return { t, busy, waiting: rooms.find(id => id !== busy)!, go: () => go.resolve() };
   }
-
-  it('清这个会话：清掉之前漏收的不写回来，别的房间照补', async () => {
-    const { t, busy, waiting, go } = await queued();
-    const finish = await clearing(t, { scope: 'session', sessionId: waiting });
-    go();
-    await settle();
-    await finish();
-    expect([await heard(busy), await heard(waiting)]).toEqual([['早', '漏掉的'], []]);
-  });
 
   it('清别的会话：不等它清完', async () => {
     const { t, busy, waiting, go } = await queued();
@@ -2869,42 +2855,6 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     ]);
   });
 
-  it('历史清掉之后清理链才断（如删子会话出错）：清掉之前漏收的不写回来', async () => {
-    const { t, busy, waiting, go } = await queued();
-    const finish = await clearing(t, { scope: 'all' }, { broken: true });
-    go();
-    await settle();
-    await finish();
-    expect([await heard(busy), await heard(waiting)]).toEqual([[], []]);
-  });
-
-  it('两次清理叠着，先起的那次断了：等后一次清完', async () => {
-    const { t, waiting, go } = await queued();
-    const data = { scope: 'session', sessionId: waiting } as const;
-    const finishBroken = await clearing(t, data, { wiped: false });
-    const finish = await clearing(t, data);
-    go();
-    await settle();
-    await finishBroken();
-    await finish();
-    expect(await heard(waiting)).toEqual([]);
-  });
-
-  it('清全部时才连上（账号重新上线）：不写回来', async () => {
-    const first = await boot();
-    await say('早');
-    await first.stop();
-    const t = await boot();
-    online(false);
-    await settle();
-    post('漏掉的');
-    const finish = await clearing(t, { scope: 'all' });
-    online(true);
-    await settle();
-    await finish();
-    expect(await heard(await roomId())).toEqual([]);
-  });
-
   it('没清成，清着时收到（代理按住）、随后又漏收：放开后先记收到的，漏收的补在它后面', async () => {
     const t = await boot();
     await say('早');
@@ -2940,18 +2890,6 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     await finish();
     await settle();
     expect(await heard(room)).toEqual(['早', '漏掉的', '刚发的']);
-  });
-
-  it('清着时重载适配器：重载之后不写回来', async () => {
-    const t = await boot();
-    await say('早');
-    post('漏掉的');
-    const finish = await clearing(t, { scope: 'all' });
-    const again = reload(t);
-    await settle();
-    await finish();
-    await again;
-    expect(await heard(await roomId())).toEqual([]);
   });
 
   it('清全部还没清完时连上，有漏收的：停用适配器不等它', async () => {
@@ -3007,66 +2945,6 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     expect(await heard(room)).toEqual([]);
   });
 
-  it('清理链走到一半才开始往历史里写的一笔：清空等它写完，不留在清空的历史里', async () => {
-    const first = await boot();
-    await say('早');
-    await first.stop();
-    post('漏掉的');
-    const at = { read: deferred<void>(), write: deferred<void>(), chain: deferred<void>() };
-    const go = { read: deferred<void>(), write: deferred<void>(), chain: deferred<void>() };
-    let armed = true;
-    const stop = async (step: keyof typeof at) => {
-      at[step].resolve();
-      await go[step].promise;
-    };
-    const t = await boot({
-      memory: inner => ({
-        getMetadata: async (ns: string, key: string) => {
-          if (ns === NS && armed) {
-            armed = false;
-            await stop('read');
-          }
-          return inner.getMetadata(ns, key);
-        },
-        saveMessage: async (sessionId: string, message: Message) => {
-          if (String(message.content).includes('漏掉的')) await stop('write');
-          return inner.saveMessage(sessionId, message);
-        },
-      }),
-    });
-    // 清理链上排在适配器之后、会话管理之前的一家，要跑一阵
-    await t.app.plugins.register(
-      definePlugin({
-        name: '@aalis/plugin-middle',
-        uses: { hooks },
-        apply: ({ hooks }) => {
-          hooks.use.middleware('memory:clear', async (_data, next) => {
-            await stop('chain');
-            await next();
-          });
-        },
-      }),
-    );
-    await at.read.promise;
-    const room = await roomId();
-    const results: HookContextMap['memory:clear']['results'] = [];
-    const cleared = t.host.sessionManager.use.clearing(room, () =>
-      t.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: room, results }, async () => {
-        await store.clearSession(room);
-        results.push({ source: 'memory', type: 'context', success: true, message: '' });
-      }),
-    );
-    await at.chain.promise;
-    go.read.resolve();
-    await settle();
-    go.chain.resolve();
-    await settle();
-    go.write.resolve();
-    await cleared;
-    await settle();
-    expect(await heard(room)).toEqual([]);
-  });
-
   /** 离线时漏了一张带图的，再起来补存档时停在下那张图上 */
   async function downloading() {
     const first = await boot();
@@ -3117,33 +2995,6 @@ describe('清空历史还没做完时，补存档才轮到这个房间', () => {
     go.resolve();
     await disabled;
     expect(await heard(await roomId())).toEqual(['早']);
-  });
-
-  it.each([
-    ['存取都是当场的', 0, ''],
-    ['每次写入隔 30 拍', 30, ''],
-    ['第二句隔 300 拍才写完', 300, '第二句'],
-  ])('清空期间收到两条（代理按住），这时重载适配器：历史里各只有一份（%s）', async (_how, slow, only) => {
-    const t = await boot({
-      memory: inner => ({
-        saveMessage: async (...args: Parameters<MemoryService['saveMessage']>) => {
-          if (String(args[1].content).includes(only)) for (let i = 0; i < slow; i++) await drain();
-          return inner.saveMessage(...args);
-        },
-      }),
-    });
-    await say('早');
-    await settle();
-    const room = await roomId();
-    const finish = await clearing(t, { scope: 'session', sessionId: room }, { viaAgent: true });
-    await say('第一句');
-    await say('第二句');
-    const again = reload(t);
-    await settle();
-    await finish();
-    await again;
-    for (let i = 0; i < 10; i++) await settle();
-    expect(await heard(room)).toEqual(['第一句', '第二句']);
   });
 });
 
@@ -3509,10 +3360,8 @@ describe('平台的钟比本机快几秒', () => {
       await store.clearSession(sessionId);
       results.push({ source: 'memory', type: 'context', success: true, message: '' });
     };
-    await host.sessionManager.use
-      .clearing(sessionId, () =>
-        host.hooks.use.run('memory:clear', { scope: 'session', sessionId, results }, () => clear(wipe)),
-      )
+    await host.hooks.use
+      .run('memory:clear', { scope: 'session', sessionId, results }, () => clear(wipe))
       .catch(() => {});
     await app.plugins.enable(agentPlugin.name);
     await relogin();
