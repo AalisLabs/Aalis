@@ -53,6 +53,7 @@
     "service": {
       "optional": [
         "doctor",
+        "host-config",
         "webui-server"
       ],
       "provides": [

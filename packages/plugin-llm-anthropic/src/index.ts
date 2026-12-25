@@ -36,7 +36,18 @@ import {
 import { type Network, network } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  type Logger,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
 import { type ConfigOf, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
 import { TextError, textClauses } from '@aalis/schema-i18n';
 import {
@@ -178,7 +189,7 @@ const configSchema = defineConfig({
     default: '',
     description: t('modelCapabilitiesDescription'),
   },
-  timeout: { type: 'number', label: t('timeoutLabel'), default: 120, description: t('timeoutDescription') },
+  timeout: { type: 'number', label: t('timeoutLabel'), default: 120, live: true, description: t('timeoutDescription') },
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
@@ -342,7 +353,6 @@ function reportOf(info: unknown): ModelReport {
 
 class AnthropicClient {
   private readonly client: Anthropic;
-  private readonly timeout: number;
   private readonly fallbacks: boolean;
   private readonly eagerToolInput: boolean;
 
@@ -356,6 +366,8 @@ class AnthropicClient {
     private readonly logger: Logger,
     private readonly network: Network,
     private readonly activation: AbortSignal,
+    /** 读停顿超时（毫秒），见 idleTimeout；每次发请求在开头读一次 */
+    private readonly readTimeout: () => number,
   ) {
     this.client = new Anthropic({
       apiKey: cfg.apiKey,
@@ -366,8 +378,6 @@ class AnthropicClient {
       timeout: IDLE_TIMEOUT_MAX_MS,
       logger,
     });
-    // schema 中 timeout 单位为「秒」，存储为毫秒；0 或负数不限，超过定时器上限按上限计，报错里的秒数是生效的值（见 idleTimeout）
-    this.timeout = Math.min(cfg.timeout * 1000, IDLE_TIMEOUT_MAX_MS);
     this.fallbacks = cfg.fallbacks;
     this.eagerToolInput = cfg.eagerToolInput;
   }
@@ -401,12 +411,13 @@ class AnthropicClient {
    * 请求没拿到完整回复时抛出的错误。调用方中止的抛它的中止原因、本插件停用或重载的报中途停下，都不记日志；其余原始错误记 warn：
    * 停顿超时、连不上、读流途中连接断开报成可以重发的 TransientError，API 错误报成哪种见 failureIn（写状态码、提示与上游说明；400 且
    * 这次写了思考档位时末尾接一句有条件的：模型、档位与怎么改），再别的原样抛出。SDK 在信号中止时报的是它自己的中止错误，这里按信号判
-   * 是谁中止的
+   * 是谁中止的。timeout 是这次请求的停顿超时（毫秒）
    */
   private failure(
     err: unknown,
     request: ChatModelRequest,
     timer: AbortSignal,
+    timeout: number,
     model: string,
     level: string | undefined,
   ): unknown {
@@ -414,7 +425,7 @@ class AnthropicClient {
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
     this.logger.warn('Anthropic 请求失败:', err);
     if (timer.aborted && !(err instanceof APIError && err.status !== undefined))
-      return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));
+      return new TransientError(t('requestTimeout', { seconds: timeout / 1000 }));
     if (err instanceof APIConnectionError) {
       // SDK 把读应答体途中的断开（底层报 terminated）也包成 APIConnectionError，原始错误在 cause
       const lost = err.cause instanceof Error && err.cause.message === 'terminated';
@@ -440,6 +451,7 @@ class AnthropicClient {
   async *chatStream(model: AnthropicModelHandle, request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
     const level = requestedThinking(model, request);
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
+    const timeout = this.readTimeout();
     const original = originalFunctionNames(
       request,
       NAME_LIMIT,
@@ -450,7 +462,7 @@ class AnthropicClient {
       `流式请求 Anthropic${level ? ` (思考 ${level})` : ''}: ${model.id}, ${params.messages.length} 条消息`,
     );
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
+    const timer = idleTimeout(timeout, requestSignal(request, this.activation));
     try {
       const stream = await this.client.beta.messages.create(params, { signal: timer.signal });
       for await (const chunk of this.read(stream, timer, model.id, original)) {
@@ -459,7 +471,7 @@ class AnthropicClient {
         timer.resume();
       }
     } catch (err) {
-      throw this.failure(err, request, timer.signal, model.id, level);
+      throw this.failure(err, request, timer.signal, timeout, model.id, level);
     }
   }
 
@@ -874,7 +886,7 @@ type ModelSettings = Pick<
 
 // ===== 插件定义 =====
 
-const uses = { config, logger, lifecycle, provide, events, network };
+const uses = { config, document: optional(ownHostConfig), logger, lifecycle, provide, events, network };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -887,7 +899,8 @@ export default definePlugin({
   apply: registerModels,
 });
 
-async function registerModels({ config, logger, lifecycle, provide, events, network }: Caps): Promise<void> {
+async function registerModels(caps: Caps): Promise<void> {
+  const { config, logger, lifecycle, provide, events, network } = caps;
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const models = parseModels(cfg.models);
   if (models.length === 0) throw missingConfigError('models', t('modelsRequired'));
@@ -899,7 +912,10 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
   });
 
   const { signal } = lifecycle.use;
-  const client = new AnthropicClient(cfg, logger.use, network.use, signal);
+  const live = liveConfig(configSchema, caps);
+  // schema 中 timeout 单位为「秒」；0 或负数不限，超过定时器上限按上限计，报错里的秒数是生效的值（见 idleTimeout）
+  const readTimeout = () => Math.min(live().timeout * 1000, IDLE_TIMEOUT_MAX_MS);
+  const client = new AnthropicClient(cfg, logger.use, network.use, signal, readTimeout);
   const lookups = await Promise.all(models.map(id => client.report(id)));
   signal.throwIfAborted();
 

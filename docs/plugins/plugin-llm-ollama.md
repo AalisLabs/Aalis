@@ -14,6 +14,7 @@ export default definePlugin({
   name: '@aalis/plugin-llm-ollama',
   uses: {
     config,
+    document: optional(ownHostConfig),
     logger,
     lifecycle,
     provide,
@@ -43,8 +44,8 @@ export default definePlugin({
 | `discoverModels` | boolean | `true` | 自动发现模型：启动时向 Ollama 查询已安装的模型，之后可在 WebUI 刷新。服务不提供模型列表时关闭，这时只用自定义模型（必填），也不能刷新。 |
 | `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力，优先于自动探测，能力为这里写的加上适配器默认能力。没写 tool_calling 的不给工具，没写 streaming 的不走流式。 格式：`&lt;modelId&gt;: &lt;cap1&gt;,&lt;cap2&gt;,...`，每行一条。如：nemotron3:33b: chat,tool_calling,streaming,vision |
 | `providerCapabilities` | string | `''` | 适配器默认能力：探测不到能力的模型有 chat、tool_calling、streaming，这里写另加的；写了单模型能力覆盖的模型也加。逗号分隔，通常留空，填了可能给模型标上它没有的能力。例：vision |
-| `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。模型大、上下文长或工具参数很长时宜调大。0 为不限。 |
-| `temperature` | number | `0.7` | 温度：0-2，越高越随机 |
+| `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。模型大、上下文长或工具参数很长时宜调大。0 为不限。改了当场生效：在等回复的照旧，之后发出的（含失败之后重发的）按新值。 |
+| `temperature` | number | `0.7` | 温度：0-2，越高越随机。改了当场生效，同 `timeout` |
 | `maxTokens` | number | `8192` | 最大 Token：单次回复最大生成 token 数（num_predict），会思考的模型把思考也算在内；对话里至多用上下文长度的四分之一。须为正整数，否则实例转为出错 |
 | `contextLength` | number | `32768` | 上下文长度：模型上下文窗口大小。插件仅在原生请求中发送 num_ctx，音频请求走兼容接口。窗口越大，模型载入时占的内存越多。内存不足时可调小窗口，对话的回复上限随之变小（至多为窗口的四分之一） |
 | `keepAlive` | string | `'5m'` | 模型保活时间：模型在显存中保留的时间，须带单位，如 5m、1h、1h30m；0 为立即卸载，负的时长（如 -1m）为一直留着。无单位的数（如 -1、3600）不收，写了实例转为出错 |

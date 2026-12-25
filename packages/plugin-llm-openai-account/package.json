@@ -68,6 +68,7 @@
       ],
       "optional": [
         "doctor",
+        "host-config",
         "host-paths",
         "i18n",
         "webui-server"

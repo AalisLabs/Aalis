@@ -15,7 +15,7 @@ definePlugin({
   displayName: 'Anthropic',
   subsystem: 'llm',
   reusable: true,
-  uses: { config, logger, lifecycle, provide, events, network },
+  uses: { config, document: optional(ownHostConfig), logger, lifecycle, provide, events, network },
   apply: registerModels,
 })
 ```
@@ -30,7 +30,7 @@ definePlugin({
 | `baseUrl` | string | `'https://api.anthropic.com'` | API 地址：服务地址，不带版本段；插件在其后拼 `/v1/messages` 与 `/v1/models/<模型>`。经中转服务时写中转服务的地址，它要认 `Authorization: Bearer` 形式的密钥 |
 | `models` | textarea | `'claude-opus-5-5'` | 模型：要用的模型 id，每行一个或逗号分隔，重复的只留第一次出现的那个。空着时实例转为出错并点名该字段 |
 | `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力，写了的以这里为准。格式 `<modelId>: <cap1>,<cap2>,...`，每行一条，按最后一个冒号切分，`#` 开头的行不算。没有 `tool_calling` 的不给工具，没有 `streaming` 的收齐整段才显示 |
-| `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；`chat` 也按这个计。0 为不限 |
+| `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；`chat` 也按这个计。0 为不限。改了当场生效：在等回复的照旧，之后发出的（含失败之后重发的）按新值 |
 | `maxTokens` | number | `32000` | 最大 Token：Models API 没报模型的输出上限时，单次回复最多生成的 token 数；须为正整数，否则实例转为出错 |
 | `contextLength` | number | `200000` | 上下文长度：Models API 没报模型的上下文窗口时用这个值 |
 | `thinkingLevels` | string | `'low, medium, high, xhigh, max'` | 思考档位：逗号分隔，由浅到深，写的是发给模型服务的 `output_config.effort`（官方认 `low`、`medium`、`high`、`xhigh`、`max`，各模型支持的不同）。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带思考强度 |

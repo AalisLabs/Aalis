@@ -15,7 +15,10 @@ definePlugin({
   displayName: 'DeepSeek',
   subsystem: 'llm',
   reusable: true,
-  uses: { config, logger, lifecycle, provide, events, network, doctor: optional(doctor), webui: optional(webuiServer) },
+  uses: {
+    config, document: optional(ownHostConfig), logger, lifecycle, provide, events, network,
+    doctor: optional(doctor), webui: optional(webuiServer),
+  },
   apply: registerModels,
 })
 ```
@@ -32,8 +35,8 @@ definePlugin({
 | `discoverModels` | boolean | `true` | 自动发现模型：启动时向服务查询可用模型。服务不提供模型列表时关闭，这时只用自定义模型，且必须填写。 |
 | `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力。没写的模型能力为 chat、tool_calling、streaming、thinking，写了的为这里写的；都另加上适配器默认能力。没有 tool_calling 的不给工具，没有 streaming 的不走流式。不收思考字段的模型写成不含 thinking 的，就不发思考字段；能看图的模型要写上 vision。 格式：`&lt;modelId&gt;: &lt;cap1&gt;,&lt;cap2&gt;,...`，每行一条。如：deepseek-flash: chat,tool_calling,streaming,thinking,vision 可用能力：chat / tool_calling / vision / streaming / thinking 等。 |
 | `providerCapabilities` | string | `''` | 适配器默认能力：给所有模型额外加上的能力，逗号分隔。例：chat,tool_calling,streaming |
-| `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。0 为不限。 |
-| `temperature` | number | `0.7` | 温度：0-2，越高越随机 |
+| `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。0 为不限。改了当场生效：在等回复的照旧，之后发出的（含失败之后重发的）按新值。 |
+| `temperature` | number | `0.7` | 温度：0-2，越高越随机。改了当场生效，同 `timeout` |
 | `maxTokens` | number | `131072` | 最大 Token：单次回复最大生成 token 数，会思考的模型把思考也算在内；至多用上下文长度的四分之一。所接端点的上限更低时要填小。须为正整数，否则实例转为出错 |
 | `contextLength` | number | `1000000` | 上下文长度：模型上下文窗口大小。所接端点的窗口更小时要填小 |
 | `strictToolCalls` | boolean | `false` | Strict 工具调用：开启后所有工具定义都用 strict 模式，模型给的参数严格符合 JSON Schema。 |

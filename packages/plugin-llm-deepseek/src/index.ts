@@ -2,7 +2,18 @@ import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { network } from '@aalis/api-network';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  type Logger,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { type APIUsage, type Dialect, provideModels, THINKING_PARAMS } from '@aalis/util-openai-compat';
 import { stripLeakedSpecialTokens } from '@aalis/util-text-normalize';
@@ -55,9 +66,16 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('timeoutLabel'),
     default: 120,
+    live: true,
     description: t('timeoutDescription'),
   },
-  temperature: { type: 'number', label: t('temperatureLabel'), default: 0.7, description: t('temperatureDescription') },
+  temperature: {
+    type: 'number',
+    label: t('temperatureLabel'),
+    default: 0.7,
+    live: true,
+    description: t('temperatureDescription'),
+  },
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
@@ -174,6 +192,7 @@ interface DeepSeekUsage extends APIUsage {
 
 const uses = {
   config,
+  document: optional(ownHostConfig),
   logger,
   lifecycle,
   provide,
@@ -195,15 +214,18 @@ export default definePlugin({
 });
 
 async function registerModels(caps: Caps): Promise<void> {
-  const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
+  const cfg = {
+    ...parseConfig(configSchema, caps.config.use, caps.logger.use),
+    live: liveConfig(configSchema, caps),
+  };
   await provideModels(caps, cfg, {
     provider: 'DeepSeek',
     label: 'DeepSeek',
     maxTokensParam: 'max_tokens',
     thinking: THINKING_PARAMS.thinking,
-    fields: (level, request, { tools }) => ({
+    fields: (level, request, { tools, temperature }) => ({
       // 思考模式下 temperature 不生效，只在不思考时带
-      ...(level === undefined || level === 'off' ? { temperature: request.temperature ?? cfg.temperature } : {}),
+      ...(level === undefined || level === 'off' ? { temperature: request.temperature ?? temperature } : {}),
       // 强制 JSON 输出。带 tools 时必须不加 response_format：json_object 与 tool_calls 互斥会破坏工具循环，
       // 与配置说明一致：只对不带工具的请求生效
       ...(cfg.forceJsonOutput && !tools ? { response_format: { type: 'json_object' } } : {}),

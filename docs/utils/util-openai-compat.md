@@ -26,8 +26,8 @@
 | `withCustomModels(remoteIds, customModels, logger)` | 发现的模型（重复的 id 只留一个）并上 `customModels`，与发现的重复的记一条 warn；交回 `Set`，发现的在前。`provideModels` 初次登记与刷新都用它 |
 | `modelListKeeper(caps, load, hasModels)` | 自己取模型列表的插件用它管取不到的时候（见下文），`caps` 是 `logger`、`lifecycle` 与声明成可选的 `doctor`、`webui`，`load` 重取一次并登记，别的信息（如模型的能力）临时没取到时同样抛出就会再取，`hasModels` 答现在有没有登记着的模型。交回一个函数，插件每次自己取完之后调：没取到的带上报错，取到的不带 |
 | `errorIn(body)`、`quotaExhausted(error)` | 走 OpenAI 报错写法的别的接口用：从应答体里取出 `error`（不是 JSON 时没有），判它写明的是不是额度用完（认的名字见[概述](#概述)） |
-| `CompatConfig` | 两家共有的配置项：`apiKey?`（不填时不发 `Authorization`）、`baseUrl`、`customModels`、`discoverModels`、`modelCapabilities`、`providerCapabilities`、`timeout`（秒）、`maxTokens`、`contextLength`、`thinkingLevels`、`thinkingDefault`、`thinkingBackground` |
-| `Dialect` | 一家服务的写法：`provider`（日志与报错里的叫法）、`label`（条目显示名的开头）、`maxTokensParam`（输出上限写进的字段，值为请求带的 `maxTokens`，没带时为配置的，至多上下文长度的四分之一）、`thinking(level)`（档位写成的字段，模型有档位时才写）、`fields(level, request, { stream, tools })`（其余由服务定的字段，如温度）、`sendsReasoning?`（消息里的思考写成 `reasoning_content` 交回）、`strictTools?`（工具定义一律 `strict`）、`cachedTokens?(usage)`（usage 里前缀缓存的命中量；不给时读 `prompt_tokens_details.cached_tokens`）、`content?`（拆出思考之后的正文的后处理：非流式 `whole(content, toolCalls)`，流式每次请求 `stream(model)` 取一份 `StreamFilter`）、`thinkingRejected(sent)`（写了思考字段、端点回 400 或 422 时接在报错末尾的一句，不看上游说的是不是思考字段，写成有条件的）、`refreshable?`（开着模型发现时条目带 `refresh`） |
+| `CompatConfig` | 两家共有的配置项：`apiKey?`（不填时不发 `Authorization`）、`baseUrl`、`customModels`、`discoverModels`、`modelCapabilities`、`providerCapabilities`、`live()`（改了当场生效的停顿超时 `timeout`（秒）与温度 `temperature?`，每次发请求在开头读一次）、`maxTokens`、`contextLength`、`thinkingLevels`、`thinkingDefault`、`thinkingBackground` |
+| `Dialect` | 一家服务的写法：`provider`（日志与报错里的叫法）、`label`（条目显示名的开头）、`maxTokensParam`（输出上限写进的字段，值为请求带的 `maxTokens`，没带时为配置的，至多上下文长度的四分之一）、`thinking(level)`（档位写成的字段，模型有档位时才写）、`fields(level, request, { stream, tools, temperature })`（其余由服务定的字段，如温度；`temperature` 是 `live()` 读到的）、`sendsReasoning?`（消息里的思考写成 `reasoning_content` 交回）、`strictTools?`（工具定义一律 `strict`）、`cachedTokens?(usage)`（usage 里前缀缓存的命中量；不给时读 `prompt_tokens_details.cached_tokens`）、`content?`（拆出思考之后的正文的后处理：非流式 `whole(content, toolCalls)`，流式每次请求 `stream(model)` 取一份 `StreamFilter`）、`thinkingRejected(sent)`（写了思考字段、端点回 400 或 422 时接在报错末尾的一句，不看上游说的是不是思考字段，写成有条件的）、`refreshable?`（开着模型发现时条目带 `refresh`） |
 | `StreamFilter` | 流式正文的后处理：`push(delta)` 交回这一段要交出的，`end(rest)` 收尾时连同自己留着的一起交出 |
 | `APIUsage` | 应答里 usage 的共有字段（`prompt_tokens`、`completion_tokens`、`total_tokens`、`prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`）；服务自有的字段由使用方在扩展的类型里写 |
 | `THINKING_PARAMS` | 思考档位的两种写法：`reasoning_effort` 原样发；`thinking`（DeepSeek 风格）`off` 发 `thinking: {type: disabled}`，`on` 发 `thinking: {type: enabled}`，其余值发 `thinking: {type: enabled}` 并把这个值写成 `reasoning_effort` |
@@ -49,7 +49,7 @@ import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { network } from '@aalis/api-network';
 import { webuiServer } from '@aalis/api-webui';
-import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { config, definePlugin, lifecycle, liveConfig, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { parseConfig } from '@aalis/schema-config';
 import { type APIUsage, provideModels, THINKING_PARAMS } from '@aalis/util-openai-compat';
 
@@ -63,15 +63,29 @@ export default definePlugin({
   subsystem: 'llm',
   configSchema,
   reusable: true,
-  uses: { config, logger, lifecycle, provide, events, network, doctor: optional(doctor), webui: optional(webuiServer) },
+  uses: {
+    config,
+    document: optional(ownHostConfig),
+    logger,
+    lifecycle,
+    provide,
+    events,
+    network,
+    doctor: optional(doctor),
+    webui: optional(webuiServer),
+  },
   async apply(caps) {
-    const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
+    const cfg = {
+      ...parseConfig(configSchema, caps.config.use, caps.logger.use),
+      // configSchema 里 timeout 与 temperature 写了 live
+      live: liveConfig(configSchema, caps),
+    };
     await provideModels(caps, cfg, {
       provider: 'Zz',
       label: 'Zz',
       maxTokensParam: 'max_tokens',
       thinking: THINKING_PARAMS.reasoning_effort,
-      fields: (_level, request) => ({ temperature: request.temperature ?? cfg.temperature }),
+      fields: (_level, request, { temperature }) => ({ temperature: request.temperature ?? temperature }),
       cachedTokens: (usage: ZzUsage) => usage.prompt_cache_hit_tokens,
       thinkingRejected: sent => t('thinkingRejected', sent),
     });

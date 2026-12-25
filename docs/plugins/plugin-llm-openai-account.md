@@ -18,7 +18,7 @@ definePlugin({
   subsystem: 'llm',
   configSchema,
   uses: {
-    config, logger, lifecycle, provide, events, network, storage,
+    config, document: optional(ownHostConfig), logger, lifecycle, provide, events, network, storage,
     doctor: optional(doctor), webui: optional(webuiServer), i18n: optional(i18n), paths: optional(hostPaths),
   },
   apply,
@@ -31,7 +31,7 @@ definePlugin({
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `timeout` | number | `120` | 超时（秒）：多久收不到新的生成内容算超时，持续输出不算，推理期间服务端发的保活也算收到；`chat` 也按这个计。0 为不限 |
+| `timeout` | number | `120` | 超时（秒）：多久收不到新的生成内容算超时，持续输出不算，推理期间服务端发的保活也算收到；`chat` 也按这个计。0 为不限。改了当场生效：在等回复的照旧，之后发出的（含失败之后重发的）按新值 |
 
 模型、档位与能力都取自账号的模型列表，没有可配的项。
 

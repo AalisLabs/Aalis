@@ -49,8 +49,10 @@ export interface CompatConfig {
   readonly discoverModels: boolean;
   readonly modelCapabilities: string;
   readonly providerCapabilities: string;
-  /** 停顿超时（秒） */
-  readonly timeout: number;
+  /**
+   * 改了当场生效的几项：停顿超时（秒）与温度（没填时没有）。每次发请求在开头读一次，这一次都用它；重发的那一次重新读
+   */
+  live(): { readonly timeout: number; readonly temperature?: number };
   readonly maxTokens: number;
   readonly contextLength: number;
   readonly thinkingLevels: string;
@@ -80,12 +82,12 @@ export interface Dialect {
   thinking(level: string): Record<string, unknown>;
   /**
    * 请求体里由服务定的其余字段（温度、输出格式等）。level 是这次的思考档位，不能调的模型没有；stream 是不是流式；
-   * tools 是不是带了工具
+   * tools 是不是带了工具；temperature 是配置里的温度，没填时没有
    */
   fields(
     level: string | undefined,
     request: ChatModelRequest,
-    options: { stream: boolean; tools: boolean },
+    options: { stream: boolean; tools: boolean; temperature: number | undefined },
   ): Record<string, unknown>;
   /** 消息里的思考写成 reasoning_content 交回去（工具调用循环里要带） */
   readonly sendsReasoning?: boolean;
@@ -252,8 +254,6 @@ async function* eventsOf(lines: AsyncIterable<string>) {
 
 export class CompatClient {
   private readonly baseUrl: string;
-  /** 停顿超时（毫秒） */
-  private readonly timeout: number;
 
   /**
    * network 按使用方这个插件实例的出口连：连 baseUrl 的请求用 fetchFixed（连接器不设等响应头与读响应体的时限，timeout 是
@@ -267,8 +267,15 @@ export class CompatClient {
     private readonly activation: AbortSignal,
   ) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
-    // 配置里 timeout 单位为「秒」，存储为毫秒；0 或负数不限，超过定时器上限按上限计，报错里的秒数是生效的值（见 idleTimeout）
-    this.timeout = Math.min(config.timeout * 1000, IDLE_TIMEOUT_MAX_MS);
+  }
+
+  /**
+   * 读改了当场生效的几项。timeout 换成毫秒交回（配置里是秒）：0 或负数不限，超过定时器上限按上限计，报错里的秒数是生效的值
+   * （见 idleTimeout）
+   */
+  private readLive() {
+    const { timeout, temperature } = this.config.live();
+    return { timeout: Math.min(timeout * 1000, IDLE_TIMEOUT_MAX_MS), temperature };
   }
 
   /** 请求头：没有 apiKey 时不发 Authorization */
@@ -324,15 +331,15 @@ export class CompatClient {
   /**
    * 对话请求没拿到完整应答（fetch 或读响应体时抛出）：原始错误连同原因记 warn，超时、连不上与读应答途中连接断开（底层报
    * terminated）各换成一句说明、报成可以重发的 TransientError，其它错误原样返回。调用方经 request.signal 中止时原样返回、
-   * 不记日志，agent 按中止收尾；使用方停用或重载时中止的报中途停下，不记日志
+   * 不记日志，agent 按中止收尾；使用方停用或重载时中止的报中途停下，不记日志。timeout 是这次请求的停顿超时（毫秒）
    */
-  private requestError(err: unknown, request: ChatModelRequest, startedAt: number): unknown {
+  private requestError(err: unknown, request: ChatModelRequest, startedAt: number, timeout: number): unknown {
     const { provider } = this.dialect;
     if (request.signal?.aborted) return err;
     if (this.activation.aborted) return new TextError(t('pluginStopped', { provider }));
     this.logger.warn(`${provider} 请求失败 (耗时 ${Date.now() - startedAt}ms): ${toSource(describeError(err))}`);
     const key = networkFailure(err);
-    if (key === 'requestTimeout') return new TransientError(t(key, { provider, seconds: this.timeout / 1000 }));
+    if (key === 'requestTimeout') return new TransientError(t(key, { provider, seconds: timeout / 1000 }));
     if (key) return new TransientError(t(key, { provider }));
     return err;
   }
@@ -365,12 +372,13 @@ export class CompatClient {
 
   /**
    * chat / chatStream 共用的请求体（流式差异字段由方言提供），连同把应答里的函数名换回原名的 original。level 是这次的思考档位，
-   * 不能调的模型没有，不写思考字段
+   * 不能调的模型没有，不写思考字段；temperature 是配置里的温度
    */
   private async buildRequestBody(
     model: string,
     request: ChatModelRequest,
     level: string | undefined,
+    temperature: number | undefined,
     stream: boolean,
   ): Promise<{
     body: Record<string, unknown>;
@@ -400,7 +408,7 @@ export class CompatClient {
       // 里 maxTokens 只是可选字段，没带时用什么由本包定
       [this.dialect.maxTokensParam]:
         request.maxTokens ?? Math.min(this.config.maxTokens, Math.floor(this.config.contextLength / 4)),
-      ...this.dialect.fields(level, request, { stream, tools: tools.length > 0 }),
+      ...this.dialect.fields(level, request, { stream, tools: tools.length > 0, temperature }),
     };
     if (stream) body.stream = true;
     // 档位已经 requestedThinking 核过；不能调的模型没有档位，不写思考字段
@@ -412,19 +420,20 @@ export class CompatClient {
     return { body, messages, tools, original };
   }
 
-  private post(body: object, request: ChatModelRequest, timer?: ReturnType<typeof idleTimeout>) {
+  private post(body: object, signal: AbortSignal) {
     return this.network.fetchFixed(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: this.headers,
       body: JSON.stringify(body),
-      signal: (timer ?? idleTimeout(this.timeout, requestSignal(request, this.activation))).signal,
+      signal,
     });
   }
 
   /** level 是这次的思考档位，不能调的模型没有，不写思考字段 */
   async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
     this.refuseIfClosed();
-    const { body, messages, tools, original } = await this.buildRequestBody(model, request, level, false);
+    const { timeout, temperature } = this.readLive();
+    const { body, messages, tools, original } = await this.buildRequestBody(model, request, level, temperature, false);
 
     this.logger.debug(
       `请求 ${this.dialect.provider}${level ? ` (思考 ${level})` : ''}: ${model}, ${messages.length} 条消息, ${tools.length} 个工具`,
@@ -434,10 +443,10 @@ export class CompatClient {
     let response: Response;
     let text: string;
     try {
-      response = await this.post(body, request);
+      response = await this.post(body, idleTimeout(timeout, requestSignal(request, this.activation)).signal);
       text = await responseText(response, requestSignal(request, this.activation));
     } catch (err) {
-      throw this.requestError(err, request, startedAt);
+      throw this.requestError(err, request, startedAt, timeout);
     }
 
     return this.parseReply(response, text, model, level, original);
@@ -492,15 +501,16 @@ export class CompatClient {
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     this.refuseIfClosed();
-    const { body, messages, original } = await this.buildRequestBody(model, request, level, true);
+    const { timeout, temperature } = this.readLive();
+    const { body, messages, original } = await this.buildRequestBody(model, request, level, temperature, true);
 
     this.logger.debug(
       `流式请求 ${this.dialect.provider}${level ? ` (思考 ${level})` : ''}: ${model}, ${messages.length} 条消息`,
     );
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
-    for await (const chunk of this.readStream(model, body, request, timer, level, original)) {
+    const timer = idleTimeout(timeout, requestSignal(request, this.activation));
+    for await (const chunk of this.readStream(model, body, request, timeout, timer, level, original)) {
       timer.pause();
       yield chunk;
       this.throwIfAborted(request);
@@ -509,12 +519,14 @@ export class CompatClient {
   }
 
   /**
-   * 发出流式请求并逐段解析，timer 管这次请求的停顿超时，level 是这次写进请求的思考档位，original 把应答里的函数名换回原名
+   * 发出流式请求并逐段解析，timer 管这次请求的停顿超时 timeout（毫秒），level 是这次写进请求的思考档位，original 把应答里的函数名
+   * 换回原名
    */
   private async *readStream(
     model: string,
     body: Record<string, unknown>,
     request: ChatModelRequest,
+    timeout: number,
     timer: ReturnType<typeof idleTimeout>,
     level: string | undefined,
     original: (wire: string) => string,
@@ -528,9 +540,9 @@ export class CompatClient {
 
     let response: Response;
     try {
-      response = await this.post(body, request, timer);
+      response = await this.post(body, timer.signal);
     } catch (err) {
-      throw this.requestError(err, request, reqStart);
+      throw this.requestError(err, request, reqStart, timeout);
     } finally {
       clearTimeout(slowConnectTimer);
     }
@@ -539,7 +551,7 @@ export class CompatClient {
     const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
     if (!response.ok || mediaType === 'application/json') {
       const text = await responseText(response, requestSignal(request, this.activation)).catch((err: unknown) => {
-        throw this.requestError(err, request, reqStart);
+        throw this.requestError(err, request, reqStart, timeout);
       });
       const { content, reasoningContent, ...result } = this.parseReply(response, text, model, level, original);
       yield { ...result, contentDelta: content ?? '', reasoningDelta: reasoningContent ?? '', done: true };
@@ -662,7 +674,7 @@ export class CompatClient {
       }
       throw incompleteStream();
     } catch (err) {
-      throw this.requestError(err, request, reqStart);
+      throw this.requestError(err, request, reqStart, timeout);
     } finally {
       clearTimeout(stall);
     }

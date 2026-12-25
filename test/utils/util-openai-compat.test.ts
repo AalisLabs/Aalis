@@ -81,7 +81,7 @@ const CONFIG: CompatConfig = {
   discoverModels: true,
   modelCapabilities: 'zz-plain: chat,streaming',
   providerCapabilities: '',
-  timeout: 30,
+  live: () => ({ timeout: 30 }),
   maxTokens: 512,
   contextLength: 8000,
   thinkingLevels: 'off, high',

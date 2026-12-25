@@ -2,7 +2,17 @@ import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { network } from '@aalis/api-network';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { provideModels, THINKING_PARAMS } from '@aalis/util-openai-compat';
 import { t } from './texts.js';
@@ -53,9 +63,10 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('timeoutLabel'),
     default: 120,
+    live: true,
     description: t('timeoutDescription'),
   },
-  temperature: { type: 'number', label: t('temperatureLabel'), description: t('temperatureDescription') },
+  temperature: { type: 'number', label: t('temperatureLabel'), live: true, description: t('temperatureDescription') },
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
@@ -115,6 +126,7 @@ const configSchema = defineConfig({
 
 const uses = {
   config,
+  document: optional(ownHostConfig),
   logger,
   lifecycle,
   provide,
@@ -136,7 +148,10 @@ export default definePlugin({
 });
 
 async function registerModels(caps: Caps): Promise<void> {
-  const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
+  const cfg = {
+    ...parseConfig(configSchema, caps.config.use, caps.logger.use),
+    live: liveConfig(configSchema, caps),
+  };
   await provideModels(caps, cfg, {
     // 兼容端点不一定是 OpenAI，日志与报错里称 LLM
     provider: 'LLM',
@@ -144,9 +159,9 @@ async function registerModels(caps: Caps): Promise<void> {
     // 输出上限写进实例选的字段：OpenAI 官方的推理模型只认 max_completion_tokens
     maxTokensParam: cfg.maxTokensParam,
     thinking: THINKING_PARAMS[cfg.thinkingParam],
-    fields: (_level, request, { stream }) => ({
+    fields: (_level, request, { stream, temperature }) => ({
       // 温度只在实例填了时发，请求带的优先：不填时请求带了也不发，端点收不收温度（官方的推理模型只收默认温度）由实例配置定
-      ...(cfg.temperature === undefined ? {} : { temperature: request.temperature ?? cfg.temperature }),
+      ...(temperature === undefined ? {} : { temperature: request.temperature ?? temperature }),
       // 流式必须显式声明才会在收尾帧返回 usage（真 OpenAI 端点无此开关则整条流不含 usage）
       ...(stream ? { stream_options: { include_usage: true } } : {}),
     }),

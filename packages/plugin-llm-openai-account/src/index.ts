@@ -21,8 +21,18 @@ import {
 import { network } from '@aalis/api-network';
 import { storage } from '@aalis/api-storage';
 import { type PageHandle, webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
+import { defineConfig } from '@aalis/schema-config';
 import { TextError, textLines } from '@aalis/schema-i18n';
 import { modelListKeeper } from '@aalis/util-openai-compat';
 import { Account, jsonOf, LOGIN_WINDOW_MS, RESOURCE, record } from './account.js';
@@ -30,7 +40,7 @@ import { httpError, ResponsesClient, sendAs, USAGE_PAGE } from './responses.js';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
-  timeout: { type: 'number', label: t('timeoutLabel'), default: 120, description: t('timeoutDescription') },
+  timeout: { type: 'number', label: t('timeoutLabel'), default: 120, live: true, description: t('timeoutDescription') },
 });
 
 // ===== 账号的模型列表 =====
@@ -89,6 +99,7 @@ function modelOf(raw: unknown): ModelInfo | 'hidden' | undefined {
 
 const uses = {
   config,
+  document: optional(ownHostConfig),
   logger,
   lifecycle,
   provide,
@@ -112,7 +123,7 @@ export default definePlugin({
 });
 
 async function apply(caps: Caps): Promise<void> {
-  const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
+  const live = liveConfig(configSchema, caps);
   const log = caps.logger.use;
   const { signal, id: instance } = caps.lifecycle.use;
   let page: PageHandle | undefined;
@@ -136,12 +147,8 @@ async function apply(caps: Caps): Promise<void> {
   await account.load();
 
   // schema 中 timeout 单位为「秒」；0 或负数不限，超过定时器上限按上限计（见 idleTimeout）
-  const client = new ResponsesClient(
-    account,
-    caps.network.use,
-    log,
-    signal,
-    Math.min(cfg.timeout * 1000, IDLE_TIMEOUT_MAX_MS),
+  const client = new ResponsesClient(account, caps.network.use, log, signal, () =>
+    Math.min(live().timeout * 1000, IDLE_TIMEOUT_MAX_MS),
   );
   /** 登记着的条目：模型 id → 句柄与撤回 */
   const registered = new Map<string, { handle: ModelHandle; withdraw: () => void }>();

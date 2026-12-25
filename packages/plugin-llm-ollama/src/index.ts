@@ -45,8 +45,26 @@ import {
 import { type Network, network } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
-import { type ConfigOf, configError, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  type Logger,
+  lifecycle,
+  liveConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '@aalis/core';
+import {
+  type ConfigOf,
+  configError,
+  defineConfig,
+  type LiveConfigOf,
+  missingConfigError,
+  parseConfig,
+} from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
 import { laterSystemAsUser, prepareLLMMessages } from '@aalis/schema-message';
@@ -93,9 +111,16 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('timeoutLabel'),
     default: 120,
+    live: true,
     description: t('timeoutDescription'),
   },
-  temperature: { type: 'number', label: t('temperatureLabel'), default: 0.7, description: t('temperatureDescription') },
+  temperature: {
+    type: 'number',
+    label: t('temperatureLabel'),
+    default: 0.7,
+    live: true,
+    description: t('temperatureDescription'),
+  },
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
@@ -144,6 +169,8 @@ const configSchema = defineConfig({
 // ===== 配置 =====
 
 type OllamaConfig = ConfigOf<typeof configSchema>;
+/** 改了当场生效的几项：每次发请求在开头读一次，这一次都用它；重发的那一次重新读 */
+type OllamaLive = LiveConfigOf<typeof configSchema>;
 
 // ===== Ollama API 消息格式 =====
 
@@ -227,29 +254,28 @@ function checkMessage(data: OllamaChatResponse, stream: boolean) {
 }
 
 class OllamaClient {
-  private post(path: string, body: object, request: ChatModelRequest, timer?: ReturnType<typeof idleTimeout>) {
+  private post(path: string, body: object, signal: AbortSignal) {
     return this.network.fetchFixed(this.baseUrl + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: (timer ?? idleTimeout(this.timeout, requestSignal(request, this.activation))).signal,
+      signal,
     });
   }
 
-  private async postAndRead(path: string, body: object, request: ChatModelRequest) {
+  private async postAndRead(path: string, body: object, request: ChatModelRequest, timeout: number) {
     const startedAt = Date.now();
     try {
-      const response = await this.post(path, body, request);
+      const { signal } = idleTimeout(timeout, requestSignal(request, this.activation));
+      const response = await this.post(path, body, signal);
       const text = await responseText(response, requestSignal(request, this.activation));
       return { response, text, startedAt };
     } catch (err) {
-      throw this.requestError(err, request, startedAt);
+      throw this.requestError(err, request, startedAt, timeout);
     }
   }
 
   readonly baseUrl: string;
-  private timeout: number;
-  readonly temperature: number;
   readonly maxTokens: number;
   readonly contextLength: number;
   readonly keepAlive: string;
@@ -264,15 +290,19 @@ class OllamaClient {
     logger: Logger,
     private readonly network: Network,
     private readonly activation: AbortSignal,
+    private readonly live: () => OllamaLive,
   ) {
     this.baseUrl = config.baseUrl.replace(/\/$/, '');
-    // schema 中 timeout 单位为「秒」，存储为毫秒；0 或负数不限，超过定时器上限按上限计，报错里的秒数是生效的值（见 idleTimeout）
-    this.timeout = Math.min(config.timeout * 1000, IDLE_TIMEOUT_MAX_MS);
-    this.temperature = config.temperature;
     this.maxTokens = config.maxTokens;
     this.contextLength = config.contextLength;
     this.keepAlive = config.keepAlive;
     this.logger = logger;
+  }
+
+  /** timeout 换成毫秒交回（schema 里是秒）：0 或负数不限，超过定时器上限按上限计，报错里的秒数是生效的值（见 idleTimeout） */
+  private readLive(): OllamaLive {
+    const { timeout, temperature } = this.live();
+    return { timeout: Math.min(timeout * 1000, IDLE_TIMEOUT_MAX_MS), temperature };
   }
 
   /**
@@ -315,14 +345,14 @@ class OllamaClient {
   /**
    * 对话请求没拿到完整应答（fetch 或读响应体时抛出）：原始错误连同原因记 warn，超时、连不上与读应答途中连接断开（底层报
    * terminated）各换成一句说明、报成可以重发的 TransientError，其它错误原样返回。调用方经 request.signal 中止时原样返回、
-   * 不记日志，agent 按中止收尾；本插件停用或重载时中止的报中途停下，不记日志
+   * 不记日志，agent 按中止收尾；本插件停用或重载时中止的报中途停下，不记日志。timeout 是这次请求的停顿超时（毫秒）
    */
-  private requestError(err: unknown, request: ChatModelRequest, startedAt: number): unknown {
+  private requestError(err: unknown, request: ChatModelRequest, startedAt: number, timeout: number): unknown {
     if (request.signal?.aborted) return err;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
     this.logger.warn(`Ollama 请求失败 (耗时 ${Date.now() - startedAt}ms): ${toSource(describeError(err))}`);
     const key = networkFailure(err);
-    if (key === 'requestTimeout') return new TransientError(t(key, { seconds: this.timeout / 1000 }));
+    if (key === 'requestTimeout') return new TransientError(t(key, { seconds: timeout / 1000 }));
     if (key) return new TransientError(t(key));
     return err;
   }
@@ -378,12 +408,13 @@ class OllamaClient {
 
   /**
    * chat / chatStream 共用的 /api/chat 请求体（两侧只差 stream 标志，共用一份才不会两侧各写各的）。
-   * 消息见 toWire。level 是这次的思考档位，不能调的模型没有
+   * 消息见 toWire。level 是这次的思考档位，不能调的模型没有；temperature 是配置里的温度
    */
   private async buildRequestBody(
     model: string,
     request: ChatModelRequest,
     level: string | undefined,
+    temperature: number,
     stream: boolean,
   ): Promise<{ body: Record<string, unknown>; messages: OllamaMessage[]; tools?: ToolDefinition[] }> {
     const messages = await Promise.all(toWire(request.messages).map(m => this.toOllamaMessage(m, request)));
@@ -396,7 +427,7 @@ class OllamaClient {
       messages,
       stream,
       options: {
-        temperature: request.temperature ?? this.temperature,
+        temperature: request.temperature ?? temperature,
         num_predict: request.maxTokens ?? this.maxTokens,
         num_ctx: this.contextLength,
       },
@@ -415,17 +446,18 @@ class OllamaClient {
 
   async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
     this.refuseIfClosed();
+    const live = this.readLive();
     // 包含音频输入 → 改走 OpenAI 兼容的 /v1/chat/completions（/api/chat 不支持 audios）
     if (hasAudio(request)) {
-      return this.chatOpenAIWithAudio(model, request, level);
+      return this.chatOpenAIWithAudio(model, request, level, live);
     }
-    const { body, messages, tools } = await this.buildRequestBody(model, request, level, false);
+    const { body, messages, tools } = await this.buildRequestBody(model, request, level, live.temperature, false);
 
     this.logger.debug(
       `请求 Ollama${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息, ${tools?.length ?? 0} 个工具`,
     );
 
-    const { response, text } = await this.postAndRead('/api/chat', body, request);
+    const { response, text } = await this.postAndRead('/api/chat', body, request, live.timeout);
     if (!response.ok) throw this.apiError(response.status, text, model, level);
 
     const data = this.parseJsonBody(response.status, text) as OllamaChatResponse;
@@ -452,9 +484,10 @@ class OllamaClient {
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     this.refuseIfClosed();
+    const live = this.readLive();
     // 包含音频输入 → 回退为非流式（OpenAI compat 路径不支持 SSE 交互）后以单 chunk 交付。
     if (hasAudio(request)) {
-      const r = await this.chatOpenAIWithAudio(model, request, level);
+      const r = await this.chatOpenAIWithAudio(model, request, level, live);
       yield {
         contentDelta: r.content ?? '',
         reasoningDelta: r.reasoningContent ?? '',
@@ -465,13 +498,13 @@ class OllamaClient {
       };
       return;
     }
-    const { body, messages } = await this.buildRequestBody(model, request, level, true);
+    const { body, messages } = await this.buildRequestBody(model, request, level, live.temperature, true);
 
     this.logger.debug(`流式请求 Ollama${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息`);
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
-    for await (const chunk of this.readStream(model, body, request, timer, level)) {
+    const timer = idleTimeout(live.timeout, requestSignal(request, this.activation));
+    for await (const chunk of this.readStream(model, body, request, live.timeout, timer, level)) {
       timer.pause();
       yield chunk;
       this.throwIfAborted(request);
@@ -479,11 +512,12 @@ class OllamaClient {
     }
   }
 
-  /** 发出流式请求并逐段解析，timer 管这次请求的停顿超时，level 是这次写进请求的思考档位 */
+  /** 发出流式请求并逐段解析，timer 管这次请求的停顿超时 timeout（毫秒），level 是这次写进请求的思考档位 */
   private async *readStream(
     model: string,
     body: Record<string, unknown>,
     request: ChatModelRequest,
+    timeout: number,
     timer: ReturnType<typeof idleTimeout>,
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
@@ -494,9 +528,9 @@ class OllamaClient {
 
     let response: Response;
     try {
-      response = await this.post('/api/chat', body, request, timer);
+      response = await this.post('/api/chat', body, timer.signal);
     } catch (err) {
-      throw this.requestError(err, request, reqStart);
+      throw this.requestError(err, request, reqStart, timeout);
     } finally {
       clearTimeout(slowConnectTimer);
     }
@@ -504,7 +538,7 @@ class OllamaClient {
 
     if (!response.ok) {
       const errorText = await responseText(response, requestSignal(request, this.activation)).catch((err: unknown) => {
-        throw this.requestError(err, request, reqStart);
+        throw this.requestError(err, request, reqStart, timeout);
       });
       throw this.apiError(response.status, errorText, model, level);
     }
@@ -556,7 +590,7 @@ class OllamaClient {
       }
       throw incompleteStream();
     } catch (err) {
-      throw this.requestError(err, request, reqStart);
+      throw this.requestError(err, request, reqStart, timeout);
     } finally {
       clearTimeout(stall);
     }
@@ -649,6 +683,7 @@ class OllamaClient {
     model: string,
     request: ChatModelRequest,
     level: string | undefined,
+    { timeout, temperature }: OllamaLive,
   ): Promise<ChatResponse> {
     // 将 Aalis Message 转为 OpenAI multimodal content blocks
     let audioCount = 0,
@@ -689,7 +724,7 @@ class OllamaClient {
       tools: request.tools?.map(tool => this.toOllamaTool(tool)),
       stream: false,
       max_tokens: request.maxTokens ?? this.maxTokens,
-      temperature: request.temperature ?? this.temperature,
+      temperature: request.temperature ?? temperature,
     };
     // Ollama 0.20+ 的兼容路径只认 reasoning_effort、不认 /api/chat 的 think：关 → reasoning_effort: "none"，
     // 节省 ~5-8x completion tokens（实测 935 → 155）；开按模型默认，不发；其余值作为 reasoning_effort 发。sent 是写了字段的档位，
@@ -704,7 +739,7 @@ class OllamaClient {
       this.logger.info(`[ollama-audio] 发送 ${audioCount} 段音频，合计 ${(totalAudioBytes / 1024).toFixed(1)}KB`);
     }
 
-    const { response, text, startedAt } = await this.postAndRead('/v1/chat/completions', body, request);
+    const { response, text, startedAt } = await this.postAndRead('/v1/chat/completions', body, request, timeout);
     if (!response.ok) {
       const label = `[ollama-audio] HTTP ${response.status} 失败 ${Date.now() - startedAt}ms`;
       throw this.apiError(response.status, text, model, sent, label);
@@ -828,6 +863,7 @@ function resolveCapabilities(
 
 const uses = {
   config,
+  document: optional(ownHostConfig),
   logger,
   lifecycle,
   provide,
@@ -848,7 +884,8 @@ export default definePlugin({
   apply: start,
 });
 
-async function start({ config, logger, lifecycle, provide, events, network, doctor, webui }: Caps): Promise<void> {
+async function start(caps: Caps): Promise<void> {
+  const { config, logger, lifecycle, provide, events, network, doctor, webui } = caps;
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const customModels = parseModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
@@ -863,7 +900,7 @@ async function start({ config, logger, lifecycle, provide, events, network, doct
     throw missingConfigError('customModels', t('customModelsRequired'));
   }
 
-  const client = new OllamaClient(cfg, logger.use, network.use, lifecycle.use.signal);
+  const client = new OllamaClient(cfg, logger.use, network.use, lifecycle.use.signal, liveConfig(configSchema, caps));
   const baseLabel = `Ollama (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
 
   /** 登记着的条目；probed 是 /api/show 报过它的能力，没报过的重新发现时再探测（能力手写的除外） */

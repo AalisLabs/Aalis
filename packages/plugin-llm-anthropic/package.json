@@ -60,6 +60,9 @@
         "logger",
         "network",
         "provide"
+      ],
+      "optional": [
+        "host-config"
       ]
     }
   }
