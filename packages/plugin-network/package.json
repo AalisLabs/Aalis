@@ -1,6 +1,6 @@
 {
   "name": "@aalis/plugin-network",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -29,13 +29,13 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "@aalis/api-contributions": "workspace:>=0.2.1 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-process": "workspace:>=0.10.2 <1.0.0",
-    "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
-    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
-    "@aalis/util-node-net-address": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-contributions": "workspace:>=0.3.0-rc.1 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0-rc.1 <1.0.0",
+    "@aalis/api-process": "workspace:>=0.11.0-rc.1 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.16.0-rc.1 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.18.0-rc.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.3-rc.1 <1.0.0",
+    "@aalis/util-node-net-address": "workspace:>=0.1.0-rc.1 <1.0.0",
     "undici": "^6.0.0"
   },
   "devDependencies": {
@@ -44,7 +44,7 @@
     "typescript": "^5.7.0"
   },
   "peerDependencies": {
-    "@aalis/core": ">=0.22.0 <1.0.0"
+    "@aalis/core": ">=0.24.0-rc.1 <1.0.0"
   },
   "aalis": {
     "service": {

@@ -8,7 +8,7 @@
 
 ---
 
-## 未发布
+## 2026-12-26（0.24.0-rc.1；142 个包：108 minor / 6 patch / 28 新包；版本号都带 `-rc.1`）
 
 - 改名（破坏性）：用着 Node 的工具包名字里带 `node`。@aalis/util-chromium 改为 @aalis/util-node-chromium，@aalis/util-content-dirs 改为 @aalis/util-node-content-dirs，内容不变。旧名不再出新版本。
 - @aalis/api-reach、@aalis/api-sandbox（破坏性）：契约不再带 Node 的类型。平台的类型改用自己导出的 `HostPlatform`，取值不变；`ReachCredential` 加 `platform`（命令跑在哪种系统上），自己实现触及服务的要给出；`shellCommand` 多收第三个参数 `platform`，`overlayEnv` 的第一个参数是 `platform`，都取凭据的。

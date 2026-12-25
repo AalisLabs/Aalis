@@ -1,6 +1,6 @@
 {
   "name": "@aalis/util-node-content-dirs",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -24,7 +24,7 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "@aalis/util-node-nofollow": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/util-node-nofollow": "workspace:>=0.1.0-rc.1 <1.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

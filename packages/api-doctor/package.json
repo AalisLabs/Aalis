@@ -1,6 +1,6 @@
 {
   "name": "@aalis/api-doctor",
-  "version": "0.11.1",
+  "version": "0.12.0-rc.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -23,9 +23,9 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/schema-log": "workspace:>=0.2.0 <1.0.0"
+    "@aalis/api-events": "workspace:>=0.2.0-rc.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.3-rc.1 <1.0.0",
+    "@aalis/schema-log": "workspace:>=0.3.0-rc.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -33,7 +33,7 @@
     "typescript": "^5.7.0"
   },
   "peerDependencies": {
-    "@aalis/core": ">=0.23.0 <1.0.0"
+    "@aalis/core": ">=0.24.0-rc.1 <1.0.0"
   },
   "keywords": [
     "aalis",

@@ -1,6 +1,6 @@
 {
   "name": "@aalis/api-authority",
-  "version": "0.12.2",
+  "version": "0.13.0-rc.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -23,9 +23,9 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "@aalis/api-contributions": "workspace:>=0.2.1 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/schema-message": "workspace:>=0.11.0 <1.0.0"
+    "@aalis/api-contributions": "workspace:>=0.3.0-rc.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.3-rc.1 <1.0.0",
+    "@aalis/schema-message": "workspace:>=0.13.0-rc.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -33,7 +33,7 @@
     "typescript": "^5.7.0"
   },
   "peerDependencies": {
-    "@aalis/core": ">=0.21.0 <1.0.0"
+    "@aalis/core": ">=0.24.0-rc.1 <1.0.0"
   },
   "keywords": [
     "aalis",

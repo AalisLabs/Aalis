@@ -1,6 +1,6 @@
 {
   "name": "@aalis/api-host-paths",
-  "version": "0.3.0",
+  "version": "0.4.0-rc.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -28,7 +28,7 @@
     "typescript": "^5.7.0"
   },
   "peerDependencies": {
-    "@aalis/core": ">=0.20.0 <1.0.0"
+    "@aalis/core": ">=0.24.0-rc.1 <1.0.0"
   },
   "keywords": [
     "aalis",

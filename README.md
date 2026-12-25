@@ -83,7 +83,7 @@ npm start
 - [安装与启动排障](docs/guide/troubleshooting.md)：装不上、起不来、登不进
 - [OneBot 适配器](docs/plugins/plugin-adapter-onebot.md)与[安全模型](docs/concepts/security-model.md)：接 QQ 的细节，权限与档位的完整规则
 
-仓库里现在的代码是预发布版（beta），这份说明按它写。上面的命令建出的项目装各包默认标签（`latest`）上的版本，还没有这里写的部分功能，差别见 [CHANGELOG](CHANGELOG.md) 的「未发布」一节；要试预发布版，在命令后加 `-- --channel beta`，建出的项目装各包 beta、rc 与正式版里最新的那一版。
+现在的版本是 `0.24.0-rc.1`（预发布版），上面的命令建出的项目装的就是它，这份说明按它写；这一版改了什么见 [CHANGELOG](CHANGELOG.md)。
 
 ## 给开发者
 

@@ -29,8 +29,24 @@ const PACKAGES = join(dirname(fileURLToPath(import.meta.url)), '../../packages')
 // devDependencies 不受约束——它不发布给消费者，`workspace:*` 无害。
 // ════════════════════════════════════════════════════════════
 
-/** `workspace:>=0.5.1 <1.0.0` —— 下界精确三段版本号，上界统一 <1.0.0。 */
-const RANGE_RE = /^workspace:>=\d+\.\d+\.\d+ <1\.0\.0$/;
+/** `workspace:>=0.5.1 <1.0.0`：下界是一个版本号，三段，可以带预发布的 `-rc.N`；上界统一 <1.0.0。peer 的不带 `workspace:` */
+const RANGE_RE = /^workspace:>=\d+\.\d+\.\d+(?:-rc\.\d+)? <1\.0\.0$/;
+const PEER_RE = /^>=\d+\.\d+\.\d+(?:-rc\.\d+)? <1\.0\.0$/;
+
+/** 版本号拆成三段与预发布序号，正式版的序号记作无穷大：同一个三段号的 rc 都排在它前面 */
+function parse(version: string): number[] {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(version);
+  if (!m) throw new Error(`版本号认不出：${version}`);
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? Number.POSITIVE_INFINITY : Number(m[4])];
+}
+
+/** `>=floor` 收不收 version：不低于下界；version 是预发布的，还要下界是同一个三段号的预发布（semver 的范围规则） */
+function admits(floor: string, version: string): boolean {
+  const [low, now] = [parse(floor), parse(version)];
+  const differs = low.findIndex((part, i) => part !== now[i]);
+  if (Number.isFinite(now[3])) return Number.isFinite(low[3]) && (differs === -1 || (differs === 3 && now[3] > low[3]));
+  return differs === -1 || now[differs] > low[differs];
+}
 
 interface Edge {
   from: string;
@@ -43,8 +59,11 @@ function interPackageDeps(): Edge[] {
   for (const dir of readdirSync(PACKAGES)) {
     const manifest = join(PACKAGES, dir, 'package.json');
     if (!existsSync(manifest)) continue;
-    const pkg = JSON.parse(readFileSync(manifest, 'utf-8')) as { dependencies?: Record<string, string> };
-    for (const [to, spec] of Object.entries(pkg.dependencies ?? {})) {
+    const pkg = JSON.parse(readFileSync(manifest, 'utf-8')) as {
+      dependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+    };
+    for (const [to, spec] of Object.entries({ ...pkg.dependencies, ...pkg.optionalDependencies })) {
       if (to.startsWith('@aalis/')) edges.push({ from: dir, to, spec });
     }
   }
@@ -59,7 +78,7 @@ describe('包间依赖版本范围（单一版本不变量）', () => {
     expect(edges.length).toBeGreaterThan(100);
   });
 
-  it('每条包间 dependencies 都是 `workspace:>=x.y.z <1.0.0`', () => {
+  it('每条包间 dependencies 与 optionalDependencies 都是 `workspace:>=x.y.z <1.0.0`', () => {
     const bad = edges.filter(e => !RANGE_RE.test(e.spec)).map(e => `${e.from} → ${e.to} = ${e.spec}`);
     expect(
       bad,
@@ -81,11 +100,38 @@ describe('包间依赖版本范围（单一版本不变量）', () => {
         if (!to.startsWith('@aalis/')) continue;
         checked++;
         // peer 不带 workspace: 前缀（它要发布给消费者解析），但上界规则相同
-        if (!/^>=\d+\.\d+\.\d+ <1\.0\.0$/.test(spec)) bad.push(`${dir} → ${to} = ${spec}`);
+        if (!PEER_RE.test(spec)) bad.push(`${dir} → ${to} = ${spec}`);
       }
     }
     // 空集会让下面的断言空转通过：几乎每个包都 peer 依赖 core
     expect(checked).toBeGreaterThan(100);
     expect(bad, 'peerDependencies 必须写 `>=x.y.z <1.0.0`（禁 caret，理由同上）').toEqual([]);
+  });
+
+  it('每条范围都收得下仓里那个包现在的版本：预发布的版本只被同一个三段号、自己也带预发布的下界收下', () => {
+    const manifests = readdirSync(PACKAGES)
+      .map(dir => join(PACKAGES, dir, 'package.json'))
+      .filter(existsSync)
+      .map(
+        file =>
+          JSON.parse(readFileSync(file, 'utf-8')) as {
+            name: string;
+            version: string;
+            dependencies?: Record<string, string>;
+            peerDependencies?: Record<string, string>;
+            optionalDependencies?: Record<string, string>;
+          },
+      );
+    const versions = new Map(manifests.map(m => [m.name, m.version]));
+    const bad = manifests.flatMap(m =>
+      // 可选依赖的范围收不下时 npm 不报错，直接不装
+      Object.entries({ ...m.peerDependencies, ...m.dependencies, ...m.optionalDependencies }).flatMap(([to, spec]) => {
+        const version = versions.get(to);
+        const floor = /^(?:workspace:)?>=(\S+) /.exec(spec)?.[1];
+        if (version === undefined || floor === undefined) return [];
+        return admits(floor, version) ? [] : [`${m.name} → ${to} = ${spec}，现在是 ${version}`];
+      }),
+    );
+    expect(bad).toEqual([]);
   });
 });

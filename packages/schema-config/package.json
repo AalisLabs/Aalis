@@ -1,6 +1,6 @@
 {
   "name": "@aalis/schema-config",
-  "version": "0.17.1",
+  "version": "0.18.0-rc.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -23,7 +23,7 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/schema-i18n": "workspace:>=0.1.3-rc.1 <1.0.0"
   },
   "devDependencies": {
     "typescript": "^5.7.0"

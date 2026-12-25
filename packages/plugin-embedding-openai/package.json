@@ -1,6 +1,6 @@
 {
   "name": "@aalis/plugin-embedding-openai",
-  "version": "0.14.1",
+  "version": "0.15.0-rc.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -34,7 +34,7 @@
     "typescript": "^5.7.0"
   },
   "peerDependencies": {
-    "@aalis/core": ">=0.21.0 <1.0.0"
+    "@aalis/core": ">=0.24.0-rc.1 <1.0.0"
   },
   "aalis": {
     "service": {
@@ -54,11 +54,11 @@
     }
   },
   "dependencies": {
-    "@aalis/api-embedding": "workspace:>=0.9.0 <1.0.0",
-    "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
-    "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",
-    "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-embedding": "workspace:>=0.10.0-rc.1 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.18.0-rc.1 <1.0.0",
+    "@aalis/api-contributions": "workspace:>=0.3.0-rc.1 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.16.0-rc.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.3-rc.1 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0-rc.1 <1.0.0"
   }
 }
