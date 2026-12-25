@@ -306,58 +306,14 @@ describe('入站与通知按地址找或建会话', () => {
   });
 });
 
-describe('新会话的记录落了盘才往里写', () => {
-  it('第一条交出时，后端里已有这个会话的记录（不等落盘的防抖）', async () => {
-    const { server, nth, filed } = await world();
-    server('111').push(groupMessage(50001, '<第一条>', 1));
-    await nth(1);
-    expect(filed).toEqual([true]);
+it('会话管理不建会话（会话表没读出来，找或建抛错）：这一件放掉，记一条告警', async () => {
+  const { server, rooms, warns, inbound } = await withRoomsDouble();
+  vi.spyOn(rooms, 'openRoom').mockImplementation(() => {
+    throw new Error('<会话表没读出来>');
   });
-
-  it('会话记录写不进后端：这一件不交出、通知不入档，会话撤回、记告警；写得进了，同一个群的下一件另建会话照常交出', async () => {
-    const { server, sm, nth, inbound, notices, mem, warns } = await world();
-    const commit = mem.commitMetadata;
-    let failing = true;
-    mem.commitMetadata = async ops => {
-      if (failing) throw new Error('<写盘失败>');
-      return commit(ops);
-    };
-    server('111').push(groupMessage(50001, '<写不进>', 1));
-    server('111').push({
-      post_type: 'notice',
-      notice_type: 'group_increase',
-      sub_type: 'approve',
-      group_id: 50003,
-      user_id: 40009,
-      operator_id: 0,
-    });
-    await until(() => warns.filter(w => w.includes('撤回') && w.includes('<写盘失败>')).length === 2, '两个会话都撤回');
-    await new Promise(resolve => setTimeout(resolve, 50));
-    expect(inbound).toEqual([]);
-    expect(notices).toEqual([]);
-    expect(sm().listSessions()).toEqual([]);
-
-    failing = false;
-    server('111').push(groupMessage(50001, '<写得进>', 2));
-    const after = await nth(1);
-    expect(after.content).toContain('<写得进>');
-    expect(mem.meta.has(after.sessionId)).toBe(true);
-    expect(
-      sm()
-        .listSessions()
-        .map(session => session.id),
-    ).toEqual([after.sessionId]);
-  });
-
-  it('会话管理不建会话（会话表没读出来，找或建抛错）：这一件放掉，记一条告警', async () => {
-    const { server, rooms, warns, inbound } = await withRoomsDouble();
-    vi.spyOn(rooms, 'openRoom').mockImplementation(() => {
-      throw new Error('<会话表没读出来>');
-    });
-    server.push(groupMessage(50001, '<没有会话可落>'));
-    await until(() => warns.some(w => w.includes('<会话表没读出来>')), '记一条告警');
-    expect(inbound).toEqual([]);
-  });
+  server.push(groupMessage(50001, '<没有会话可落>'));
+  await until(() => warns.some(w => w.includes('<会话表没读出来>')), '记一条告警');
+  expect(inbound).toEqual([]);
 });
 
 describe('旧会话与出站', () => {
@@ -711,19 +667,13 @@ describe('账号在群里被禁言：记录跟着群走，不跟着会话', () =
   });
 
   it('被禁言时这个群前面还有没交出的：流控当场知道禁言，不等前面的交出', async () => {
-    const { server, rooms, muted } = await withRoomsDouble();
-    let settle = (_: boolean) => {};
-    const settling = vi.spyOn(rooms, 'roomSettled').mockImplementationOnce(
-      () =>
-        new Promise<boolean>(resolve => {
-          settle = resolve;
-        }),
-    );
+    const { server, muted } = await withRoomsDouble();
+    server.hold('get_group_info');
     server.push(groupMessage(50001, '<还在准备>'));
-    await until(() => settling.mock.calls.length === 1, '前面那条在等落定');
+    await until(() => server.actions.some(a => a.action === 'get_group_info'), '前面那条在查群名');
     server.push(ban);
     await until(() => muted.size === 1, '流控记下禁言');
-    settle(true);
+    server.release();
   });
 
   it('会话管理建不了会话（会话表没读出来）时被禁言：这个群的禁言照样记下，之后这个群交出第一条消息时流控已知禁言', async () => {
@@ -812,7 +762,6 @@ describe('工具按会话记录与账号', () => {
       }),
     );
     const { id } = sm().openRoom({ platform: 'zz-other', selfId: '111', type: 'group', targetId: '50001' });
-    expect(await sm().roomSettled(id)).toBe(true);
     expect(await resolvePlatformBySession(host.platform, id)).toBeUndefined();
     await expect(Promise.resolve(tool('onebot_get_group_info')({ self_id: '111' }, id))).rejects.toThrow(
       '未提供 group_id',
@@ -841,7 +790,6 @@ describe('工具按会话记录与账号', () => {
     const { app, server, sm, send } = await world();
     await until(() => accountsReady(app), '实现端确认账号');
     const { id } = sm().openRoom({ platform: 'onebot', selfId: '111', type: 'channel', targetId: '40001:50001' });
-    expect(await sm().roomSettled(id)).toBe(true);
     const delivery = await send(id, '', [{ kind: 'file', data: 'data:text/plain;base64,AA==', name: 'a.txt' }]);
     expect(delivery?.ok === false && toSource(delivery.error)).toContain('不支持文件附件');
     expect(server('111').actions.map(a => a.action)).not.toContain('upload_group_file');

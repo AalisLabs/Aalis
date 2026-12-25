@@ -133,7 +133,6 @@ async function start() {
       type,
       targetId: String(targetId),
     });
-    expect(await rooms.roomSettled(id)).toBe(true);
     return id;
   };
   const group = await open('group', GROUP);
@@ -513,7 +512,6 @@ describe('取不到时说清楚', () => {
     const { rooms, group, open, look } = await start();
     await app.plugins.register(adapterPlugin('zz-other-im', { adapterName: 'other-im', platform: 'other-im' }));
     const other = rooms.openRoom({ platform: 'other-im', selfId: '1', type: 'group', targetId: String(GROUP) });
-    expect(await rooms.roomSettled(other.id)).toBe(true);
     const web = await rooms.createSession({ name: '网页' });
     const child = await rooms.createChildSession(group);
     for (const sessionId of [web.id, other.id, child.id, await open('channel', 40001)]) {

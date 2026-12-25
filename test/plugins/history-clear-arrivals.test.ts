@@ -23,7 +23,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 真的网关、agent、指令、会话管理与存档：从敲下 /clear 到整次清空放开，管到的会话里到的话都等它做完，再照到达的先后记、判、处理。
-// 清空在等一步补写、agent 停着或清到一半才回来的一样。
+// agent 正在重载的一样。
 // ════════════════════════════════════════════════════════════
 
 const stops: Array<() => unknown> = [];
@@ -70,13 +70,7 @@ async function setup() {
   // 实例本身：停机之后还读得出
   const store = host.services.use.get(memory)!;
   const history = async (id: string) => (await store.getHistory(id, Infinity)).map(({ content }) => content);
-  /** 往群里补写旧消息的一步，做到交回的函数调了为止 */
-  const writing = () => {
-    const held = deferred();
-    void host.sessionManager.use.betweenClears(room, () => held.promise);
-    return () => held.resolve();
-  };
-  return { app, host, store, judging, model, turns, said, send, inRoom, writing, history, chat, other, room };
+  return { app, host, store, judging, model, turns, said, send, inRoom, history, chat, other, room };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
 
@@ -93,24 +87,6 @@ describe('清空途中群里到的一句，不用她回的：清完还在历史�
     first.release();
     await Promise.all([clearing, said]);
     expect(await s.history(s.room)).toEqual(['[30001]: <清空途中说的>']);
-  });
-
-  it.each<[string, (s: Setup) => Promise<unknown>]>([
-    ['别的会话里清全部', s => s.send(s.other, '/clear all')],
-    ['群里自己清', s => s.send(s.room, '/clear', { platform: 'onebot', userId: '30002', groupId: '20001' })],
-  ])('%s，还在等一步补写', async (_name, clear) => {
-    const s = await setup();
-    await s.inRoom('<清空之前说的>');
-    const written = s.writing();
-    const clearing = clear(s);
-    await quiet();
-    const said = s.inRoom('<清空途中说的>');
-    await quiet();
-    written();
-    await Promise.all([clearing, said]);
-    const left = (await s.history(s.room)).join();
-    expect(left).not.toContain('<清空之前说的>');
-    expect(left).toContain('<清空途中说的>');
   });
 });
 
@@ -129,32 +105,6 @@ it.each([
   judged.resolve();
   await Promise.all(said);
   expect([s.turns, await s.history(s.room)]).toEqual([[], []]);
-});
-
-it('清空等着第二步补写时 agent 重载，收尾落在清空之后：放掉的提醒不写回历史', async () => {
-  const s = await setup();
-  const [running, ending] = [s.model.hold(1), deferred()];
-  s.host.hooks.use.middleware('agent:turn:after', async (_data, next) => {
-    await ending.promise;
-    await next();
-  });
-  const said = [s.send(s.chat, '<开头>')];
-  await running.entered;
-  said.push(s.send(s.chat, '<提醒>', { source: 'scheduler' }));
-  await quiet();
-  const first = s.writing();
-  const clearing = s.send(s.other, '/clear all');
-  await quiet();
-  const second = s.writing();
-  first();
-  await quiet();
-  const reloading = s.app.plugins.reload(agentPlugin.name);
-  await quiet();
-  second();
-  await quiet();
-  ending.resolve();
-  await Promise.all([...said, clearing, reloading]);
-  expect(await s.history(s.chat)).toEqual([]);
 });
 
 it('消息历史清成了、别家随后清理出错：错误照样回给敲的人', async () => {
@@ -223,7 +173,7 @@ describe('清全部时已经交给 agent 的', () => {
     expect(s.turns).toEqual(['<在跑的> aborted']);
   });
 
-  it('一轮还在逐条处理时 agent 随模型重载，后到的一句等着它，这时连排着的一起停：历史里照到达的先后', async () => {
+  it('一轮还在逐条处理时 agent 随模型重载，这时又到一句：历史里照到达的先后', async () => {
     const s = await setup();
     const release = slowInput(s, '<带图的>');
     void s.send(s.chat, '<带图的>');
@@ -231,8 +181,6 @@ describe('清全部时已经交给 agent 的', () => {
     const reloading = s.app.plugins.reload(s.model.providerId);
     await quiet();
     void s.send(s.chat, '<后到的>');
-    await quiet();
-    s.host.gateway.use.abort(s.chat);
     await quiet();
     release();
     await reloading;
@@ -349,7 +297,7 @@ it('清空途中的指令照样当场执行', async () => {
   await clearing;
 });
 
-it('清全部还在等一步补写时 agent 重载：排着的提醒不写回，历史里不留清空之前的', async () => {
+it('清全部时 agent 重载、在跑的一轮还在收尾：排着的提醒不写回，历史里不留清空之前的', async () => {
   const s = await setup();
   const held = s.model.hold(1);
   const ending = deferred();
@@ -361,12 +309,9 @@ it('清全部还在等一步补写时 agent 重载：排着的提醒不写回，
   await held.entered;
   void s.send(s.chat, '<排着的提醒>', { source: 'scheduler' });
   await quiet();
-  const written = s.writing();
   const clearing = s.send(s.other, '/clear all');
   await quiet();
   const reloading = s.app.plugins.reload(agentPlugin.name);
-  await quiet();
-  written();
   await quiet();
   ending.resolve();
   await Promise.all([clearing, reloading]);

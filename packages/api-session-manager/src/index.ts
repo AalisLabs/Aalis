@@ -447,15 +447,6 @@ export function sessionsToSearch(
 /** 改会话时调用方能给的字段：metadata 合并式改（顶层键整键替换） */
 export type SessionUpdates = Partial<Pick<SessionInfo, 'name' | 'status' | 'metadata'>>;
 
-/** 会话删过没有：同 {@link SessionManagerService.isRetired} */
-export function deletedSince(
-  sessions: Pick<SessionManagerService, 'isRetired'>,
-  sessionId: string,
-  _before?: number,
-): boolean {
-  return sessions.isRetired(sessionId);
-}
-
 /**
  * 会话管理服务
  *
@@ -524,10 +515,6 @@ export interface SessionManagerService {
    * 记下、之后不改，猜错的一直按猜的算。平台适配器收到消息与通知、别的插件要往一个聊天窗口发消息时用它取会话，抛错的按没取到
    */
   openRoom(address: RoomAddress): SessionInfo;
-  /** 恒为 true：openRoom 交回的会话当场就能往里写，不用等 */
-  roomSettled(sessionId: string): Promise<boolean>;
-  /** 恒为 undefined：删没删过用 {@link isRetired} 问 */
-  generationOf(sessionId: string): number | undefined;
   /**
    * 这个 id 是不是会话管理给过、现在不在会话表里的会话（IM 房间、新建的根会话、子会话），平常即删掉了的：开始删除那一步起就是，之后
    * 一直是，会话管理重新激活、宿主重启之后照样是。按会话表此刻的样子答：换了记忆后端的，原来那一家的会话在这里也答是。所以只据它不收、
@@ -535,10 +522,6 @@ export interface SessionManagerService {
    * `session:deleted` 与 memory:clear）。按调用方给的 id 建档的（ensureSession）不是：删掉之后照常按同一个 id 补建
    */
   isRetired(sessionId: string): boolean;
-  /** 做 step，交回它的结果；给的是 Promise 时就交回它 */
-  betweenClears<T>(sessionId: string, step: Promise<T> | (() => Promise<T>)): Promise<T>;
-  /** 恒为假 */
-  isClearing(sessionId: string): boolean;
 
   // ---- 对别的会话做事 ----
 

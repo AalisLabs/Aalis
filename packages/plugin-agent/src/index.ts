@@ -37,7 +37,6 @@ import {
 import { type PersonaService, type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
 import {
-  deletedSince,
   fromElsewhere,
   rootSessionOf,
   sessionKind,
@@ -351,8 +350,8 @@ class DefaultAgent implements AgentService {
 
   /** 各会话最近一次调模型的请求（见 followUp）：只放内存，历史有改动、清了哪一类记忆、会话删了就丢掉 */
   private readonly lastRequests = new Map<string, RequestSlot>();
-  /** 清理可以重叠，每次只撤下自己的范围。 */
-  private readonly clears = new Set<{ ids?: readonly string[] }>();
+  /** 清理可以重叠，每次只撤下自己的范围；done 在它放开时兑现 */
+  private readonly clears = new Set<{ ids?: readonly string[]; done: Promise<void> }>();
 
   /**
    * 本插件的按会话字段：每一轮按会话现读（新消息进来的方式在每条输入到时读）；模型没设时的 actual 是服务此刻为本插件挑的那一个
@@ -854,10 +853,9 @@ class DefaultAgent implements AgentService {
     const session = sm.getSession(sessionId);
     if (incoming.source || !session || sessionKind(session) !== 'room') return;
     // 按住期间到的等放开再记；等的期间会话删过的不记
-    const generation = sm.generationOf(sessionId);
     for (let held = this.queues.held(sessionId); held; held = this.queues.held(sessionId)) {
       await held;
-      if (deletedSince(sm, sessionId, generation)) return;
+      if (sm.isRetired(sessionId)) return;
     }
     const writing = this.recordArrival(incoming);
     const set = this.arriving.get(sessionId) ?? new Set();
@@ -874,15 +872,13 @@ class DefaultAgent implements AgentService {
     const { sessionId } = incoming;
     // 清消息历史与删会话期间按住的会话等放开再交给通道；等的期间会话删过的放掉、不归档。等的期间记在 handing 里，放开之后与交进通道
     // 同一拍移出：idle 看得到它，不会在它交进通道之前当作空闲。放开时已不在里面的是叫停撤出的（见 abort），不进通道
-    const sm = this.caps.sessionManager.use;
-    const generation = sm.generationOf(sessionId);
     for (let waiting = this.queues.held(sessionId); waiting; waiting = this.queues.held(sessionId)) {
       this.handing.set(sessionId, (this.handing.get(sessionId) ?? new Map()).set(incoming, waiting));
       await waiting;
       const handing = this.handing.get(sessionId);
       const stopped = !handing?.delete(incoming);
       if (handing?.size === 0) this.handing.delete(sessionId);
-      const deleted = deletedSince(sm, sessionId, generation);
+      const deleted = this.caps.sessionManager.use.isRetired(sessionId);
       if (stopped || deleted) {
         this.logRoute(incoming, '放掉');
         if (!deleted) await this.recordArrival(incoming);

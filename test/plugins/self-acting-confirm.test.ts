@@ -105,7 +105,6 @@ async function boot(
     canAccess: () => ({ ok: true, inRange: true }),
     listSessions: () => [],
     isRetired: () => false,
-    generationOf: () => 0,
     createSession: async ({ name }: { name: string }) => {
       did.push(`anchor ${name}`);
       return { id: `zz-anchor:${name}` };

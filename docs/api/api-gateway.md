@@ -29,7 +29,7 @@ interface InboundPhaseData {
 
 四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。中间件就地改消息，不换成别的对象：交给 agent 的 `arrive` 与 `handleMessage` 的都是它（一到就记下的时间戳 `recordedAt` 写在它上面，见 [message-archive](../services/message-archive.md)）；网关在指令相位里处理掉的上面标 `takenAsCommand`，处理完时还没标交接完的标上 `handedOver`（[schema-message](./schema-message.md)）。
 
-`keep` 由不往下走（不调 `next`）而这句话要留在历史里的一方在返回之前调：判下来她不回的，说话的人被封禁的。它只登记，调它的一方不写历史、也不等；这个相位没走到底的，由网关在这条入站处理结束之前经消息存档的 `archiveIncoming` 记（哪些不落档由它定，见 [message-archive](../services/message-archive.md)），走到底了的不算。记之前等同会话里更早到的都定了位置（见下文 `placed`），历史里照到达的先后；会话删了的不记，存档不在的不记，写不进时网关告警。判定的一方因此不用自己依赖消息存档，也不用管删会话。
+`keep` 由不往下走（不调 `next`）而这句话要留在历史里的一方在返回之前调：判下来她不回的，说话的人被封禁的。它只登记，调它的一方不写历史、也不等；这个相位没走到底的，由网关在这条入站处理结束之前经消息存档的 `archiveIncoming` 记（哪些不落档由它定，见 [message-archive](../services/message-archive.md)），走到底了的不算。记之前等同会话里更早到的都定了位置（记进了聊天记录，或处理到此为止、不一到就记），历史里照到达的先后；会话删了的不记，存档不在的不记，写不进时网关告警。判定的一方因此不用自己依赖消息存档，也不用管删会话。
 
 `chat` 由网关对没有 `source` 的入站按这个平台适配器的类型声明算一次（`chatScopeOf`），平台服务缺席时按没声明类型算（`private` 与不带类型名的按一对一，其余按多方）；带 `source` 的内部注入没有。回复策略按它的多方标记判生效范围。
 
@@ -110,11 +110,8 @@ function windowDirSegments(window: { platform: string; type: string; targetId: s
 interface GatewayService {
   ingressMessage(message: IncomingMessage): Promise<void>;     // 主动注入入站，这条输入落定时返回。收下时打上到达序号 arrival 与收到的时刻 receivedAt
   dispatchOutbound(message: OutgoingMessage): Promise<void>;   // 出站派发
-  placed(sessionId: string): Promise<void>;                    // 此刻之前到这个会话的入站都定了位置时落定
 }
 ```
-
-`placed` 由往历史里补写旧消息的一方（第一方是 plugin-adapter-onebot 补漏收的消息）写之前调：此刻之前到这个会话的各条入站，记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在），才落定，先收到的才排得到补的前面。前面的指令跑多久、宿主多久没落定，就等多久。
 
 ## 事件（EventMap）
 

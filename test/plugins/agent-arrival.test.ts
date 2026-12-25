@@ -19,7 +19,7 @@ import memorySummaryPlugin from '../../packages/plugin-memory-summary/src/index.
 import memoryVectorPlugin from '../../packages/plugin-memory-vector/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
+import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -113,8 +113,7 @@ async function boot({
     } as never);
   }
   const local = { id: LOCAL, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
-  /** 会话的代号：删会话时加一；删掉之后表里没有，再有话来时按同一个 id 建回来 */
-  let generation = 0;
+  /** 删掉之后表里没有，再有话来时按同一个 id 建回来 */
   let deleted = false;
   const table = sessionTableManager([storedRoom(ROOM), local]);
   host.provide.use(sessionManager, {
@@ -124,7 +123,7 @@ async function boot({
       deleted = false;
       return true;
     },
-    generationOf: () => generation,
+    isRetired: () => deleted,
   });
   const model = new StepModel((request, n) =>
     request.purpose === '摘要'
@@ -201,11 +200,10 @@ async function boot({
   /** 记忆服务的提供者本身（不经活句柄） */
   const backend = () => host.services.use.get(memory) as MemoryService;
   /**
-   * 像会话管理那样删掉 sessionId：从表里去掉、换一代，发 session:deleted，再清它的数据。用到它的用例里删的时候
+   * 像会话管理那样删掉 sessionId：从表里去掉，发 session:deleted，再清它的数据。用到它的用例里删的时候
    * 没有在跑的一轮，不叫停会话名下的事
    */
   const deleteSession = async (sessionId: string) => {
-    generation++;
     deleted = true;
     await host.events.use.emit('session:deleted', sessionId);
     await host.hooks.use.run(
@@ -500,6 +498,21 @@ describe('群里的话一到就记', () => {
     const users = s.model.requests[0].messages.filter(m => m.role === 'user').map(m => String(m.content));
     expect(users.filter(text => text.includes('<甲>'))).toHaveLength(1);
   });
+  it('排在一轮后面的一句，连排着的一起停下时放掉：补成最终的样子，发一次入站已归档', async () => {
+    const s = await boot();
+    const archived: string[] = [];
+    s.host.events.use.on('inbound:message:archived', ({ incoming }) => void archived.push(incoming.content));
+    const held = s.model.hold(1);
+    await s.say(ROOM, '<甲>');
+    await held.entered;
+    await s.say(ROOM, '<乙>');
+    await vi.waitFor(async () => expect(await s.users(ROOM)).toHaveLength(2));
+    expect(s.host.agent.use.abort(ROOM, { queued: true })).toBe(true);
+    await vi.waitFor(() => expect(archived).toEqual(['<甲>', '<乙>']));
+    const rows = await s.host.memory.use.getHistory(ROOM, Infinity);
+    expect(rows.filter(({ metadata }) => metadata?.[WellKnownMetadataKeys.Arrived])).toEqual([]);
+  });
+
   it('纯文字群话开轮时不请求图片识别', async () => {
     const recognize = vi.fn(() => []);
     const s = await boot({ recognize });

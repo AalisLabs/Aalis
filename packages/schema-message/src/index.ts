@@ -259,8 +259,6 @@ export interface IncomingMessage {
    * 消息时不再补成一条记录。不落库、不进模型
    */
   takenAsCommand?: true;
-  /** 它到了之后，它所在的会话清掉了消息历史：网关写，不再开轮；消息存档不再写进历史。不落库、不进模型 */
-  cleared?: true;
   /**
    * 一到就记下的那一条在会话历史里的时间戳：消息存档的 recordArrival 记下之后写上，读历史的一方按它认出这一轮的输入
    * （见 {@link recordedStamps}），agent 据它确定截断点（见 {@link placeOf}）。不落库、
@@ -914,7 +912,7 @@ export interface ForwardedChat {
   /** 给界面的事实；获取内容失败、展开出错与关掉展开时没有 */
   facts?: ForwardFacts;
   /**
-   * 展开它的起止：取内容、识别里面的媒体与写摘要都在内，失败的也写，关掉展开时没有。reused 是用了以前展开存下的，起止仍是这一次的
+   * 展开它的起止：取内容、识别里面的媒体与写摘要都在内，失败的也写，关掉展开时没有。reused 是摘要用了以前写下的，起止仍是这一次的
    */
   expansion?: TimeSpan & { reused?: true };
 }

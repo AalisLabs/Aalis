@@ -28,7 +28,7 @@ import {
   sizeText,
 } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
-import { deletedSince, type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
+import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { isWebUrl, storage, withoutLocations } from '@aalis/api-storage';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
@@ -2370,11 +2370,9 @@ function runAdapter(caps: Caps): void {
    * 同一个会话里收到的事按收到的先后交出去（api-gateway 的 inOrder）。prepare 是交之前要做的事（落盘、取昵称等），收到时就开始，
    * 各件同时做；它交回的那一步（交给网关，或通知的入档）排队：带附件的消息后面收到的不越过它，网关打的到达序号与收到的
    * 先后一致。不同会话互不等待；抛的错记一条告警、把 upload 记作不交了，不拦后面的。
-   * 收到时就找或建了会话，记下它的代号。新建的会话等它落定（会话管理的 roomSettled：记录落了盘）才做 prepare：没落盘的会话 id
-   * 重启之后找不回，往里存附件、入档都成了孤儿；建档没能落盘的这一件不交出、不入档（会话管理撤回这个会话并告警），下一件另找或建。
-   * 准备期间这个会话被删了（deletedSince）的这一件属于删掉的那一代，同样不交出、不入档，下一件另找或建会话。带附件记账（upload）的
-   * 消息由交出时的 handOver 核代号，存下的附件随之删掉（删会话时的清理可能在存完之前就跑过，之后不会再有清这个会话的）；通知在
-   * 这里比代号，它的入档不经会话管理的收录
+   * 收到时就找或建了会话。准备期间这个会话被删了的，这一件不交出、不入档，下一件另找或建会话。带附件记账（upload）的消息由交出时的
+   * handOver 核，存下的附件随之删掉（删会话时的清理可能在存完之前就跑过，之后不会再有清这个会话的）；通知在这里看，它的入档不经
+   * 会话管理的收录
    */
   function deliverInOrder(
     sessionId: string,
@@ -2382,15 +2380,12 @@ function runAdapter(caps: Caps): void {
     prepare: () => Promise<() => Promise<unknown>>,
     upload?: Pick<AttachmentReceipt, 'dropped'>,
   ): void {
-    const generation = rooms.generationOf(sessionId);
     inOrder(inboundTails, sessionId, async () => {
-      const settled = await rooms.roomSettled(sessionId);
-      if (settled) await checkSelfMute(sessionId);
-      const deliver = settled ? await prepare() : undefined;
+      await checkSelfMute(sessionId);
+      const deliver = await prepare();
       return async () => {
-        if (deliver && (upload || !deletedSince(rooms, sessionId, generation))) return deliver();
-        logger.use.debug(`会话 ${sessionId} 在准备期间删除了或建档没能落盘，这一件不交出`);
-        upload?.dropped();
+        if (upload || !rooms.isRetired(sessionId)) return deliver();
+        logger.use.debug(`会话 ${sessionId} 在准备期间删除了，这一件不交出`);
       };
     }).catch(err => {
       upload?.dropped();

@@ -50,7 +50,7 @@ async function boot({ whileBusy }: { whileBusy?: 'queue' } = {}) {
     ...table,
     recordInbound: async () => true,
     getSession: (id: string) => (deleted ? undefined : table.getSession(id)),
-    generationOf: () => Number(deleted),
+    isRetired: () => deleted,
   });
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
   await app.plugins.register(stepModelPlugin(model));

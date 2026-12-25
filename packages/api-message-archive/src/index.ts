@@ -13,7 +13,7 @@ import {
 import { archivedAttachments, archivedDescriptions } from './attachments.js';
 import { t } from './texts.js';
 
-export { archivedAttachments, archivedDescriptions, attachmentPointer, withPointer } from './attachments.js';
+export { archivedAttachments, archivedDescriptions } from './attachments.js';
 
 /** 平台通知/事件归档参数（参考 OneBot v11/v12 notice 规范） */
 export interface ArchiveNoticeOptions {
@@ -60,8 +60,6 @@ export interface ArchiveNoticeOptions {
  * 删过、不会再回来的会话（api-session-manager 的 isRetired，轮到写时问）不往里添：删除的清理已经跑过或正在等着跑，写进去的之后没有
  * 谁再清。各入口都一样，不写、不发写完与归档的通知：recordArrival 不写 recordedAt、不识别，archiveIncoming 回 undefined，archiveNotice
  * 回 null。子会话投递排队期间被删而跳过写入时，存档回报未送达。按时间戳改写已有的一条不算添。会话管理不在时没有删除，照常写。
- * 标了 cleared 的入站（schema-message：到了之后会话清掉过消息历史，网关写）同样不往里添，也是轮到写时看：recordArrival 与 archiveIncoming
- * 不另记新的，也不把已清掉的那一条写回来，不写 recordedAt、不发通知，archiveIncoming 回 undefined
  */
 export interface MessageArchiveService {
   /** 写一条进会话历史，交回记下的那一条（带记下的时间戳）；删过的会话不写，交回 undefined */
@@ -71,14 +69,14 @@ export interface MessageArchiveService {
    * recordedAt 上，这时不发 inbound:message:archived。之后交给 archiveIncoming 的带着这个 recordedAt（同一个对象或它的拷贝）时补这一条、
    * 不另记，兑现之前交给 archiveIncoming 的另记一条。有附件的消息只有记下之后才交给媒体服务开始识别（api-media 的
    * processMessage，不等它）：之后对同一条消息（同一个对象或它的展开拷贝）要识别结果的一方（判定、输入阶段、archiveIncoming）命中
-   * 这一次。记过的（带 recordedAt）再交来，那一条还在就不另记，已被删掉的重新记（标了 cleared 的不记）。
+   * 这一次。记过的（带 recordedAt）再交来，那一条还在就不另记，已被删掉的重新记。
    *
    * 空闲开话题的提示（triggerType 为 idle）不落档、不识别（同 archiveIncoming）；删过的会话一样，不写 recordedAt
    */
   recordArrival(message: IncomingMessage): Promise<void>;
   /**
    * 把一条入站消息记成最终的样子，发一次 inbound:message:archived。同一条消息只交给它一次：没交给 agent 的由网关交（相位里不回、照样
-   * 留下的与叫停时放掉的，见 api-gateway 的 keep 与 abort），交给 agent 的由 agent 在它进了一轮或被放掉时交。存档写入定稿后交回实际写入
+   * 留下的，见 api-gateway 的 keep），交给 agent 的由 agent 在它进了一轮或被放掉时交。存档写入定稿后交回实际写入
    * 的那一条，不等附件识别。
    * 有附件识别时，api-media 的 processMessage 将结果写回入参。识别结束后，存档在后台按原时间戳补描述，再发 inbound:message:archived。
    * 存档停用时等待补写完成。补写前记录已删除的，不补写、不发事件。
@@ -87,7 +85,7 @@ export interface MessageArchiveService {
    * - 带 recordedAt 的按时间戳读回那一条（带着 Arrived 的才是它），用 replaceMessageAt 换成现在的正文与元数据：不带 Arrived、不记
    *   回合，不发 memory:messages-rewritten。那一条已不在时（回滚删了、换了一家记忆），进了一轮的（给了 turn）在它到的位置另记一条：
    *   时间戳就是那一条的（那一刻记着别的一条的另取），聊天记录照到的先后，同样不带 Arrived、不记回合；没进一轮的不另记，交回
-   *   undefined、不发事件。到了之后清掉过消息历史的（cleared）不写回来，进没进一轮都一样。
+   *   undefined、不发事件。
    *   后台补描述时，那一条的正文这期间被换过的（她写回了图的描述）照留。
    *
    * 空闲开话题的提示（triggerType 为 idle）不落档：它是写给模型的话，不是谁的发言，也不是要留档的事件；回 undefined，不发

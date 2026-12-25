@@ -37,21 +37,10 @@ export function archivedAttachments(incoming: IncomingMessage): ArchivedAttachme
   });
 }
 
-/** 附件写成它的引用，desc 不给时是空着的；地址不明的没有 */
-export function attachmentPointer({ kind, ref }: ArchivedAttachment, desc?: string): string | undefined {
-  return ref ? formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[kind], ref, desc }) : undefined;
-}
-
-/** 附件的描述前面带上它的引用；地址不明的、描述里已有它的地址的不带 */
-export function withPointer(attachment: ArchivedAttachment, text: string): string {
-  const pointer = attachmentPointer(attachment);
-  return !pointer || parseAttachmentRefs(text).some(r => r.ref === attachment.ref) ? text : `${pointer} ${text}`;
-}
-
 /**
  * 附件描述位，每个附件都带着它的引用：读上文的一方看得到这里有个附件，按需看、按需听找得到它。没有描述的（识别还没落定、不识别
  * 这一种、提供描述的插件不在）只写引用，识别落定之后存档补成带描述的样子；有描述的写在引用后面。attachments 是
- * {@link archivedAttachments}；地址不明的，与正文里已有它的引用的（适配器按消息段写下的）不写引用
+ * {@link archivedAttachments}；地址不明的，与正文、描述里已有它的引用的（适配器按消息段写下的）不写引用
  */
 export function archivedDescriptions(
   incoming: IncomingMessage,
@@ -59,10 +48,11 @@ export function archivedDescriptions(
 ): IncomingMessage['_attachmentDescriptions'] {
   const descriptions = incoming._attachmentDescriptions;
   const inContent = new Set(parseAttachmentRefs(incoming.content).map(r => r.ref));
-  const slots = attachments.map((attachment, i) => {
+  const slots = attachments.map(({ kind, ref }, i) => {
     const text = descriptions?.[i];
-    if (attachment.ref && inContent.has(attachment.ref)) return text;
-    return text ? withPointer(attachment, text) : attachmentPointer(attachment);
+    if (!ref || inContent.has(ref) || (text && parseAttachmentRefs(text).some(r => r.ref === ref))) return text;
+    const pointer = formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[kind], ref });
+    return text ? `${pointer} ${text}` : pointer;
   });
   return slots.some(Boolean) ? slots : descriptions;
 }

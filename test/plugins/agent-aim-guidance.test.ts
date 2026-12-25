@@ -42,7 +42,6 @@ async function boot() {
   await registerHubs(app);
   app.bind({ provide }).provide.use(sessionManager, {
     getSession: (id: string) => sessionInfoOf(id),
-    generationOf: () => 0,
   } as unknown as SessionManagerService);
   let replies = 0;
   await app.plugins.register(createMockLLMPlugin({ recorder, responses: () => ({ content: `好 ${++replies}` }) }));

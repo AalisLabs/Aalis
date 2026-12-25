@@ -858,18 +858,14 @@ it.each<[number, number, number, string]>([
 });
 
 it('启动后首批消息交出时应已应用平台仍然有效的自禁言', async () => {
-  const { host, inbox, rows, manager } = await start();
-  // 第一条的会话落定晚于第二条，两条交出前都得等同一次核实。
-  const settled = deferred<boolean>();
-  vi.spyOn(manager, 'roomSettled').mockReturnValueOnce(settled.promise);
+  const { host, inbox, rows } = await start();
+  // 两条交出前等同一次核实
   const muted: boolean[] = [];
   host.events.use.on('inbound:message', m => void muted.push(host.flowControl.use.isMuted(m.sessionId)));
   const normal = answer;
   answer = req => (req.action === 'get_group_member_info' && req.params.no_cache ? undefined : normal(req));
   push(frame(30));
   push(frame(31));
-  await drain();
-  settled.resolve(true);
   await drain();
   expect(inbox).toHaveLength(0);
   const checks = sent('get_group_member_info').filter(r => r.params.no_cache);

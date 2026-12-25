@@ -109,49 +109,6 @@ it.each([
   ]);
 });
 
-it('清空过消息历史的（cleared）不写，一到就记的、归档的都是；轮到写时才看', async () => {
-  const { archive, history } = await setup();
-  const [arriving, ending, turned] = ['一到就记', '归档', '进了一轮'].map(msg);
-  const written = [
-    archive.archiveIncoming(msg('先写的')),
-    archive.recordArrival(arriving),
-    archive.archiveIncoming(ending),
-    archive.archiveIncoming(turned, { turnId: 'zz-turn', entry: 'opened' }),
-  ];
-  for (const message of [arriving, ending, turned]) message.cleared = true;
-  expect((await Promise.all(written)).slice(1)).toEqual([undefined, undefined, undefined]);
-  expect([await history(), arriving.recordedAt]).toEqual([['先写的'], undefined]);
-});
-
-it('一到就记下的已随清空删掉、又标了 cleared 的：进了一轮的也不在原位另记', async () => {
-  const { inner, archive, history } = await setup();
-  const said = msg('话');
-  await archive.recordArrival(said);
-  await inner.clearSession(room);
-  said.cleared = true;
-  expect([await archive.archiveIncoming(said, { turnId: 'zz-turn', entry: 'opened' }), await history()]).toEqual([
-    undefined,
-    [],
-  ]);
-});
-
-it('写之前读存着的最后一条时清空过消息历史：不写', async () => {
-  const { host, inner, archive, history } = await setup();
-  const [entered, gate] = [deferred(), deferred()];
-  const getFullHistory = async (...args: Parameters<MemoryService['getFullHistory']>) => {
-    entered.resolve();
-    await gate.promise;
-    return inner.getFullHistory(...args);
-  };
-  host.provide.use(memory, wrapMemory(inner, { getFullHistory }), { priority: 100 });
-  const said = msg('话');
-  const written = archive.archiveIncoming(said);
-  await entered.promise;
-  said.cleared = true;
-  gate.resolve();
-  expect([await written, await history()]).toEqual([undefined, []]);
-});
-
 it('识别没新增描述，等待期间清掉原消息后不应再发已归档', async () => {
   const { inner, host, archive, history } = await setup();
   const gate = deferred();

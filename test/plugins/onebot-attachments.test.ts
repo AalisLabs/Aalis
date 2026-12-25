@@ -371,7 +371,7 @@ describe('onebot 收发的附件存成会话附件', () => {
     expect(existsSync(dirOf(sessionId)), '附件不留').toBe(false);
   });
 
-  it('不装指令插件也清：删会话后它的附件目录整个删掉（还在路上的那条之后按代号放掉，附件不留）', async () => {
+  it('不装指令插件也清：删会话后它的附件目录整个删掉（还在路上的那条不留附件）', async () => {
     const { base, host, pushImage } = await boot();
     const { sessionId } = await pushImage();
     expect(host.sessionManager.use.getSession(sessionId)).toBeDefined();

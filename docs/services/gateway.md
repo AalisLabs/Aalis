@@ -32,9 +32,6 @@ export interface GatewayService {
 
   /** 派发一条出站消息，经过 outbound:dispatch 钩子链（脱敏 / 限速 / 审计），默认动作 emit('outbound:message')。 */
   dispatchOutbound(message: OutgoingMessage): Promise<void>;
-
-  /** 此刻之前到这个会话的各条入站都定了位置时落定：记进了聊天记录，或处理到此为止、不一到就记。往历史里补写旧消息的一方写之前等它 */
-  placed(sessionId: string): Promise<void>;
 }
 ```
 
@@ -118,7 +115,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 通常你不需要重写 gateway；默认实现已覆盖四个入站相位、结构性放行与出站钩子链。仅当你要替换整套编排策略时才自己 provide `gateway`。
 
-**最小必须实现**：`ingressMessage`、`dispatchOutbound` 与 `placed` 三个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`，收下时在消息上写 `arrival` 与 `receivedAt`，在指令相位里处理掉的写 `takenAsCommand`（schema-message）：平台适配器据它们认出哪些收到过，不写的话漏收的消息补错。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则 `plugin-authority`、`plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住；她发进房间的消息没有适配器接手时记一条投递失败（schema-message 的 `OutboundDeliveryFailed`），否则刷新之后会话服务的历史与她下一轮都以为这条发出去了。
+**最小必须实现**：`ingressMessage` 与 `dispatchOutbound` 两个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`，收下时在消息上写 `arrival` 与 `receivedAt`，在指令相位里处理掉的写 `takenAsCommand`（schema-message）：平台适配器据它们认出哪些收到过，不写的话漏收的消息补错。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则 `plugin-authority`、`plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住；她发进房间的消息没有适配器接手时记一条投递失败（schema-message 的 `OutboundDeliveryFailed`），否则刷新之后会话服务的历史与她下一轮都以为这条发出去了。
 
 会话管理在场时，网关先等 `recordInbound` 收录。收录交回 `false` 时网关放掉这条消息。之后每个相位开始前、交给 agent 之前都看会话还在不在，删了就停止处理，不回兜底提示：不然会按删掉的会话 id 建判定状态、排定时器，还为它开一轮。看的时候会话管理不在（如它重载的空档）的照常往下走，排队的指令也照常执行。这一条记进聊天记录（`recordedAt`）之后会话清过消息历史（`historyClearedAt`）的同样停止：再交给 agent，它开的一轮会把清掉的写回去。
 
@@ -200,7 +197,7 @@ export default definePlugin({
     async function processInbound(message: IncomingMessage): Promise<void> {
       const { before, place, hand } = enqueue(message.sessionId);
       try {
-        // 会话管理说不往下交的（会话删过、建档没能落盘）放掉
+        // 会话管理说不往下交的（会话删过）放掉
         if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) return;
         // 收到之后会话删了，或这一条记下之后随消息历史清掉了；此刻会话管理不在的不算
         const gone = () => {
@@ -274,8 +271,6 @@ export default definePlugin({
     const service: GatewayService = {
       ingressMessage: msg => processInbound(msg),
       dispatchOutbound,
-      // 真实实现里等这个会话排着的都定了位置
-      placed: async () => {},
     };
     provide.use(gateway, service);
   },

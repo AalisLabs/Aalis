@@ -18,7 +18,7 @@ import {
 import { memory } from '@aalis/api-memory';
 import { network, readCapped } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
-import { deletedSince, roomClass, sessionManager } from '@aalis/api-session-manager';
+import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import { isStorageUri, isWebUrl, readLocalFileWithin, storage } from '@aalis/api-storage';
 import { type ToolCallContext, tools, wrapUntrustedContent } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
@@ -710,7 +710,6 @@ async function run(caps: Caps): Promise<void> {
     // 没有其间写好的图片描述，整表写回会把它冲掉
     const own = new Map<number, string>();
     let received = false;
-    const generation = sessionManager.use.generationOf(msg.sessionId);
     for (let i = 0; i < msg.attachments.length; i++) {
       if (signal.aborted) break;
       const att = msg.attachments[i];
@@ -734,8 +733,8 @@ async function run(caps: Caps): Promise<void> {
           continue;
         }
 
-        // 下载期间会话删过的，这条消息会被放掉，它的附件不存进新一代
-        if (deletedSince(sessionManager.use, msg.sessionId, generation)) break;
+        // 下载期间会话删了的，这条消息会被放掉，它的附件不存
+        if (sessionManager.use.isRetired(msg.sessionId)) break;
         let landed = att.data;
         if (!stored) {
           landed = await attachments.write(

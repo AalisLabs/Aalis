@@ -113,15 +113,6 @@ export interface GatewayService {
    * i18n 缺席或渲染抛错时按原文渲染。
    */
   dispatchOutbound(message: OutgoingMessage): Promise<void>;
-
-  /** 不做事，恒为 false：叫停一个会话只调 AgentService 的 abort */
-  abort(sessionId: string): boolean;
-
-  /**
-   * 此刻之前到这个会话的各条入站都定了位置时落定：记进了聊天记录，或处理到此为止、不一到就记（指令、被挡下、放掉、agent 不在）。往历史里
-   * 补写旧消息的一方写之前等它，先收到的才排得到补的前面
-   */
-  placed(sessionId: string): Promise<void>;
 }
 
 // ----- Gateway 入站生命周期相位 -----

@@ -235,7 +235,7 @@ function runGateway({
       const session = () => (sessionManager.present ? sessionManager.use.getSession(sessionId) : undefined);
       const known = session() !== undefined;
       if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) {
-        logger.use.debug(`会话管理不收这一条（会话删了，或建档没能落盘），放掉${arrivalTag(message)}: ${where}`);
+        logger.use.debug(`会话管理不收这一条（会话删了），放掉${arrivalTag(message)}: ${where}`);
         return;
       }
       /** 收下之后会话删了：不再记、不再判、不再开轮。新建的房间收录之后才取得到，删了的由会话管理认 */
@@ -406,8 +406,6 @@ function runGateway({
   const service: GatewayService = {
     ingressMessage: ingress,
     dispatchOutbound,
-    abort: () => false,
-    placed: async sessionId => lines.get(sessionId)?.placed,
   };
 
   provide.use(gateway, service);

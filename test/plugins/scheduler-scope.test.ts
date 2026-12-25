@@ -47,7 +47,6 @@ async function setup(config: Record<string, unknown> = {}) {
   host.provide.use(sessionManager, {
     getSession: (id: string) => ({ id }),
     isRetired: () => false,
-    generationOf: () => 0,
     canAccess: (current: string, target: unknown, action: string) => {
       asked.push([target, action]);
       return current === target ? IN : OUT;

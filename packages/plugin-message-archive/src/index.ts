@@ -247,20 +247,19 @@ function createArchiveService(
    * 前一条写失败不拦后一条。要写的内容在调用时取走，轮到这一条时才取时间戳（wanted 是想要的，见 stamp），时间戳的先后就是调用的
    * 先后；at 给了时照用它、不取时间戳（补记在一到就记下的那一条的位置，见 record）。
    * 删过、不会再回来的会话（会话管理的 isRetired）不写，交回 undefined：删除的清理已经跑过或正在等着跑，写进去的之后没有谁再清。
-   * 入站的一条（incoming）到了之后清掉过消息历史的（它的 cleared）同样不写：清掉的不写回来。
    * 经存档往会话历史里添一条的都经这里（一到就记、补成最终样子时改不到另记的、影子归档、她的输出、出站与平台通知），一条规则；
    * 轮到写时才问，排在前面的写入期间开始的删除也算。按时间戳改写已有的一条（补成最终样子、补描述）不经这里：改不到时不添
    */
   function write(
     sessionId: string,
     message: Message,
-    { wanted, at, incoming }: { wanted?: number; at?: number; incoming?: IncomingMessage } = {},
+    { wanted, at }: { wanted?: number; at?: number } = {},
   ): Promise<Stamped | undefined> {
     const entry = { ...message };
     return queued(sessionId, async () => {
       const store = storeNow();
       if (at === undefined) await floorIn(store, sessionId);
-      if (retired(sessionId) || incoming?.cleared) return undefined;
+      if (retired(sessionId)) return undefined;
       const stored = { ...entry, timestamp: at ?? stamp(sessionId, wanted) };
       await store.saveMessage(sessionId, stored);
       await events.use.emit('message-archive:written', { sessionId, message: stored });
@@ -459,7 +458,7 @@ function createArchiveService(
 
   /**
    * 写入定稿，不发 inbound:message:archived。没一到就记过的记一条新的；记过的按原时间戳换成现在的样子。那一条已被删掉时，进了一轮
-   * 的在原位另记，没进哪一轮的不另记；清掉过消息历史的（cleared）不写回来。已删除的会话不再添记录（见 write）
+   * 的在原位另记，没进哪一轮的不另记。已删除的会话不再添记录（见 write）
    */
   async function record(
     incoming: IncomingMessage,
@@ -469,7 +468,7 @@ function createArchiveService(
     const { working, message: entry } = finalEntryOf(incoming, turn);
     const { sessionId } = working;
     let message: Stamped | undefined;
-    if (recordedAt === undefined) message = await write(sessionId, entry, { wanted: arrivedAt(incoming), incoming });
+    if (recordedAt === undefined) message = await write(sessionId, entry, { wanted: arrivedAt(incoming) });
     else {
       const store = storeNow();
       const [current] = await store.getMessagesBySessionRange(sessionId, recordedAt, recordedAt);
@@ -480,7 +479,7 @@ function createArchiveService(
       )
         message = { ...entry, timestamp: recordedAt };
       else if (turn)
-        message = await write(sessionId, entry, { wanted: recordedAt, at: current ? undefined : recordedAt, incoming });
+        message = await write(sessionId, entry, { wanted: recordedAt, at: current ? undefined : recordedAt });
     }
     if (message && debugLogs && working.attachments?.length) {
       logger.use.debug(
@@ -554,7 +553,7 @@ function createArchiveService(
       // 记过的：那一条还在就不另记，已被删掉（如清空了历史）的重新记
       if (at !== undefined && (await storeNow().getMessagesBySessionRange(sessionId, at, at)).length > 0) return;
       const { message } = entryOf(incoming, { arrived: true });
-      const stored = await write(sessionId, message, { wanted: arrivedAt(incoming), incoming });
+      const stored = await write(sessionId, message, { wanted: arrivedAt(incoming) });
       // 会话删过、历史清空过的不记、不识别
       if (!stored) return;
       incoming.recordedAt = stored.timestamp;

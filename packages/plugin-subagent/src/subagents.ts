@@ -1016,7 +1016,6 @@ export function registerSubagents(
       halt(callCtx.sessionId, ids);
       for (const each of ids) {
         if (agent.present && agent.use.abort(each, { queued: true, reason: '派它的会话叫停' })) active = true;
-        if (gateway.present && gateway.use.abort(each)) active = true;
       }
       await Promise.all([
         ...tasks.map(task => backgroundTasks.use.stop(task.id)),

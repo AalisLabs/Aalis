@@ -116,7 +116,7 @@ interface Turn {
 async function boot(
   opts: {
     decide?: (request: ChatModelRequest, n: number) => ChatResponse;
-    /** 会话管理的替身：会话记录按 id 现造，代号由 deleteSession 换；不给时换成空会话表的替身 */
+    /** 会话管理的替身：会话记录按 id 现造，deleteSession 删过的记着；不给时换成空会话表的替身 */
     sessions?: boolean;
     /** 装在 agent 之后的插件 */
     after?: (app: App) => Promise<void>;
@@ -135,17 +135,13 @@ async function boot(
   await registerHubs(app);
   const model = new StepModel(opts.decide ?? ((_request, n) => ({ content: `回${n}` })));
   const host = app.bind({ provide, events, hooks, contributions, agent: agentService, memory, tools, services });
-  const generations = new Map<string, number>();
+  const deleted = new Set<string>();
   const clearedAt = new Map<string, number>();
   if (opts.sessions) {
     host.provide.use(sessionManager, {
       getSession: (id: string) => ({ ...sessionInfoOf(id), historyClearedAt: clearedAt.get(id) }),
       recordInbound: async () => true,
-      generationOf: (id: string) => generations.get(id) ?? 0,
-      isRetired: () => false,
-      betweenClears: (_id: string, step: Promise<unknown> | (() => Promise<unknown>)) =>
-        typeof step === 'function' ? step() : step,
-      isClearing: () => false,
+      isRetired: (id: string) => deleted.has(id),
     } as unknown as SessionManagerService);
   } else {
     host.provide.use(sessionManager, sessionTableManager([]));
@@ -227,12 +223,14 @@ async function boot(
         hostNotice: { kind: 'background', id },
         ...extra,
       }),
-    /** 会话管理的替身删会话（不经 clearing）：开始删除时换这个会话的代号，叫停会话名下的事、等它们停完，再发 session:deleted */
+    /** 会话管理的替身删会话（不经 clearing）：开始删除时记下，叫停会话名下的事、等它们停完，再发 session:deleted */
     async deleteSession(sessionId: string) {
-      generations.set(sessionId, (generations.get(sessionId) ?? 0) + 1);
+      deleted.add(sessionId);
       await Promise.all(host.contributions.use.collect('session:holdings').map(({ spec }) => spec.stop([sessionId])));
       await host.events.use.emit('session:deleted', sessionId);
     },
+    /** 按同一个 id 重新建档 */
+    recreateSession: (sessionId: string) => void deleted.delete(sessionId),
     /** 清消息历史，清成了：会话管理的替身记下时刻，历史本身不动，看得出这一次之前写了什么 */
     clear: (sessionIds?: readonly string[]) =>
       agent.clearing(sessionIds, async () => {
@@ -969,7 +967,9 @@ describe('插入与排队', () => {
     ]);
   });
 
-  it.each(discards)('插入点取走的这一批逐条归档当中%s：同开轮那一批，取走的照样归档完', async (_name, stop) => {
+  it.each(
+    discards,
+  )('插入点取走的这一批逐条归档当中%s：同开轮那一批，取走的照样归档完，会话删了的不再写', async (name, stop) => {
     const s = await boot({
       sessions: true,
       decide: (_request, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
@@ -989,7 +989,7 @@ describe('插入与排队', () => {
     write.release();
     await Promise.all([a, b, c, stopping]);
     const inputs = (await s.history(WEBUI.sessionId)).map(shape).filter(item => item.startsWith('<'));
-    expect(inputs).toEqual(['<甲>', '<乙>', '<丙>']);
+    expect(inputs).toEqual(name.startsWith('删会话') ? ['<甲>', '<乙>'] : ['<甲>', '<乙>', '<丙>']);
   });
 
   /** 「对谁说的」里的各条：发送者账号与对谁说 */
@@ -1248,7 +1248,6 @@ describe('能停下一轮的', () => {
         canAccess: () => ({ ok: true, inRange: true }),
         listSessions: () => [],
         recordInbound: async () => true,
-        generationOf: () => 0,
         isRetired: () => false,
       } as unknown as SessionManagerService,
       { priority: 1000 },
@@ -1670,7 +1669,7 @@ describe('能停下一轮的', () => {
     expect(archived.map(shape)).toEqual(['<甲>', '停下标记', '结局 interrupted', '<乙>', '<通知>', '<迟>']);
   });
 
-  it('会话删除（会话管理换代号、叫停会话名下的事再发 session:deleted，不经 clearing）：在跑的一轮停下、排队项放掉不归档，删除等它落定；之后同一 id 再来的消息照常开轮', async () => {
+  it('会话删除（会话管理叫停会话名下的事再发 session:deleted，不经 clearing）：在跑的一轮停下、排队项放掉不归档，删除等它落定；同一 id 重新建档之后再来的消息照常开轮', async () => {
     const s = await boot({
       sessions: true,
     });
@@ -1683,13 +1682,14 @@ describe('能停下一轮的', () => {
     await s.deleteSession(WEBUI.sessionId);
     expect(s.outcomes(), '删除等在跑的一轮落定').toEqual([['<甲>', 'aborted']]);
     await Promise.all([a, b, x]);
+    s.recreateSession(WEBUI.sessionId);
     await s.say(WEBUI, '<戊>');
 
     expect(s.outcomes()).toEqual([
       ['<甲>', 'aborted'],
       ['<戊>', 'replied'],
     ]);
-    expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(['<甲>', '停下标记', '结局 aborted', '<戊>', '回2']);
+    expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(['<甲>', '<戊>', '回2']);
   });
 
   it.each([

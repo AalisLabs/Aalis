@@ -145,12 +145,11 @@ async function setup({
     expect(definition, '确是另一份').not.toBe(subagentPlugin);
     expect(await plugins.reload(subagentPlugin.name, { definition })).toBe(true);
   };
-  /** 后台页的「全部停止」：先发事件、等监听器做完，再逐个停；agent 不在时只停网关那边的 */
+  /** 后台页的「全部停止」：先发事件、等监听器做完，再逐个停；agent 不在时没有可停的 */
   const stopAll = async (id: string, below: string[]) => {
     await hub.host.events.use.emit('session:stopping', id, below);
     for (const each of below) {
       if (host.agent.present) host.agent.use.abort(each, { queued: true, reason: '全部停止' });
-      host.gateway.use.abort(each);
     }
   };
   return {

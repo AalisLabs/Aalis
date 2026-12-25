@@ -29,7 +29,6 @@ interface IncomingMessage {
   arrival?: number;                    // 到达序号：网关在入站相位之前打的，这次运行内递增，用于日志关联，不落库、不进模型
   receivedAt?: number;                 // 收到的时刻：网关打到达序号时一起写，存档按它给时间戳；没一到就记的输入以它为位置（placeOf）；不进模型
   takenAsCommand?: true;               // 在指令相位里处理掉了（指令、审批的应答、意图确认的回复），不进会话历史：网关写，收件的平台适配器据此认得它收到过；不落库、不进模型
-  cleared?: true;                      // 到了之后，它所在的会话清掉了消息历史：网关写，不再开轮，消息存档不再写进历史；不落库、不进模型
   recordedAt?: number;                 // 一到就记下的那一条的时间戳：存档的 recordArrival 写，读历史的一方据此认出这一轮的输入，agent 据此确定截断点；不落库、不进模型；存档补记的各条写进之后同样写上
   handedOver?: number;                 // 交接完的时刻：进了 agent 的通道（agent 写），或网关处理完没进通道（网关写）；之前还在路上，存了附件的写入方清理时不删；不落库、不进模型
   ownerApproved?: boolean;             // 注入方声明：文字算作 people（建立它的人）亲手写的，带 source 的注入只有它过指令解析，见下文
@@ -67,7 +66,7 @@ interface ForwardedChat {
   id: string;            // 平台给的转发 id：正文里它的占位按它对位
   content: string;       // 给模型看的展开，归档文本把它换进占位的位置（OneBot 的信封；获取失败时写原因；适配器关掉展开时就是占位本身）
   facts?: ForwardFacts;  // 给界面的事实；获取内容失败、展开出错与关掉展开时没有
-  expansion?: TimeSpan & { reused?: true }; // 展开它的起止：取内容、识别里面的媒体与写摘要都在内，失败的也写，关掉展开时没有；reused 是用了以前展开存下的，起止仍是这一次的
+  expansion?: TimeSpan & { reused?: true }; // 展开它的起止：取内容、识别里面的媒体与写摘要都在内，失败的也写，关掉展开时没有；reused 是摘要用了以前写下的，起止仍是这一次的
 }
 
 interface TimeSpan { startedAt: number; endedAt: number } // 毫秒时刻。随消息存档，事后查用了多久；不进给模型的正文，也不给界面
@@ -328,7 +327,7 @@ interface ArchivedAttachment {
 }
 ```
 
-`MessageAttachment.description` 是附件的文本描述（识图、转写的结果）。出站：生产者已有时填上，记进会话历史时写进占位符的描述位。入站：预处理识别出的描述本身（不含引用），没识别、识别失败的不写，适配器不填；存档的附件清单照记，会话服务据此在附件下面显示。用了同一内容以前识别存下的、这一次没有识别的，入站附件另写 `descriptionReused`。`recognition` 是预处理识别这个附件的起止，存档的附件清单照记：排在同一条里前一个附件后面的从轮到它算起，等模型的时间算在内；识别失败的、用了以前识别存下的也写，记的都是这一次的；没有识别的（文件，关了识别的，没有能用的模型的）不写。
+`MessageAttachment.description` 是附件的文本描述（识图、转写的结果）。出站：生产者已有时填上，记进会话历史时写进占位符的描述位。入站：预处理识别出的描述本身（不含引用），没识别、识别失败的不写，适配器不填；存档的附件清单照记，会话服务据此在附件下面显示。用了同一内容以前识别存下的、这一次没有识别的，入站附件另写 `descriptionReused`。`recognition` 是预处理识别这个附件的起止，存档的附件清单照记：排在同一条里前一个附件后面的从轮到它算起，等模型的时间算在内；识别失败的、用了以前识别存下的也写，记的都是这一次的；没有交去识别的（文件，关了识别的，没有能用的识图模型时的图）不写。
 
 附件种类（`MessageAttachment['kind']`）到引用种类（`AttachmentRefKind`）的对应只有一份，`ATTACHMENT_REF_KINDS`：写引用与按种类认引用的各方（媒体、OneBot 适配器，以及 `outboundMediaMessage` 自己）都查它，`AttachmentRefKind` 加种类时只改这一处。附件的 `data` 不是地址时（内联数据、本机路径），存档取预处理时写在这个附件 `ref` 上的落盘地址：预处理留着 `data`、另把附件落盘时把地址写在那里，读历史的一方就能显示它。附件描述只给模型看，存档不从里面取地址：描述里有群友起的文件名，附件清单是附件判据认的系统记下的引用。存档怎么取地址见 [plugin-message-archive](../plugins/plugin-message-archive.md)。
 

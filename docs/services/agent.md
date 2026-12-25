@@ -32,7 +32,7 @@ export interface AgentService {
 ```
 
 - 加工每条输入（把图片识别为文字、解析文件内容等）挂 `agent:input:before` 钩子：每条输入至多一次，在它交给通道之后、送进模型之前（开轮的那一批是这一轮的第一步）；**不调 `next()` 即丢掉这条输入**（从所在的一轮、待插入或排队里撤出，不归档）。实现者要在每条输入送进模型之前跑这条钩子链，不跑的话这些加工不生效。
-- 对话调用走业务句柄 `agent.use`（如 `agent.use.handleMessage(message)`）：转发给本插件选中的那一家，每次访问成员重新解析。`handleMessage` 返回时这条输入已落定（所在的一轮结束，或它被放掉、被丢掉）；按调用的先后交进自己的通道（只在会话被按住时让出，放开之后按调用的先后交进），网关据此调了就让同一会话后到的往下交；进了自己的通道时在消息上标交接完的时刻（schema-message 的 `handedOver`）；入口记下这个会话的代号（api-session-manager 的 `generationOf`），交给通道之前（按住期间等着的放开之后）判之后删没删过（`deletedSince`），删过的是会话删除之前的一代，放掉、不归档。agent 停下时还没进一轮的、等按住的会话放开时连排着的一起叫停了的，记进聊天记录、不开轮。前一种交回 `'returned'`：网关等 agent 回来，把这个会话里最后交回的那一条再交一次，前面的在历史里。
+- 对话调用走业务句柄 `agent.use`（如 `agent.use.handleMessage(message)`）：转发给本插件选中的那一家，每次访问成员重新解析。`handleMessage` 返回时这条输入已落定（所在的一轮结束，或它被放掉、被丢掉）；按调用的先后交进自己的通道（只在会话被按住时让出，放开之后按调用的先后交进），网关据此调了就让同一会话后到的往下交；进了自己的通道时在消息上标交接完的时刻（schema-message 的 `handedOver`）；按住期间等着的，放开之后会话已经删了（api-session-manager 的 `isRetired`）的放掉、不归档。agent 停下时还没进一轮的、等按住的会话放开时连排着的一起叫停了的，记进聊天记录、不开轮。前一种交回 `'returned'`：网关等 agent 回来，把这个会话里最后交回的那一条再交一次，前面的在历史里。
 - `arrive(message)`：一条入站消息到了。网关过了 `inbound:command`、判定要不要回之前交来，等它返回再往下走。群里（有聊天窗口的会话）不带来源的话在这里经 message-archive 的 `recordArrival` 记进聊天记录（记下的时间戳写在消息的 `recordedAt` 上），聊天记录按到的先后排；之后它在哪一步落定都只把那一条补成最终的样子（下文的「归档」对它就是补那一条），不另记（那一条已被删掉的，如清了消息历史，进了一轮时在它到的位置另记，没进一轮的不写回来）、不带回合 id；被丢掉、所在的一轮被拦下的那一条照到的时候的样子留着。IM 房间以外的会话里的话与带来源的注入不在这里记。会话被按住（清消息历史、删会话）期间到的等放开再记，放开时会话已换了一代的不记。
 - `abort(sessionId, { turnId?, queued?, reason?, by? })`：停下这个会话在跑的一轮。给了 `turnId` 而对不上（那一轮已结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉（不开轮，在那一轮收尾时归档，不带回合 id，归档完这一轮才落定），等按住的会话放开、还没进通道的放开之后记进聊天记录，否则它们照常开下一轮；`reason` 只写进回合结束那一行日志；`by` 是停下这一轮的那一个人（平台与账号），不给即没有具体的人，参考实现据此在历史里给下一轮的模型写停下标记（schema-message 的 `TurnStopped`）。返回有没有停下在跑的一轮。
 - `clearing(sessionIds, clear, reason?)`：清消息历史的一方（`/clear` 与会话管理删会话）把整条清理（`memory:clear` 链连同默认动作；会话管理删会话时交来的先删各级子会话、叫停会话名下的事、发 `session:deleted`）交给它：先停下这些会话（不给即全部会话）在跑的一轮、放掉排着与待插入的输入，等在跑的一轮落定、`arrive` 正在写的写完再跑 `clear`，按住这些会话到 `clear` 结束，这期间到的输入之后再记、再处理。放掉的不归档，没清成也一样。停下与按住在各家清理之外，不看中间件在清理链上的位置。实现者自己登记的 `session:holdings` 的 `stop` 与 `session:deleted` 监听在这次按住之内被调用，不能等按住放开。`reason` 同 `abort` 的，只写进回合结束那一行日志。
@@ -89,8 +89,7 @@ import type { IncomingMessage } from '@aalis/schema-message';
 
 class MyAgent implements AgentService {
   async handleMessage(_message: IncomingMessage): Promise<'returned' | undefined> {
-    // 入口记下会话管理给这个会话的代号（generationOf），交给自己的通道之前判之后删没删过（deletedSince），删过的放掉、不归档；进了通道时标
-    // handedOver；开轮时跑 turn:before（默认动作先等开轮这一批跑完 input:before，再按先后归档）→ llm:before → 工具循环 →
+    // 会话被按住时等放开再交给自己的通道，放开之后会话已经删了（isRetired）的放掉、不归档；进了通道时标 handedOver；开轮时跑 turn:before（默认动作先等开轮这一批跑完 input:before，再按先后归档）→ llm:before → 工具循环 →
     // reply:before → turn:after；这条落定（所在的一轮结束，或它被放掉、被丢掉）之后才返回。自己停下时还没进一轮的
     // 记进聊天记录、把记下的时刻写在 recordedAt 上，交回 'returned'
     return undefined;

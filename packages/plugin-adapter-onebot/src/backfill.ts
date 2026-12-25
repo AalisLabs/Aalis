@@ -247,31 +247,28 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
         // 期间删了会话的不交出，存下的附件随之删掉
         if (await upload.handOver(message)) entries.unshift({ ...one, message });
       }
-      const written = await rooms.betweenClears(sessionId, async () => {
-        if (!source.going()) return [];
-        // 取着、下着附件时清空过的、收到了的去掉
-        const floor = cleared();
-        const fresh = entries.filter(({ id, at }) => at > floor && first(sessionId, id));
-        if (fresh.length === 0) return [];
-        const text = t('backfillTruncated', { limit: LIMIT });
-        await archive.use.backfillIncoming!(
-          sessionId,
-          fresh.map(({ message, stamp }) => ({ message, at: Math.min(stamp, Date.now()) })),
-          more && fresh.length === LIMIT
-            ? {
-                noticeType: 'backfill',
-                subType: 'truncated',
-                content: `[notice/backfill/truncated] ${toSource(text)}`,
-                text,
-                platform: 'onebot',
-              }
-            : undefined,
-        );
-        for (const { at, id } of fresh) advance(sessionId, at, id);
-        logger.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${fresh.length} 条`);
-        return fresh;
-      });
-      for (const { event } of written) await source.received(event, sessionId);
+      if (!source.going()) return;
+      // 取着、下着附件时清空过的、收到了的去掉
+      const floor = cleared();
+      const fresh = entries.filter(({ id, at }) => at > floor && first(sessionId, id));
+      if (fresh.length === 0) return;
+      const text = t('backfillTruncated', { limit: LIMIT });
+      await archive.use.backfillIncoming!(
+        sessionId,
+        fresh.map(({ message, stamp }) => ({ message, at: Math.min(stamp, Date.now()) })),
+        more && fresh.length === LIMIT
+          ? {
+              noticeType: 'backfill',
+              subType: 'truncated',
+              content: `[notice/backfill/truncated] ${toSource(text)}`,
+              text,
+              platform: 'onebot',
+            }
+          : undefined,
+      );
+      for (const { at, id } of fresh) advance(sessionId, at, id);
+      logger.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${fresh.length} 条`);
+      for (const { event } of fresh) await source.received(event, sessionId);
     } finally {
       for (const upload of receipts) upload.dropped();
     }

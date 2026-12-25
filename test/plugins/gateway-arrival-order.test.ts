@@ -436,23 +436,6 @@ describe('网关按先后', () => {
     expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<甲>', 'handle:<乙>']);
   });
 
-  it('placed 等此刻之前到的都定了位置：还没记下的等，记下了、还在判的不等', async () => {
-    const s = await setup();
-    const gate = deferred();
-    s.arriveGates.set('<甲>', gate);
-    const held = s.holdAt('inbound:trigger', '<甲>');
-    const said = s.send('<甲>');
-    await tick();
-    let placed = false;
-    const waiting = s.host.gateway.use.placed(ROOM).then(() => (placed = true));
-    await tick();
-    expect(placed).toBe(false);
-    gate.resolve();
-    await waiting;
-    held.release();
-    await said;
-  });
-
   it('收下时打上收到的时刻；在指令相位里处理掉的标上 takenAsCommand，之后的相位里挡下的、交给 agent 的不标', async () => {
     const { host, consume, send } = await setup();
     const seen: IncomingMessage[] = [];

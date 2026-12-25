@@ -133,7 +133,6 @@ async function start() {
     type: 'group',
     targetId: '20001',
   }).id;
-  expect(await host.sessionManager.use.roomSettled(room)).toBe(true);
 
   let calls = 0;
   const turn = new AbortController();
@@ -313,7 +312,6 @@ describe('撤回自己的消息：最近的几条按发出的记录数', () => {
     const sessionId = target
       ? host.sessionManager.use.openRoom({ platform: 'onebot', selfId: '10000', ...target }).id
       : started.room;
-    await host.sessionManager.use.roomSettled(sessionId);
     for (const [at, content] of ['更早的', '第一句', '第二句'].entries()) {
       answers.send_group_msg = answers.send_private_msg = { message_id: at + 1 };
       const message: OutgoingMessage = { platform: 'onebot', sessionId, content, source: 'agent' };

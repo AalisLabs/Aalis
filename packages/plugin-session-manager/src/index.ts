@@ -421,8 +421,6 @@ class SessionManager implements SessionManagerService {
     return Promise.resolve(true);
   }
 
-  generationOf(): undefined {}
-
   isRetired(sessionId: string): boolean {
     return GENERATED_ID.test(sessionId) && !this.sessions.has(sessionId);
   }
@@ -477,10 +475,6 @@ class SessionManager implements SessionManagerService {
     this.save();
     void this.announce(session).then(() => this.recordOriginInstance(session));
     return session;
-  }
-
-  roomSettled(): Promise<boolean> {
-    return Promise.resolve(true);
   }
 
   /** 新会话的 id，写法见 {@link GENERATED_ID}，撞上会话表里有的就重抽 */
@@ -845,14 +839,6 @@ class SessionManager implements SessionManagerService {
       parentId === undefined ? s.parentId !== undefined : s.parentId === parentId,
     );
     return this.removeAll(targets);
-  }
-
-  isClearing(): boolean {
-    return false;
-  }
-
-  betweenClears<T>(_sessionId: string, step: Promise<T> | (() => Promise<T>)): Promise<T> {
-    return typeof step === 'function' ? step() : step;
   }
 
   /**

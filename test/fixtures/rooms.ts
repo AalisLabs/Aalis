@@ -183,24 +183,13 @@ export async function roomCommands(
 
 /**
  * 会话管理的替身，给只看平台适配器的用例：按地址找或建房间，房间的 id 用旧写法 `<平台>:<账号>:<类型名>:<目标>`（升级前的房间
- * 就是这种 id，记录里记齐了平台、账号与聊天窗口），记录同 {@link sessionInfoOf}：旧写法的 id 都当作已有的房间、一建即落定，
+ * 就是这种 id，记录里记齐了平台、账号与聊天窗口），记录同 {@link sessionInfoOf}：旧写法的 id 都当作已有的房间，
  * 用例里按群号写的会话 id 照旧可用。参考实现以随机 id 建档，见 onebot-room-ids.test.ts。取别的会话只放行同一会话（与会话管理
- * 不在时一样）；入站收录不做事、一律往下交，不删会话，代号一直是 0，没有删过的会话，没清过历史；
- * 列出的会话是空的
+ * 不在时一样）；入站收录不做事、一律往下交，不删会话，没有删过的会话，没清过历史；列出的会话是空的
  */
 export function roomsDouble(): Pick<
   SessionManagerService,
-  | 'getSession'
-  | 'listSessions'
-  | 'findRoom'
-  | 'openRoom'
-  | 'roomSettled'
-  | 'recordInbound'
-  | 'generationOf'
-  | 'isRetired'
-  | 'betweenClears'
-  | 'isClearing'
-  | 'canAccess'
+  'getSession' | 'listSessions' | 'findRoom' | 'openRoom' | 'recordInbound' | 'isRetired' | 'canAccess'
 > {
   const room = ({ platform, selfId = '', type, targetId }: RoomAddress) =>
     sessionInfoOf(`${platform}:${selfId}:${type}:${targetId}`);
@@ -209,12 +198,8 @@ export function roomsDouble(): Pick<
     listSessions: () => [],
     findRoom: room,
     openRoom: room,
-    roomSettled: async () => true,
     recordInbound: async () => true,
-    generationOf: () => 0,
     isRetired: () => false,
-    betweenClears: (_sessionId, step) => (typeof step === 'function' ? step() : step),
-    isClearing: () => false,
     // 契约里会话管理不在时的退路
     canAccess: (current, target, action) =>
       accessOf({ present: false, use: undefined as never }, current, target, action),
