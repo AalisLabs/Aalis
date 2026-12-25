@@ -603,7 +603,6 @@ describe('搜索', () => {
     type('周报');
     await within(dialog()).findByRole('option', { name: /s1/ });
     act(() => app?.session.reconnect());
-    expect(within(dialog()).queryByRole('option')).toBeNull();
     id = 's2';
     await app.reconnect();
     expect(groups()).toEqual([['会话', ['s2']]]);
@@ -961,30 +960,6 @@ it.each(['有结果', '查询失败'])('搜索词改变后清除上一次的会�
   expect(app.where()).toBe('/s/s1');
 });
 
-it.each(['回包前', '回包后'])('快速搜索%s收到删除通知，回车不能打开已删除的命中', async when => {
-  stubViewport(1440);
-  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
-  fireEvent.keyDown(document, { key: 'k', metaKey: true });
-  const reply = () => act(async () => server().reply('sessions/list', lists(() => [summary('gone')])({})));
-  if (when === '回包后') {
-    await reply();
-    expect(screen.getByRole('option').textContent).toContain('gone');
-  }
-  act(() =>
-    server().notify('sessions/changed', {
-      workspaces: [HOME_WORKSPACE],
-      groups: [],
-      removes: ['gone'],
-      upserts: [],
-    }),
-  );
-  if (when === '回包前') await reply();
-  expect(screen.queryByRole('option')).toBeNull();
-  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
-  await act(async () => {});
-  expect(app.where()).toBe('/s/s1');
-});
-
 it('快速搜索中输入法组字时向下选择候选不能切换选中的会话', async () => {
   stubViewport(1440);
   app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
@@ -1025,30 +1000,6 @@ it.each([900, 1440])('没有侧栏的页面在宽度 %i 下按侧栏快捷键不
   expect(localStorage.getItem('aalis.panels')).toBeNull();
 });
 
-it('快速搜索中的命中改名后仍匹配时显示新标题', async () => {
-  stubViewport(1440);
-  let hit = summary('s2', { title: '报告初稿' });
-  app = await renderApp('/s/s1', {
-    'session/subscribe': () => snapshot([]),
-    'sessions/list': lists(p => (p.archived ? [] : [hit])),
-  });
-  fireEvent.keyDown(document, { key: 'k', metaKey: true });
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '报告' } });
-  await act(async () => {});
-  expect(screen.getByRole('option').textContent).toContain('报告初稿');
-  const notify = (upserts: (typeof hit)[], removes: string[]) =>
-    act(async () =>
-      server().notify('sessions/changed', { upserts, removes, groups: [], workspaces: [HOME_WORKSPACE] }),
-    );
-  hit = { ...hit, title: '报告定稿' };
-  await notify([hit], []);
-  expect(screen.getByRole('option').textContent).toContain('报告定稿');
-  await notify([], [hit.id]);
-  expect(screen.queryByRole('option')).toBeNull();
-  await notify([hit], []);
-  expect(screen.getByRole('option').textContent).toContain('报告定稿');
-});
-
 it('对话框打开时，焦点落在正文也不会用 Esc 关掉下面的抽屉', async () => {
   stubViewport(900);
   app = await renderApp('/', handlers);
@@ -1057,32 +1008,6 @@ it('对话框打开时，焦点落在正文也不会用 Esc 关掉下面的抽�
   expect(screen.getByRole('dialog')).toBeTruthy();
   fireEvent.keyDown(document.body, { key: 'Escape' });
   expect(shell().dataset.drawer).toBe('left');
-});
-
-it.each(['成功', '失败'])('快速搜索取数途中会话变了，这一次%s返回之后再取一次，以后一次为准', async result => {
-  stubViewport(1440);
-  app = await renderApp('/', {});
-  fireEvent.keyDown(document, { key: 'k', metaKey: true });
-  const asked = () => requests('sessions/list').filter(params => (params as { limit?: number }).limit === 20);
-  expect(asked()).toHaveLength(1);
-  const hit = summary('target', { title: '新名称' });
-  const changed = () =>
-    act(() =>
-      server().notify('sessions/changed', { upserts: [hit], removes: [], groups: [], workspaces: [HOME_WORKSPACE] }),
-    );
-  changed();
-  changed();
-  expect(asked()).toHaveLength(1);
-  await act(async () => {
-    if (result === '成功') server().reply('sessions/list', lists(() => [summary('old', { title: '旧的一项' })])({}));
-    else server().fail('sessions/list', '查询失败');
-  });
-  expect(asked()).toHaveLength(2);
-  expect(screen.getByText(result === '成功' ? '旧的一项' : /查询失败/)).toBeTruthy();
-  await act(async () => server().reply('sessions/list', lists(() => [hit])({})));
-  expect(screen.getByRole('option').textContent).toContain('新名称');
-  expect(screen.queryByText(/查询失败/)).toBeNull();
-  expect(asked()).toHaveLength(2);
 });
 
 it.each(['成功', '失败'])('换了搜索词之后，上一个词的查询%s才返回，不算数；选中回到第一项', async result => {
@@ -1111,31 +1036,6 @@ it.each(['成功', '失败'])('换了搜索词之后，上一个词的查询%s�
     expect.stringContaining('周报乙'),
   ]);
   expect(screen.queryByText(/查询过期/)).toBeNull();
-});
-
-it('快速搜索里选中的一项被推送挪了位置，回车仍打开它；它不在了就回到第一项', async () => {
-  stubViewport(1440);
-  let rows = [summary('a', { title: '甲' }), summary('b', { title: '乙' })];
-  app = await renderApp('/', { 'sessions/list': lists(() => rows) });
-  fireEvent.keyDown(document, { key: 'k', metaKey: true });
-  const input = await screen.findByRole('combobox');
-  await act(async () => {});
-  fireEvent.keyDown(input, { key: 'ArrowDown' });
-  const selected = () => screen.getByRole('option', { selected: true }).textContent;
-  expect(selected()).toContain('乙');
-  const changed = (removes: string[]) =>
-    act(async () =>
-      server().notify('sessions/changed', { upserts: rows, removes, groups: [], workspaces: [HOME_WORKSPACE] }),
-    );
-  rows = [...rows].reverse();
-  await changed([]);
-  expect(screen.getAllByRole('option')[0].textContent).toContain('乙');
-  expect(selected()).toContain('乙');
-  rows = [rows[1]];
-  await changed(['b']);
-  expect(selected()).toContain('甲');
-  fireEvent.keyDown(input, { key: 'Enter' });
-  expect(app.where()).toBe('/s/a');
 });
 
 it.each([

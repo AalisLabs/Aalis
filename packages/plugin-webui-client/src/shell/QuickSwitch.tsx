@@ -26,7 +26,7 @@ interface Found {
   workspaces: WorkspaceGroup[];
 }
 
-/** 一项结果：名字、后面那句出处与去处，各项的去处不重 */
+/** 一项结果：名字、后面那句出处与去处 */
 interface Option {
   title: string;
   where?: string;
@@ -61,56 +61,32 @@ function Search({ onClose }: { onClose(): void }) {
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Found>();
   const [error, setError] = useState<Error>();
-  /** 选中那一项的去处：结果重排时跟着那一项走；它不在了或还没选过时是第一项 */
-  const [active, setActive] = useState<string>();
+  const [active, setActive] = useState(0);
 
+  // 按搜索词查一次；断线后重连再查，期间在别处删了的不再列出
   useEffect(() => {
-    if (!open) {
-      setFound(undefined);
-      setError(undefined);
-      setActive(undefined);
-      return;
-    }
-    const removed = new Set<string>();
-    const remaining = (session: SessionSummary) => !removed.has(session.id);
+    if (!open) return;
+    let stale = false;
     const typed = query.trim();
     const search = (archived?: true) =>
       client.request('sessions/list', { query: typed || undefined, archived, limit: RESULT_LIMIT });
-    let disposed = false;
-    /** 这一次取数途中又有了变化 */
-    let changed: boolean | undefined;
-    // 推送接连到来时，在途的这一次照常用，落定之后再取一次
-    const load = async () => {
-      do {
-        changed = false;
-        try {
-          const [next, archived] = await Promise.all([search(), typed ? search(true) : undefined]);
-          if (disposed) return;
-          setFound({
-            ...next,
-            sessions: [...next.sessions, ...(archived?.sessions ?? [])].filter(remaining),
-            groups: [...next.groups, ...(archived?.archivedGroups ?? [])],
-          });
-          setError(undefined);
-        } catch (err) {
-          if (disposed) return;
-          setError(err as Error);
-        }
-      } while (changed);
-      changed = undefined;
-    };
-    void load();
-    const off = client.on('sessions/changed', ({ removes, upserts }) => {
-      // 删除立即生效，匹配、排序和截取由会话服务按当前搜索词重算。
-      for (const id of removes) removed.add(id);
-      for (const session of upserts) removed.delete(session.id);
-      if (removes.length) setFound(list => list && { ...list, sessions: list.sessions.filter(remaining) });
-      if (changed === undefined) void load();
-      else changed = true;
-    });
+    Promise.all([search(), typed ? search(true) : undefined]).then(
+      ([next, archived]) => {
+        if (stale) return;
+        setFound({
+          ...next,
+          sessions: [...next.sessions, ...(archived?.sessions ?? [])],
+          groups: [...next.groups, ...(archived?.archivedGroups ?? [])],
+        });
+        setError(undefined);
+        setActive(0);
+      },
+      (err: Error) => {
+        if (!stale) setError(err);
+      },
+    );
     return () => {
-      disposed = true;
-      off();
+      stale = true;
     };
   }, [client, query, open]);
 
@@ -158,10 +134,7 @@ function Search({ onClose }: { onClose(): void }) {
   ].filter(section => section.options.length > 0);
   const options = sections.flatMap(section => section.options);
   let nextIndex = 0;
-  const current = Math.max(
-    0,
-    options.findIndex(option => option.to === active),
-  );
+  const current = Math.min(active, options.length - 1);
   const optionId = (index: number) => `${listId}-${index}`;
 
   const notes = [
@@ -182,8 +155,7 @@ function Search({ onClose }: { onClose(): void }) {
     if (event.key === 'Enter') {
       event.preventDefault();
       choose(options[current]);
-    } else if (moveOption(event.key, current, options.length, optionId, i => setActive(options[i].to)))
-      event.preventDefault();
+    } else if (moveOption(event.key, current, options.length, optionId, setActive)) event.preventDefault();
   };
 
   return (
@@ -202,7 +174,7 @@ function Search({ onClose }: { onClose(): void }) {
           setQuery(event.target.value);
           setFound(undefined);
           setError(undefined);
-          setActive(undefined);
+          setActive(0);
         }}
         onKeyDown={onKeyDown}
       />
@@ -233,7 +205,7 @@ function Search({ onClose }: { onClose(): void }) {
                   tabIndex={-1}
                   className="quick-switch-option"
                   onClick={() => choose(option)}
-                  onMouseMove={() => setActive(option.to)}
+                  onMouseMove={() => setActive(index)}
                 >
                   <span className="quick-switch-title">{option.title}</span>
                   {option.where && <span className="quick-switch-where">{option.where}</span>}
