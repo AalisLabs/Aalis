@@ -112,32 +112,27 @@ export function modelListKeeper(
     };
   }
 
-  // 只留消息：报错里已带原因，交给 logger 会按因果链把原因再记一遍
-  function warn(failure: unknown) {
-    const kept = hasModels() ? '，先用已登记的模型' : '';
-    const next = isTransient(failure) ? '，在后台再取' : '';
-    logger.use.warn(`模型信息没取全${kept}${next}：${toSource(textOf(failure))}`);
-  }
-
-  /** 再取一次，交回还要不要再取 */
-  async function reload(): Promise<boolean> {
-    const failure = await load().then(
-      () => undefined,
-      (err: unknown) => err,
-    );
-    if (signal.aborted) return false;
+  /** 告诉人没取到，交回要不要再取；again 是后台再取的结果，照旧是临时失败的不再记 warn */
+  function report(failure: unknown, again = false): boolean {
     show(failure);
-    if (isTransient(failure)) return true;
-    if (failure !== undefined) warn(failure);
-    return false;
+    const transient = isTransient(failure);
+    if (failure === undefined || (again && transient)) return transient;
+    const kept = hasModels() ? '，先用已登记的模型' : '';
+    // 只留消息：报错里已带原因，交给 logger 会按因果链把原因再记一遍
+    logger.use.warn(`模型信息没取全${kept}${transient ? '，在后台再取' : ''}：${toSource(textOf(failure))}`);
+    return transient;
   }
 
   return failure => {
-    show(failure);
-    if (failure === undefined) return;
-    warn(failure);
-    if (reloading || !isTransient(failure)) return;
+    if (!report(failure) || reloading) return;
     reloading = true;
+    const reload = async () => {
+      const next = await load().then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+      return !signal.aborted && report(next, true);
+    };
     void keepTrying(reload, signal).finally(() => {
       reloading = false;
     });
