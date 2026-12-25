@@ -60,6 +60,22 @@ function stateStatus(row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigured'>)
   }
 }
 
+/**
+ * 重载或停用 row 时跟着重启的插件：它们必需的某个服务此刻只有要停下的这些在提供，逐层往外找，与内核定的那一批相同。可选的依赖、
+ * 还有别的插件在提供的、宿主自己提供的不算
+ */
+export function restartedWith(row: PluginRow, plugins: readonly PluginRow[]): PluginRow[] {
+  const down = new Set([row]);
+  const running = plugins.filter(({ state }) => state === 'active' || state === 'activating');
+  for (const { providing } of down)
+    for (const service of Object.keys(providing)) {
+      if (running.some(plugin => !down.has(plugin) && Object.hasOwn(plugin.providing, service))) continue;
+      for (const plugin of running) if (plugin.requiredServices.includes(service)) down.add(plugin);
+    }
+  down.delete(row);
+  return [...down];
+}
+
 /** 列表行首的标记：失败是出错，缺服务、待配置与配置里有不合法的值是需要处理，其余没有 */
 export const markerOf = ({ state }: PluginStatus) => (state === 'error' || state === 'attention' ? state : undefined);
 

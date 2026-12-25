@@ -492,6 +492,7 @@
 
 ## 未发布
 
+- @aalis/plugin-webui-client：插件详情写明改配置会不会重载。改了、保存会让插件重载的项，控件下面写「保存后会重载插件」；底部写「3 项未保存，保存会重载插件，连带重启 28 个」；头部一行写「重载它会连带重启 28 个插件」，点开看是哪些。可按会话设置的项只标「可按会话设置」。启动失败或还在启动的插件，只改了可按会话设置的项时按钮也写「保存并重载」：原先写「保存」，实际会重载。
 - @aalis/plugin-sandbox-os：隔离档里，登录环境的 `PATH` 有一项在会话的目录里时，命令把它换成指到别处的链接，下一条命令不再读得到那里；`PATH` 里有 `~/.local/share/bin`、`~/.config/bin` 这类时只放这一项本身，原先连上一级整个目录（各应用的数据）都读得到。
 - @aalis/plugin-agent、@aalis/plugin-session-server：清空聊天记录、只清摘要或召回的记忆之后，网页与终端上的上下文用量跟着变。原先停在清之前的数，要等下一次模型调用。
 - @aalis/schema-message、@aalis/plugin-media、@aalis/plugin-adapter-onebot、@aalis/plugin-message-archive、@aalis/api-message-archive：收到的图片、语音、视频，识别的起止时刻记在存档的附件清单上（`recognition`）；合并转发从开始展开到摘要写好的起止时刻记在存档的转发上（`expansion`）。失败的、超时的也记；用了存下的描述或展开的照样记这一次的时刻，转发另标 `reused`。只进元数据，她看到的正文、消息的时间戳与界面都不变；以前的消息没有这两项。

@@ -496,7 +496,7 @@ describe('详情', () => {
     await act(async () => release());
   });
 
-  it('英文界面显示配置表标题、按会话设置不重载的标记、密钥一行与未保存的提示', async () => {
+  it('英文界面显示配置表标题、可按会话设置的标记、密钥一行、会重载的提示与未保存的提示', async () => {
     const conf = plugin('zz-conf', {
       displayName: '配置插件',
       configSchema: {
@@ -509,11 +509,12 @@ describe('详情', () => {
     app = await renderApp('/plugins/zz-conf', {}, { ...language(['en']), ...pluginRest([conf]) });
     const heading = await detail().findByRole('heading', { name: 'Configuration' });
     const form = within(heading.closest('.config-form') as HTMLElement);
-    expect(form.getByText('Per session, no reload')).toBeTruthy();
+    expect(form.getByText('Settable per session')).toBeTruthy();
     expect(form.getByText('Set (key conf.apiKey)')).toBeTruthy();
     expect(form.getByRole('button', { name: 'Replace 密钥' })).toBeTruthy();
     fireEvent.change(form.getByLabelText('目录'), { target: { value: 'notes' } });
-    expect(form.getByText('1 unsaved change')).toBeTruthy();
+    expect(form.getByText('Saving reloads the plugin')).toBeTruthy();
+    expect(form.getByText('1 unsaved change. Saving reloads the plugin')).toBeTruthy();
     expect(form.getByRole('button', { name: 'Save and reload' })).toBeTruthy();
   });
 
@@ -1759,10 +1760,10 @@ it('插件刷新后同一配置表多了一个字段分组，可以继续编辑'
   expect(screen.getByRole('textbox', { name: '备注' })).toBeTruthy();
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '分组草稿' }).value).toBe('保留');
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '默认项' }).value).toBe('乙');
-  expect(screen.getByText('2 项未保存')).toBeTruthy();
+  expect(screen.getByText(/^2 项未保存/)).toBeTruthy();
   expect(titleField().value).toBe('草稿');
   fireEvent.click(screen.getByRole('button', { name: '撤销分组草稿' }));
-  expect(screen.getByText('1 项未保存')).toBeTruthy();
+  expect(screen.getByText(/^1 项未保存/)).toBeTruthy();
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '分组草稿' }).value).toBe('');
 });
 
@@ -1855,7 +1856,7 @@ it('刷新配置声明后丢弃被撤掉或类型变化的编辑，不能提交�
   for (const name of ['撤掉', '输入', '组内输入', '将分组']) {
     fireEvent.change(screen.getByRole('textbox', { name }), { target: { value: '未保存' } });
   }
-  expect(screen.getByText('4 项未保存')).toBeTruthy();
+  expect(screen.getByText(/^4 项未保存/)).toBeTruthy();
   changed = true;
   await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
   expect(screen.queryByText('撤掉')).toBeNull();

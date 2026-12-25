@@ -32,6 +32,13 @@
   user-select: text;
 }
 
+.plugin-summary-affected {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
 .plugin-summary-note,
 .plugin-needs {
   display: flex;

@@ -307,9 +307,9 @@ describe('可按会话设置的项', () => {
     expect(rowOf('最大工具迭代').queryByRole('button', { name: /没取到/ })).toBeNull();
   });
 
-  it('配置表标「可按会话设置，改了不重载」，服务偏好只标「可按会话设置」，另有设过的标「另有 N 处设置」，点开逐个列出（场所写称呼与层名、不带平台，子会话带父会话，引号用「」），每处链到那一层或那个会话的设置', async () => {
+  it('配置表与服务偏好标「可按会话设置」，另有设过的标「另有 N 处设置」，点开逐个列出（场所写称呼与层名、不带平台，子会话带父会话，引号用「」），每处链到那一层或那个会话的设置', async () => {
     await boot();
-    await vi.waitFor(() => expect(rowOf('最大工具迭代').getByText('可按会话设置，改了不重载')).toBeTruthy());
+    await vi.waitFor(() => expect(rowOf('最大工具迭代').getByText('可按会话设置')).toBeTruthy());
     expect(rowOf('行为准则').queryByText(/^可按会话设置/)).toBeNull();
     expect(requests('session/config/overrides')).toEqual([{ plugin: NAME }]);
     expect(form().queryByText('模型', { selector: 'label' })).toBeNull();

@@ -753,6 +753,10 @@ export default defineLocale<Source>()({
   configRefreshFailed: 'Configuration saved, but the saved configuration could not be loaded ({error})',
   layerUnsaved: '“{label}” took effect for {layer} but was not written to the configuration file ({error})',
   configUnsaved: '{count, plural, one {# unsaved change} other {# unsaved changes}}',
+  configUnsavedReload:
+    '{count, plural, one {# unsaved change} other {# unsaved changes}}. Saving reloads the plugin{affected, plural, =0 {} one { and restarts # other} other { and restarts # others}}',
+  reloadsOnSave: 'Saving reloads the plugin',
+  reloadAffects: 'Reloading it also restarts {count, plural, one {# plugin} other {# plugins}}',
   discard: 'Discard',
   saveAndReload: 'Save and reload',
   addEntry: 'Add',
@@ -849,7 +853,6 @@ export default defineLocale<Source>()({
   unsetIs: 'When not set: {unset}',
   defaultItems: '{count, plural, one {# item} other {# items}}',
   resetFieldDefault: 'Reset {label} to default',
-  sessionSettableNoReload: 'Per session, no reload',
   sessionSettable: 'Settable per session',
   otherPlaces: '{count, plural, one {Set in # other place} other {Set in # other places}}',
   sessionEntry: 'Session “{title}”',

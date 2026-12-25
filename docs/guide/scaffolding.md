@@ -385,7 +385,7 @@ export default defineLocale<Source>()({
 - `uses` 加 `config`、`sessionFields: optional(sessionFields)` 与 `document: optional(ownHostConfig)`（`logger` 模板本来就声明了），`apply` 里调一次 `sessionFields.use.fields(configSchema, { config, document, logger })` 拿读取器。登记随这次激活撤回，会话设置晚上线时自动补上；
 - 同时选了工具时，示例工具按这次调用所在的会话读这一项的生效值：`fields.get(ctx.sessionId, { platform: ctx.platform }).greeting`，本会话、群、平台档等逐层叠出，哪一层都没设时是插件配置里的值；会话设置插件不在时只取插件配置里的值。
 
-这一项出现在插件详情的配置里（标「可按会话设置，改了不重载」），也出现在 WebUI 的会话设置与设置里「会话默认」的各层里。契约见 [api-session-settings](../api/api-session-settings.md)。
+这一项出现在插件详情的配置里（标「可按会话设置」，改了不重载），也出现在 WebUI 的会话设置与设置里「会话默认」的各层里。契约见 [api-session-settings](../api/api-session-settings.md)。
 
 ### 页面用自带前端
 

@@ -17,7 +17,7 @@ import { type SessionPlaces, useSessionMarks } from './session-marks';
 import './ConfigForm.css';
 
 // 插件配置：按 schema 画的整张表，改完再保存。改了没保存的项左边一条竖线、行尾可以撤销，底部一条写着几项未保存，保存的结果
-// 也写在这条上；只改了可按会话设置的项时只保存，不重载插件。只送改了的顶层键（分组、数组整块），清空的顶层键送 null，由
+// 也写在这条上；改了、保存会让插件重载的项在控件下面写一句，底部那条写连带重启几个。只送改了的顶层键（分组、数组整块），清空的顶层键送 null，由
 // 服务端回到默认值。每项写作者默认：等于默认标「默认」，不等写「默认：<值>」与「恢复默认」（规则见 field.ts 的 authorDefault）。
 // 可按会话设置的项另带两个标记（见 session-marks.tsx）；全局层由服务偏好承担的项不在表里，在下方的服务偏好块里。
 // 这个实例的配置在别处改了：草稿没改动时静默换上，有改动时底部写明并可载入新值，保存期间暂不提示，写入失败时再核对。
@@ -151,6 +151,8 @@ interface ConfigFormProps {
   /** 上一次保存的回执 */
   result?: string;
   waiting: boolean;
+  /** 重载这个插件连带重启几个 */
+  affected: number;
 }
 
 /** 服务端逐项的问题：路径对上这一项，或落在它里面（列表的第几项、映射的某个键） */
@@ -159,7 +161,7 @@ const problemAt = (issues: readonly Issue[], path: string) =>
   issues.find(issue => issue.path === path || issue.path.startsWith(`${path}[`) || issue.path.startsWith(`${path}.`))
     ?.message;
 
-export function ConfigForm({ row, schema, places, onSaved, result, waiting }: ConfigFormProps) {
+export function ConfigForm({ row, schema, places, onSaved, result, waiting, affected }: ConfigFormProps) {
   const begin = useLatestRequest();
   const toast = useToast();
   const { refresh, secretRefCounts } = usePlugins();
@@ -207,8 +209,10 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
     }
   }
   const { count: changes, keys: changedKeys, groups } = changesOf(schema, base, draft);
-  /** 只改了可按会话设置的项：只保存，不重载插件 */
-  const sessionOnly = [...changedKeys].every(key => isSessionEntry(schema[key]));
+  /** 改了这个顶层键，保存时会不会重载插件：可按会话设置的不会；启动失败、还在启动时改什么都会；停用着的不会 */
+  const reloads = (key: string) =>
+    row.state !== 'disabled' && (row.error !== undefined || row.state === 'activating' || !isSessionEntry(schema[key]));
+  const reloading = [...changedKeys].some(reloads);
   /** 可选项依赖同一 schema 里另一项的（session.dependsOn）：那一项由服务偏好承担时取这个实例此刻选中的那一家，其余取草稿 */
   const dependencyOf = (field: SchemaField): string | undefined => {
     const key = field.session?.dependsOn;
@@ -317,6 +321,7 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
                     problem={problemAt(issuesFor(changed), path)}
                     value={group[name]}
                     changed={changed}
+                    reloads={changed && reloads(key)}
                     refCount={secretCount(secretRefCounts, group[name], saved[name])}
                     onChange={value => setDraft(current => ({ ...current, [key]: { ...group, [name]: value } }))}
                     onRevert={() => restore(saved[name])}
@@ -334,6 +339,7 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
         const common = {
           name: key,
           changed,
+          reloads: changed && reloads(key),
           onChange: (value: unknown) => setDraft(current => ({ ...current, [key]: value })),
           onRevert: () => restore(base[key]),
           onDefault: () => restore(structuredClone(entry.default ?? (array ? [] : undefined))),
@@ -379,7 +385,13 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
                 {error}
               </p>
             ) : (
-              <p className="config-bar-text">{changes > 0 ? tr('configUnsaved', { count: changes }) : result}</p>
+              <p className="config-bar-text">
+                {changes === 0
+                  ? result
+                  : reloading
+                    ? tr('configUnsavedReload', { count: changes, affected })
+                    : tr('configUnsaved', { count: changes })}
+              </p>
             )}
             {changes > 0 && (
               <>
@@ -387,7 +399,7 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
                   {tr('discard')}
                 </Button>
                 <Button variant="primary" busy={saving} onClick={() => void save()}>
-                  {row.state === 'disabled' || sessionOnly ? tr('save') : tr('saveAndReload')}
+                  {reloading ? tr('saveAndReload') : tr('save')}
                 </Button>
               </>
             )}
@@ -443,6 +455,7 @@ interface ArrayBlockProps {
   entry: SchemaArray;
   items: unknown[];
   changed: boolean;
+  reloads: boolean;
   issues: readonly Issue[];
   submitted?: unknown[];
   onChange(items: unknown[]): void;
@@ -459,6 +472,7 @@ function ArrayBlock({
   entry,
   items,
   changed,
+  reloads,
   issues,
   submitted,
   onChange,
@@ -502,6 +516,7 @@ function ArrayBlock({
       {!isDefault && (
         <p className="field-note">{tr('defaultIs', { value: tr('defaultItems', { count: defaults.length }) })}</p>
       )}
+      {reloads && <p className="field-note">{tr('reloadsOnSave')}</p>}
       {items.length === 0 && <p className="field-note">{tr('configNoEntries')}</p>}
       {items.map((item, index) => {
         const record = isRecord(item) ? item : {};
@@ -559,6 +574,8 @@ interface ConfigRowProps {
   inArray?: boolean;
   /** 改了没保存（数组元素里的不单算） */
   changed?: boolean;
+  /** 改了、保存会让插件重载 */
+  reloads?: boolean;
   /** 可选项依赖的那一项的取值写成的 dependency */
   dependency?: string;
   /** 可按会话设置的项在全局之外写过的各处 */
@@ -577,6 +594,7 @@ function ConfigRow({
   refCount,
   inArray,
   changed,
+  reloads,
   dependency,
   places,
   onChange,
@@ -606,6 +624,7 @@ function ConfigRow({
               {note}
             </p>
           )}
+          {reloads && <p className="field-note">{tr('reloadsOnSave')}</p>}
           {marks.list}
         </>
       }

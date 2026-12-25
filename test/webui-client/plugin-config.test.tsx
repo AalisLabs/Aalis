@@ -897,7 +897,7 @@ it.each([
   );
   expect(main().queryByRole('button', { name: '缺省项恢复默认' })).toBeNull();
   fireEvent.click(main().getByRole('button', { name: '显式项恢复默认' }));
-  expect(main().getByText('1 项未保存')).toBeTruthy();
+  expect(main().getByText(/^1 项未保存/)).toBeTruthy();
 });
 
 it.each(['撤下', '换成文字'])('数组的数字字段%s后，无效输入不挡住同条其余字段保存', async change => {

@@ -7,6 +7,7 @@ import { Block } from '../components/Block';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
 import { Dialog } from '../components/Dialog';
+import { Disclosure } from '../components/Disclosure';
 import { EmptyState } from '../components/EmptyState';
 import { FetchError, LogsLink } from '../components/FetchError';
 import { List, ListItem } from '../components/List';
@@ -33,10 +34,10 @@ import { ConfigForm } from './ConfigForm';
 import { Lines, UninstallDialog } from './disclosure';
 import { labelOf, PluginListError, type PluginRow, useFindPlugin, usePackageManager, usePlugins } from './list';
 import { type SessionPlaces, useSessionMarks, useSessionPlaces } from './session-marks';
-import { markerOf, pluginName, reasonOf, rootAction, rootText, statusOf, unmetText } from './status';
+import { markerOf, pluginName, reasonOf, restartedWith, rootAction, rootText, statusOf, unmetText } from './status';
 import './PluginDetail.css';
 
-// 插件详情，由宿主拼装，自上而下：头部（包名、版本、状态与原因，启停、重载、查看日志，主实例卸载、其余实例移除）、需要处理（这个插件的
+// 插件详情，由宿主拼装，自上而下：头部（包名、版本、状态与原因、重载连带重启哪些，启停、重载、查看日志，主实例卸载、其余实例移除）、需要处理（这个插件的
 // 提示）、配置、依赖与贡献（缺的服务写链与根）、服务偏好（本插件偏好）、页面、实例。没有内容的块不出现。管理动作写进去了就看头部的状态，出错用 Toast 报；
 // 无论成败都重取插件列表
 
@@ -93,12 +94,14 @@ function Detail({ row }: { row: PluginRow }) {
   useScrollToHash('config');
   const schema = row.configSchema && Object.keys(row.configSchema).length > 0 ? row.configSchema : undefined;
   const places = useSessionPlaces(row.instanceId, Object.values(schema ?? {}).some(isSessionEntry));
+  const { plugins } = usePlugins();
+  const affected = restartedWith(row, plugins ?? []);
   return (
     <Panel title={labelOf(row)} meta={instanceName(row.instanceId)} back={paths.plugins}>
       <div className="page-screen plugin-detail">
-        <Summary row={row} />
+        <Summary row={row} affected={affected} />
         <Notices row={row} />
-        {schema && <ConfigSection row={row} schema={schema} places={places} />}
+        {schema && <ConfigSection row={row} schema={schema} places={places} affected={affected.length} />}
         <Relations row={row} />
         <ServicePreferences row={row} places={places} />
         <Pages row={row} />
@@ -108,7 +111,7 @@ function Detail({ row }: { row: PluginRow }) {
   );
 }
 
-function Summary({ row }: { row: PluginRow }) {
+function Summary({ row, affected }: { row: PluginRow; affected: PluginRow[] }) {
   const action = usePluginAction(row.instanceId);
   const { busy, run } = action;
   // 装卸与市场共用一份进行状态，离开这一页之后在市场里也不会重复提交
@@ -120,8 +123,10 @@ function Summary({ row }: { row: PluginRow }) {
   const packageManager = usePackageManager();
   const [uninstalling, setUninstalling] = useState(false);
   const [removing, setRemoving] = useState<PluginRow>();
+  const [listing, setListing] = useState(false);
   const status = statusOf(row);
-  const reason = reasonOf(row, useFindPlugin());
+  const find = useFindPlugin();
+  const reason = reasonOf(row, find);
   const base = `/api/plugins/${enc(row.instanceId)}`;
   const locked = row.self || busy !== undefined;
   const uninstall = (removeConfig: boolean) =>
@@ -147,6 +152,14 @@ function Summary({ row }: { row: PluginRow }) {
         {reason && <span className="plugin-summary-reason">{reason}</span>}
       </p>
       {row.self && <p className="plugin-summary-note">{tr('pluginSelfNote')}</p>}
+      {affected.length > 0 && (
+        <div className="plugin-summary-affected">
+          <Disclosure expanded={listing} onToggle={() => setListing(!listing)}>
+            {tr('reloadAffects', { count: affected.length })}
+          </Disclosure>
+          {listing && <p>{listText(affected.map(plugin => pluginName(plugin.instanceId, find)))}</p>}
+        </div>
+      )}
       <div className="page-actions">
         {row.state === 'disabled' ? (
           <Button
@@ -273,10 +286,12 @@ function ConfigSection({
   row,
   schema,
   places,
+  affected,
 }: {
   row: PluginRow;
   schema: Localized<WireConfigSchema>;
   places?: SessionPlaces;
+  affected: number;
 }) {
   const { refresh, error } = usePlugins();
   const [waiting, setWaiting] = useState(false);
@@ -297,6 +312,7 @@ function ConfigSection({
         places={places}
         result={result}
         waiting={waiting}
+        affected={affected}
         onSaved={async message => {
           await refresh();
           setResult(message);
