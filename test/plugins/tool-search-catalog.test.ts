@@ -33,12 +33,10 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
   // 工具注册表必需会话设置：替身，各会话没有自己的值
   await app.plugins.register(sessionValuesPlugin({}));
   await app.plugins.register(toolsPlugin);
-  // 记住的个数不设上限：这里看的是搜索自己的分页
   await app.plugins.register(toolSearch, {
     maxDirectTools: 1,
     showToolNames,
     maxSearchResults,
-    maxDiscoveredKeep: 0,
     stableDispatch: false,
   });
   const host = app.bind({ hooks, tools });
@@ -80,9 +78,9 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
       handler: async () => '{}',
     });
   }
-  async function visible(groups: string[], messages: HookContextMap['agent:llm:before']['messages'] = []) {
+  async function visible(groups: string[]) {
     const data: HookContextMap['agent:llm:before'] = {
-      messages,
+      messages: [],
       tools: service.getDefinitions({ selection: { groups, switches: {} } }),
       acceptsImages: false,
       sessionId: 'room-1',
@@ -130,7 +128,7 @@ describe('search_tools 可用能力目录', () => {
     const h = await world();
     expect((await h.search('结清账单', ['*'])).related).toBeUndefined();
     expect((await h.search('提交制作任务', ['*'])).related).toBe(
-      '同组相关工具：read_note, canvas_status, bridge。如需使用，请先用 search_tools 激活。',
+      '同组相关工具：read_note, canvas_status, bridge。如需使用，请先用 search_tools 取得参数定义。',
     );
   });
 
@@ -274,15 +272,8 @@ describe('search_tools 可用能力目录', () => {
     });
 
     it('固定入口关着时，给出的照样激活：下一次请求带上它的定义，没给的不带', async () => {
-      const { seen, visible } = await searchLong();
-      const call = { id: 's', type: 'function' as const, function: { name: 'search_tools', arguments: '{}' } };
-      const given = await visible(
-        ['canvas'],
-        [
-          { role: 'assistant', content: null, toolCalls: [call] },
-          { role: 'tool', content: seen, toolCallId: 's' },
-        ],
-      );
+      const { visible } = await searchLong();
+      const given = await visible(['canvas']);
       expect(given.map(def => def.function.name)).toEqual(['search_tools', 'zz_long']);
     });
   });

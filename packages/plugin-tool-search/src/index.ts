@@ -1,7 +1,5 @@
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
-import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
-import { contributions } from '@aalis/api-contributions';
-import { hooks } from '@aalis/api-hooks';
+import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { largestFitting } from '@aalis/api-llm';
 import type {} from '@aalis/api-memory'; // declaration merging：memory:clear 钩子类型
 import type { ToolCallContext, ToolDefinition, ToolGroupInfo, ToolSummary } from '@aalis/api-tools';
@@ -71,19 +69,19 @@ const GROUP_TOOL_EXAMPLES = 3;
 
 // ===== 工具搜索逻辑 =====
 
-/**
- * 构建 search_tools 的工具定义
- * 当 showToolNames 开启时，description 中会附带本轮可用能力目录。
- */
-function buildSearchToolDef(catalog?: string, stableDispatch = false): ToolDefinition {
+/** 构建 search_tools 的工具定义；catalog 是本轮可用的能力目录，showToolNames 开着时附在说明里 */
+function buildSearchToolDef(stableDispatch: boolean, catalog?: string): ToolDefinition {
   let description =
     (stableDispatch
-      ? '发现系统中的功能工具。搜索结果包含完整参数定义；通过 dispatch_tool 的 name、args 调用搜索到的工具。'
+      ? '发现系统中的功能工具。搜索结果包含完整参数定义；工具都经 dispatch_tool 的 name、args 调用。'
       : '发现并激活系统中的功能工具。搜索到的工具会被系统自动激活，你可以直接调用它们（搜索结果直接包含完整参数定义）。') +
     '\n本工具仅用于发现可调用的功能工具，不会返回任何实际内容。' +
-    '\n能直接回答的简单问题无需调用工具；需要工具时，先搜索再直接调用即可。';
+    '\n能直接回答的简单问题无需调用工具；' +
+    (stableDispatch ? '要用的工具参数不清楚时，先搜索再调用。' : '需要工具时，先搜索再直接调用即可。');
 
-  if (catalog) {
+  if (catalog && stableDispatch) {
+    description += `\n\n当前可用能力目录（只有名字与说明；参数不清楚的先搜索取得参数定义，不要猜）：\n${catalog}`;
+  } else if (catalog) {
     description +=
       '\n\n下方能力目录仅用于了解本轮可用功能、寻找搜索词。' +
       '\n**严禁**仅凭目录直接调用工具——它们的参数 schema 你并不知道，' +
@@ -209,137 +207,29 @@ function capabilityCatalog(
   return result;
 }
 
-/**
- * 从消息历史中提取「已发现」工具名集合
- *
- * 两类来源都算已发现（语义：模型已经知道这个工具叫什么并且能调到）：
- *   1. search_tools 调用结果里返回过的工具名
- *   2. assistant.toolCalls 中实际被调用且收到执行结果（即对应 tool 消息存在）的工具名
- *      —— 这覆盖「模型靠工具名清单 hallucinate 直接调出」的情况，避免下轮又只看到 search_tools。
- *
- * 返回值按「最近一次出现的时间正序排列」：调用方可对 size 做 FIFO 截断保留最近 N 个。
- */
-/**
- * 会话级已发现工具注册表。
- *
- * 根修:发现证据原本只从消息历史反推,而上下文裁剪会把旧 assistant+tool 组
- * 压成纯文本(toolCalls/toolCallId 结构消失)——长任务中途,已激活的工具会从
- * 可见列表悄然蒸发,模型突然调不了刚用过的工具。注册表把每轮提取结果做并集
- * 持久(进程内存级),对查阅久远消息的完整性不再敏感;memory:clear 时同步重置。
- */
-export class DiscoveredToolsRegistry {
-  private sessions = new Map<string, Map<string, true>>();
-
-  constructor(
-    private maxPerSession: number,
-    private maxSessions = 500,
-  ) {}
-
-  /** 把 names 排到最近的一端，返回该会话当前完整的发现集；超出上限的从最久没用的去掉 */
-  absorb(sessionId: string, names: Iterable<string>): Set<string> {
-    let reg = this.sessions.get(sessionId);
-    if (!reg) {
-      reg = new Map();
-    } else {
-      this.sessions.delete(sessionId); // 活跃会话顶到尾部
-    }
-    this.sessions.set(sessionId, reg);
-    while (this.sessions.size > this.maxSessions) {
-      const oldest = this.sessions.keys().next().value;
-      if (oldest === undefined) break;
-      this.sessions.delete(oldest);
-    }
-    for (const name of names) {
-      if (reg.has(name)) reg.delete(name);
-      reg.set(name, true);
-    }
-    while (this.maxPerSession > 0 && reg.size > this.maxPerSession) {
-      const oldest = reg.keys().next().value;
-      if (oldest === undefined) break;
-      reg.delete(oldest);
-    }
-    return new Set(reg.keys());
-  }
-
-  /** 只读探视(不刷新 LRU、不创建会话) */
-  peek(sessionId: string): Set<string> {
-    return new Set(this.sessions.get(sessionId)?.keys() ?? []);
-  }
-
-  clear(sessionId?: string): void {
-    if (sessionId) this.sessions.delete(sessionId);
-    else this.sessions.clear();
-  }
-}
-
-export function extractDiscoveredTools(
-  messages: {
-    role: string;
-    content?: string | null;
-    toolCalls?: { id: string; function: { name: string } }[];
-    toolCallId?: string;
-  }[],
-  maxKeep: number,
-): Set<string> {
-  // Map 保持插入顺序；重复出现时 delete+set 把它顶到末尾，天然 LRU
-  const ordered = new Map<string, true>();
-
-  // 第一遍：识别 search_tools 调用 id 与所有「收到了 tool 响应」的 toolCallId
-  const searchCallIds = new Set<string>();
-  const respondedToolCallIds = new Set<string>();
-  for (const msg of messages) {
-    if (msg.role === 'assistant' && msg.toolCalls) {
-      for (const tc of msg.toolCalls) {
-        if (tc.function.name === SEARCH_TOOL_NAME) searchCallIds.add(tc.id);
-      }
-    } else if (msg.role === 'tool' && msg.toolCallId) {
-      respondedToolCallIds.add(msg.toolCallId);
-    }
-  }
-
-  // 第二遍：按消息时序累积
-  for (const msg of messages) {
-    if (msg.role === 'assistant' && msg.toolCalls) {
-      for (const tc of msg.toolCalls) {
-        const name = tc.function.name;
-        if (name === SEARCH_TOOL_NAME || name === DISPATCH_TOOL_NAME) continue;
-        if (!respondedToolCallIds.has(tc.id)) continue;
-        if (ordered.has(name)) ordered.delete(name);
-        ordered.set(name, true);
-      }
-      continue;
-    }
-    if (msg.role === 'tool' && msg.toolCallId && searchCallIds.has(msg.toolCallId) && msg.content) {
-      try {
-        const result = JSON.parse(msg.content);
-        if (Array.isArray(result.tools)) {
-          for (const t of result.tools) {
-            if (typeof t?.name !== 'string') continue;
-            if (ordered.has(t.name)) ordered.delete(t.name);
-            ordered.set(t.name, true);
-          }
-        }
-      } catch {
-        // 结果解析失败，忽略
-      }
-    }
-  }
-
-  if (maxKeep > 0 && ordered.size > maxKeep) {
-    const arr = [...ordered.keys()];
-    return new Set(arr.slice(-maxKeep));
-  }
-  return new Set(ordered.keys());
-}
-
 function normalizeToolNames(value: string[]): Set<string> {
   return new Set(value.map(item => item.trim()).filter(Boolean));
+}
+
+/** 消息历史里搜到过、调用过的工具，按先后（会重复）。搜索结果过长被截断的认不出 */
+function toolsIn(messages: HookContextMap['agent:llm:before']['messages']): string[] {
+  const searches = new Set<string>();
+  return messages.flatMap(({ toolCalls = [], toolCallId, content }) => {
+    for (const { id, function: fn } of toolCalls) if (fn.name === SEARCH_TOOL_NAME) searches.add(id);
+    const called = toolCalls.map(call => call.function.name).filter(name => name !== SEARCH_TOOL_NAME);
+    if (!toolCallId || !searches.has(toolCallId)) return called;
+    try {
+      return (JSON.parse(content ?? '') as { tools: ToolSummary[] }).tools.map(tool => tool.name);
+    } catch {
+      return [];
+    }
+  });
 }
 
 // ===== 插件入口 =====
 
 // tools 只作可选依赖：本插件没有它也能装载（搜索层此时什么都注册不上），激活条件与依赖到齐无关
-const uses = { tools: optional(tools), contributions: optional(contributions), hooks, logger, config };
+const uses = { tools: optional(tools), hooks, logger, config };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -351,7 +241,7 @@ export default definePlugin({
   apply: registerToolSearch,
 });
 
-function registerToolSearch({ tools, contributions, hooks, logger, config }: Caps): void {
+function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const enabled = cfg.enabled;
   const showToolNames = cfg.showToolNames;
@@ -360,24 +250,12 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
   const alwaysDirectTools = normalizeToolNames(cfg.alwaysDirectTools);
   const maxDiscoveredKeep = Math.max(0, Math.floor(cfg.maxDiscoveredKeep));
   const stableDispatch = cfg.stableDispatch;
-  const discoveredRegistry = new DiscoveredToolsRegistry(maxDiscoveredKeep);
-  // /clear 等记忆清除时同步遗忘发现集,与"会话重新开始"的语义对齐;发现集属会话上下文,只随 context 清
-  hooks.use.middleware('memory:clear', async (data, next) => {
-    if (!data.types || data.types.includes('context')) {
-      if (data.scope === 'all') discoveredRegistry.clear();
-      else if (data.sessionId) discoveredRegistry.clear(data.sessionId);
-    }
-    await next();
-  });
-  // 同属会话上下文：作为会话状态交给检查点，回滚对话时跟着回去
-  contributions.use.contribute('checkpoint:state', {
-    id: 'discovered',
-    read: sessionId => [...discoveredRegistry.peek(sessionId)],
-    write(sessionId, value) {
-      discoveredRegistry.clear(sessionId);
-      discoveredRegistry.absorb(sessionId, (value ?? []) as string[]);
-    },
-  });
+  /** 固定入口关着时各会话搜到过、调用过的工具，最近的在后：它们的定义直接给模型。没有记录的会话（刚启动）从消息历史里认 */
+  const known = new Map<string, string[]>();
+  const remember = (sessionId: string, names: string[]) => {
+    const kept = [...(known.get(sessionId) ?? []).filter(name => !names.includes(name)), ...names];
+    known.set(sessionId, maxDiscoveredKeep > 0 ? kept.slice(-maxDiscoveredKeep) : kept);
+  };
   const warnedMissingDirectTools = new Set<string>();
 
   if (!enabled) {
@@ -391,12 +269,13 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
         type: 'function',
         function: {
           name: DISPATCH_TOOL_NAME,
-          description: '调用 search_tools 已发现的工具。name 填搜索结果中的准确工具名，args 填其参数。',
+          description:
+            '按名字调用一个工具：name 填准确的工具名，args 按它的参数定义填写。参数定义由 search_tools 给出。',
           parameters: {
             type: 'object',
             properties: {
-              name: { type: 'string', description: '已发现工具的准确名称' },
-              args: { type: 'object', description: '按搜索结果中的 parameters 填写' },
+              name: { type: 'string', description: '工具的准确名称' },
+              args: { type: 'object', description: '按工具的参数定义填写' },
             },
             required: ['name', 'args'],
           },
@@ -408,11 +287,8 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
     });
     hooks.use.middleware('agent:tool:before', async (data, next) => {
       if (data.name === DISPATCH_TOOL_NAME) {
-        const name = data.args.name;
-        const args = data.args.args;
-        if (typeof name !== 'string' || !discoveredRegistry.peek(data.toolCallContext.sessionId).has(name)) {
-          throw new Error('工具尚未在此会话发现');
-        }
+        const { name, args } = data.args;
+        if (typeof name !== 'string') throw new Error('name 必须是工具名');
         if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('工具参数必须是对象');
         data.name = name;
         data.args = args as Record<string, unknown>;
@@ -421,22 +297,34 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
     });
   }
 
+  if (!stableDispatch) {
+    // 模型常照目录里的名字直接调：调过的同样带上定义，免得它一直靠记忆猜参数
+    hooks.use.middleware('agent:tool:after', async (data, next) => {
+      if (data.name !== SEARCH_TOOL_NAME) remember(data.toolCallContext.sessionId, [data.name]);
+      await next();
+    });
+    // 会话重新开始：不再带着以前搜到的
+    hooks.use.middleware('memory:clear', async (data, next) => {
+      if (!data.types || data.types.includes('context')) {
+        if (data.scope === 'all') known.clear();
+        else if (data.sessionId) known.delete(data.sessionId);
+      }
+      await next();
+    });
+  }
+
   // 注册 search_tools 工具（初始定义，钩子中会动态更新 description）
   tools.use.register({
-    definition: buildSearchToolDef(undefined, stableDispatch),
+    definition: buildSearchToolDef(stableDispatch),
     policy: { level: 0, confirm: false },
     lookup: true,
     async handler(args: Record<string, unknown>, callCtx: ToolCallContext) {
       const query = String(args.query ?? '');
       const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
-      // 模型可以收窄单次结果，但不能越过宿主配置的正上限；也不多过记得住的个数，否则排在前面的给出时就被后面的挤掉。
+      // 模型可以收窄单次结果，但不能越过宿主配置的正上限
       const defaultLimit = maxSearchResults > 0 ? maxSearchResults : Infinity;
       const requestedLimit = (args.limit as number) > 0 ? Math.max(1, Math.floor(args.limit as number)) : defaultLimit;
-      const effectiveLimit = Math.min(
-        defaultLimit,
-        requestedLimit,
-        maxDiscoveredKeep > 0 ? maxDiscoveredKeep : Infinity,
-      );
+      const effectiveLimit = Math.min(defaultLimit, requestedLimit);
 
       // handler 由 tools 提供者自己调用，正常情况下它必然在场；缺席只可能是拆卸竞态
       if (!tools.present) return JSON.stringify({ error: '工具服务当前不可用，请稍后重试' });
@@ -454,21 +342,15 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       const defs = service.getDefinitions(filter);
       const defMap = new Map(defs.map(d => [d.function.name, d]));
 
-      const alreadyDiscovered = stableDispatch ? discoveredRegistry.peek(callCtx.sessionId) : new Set<string>();
       const most = allResults.slice(offset, offset + effectiveLimit).length;
       const page = (count: number) => {
         const next = offset + count;
         const paged = allResults.slice(offset, next);
-        const toolDetails = paged.map(t => {
-          const def = defMap.get(t.name);
-          // 精确点名可按需重取 schema：历史裁剪后模型可能记得名称却忘了参数。
-          const fresh = !alreadyDiscovered.has(t.name) || query.trim().toLowerCase() === t.name.toLowerCase();
-          return {
-            name: t.name,
-            description: t.description,
-            ...(!stableDispatch || fresh ? { parameters: def?.function.parameters } : {}),
-          };
-        });
+        const toolDetails = paged.map(t => ({
+          name: t.name,
+          description: t.description,
+          parameters: defMap.get(t.name)?.function.parameters,
+        }));
 
         // 收集搜索结果所在分组中未包含的其他工具，作为关联提示
         const resultNames = new Set(paged.map(r => r.name));
@@ -488,7 +370,7 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
                   ? `还有 ${allResults.length - next} 个没给：用 offset=${next} 查看下一页。`
                   : '') +
                 (stableDispatch
-                  ? '给出的工具可通过 dispatch_tool 调用，name 填准确工具名，args 按参数定义填写。这不代表同组或相关工具已发现。'
+                  ? '给出的工具可通过 dispatch_tool 调用，name 填准确工具名，args 按参数定义填写。'
                   : '给出的工具已激活，参数定义在结果里，调用它们不必再为拿参数搜索。这并不代表同组工具都已激活，也不代表相关或类似的工具都已激活，对于其他工具你仍然需要使用 search_tools 激活。')
               : allResults.length > 0
                 ? `offset 超出匹配数 ${allResults.length}。`
@@ -496,7 +378,7 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
           tools: toolDetails,
           ...(relatedNames.size > 0
             ? {
-                related: `同组相关工具：${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 激活。`,
+                related: `同组相关工具：${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 取得参数定义。`,
               }
             : {}),
         };
@@ -506,23 +388,17 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       // 放不下时少给几个，一个也放不下时给一个，接着取总能往前走。这一个自己就超过上限时照样会截掉尾部，所以 hint 排在工具前面
       const result = largestFitting(Math.min(1, most), most, page, callCtx.resultMaxTokens);
 
-      discoveredRegistry.absorb(
-        callCtx.sessionId,
-        result.tools.map(tool => tool.name),
-      );
+      if (!stableDispatch)
+        remember(
+          callCtx.sessionId,
+          result.tools.map(tool => tool.name),
+        );
       logger.use.debug(
         `搜索工具「${query}」 → 匹配 ${allResults.length} 条，给出 ${result.tools.length} 条 (offset=${offset})`,
       );
 
       return JSON.stringify(result);
     },
-  });
-
-  // 调用过的算最近用过；经固定入口调的，这里给的已是真名
-  hooks.use.middleware('agent:tool:after', async (data, next) => {
-    if (data.name !== SEARCH_TOOL_NAME && data.name !== DISPATCH_TOOL_NAME)
-      discoveredRegistry.absorb(data.toolCallContext.sessionId, [data.name]);
-    await next();
   });
 
   // 注册 agent:llm:before 钩子 —— 整体替换 data.tools(agent 每轮迭代会重置
@@ -539,14 +415,6 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       return;
     }
 
-    // 从消息历史提取已发现的工具，并入会话级注册表（裁剪摧毁消息证据后仍记得）。先后以给出、调用那一刻记下的为准，历史里认出的只补
-    // 还没有的（重启之后集是空的），排在旧的一端：给出时被截断的结果在历史里认不出，照历史重排会把刚给出的排成最旧的、当即挤掉
-    const sessionId = data.sessionId ?? 'default';
-    const discovered = discoveredRegistry.absorb(sessionId, [
-      ...extractDiscoveredTools(data.messages, maxDiscoveredKeep),
-      ...discoveredRegistry.peek(sessionId),
-    ]);
-
     // 本轮工具已由 agent 按会话选的工具过滤；摘要只取说明、分组与 direct，给模型的以 allDefs 为准。
     const otherToolNames = allDefs
       .map(d => d.function.name)
@@ -555,10 +423,15 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
     const summaries =
       service?.getSummaries({ selection: { groups: ['*'], switches: {} }, sessionId: data.sessionId }) ?? [];
     const catalog = showToolNames ? capabilityCatalog(allDefs, summaries, service?.getGroups() ?? []) : undefined;
-    const searchDef = buildSearchToolDef(catalog, stableDispatch);
+    const searchDef = buildSearchToolDef(stableDispatch, catalog);
     // 直出的：配置里的名单，加上登记时声明了 direct 的
     const direct = new Set([...alwaysDirectTools, ...summaries.filter(s => s.direct).map(s => s.name)]);
 
+    const sessionId = data.sessionId ?? '';
+    if (!stableDispatch && !known.has(sessionId)) {
+      for (const name of toolsIn(data.messages)) remember(sessionId, [name]);
+    }
+    const discovered = new Set(known.get(sessionId));
     // 构建筛选后的工具列表：search_tools + 直出工具 + 已发现工具完整定义
     const filtered: ToolDefinition[] = [searchDef];
     if (stableDispatch) {
@@ -573,7 +446,7 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       if (toolName === SEARCH_TOOL_NAME || toolName === DISPATCH_TOOL_NAME) continue;
       const isDirect = direct.has(toolName);
       const isDiscovered = discovered.has(toolName);
-      if (!isDirect && (stableDispatch || !isDiscovered)) continue;
+      if (!isDirect && !isDiscovered) continue;
       if (visibleToolNames.has(toolName)) continue;
       visibleToolNames.add(toolName);
       if (isDirect) directVisibleCount += 1;

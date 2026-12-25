@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 describe('stable tool dispatch', () => {
-  it('keeps provider tools fixed and executes only discovered, selected real tools', async () => {
+  it('keeps provider tools fixed and executes only selected real tools', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
@@ -91,7 +91,7 @@ describe('stable tool dispatch', () => {
     const latest = JSON.parse(view.messages[3].content ?? '{}') as {
       tools: Array<{ name: string; parameters?: unknown }>;
     };
-    expect(latest.tools.find(tool => tool.name === 'safe_one')?.parameters).toBeUndefined();
+    expect(latest.tools.find(tool => tool.name === 'safe_one')?.parameters).toBeDefined();
     expect(latest.tools.find(tool => tool.name === 'safe_two')?.parameters).toBeDefined();
     const third = await service.execute(
       'search_tools',
@@ -140,7 +140,6 @@ describe('stable tool dispatch', () => {
         return 'should-not-run';
       },
     });
-    await service.execute('search_tools', { query: 'restricted' }, context);
     const restricted: HookContextMap['agent:tool:before'] = {
       name: 'dispatch_tool',
       args: { name: 'restricted', args: {} },
@@ -162,69 +161,21 @@ describe('stable tool dispatch', () => {
     await host.hooks.use.run('agent:tool:before', deniedBefore, async () => {});
     expect((await service.execute(deniedBefore.name, deniedBefore.args, denied)).content).toContain('未找到');
     expect(calls).toBe(1);
-    await expect(
-      host.hooks.use.run(
-        'agent:tool:before',
-        {
-          name: 'dispatch_tool',
-          args: { name: 'never_found', args: {} },
-          toolCallContext: context,
-        },
-        async () => {},
-      ),
-    ).rejects.toThrow('尚未在此会话发现');
-    const other = toolRequest({ sessionId: 'other', selection });
-    await expect(
-      host.hooks.use.run(
-        'agent:tool:before',
-        {
-          name: 'dispatch_tool',
-          args: { name: 'safe_one', args: {} },
-          toolCallContext: other,
-        },
-        async () => {},
-      ),
-    ).rejects.toThrow('尚未在此会话发现');
-    expect(calls).toBe(1);
-  });
-
-  it('一页放不进单条结果的上限时，只有给出的工具算已发现，没给的到下一页连同参数定义给出', async () => {
-    const app = new App({ logger: silentLogger() });
-    apps.push(app);
-    await registerHubs(app);
-    await app.plugins.register(sessionValuesPlugin({}));
-    await app.plugins.register(toolsPlugin);
-    await app.plugins.register(toolSearch, { maxDirectTools: 1 });
-    const { hooks: hub, tools: service } = app.bind({ hooks, tools });
-    for (const name of ['safe_one', 'safe_two'])
-      service.use.register({
-        definition: {
-          type: 'function',
-          function: { name, description: name, parameters: { type: 'object', properties: {} } },
-        },
-        policy: { level: 0, confirm: false },
-        handler: async () => name,
-      });
-    const context = toolRequest({ sessionId: 'one', selection: { groups: ['*'], switches: {} }, resultMaxTokens: 1 });
-    const search = async (offset: number) => {
-      const { content } = await service.use.execute('search_tools', { query: 'safe', offset }, context);
-      return JSON.parse(content).tools as Array<{ name: string; parameters?: unknown }>;
+    const unknown: HookContextMap['agent:tool:before'] = {
+      name: 'dispatch_tool',
+      args: { name: 'never_found', args: {} },
+      toolCallContext: context,
     };
-    const dispatch = (name: string) =>
-      hub.use.run(
-        'agent:tool:before',
-        { name: 'dispatch_tool', args: { name, args: {} }, toolCallContext: context },
-        async () => {},
-      );
-
-    const [given, ...more] = await search(0);
-    expect(more).toEqual([]);
-    const rest = given.name === 'safe_one' ? 'safe_two' : 'safe_one';
-    await dispatch(given.name);
-    await expect(dispatch(rest)).rejects.toThrow('尚未在此会话发现');
-    expect(await search(1)).toEqual([
-      { name: rest, description: rest, parameters: { type: 'object', properties: {} } },
-    ]);
-    await dispatch(rest);
+    await host.hooks.use.run('agent:tool:before', unknown, async () => {});
+    expect((await service.execute(unknown.name, unknown.args, context)).content).toContain('未找到');
+    for (const args of [{ args: {} }, { name: 'safe_one' }, { name: 'safe_one', args: [] }])
+      await expect(
+        host.hooks.use.run(
+          'agent:tool:before',
+          { name: 'dispatch_tool', args, toolCallContext: context },
+          async () => {},
+        ),
+      ).rejects.toThrow();
+    expect(calls).toBe(1);
   });
 });

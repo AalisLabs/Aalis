@@ -33,8 +33,7 @@
     "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0"
+    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -42,8 +41,7 @@
     "@aalis/api-memory": "workspace:*",
     "@aalis/api-webui": "workspace:*",
     "@types/node": "^22.0.0",
-    "typescript": "^5.7.0",
-    "@aalis/api-checkpoint": "workspace:*"
+    "typescript": "^5.7.0"
   },
   "peerDependencies": {
     "@aalis/core": ">=0.21.0 <1.0.0"
@@ -51,8 +49,7 @@
   "aalis": {
     "service": {
       "optional": [
-        "tools",
-        "contributions"
+        "tools"
       ],
       "required": [
         "config",

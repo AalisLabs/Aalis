@@ -20,7 +20,6 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import todoListPlugin from '../../packages/plugin-todo-list/src/index.js';
-import toolSearchPlugin from '../../packages/plugin-tool-search/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -31,7 +30,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 从某一轮回滚到会话末尾之后，上下文与那一轮开始时的一样：把那一轮的话再发一遍，交给模型的消息与工具和当时的逐项相同。途中压缩过
-// （回滚到的那一份摘要之后归档的原文回来）、改过待办、加载过技能、用过原先没列出的工具、换过当前目录，都不留痕迹。
+// （回滚到的那一份摘要之后归档的原文回来）、改过待办、加载过技能、换过当前目录，都不留痕迹。
 // ════════════════════════════════════════════════════════════
 
 const PROBE = 'zz_probe';
@@ -84,11 +83,6 @@ async function boot() {
   await app.plugins.register(skillSource('zz-pack', { dirs: () => [{ dir: join(base, 'pack') }] }));
   await app.plugins.register(skillsPlugin, {});
   await app.plugins.register(todoListPlugin, {});
-  await app.plugins.register(toolSearchPlugin, {
-    maxDirectTools: 1,
-    stableDispatch: false,
-    alwaysDirectTools: ['manage_todo_list'],
-  });
   await app.plugins.register(memorySummaryPlugin, {});
   await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   await pluginsSettled(app);
@@ -136,12 +130,12 @@ it('回滚到压缩过的会话中间的一轮，再发同一句话：交给模�
 
   const original = await say('第三步');
   const all = JSON.stringify(original);
-  // 当时的上下文里有的：第一份摘要、压缩之后的原文、加载着的技能；没有的：之后才有的工具
+  // 当时的上下文里有的：第一份摘要、压缩之后的原文、加载着的技能
   for (const part of ['摘要 1', '插一句', 'alpha 的正文']) expect(all).toContain(part);
-  for (const part of [PROBE, 'beta 的正文']) expect(all).not.toContain(part);
+  expect(all).not.toContain('beta 的正文');
   await compress();
   const later = JSON.stringify(await say('第四步'));
-  for (const part of ['摘要 2', PROBE, 'beta 的正文']) expect(later).toContain(part);
+  for (const part of ['摘要 2', 'beta 的正文']) expect(later).toContain(part);
   await compress();
 
   const turns = await host.checkpoint.use.turns(session);

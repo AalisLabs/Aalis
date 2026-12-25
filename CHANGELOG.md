@@ -492,6 +492,7 @@
 
 ## 未发布
 
+- @aalis/plugin-tool-search：没先用 `search_tools` 搜过的工具也能经 `dispatch_tool` 直接调用，参数不对时由工具服务报出缺哪一项；原先回「工具尚未在此会话发现」，要多花一次请求。会话选的工具、门槛与审批照旧。搜索结果总带参数定义。`maxDiscoveredKeep` 只管 `stableDispatch` 关着的情形；这时回滚对话，撤掉的那几轮里搜到的工具仍然带着定义。去掉导出 `DiscoveredToolsRegistry` 与 `extractDiscoveredTools`，不再依赖 `contributions`。
 - @aalis/util-content-dirs、@aalis/plugin-reach、@aalis/api-sandbox、@aalis/api-reach、@aalis/plugin-storage-local、@aalis/plugin-sandbox-os：一块断开的网络盘不再让整个进程停住。碰项目、附加目录、当前目录之前先看它在的盘回不回话：头一次等 5 秒，之后随即报错、写明是哪一处没有回话，一块盘只占一个读写线程，接回来就恢复。她读写那里的文件、在那里起命令时得到这个原因；附加目录在那里的会话照样调得了工具，受保护的路径写着那里的照样启动，项目里的技能、用户工具保留上一版。原先每次工具调用、每一轮各占住一个线程，几次之后整个进程的文件读写都停住；在那里起命令、比对那里的技能与用户工具时，整个进程当场停住。`ReachCredential.permitted` 与 `require` 碰到没回话的盘抛错。
 - @aalis/plugin-webui-client：插件详情写明改配置会不会重载。改了、保存会让插件重载的项，控件下面写「保存后会重载插件」；底部写「3 项未保存，保存会重载插件，连带重启 28 个」；头部一行写「重载它会连带重启 28 个插件」，点开看是哪些。可按会话设置的项只标「可按会话设置」。启动失败或还在启动的插件，只改了可按会话设置的项时按钮也写「保存并重载」：原先写「保存」，实际会重载。
 - @aalis/plugin-sandbox-os：隔离档里，登录环境的 `PATH` 有一项在会话的目录里时，命令把它换成指到别处的链接，下一条命令不再读得到那里；`PATH` 里有 `~/.local/share/bin`、`~/.config/bin` 这类时只放这一项本身，原先连上一级整个目录（各应用的数据）都读得到。
@@ -716,8 +717,6 @@
 - @aalis/plugin-tools：`background_wait` 一次等几个任务、结果合起来放不进单条工具结果的上限时，各任务的状态都列出来，结果各给开头一段，没给全的写明用 `background_output` 从哪里接着取。原先整份从尾部截掉，排在后面的任务连结束没有都看不到。`background_list` 任务多、最后一行很长时同样各给一段，不再截掉后面的任务。名额满时列出的在跑任务同样；转到后台时带回的已有输出放不下时少给较早的，原先截掉的是最新的几百字。
 - @aalis/plugin-user-relation、@aalis/plugin-user-profile：提取模型把结果拆成几个 JSON 对象（一行一个，或写进一个数组）时，照不合法的回复处理：写明原因重试一次，仍是就留到下一批。原先只收最后一个，前面的人物、关系与事实静静丢掉，这批话算提取过了、不再提取。
 - @aalis/util-json-repair：加 `hasSeveralJsonObjects(raw)`，判断模型的回复里是不是不止一个顶层 JSON 对象；`extractJsonCandidate` 与 `parseLLMJsonObject` 照旧取最后一个。
-- @aalis/plugin-tool-search：`stableDispatch` 关着时，`search_tools` 一页同样不超过 `maxDiscoveredKeep` 个（缺省 20），其余的写明从哪里接着取，与开着时同一条规则。原先 `maxSearchResults` 设成 0（不限）时一页给得比记得住的多，写着「已激活」的最前面几个下一次请求里没有。
-- @aalis/plugin-tool-search：已发现的工具满了 `maxDiscoveredKeep` 个（缺省 20）时，再搜到的一个自己就超过单条工具结果的上限的，照样用得上，挤掉的是最久没用的那个。原先每次请求前照历史里的搜索结果重排先后，被截断的那条认不出，刚给出的成了最旧的、当即被挤掉：结果里写着可以调用，调用时回「工具尚未在此会话发现」，再搜也一样。经 `dispatch_tool` 调用过的也算最近用过，原先只看搜索的先后，一直在用的会被后来搜到的挤掉。
 - @aalis/plugin-subagent：改这个插件的任何一项配置（它随之重载）时，正在跑的子代理、给别的会话传的话做完了，派它的会话照样收到结果，攒着没交的结果与订的空闲通知也照样来，各一次；「全部停止」之后保持安静、用 `subagent_wait` 取走的不再说、清空或删掉的会话不再收，都与没重载过一样。停用了再启用的也一样，停用期间结束的写明没看到怎样结束、去看它的会话。`subagent_wait` 与带 `wait` 的 `session_send` 等着时重载，照旧当场回错误，结果改为之后以通知送来。原先重载时这些全丢掉，派它的会话一直等不到结果。
 - @aalis/api-network：加 `readCapped(response, maxBytes)`，边读边计地读完应答的正文，超过上限就断开、交回 `undefined`，没有正文时是零字节。取图片给服务商、收发附件、语音识别、文件读取、识图、Office 插图与 `http_request`、`http_download` 的下载都改用它。
 - @aalis/api-llm、@aalis/plugin-adapter-onebot、@aalis/plugin-file-reader、@aalis/plugin-tool-system：下载超过上限或对方回错误状态时，断开正文失败（对方的流已经坏了）的，照样报超限或状态码。原先报的是断开时的那句错，看不出是文件太大还是取不到。
@@ -761,14 +760,13 @@
 - @aalis/plugin-adapter-onebot、@aalis/plugin-image-sender：实现端回返回码 1504（TeaHare 用它说「可能已经发出去了，说不准」）的发消息、转发与传文件按结果未知处理，与超时、回执前断线同一种：不当成没发出，聊天记录写明是哪一条，撤回记录里占着位置，不会撤到它之前的一条。原先按确定没发成记，她再发一遍，群里出现两句一样的。结果未知时给她的话写明「先不要重发，对方说没收到再发」，工具转发的报错同样写明；查询类的动作没等到回执时写可以再查，不说可能已经执行。
 - @aalis/plugin-adapter-onebot：她自己传进群里的文件（含同一个号在别的设备上传的）不再当成有人上传了文件。原先实现端把这次上传也推成通知，适配器照样下载、另存一份，在聊天记录里记一条「上传了」，放开了触发判定的群里还会多开一轮。
 - @aalis/plugin-trigger-policy：群的「生效范围」设成「不生效」之后，她不再主动往那个群里开话题；私聊的对方被封禁之后，也不再主动往他的私聊里开话题。闲置的两档在排定、挑选与开口之前都再问一次还许不许。原先闲置触发不看生效范围，也不看对方有没有被封禁，照样开口、照样花模型的钱；生效范围改回来时，还会把刚聊过的群当成一直没人说话、当即插进去。
-- @aalis/plugin-tool-search：`stableDispatch` 关着时，`search_tools` 给出的工具当即记进已发现集。原先只从历史里的搜索结果认：给出的第一个工具自己就超过单条工具结果的上限、结果被截断时认不出，结果里写着已激活，下一次请求却不带它的定义，再搜也一样。
 - @aalis/plugin-user-relation：改了实体的类别之后，改之前判过的「不是同一个」「不从属」同样作废，下次整理重新核验。原先判的时候类别认错了，她用 `user_relation_change_entity_kind` 改对之后，旧的否决照样挡着，要等有了新的证据才再问。
 - @aalis/plugin-user-relation：整理时取模型答复里的 JSON，改用与提取同一个 `parseLLMJsonObject`，前后多写的话、代码围栏、字符串里没转义的引号与尾逗号都不碍事。层级推断原先要顶层数组，模型在前后多写一句，这一批就全部作废、一条边也不建；别名、事件与共同父实体的核验原先遇上理由里没转义的引号、前面的话里带花括号时，这一对算没判成，下次再问。层级推断改要 `{"pairs":[…]}`。
 - @aalis/plugin-tool-search：`search_tools` 结果里的 `hint` 排在 `tools` 前面。原先排在末尾，给出的第一个工具自己就超过单条工具结果的上限时跟着尾部一起被截掉，她看不到还有几个没给、从哪里接着取。
 - @aalis/plugin-user-relation：整理推断实体层级时，每 40 对候选问一次模型，问完一次就写下，一次没判成只影响这 40 对；判了不从属的记进否决缓存，两端的名称与证据都没变时不再问。原先候选一次问完，有几百对时答复写到输出上限被截断，整批作废，一条边也不建；判了否的不记，每次整理原样再问一遍。
 - @aalis/plugin-user-relation：实体、事件改名之后，改名前判过的「不是同一个」作废，下次整理与事件查重重新核验。原先要等有了新的证据才再问，改名后本该合并的一直不合并。已有的否决记录在下次整理时各重新核验一次。
 - @aalis/plugin-tools：`background_output` 取的是连着的一整段：输出，后面接着结束的任务的工具结果，`after` 与 `end` 连着数。放不进单条工具结果的上限时先给前面一段，`end` 写给到的位置，加 `hint` 写明接着取，再长的结果也取得到末尾；结果里的图跟结果的开头给一次，很长的最后一行与原因照同样的字数截。`end` 与 `truncated` 排在输出前面。原先整份交回，后半截连同 `end` 与结果一起截掉：她不知道看到了哪里、从哪里接着取，也看不到命令的结果；结果自己就超过上限的，后半截怎么取都看不到。
-- @aalis/plugin-user-relation、@aalis/plugin-tool-search：关系图工具与 `search_tools` 的一页放不进单条工具结果的上限时少给几条（至少一条），写明的下一页位置跟着往前，接着取不漏。原先照条数给，结果的后半截被截掉：中间几条她看不到，翻到下一页也没有；`search_tools` 还把截掉的工具算作已发现，再搜到时不给参数定义。
+- @aalis/plugin-user-relation、@aalis/plugin-tool-search：关系图工具与 `search_tools` 的一页放不进单条工具结果的上限时少给几条（至少一条），写明的下一页位置跟着往前，接着取不漏。原先照条数给，结果的后半截被截掉：中间几条她看不到，翻到下一页也没有。
 - @aalis/plugin-user-relation：整理时有的事件对路径太多、重复事件的候选可能没列全的，`/relation consolidate`、`/relation maintain` 与 `/relation consolidation-status` 的回执多一句写明，与 `/relation event-duplicates` 一致。原先只写候选几对、合并几个，看着像都找过了。
 - @aalis/plugin-user-relation：改名与调权重的来历记一行审计日志，与删除、合并一样；节点与边上不再存 `nameHistory`、`weightHistory`。
 - @aalis/plugin-user-relation：整理或事件查重途中清空了关系图的，照常收尾：不再写入，也不再问模型、不再算向量。原先看清空落在哪一步，有的照常收尾，有的报「关系图已清空或来源会话已删除，取消写入」、指令回失败；剩下的候选照样一对一对问完模型。
@@ -1221,7 +1219,7 @@
 - @aalis/plugin-tool-browser：页面自己跳转后，「浏览器」页列出的标题随之更新，原先仍是跳转前的标题。
 - @aalis/plugin-file-reader：附件下载期间会话被删除的，附件不再存进之后同 ID 的会话。
 - @aalis/api-llm：新增 `serialRefresh`，提供者插件用它让重新取模型列表一次接一次地做。
-- @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能、已发现的工具与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
+- @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
 - @aalis/api-checkpoint：新增贡献点 `checkpoint:state`（`CheckpointState`），存着会话状态的插件用它交一份读写。
 - @aalis/api-memory：`MemoryService` 新增 `restoreArchived`，把归档的消息恢复成活跃，记忆后端都要实现。第一方的四家后端已实现。
 - @aalis/plugin-skills：技能数量不再限制，去掉配置 `maxSkills`。提示词里的清单最多列 `maxListed` 个（默认 100），其余的在末尾写个数，由模型用 `list_skills` 查。附属文件名按 Unicode 规范等价的写法也认得出 `SKILL.md`。

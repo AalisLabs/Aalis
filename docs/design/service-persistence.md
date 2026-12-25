@@ -35,7 +35,7 @@
 | `embedding` | `@aalis/plugin-embedding-*` | HTTP client | n/a | n/a（无状态） | 重建即可用 |
 | `llm` | 各 LLM provider 插件 | HTTP client | n/a | n/a | 同上 |
 | `storage` | `@aalis/plugin-storage-local` | 各根的路径、文件监听 | 磁盘 | 是 | 文件系统抽象，重载安全；文件监听随重载关闭，订阅的一方用 `follow` 重挂 |
-| 无（登记工具） | `@aalis/plugin-tool-search` | 各会话搜出过的工具 | n/a | 部分 | 重建即可用；搜出过的工具从还在上下文里的调用记录重新得出，得不出的要再搜 |
+| 无（登记工具） | `@aalis/plugin-tool-search` | 关掉固定入口时各会话搜到过、调用过的工具 | n/a | 部分 | 重建即可用；从还在上下文里的调用记录重新认出，认不出的要再搜 |
 | 无（登记工具） | `@aalis/plugin-tool-browser` | Puppeteer 会话 | n/a | 否 | 重建会断开当前浏览器会话 |
 | `todo-list` | `@aalis/plugin-todo-list` | 无 | memory 服务 | 是 | 清单按会话存进 memory 服务，memory 是必需依赖 |
 | 无（登记工具与提示词） | `@aalis/plugin-user-profile` | 还没提取的发言的计数 | memory 服务 | 部分 | 档案走 memory 服务持久化；计数丢失，从重载之后的发言重新数 |

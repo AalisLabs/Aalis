@@ -236,6 +236,7 @@ const UNSEEN_TOOL_NAMES = new Map([
     '把交给模型的工具定义转成服务商的请求格式，名字是已登记工具的',
   ],
   ['packages/plugin-mcp-client/src/index.ts', '名字由远端 MCP 服务器给出（mcp_<服务器>_<工具>），连上之后才知道'],
+  ['packages/plugin-tool-search/src/index.ts', '搜索结果里列出搜到的工具，名字是已登记工具的'],
   ['packages/util-openai-compat/src/client.ts', '把交给模型的工具定义转成服务商的请求格式，名字是已登记工具的'],
 ]);
 
