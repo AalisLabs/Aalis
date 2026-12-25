@@ -593,22 +593,14 @@ export function createApprovals(deps: ApprovalDeps) {
       for (const [batch, said] of superseded) if (said.turnId === turnId) superseded.delete(batch);
       settleAll(pending => pending.req.turnId === turnId, 'cancelled', 'turn-ended');
     },
-    /** 这个会话里此刻在等的（推出的与排着的） */
-    waiting(sessionId: string) {
-      const cards = new Set([...queues.values()].flat().filter(pending => pending.req.sessionId === sessionId));
-      return {
-        /** 来了叫到她的别的话，speaker 说了 content：里面还没结的按拒绝结算，那句话写进回给模型的原因 */
-        supersede(speaker: string | undefined, content: string): void {
-          const detail = supersededBy(speaker, content);
-          const refused = (queues.get(sessionId) ?? []).filter(pending => cards.has(pending));
-          // 先记下再结算：结算时轮到的下一张若是同一批的，推出前就拒掉
-          for (const { req } of refused) {
-            const batch = deps.batchOf(req);
-            if (batch !== undefined) superseded.set(batch, { turnId: req.turnId, detail });
-          }
-          settleAll(pending => refused.includes(pending), 'denied', 'next-message', detail);
-        },
-      };
+    /** 这个会话里来了叫到她的别的话，speaker 说了 content：在等的（推出的与排着的）按拒绝结算，那句话写进回给模型的原因 */
+    supersede(sessionId: string, speaker: string | undefined, content: string): void {
+      const detail = supersededBy(speaker, content);
+      for (const { req } of queues.get(sessionId) ?? []) {
+        const batch = deps.batchOf(req);
+        if (batch !== undefined) superseded.set(batch, { turnId: req.turnId, detail });
+      }
+      settleAll(pending => pending.req.sessionId === sessionId, 'denied', 'next-message', detail);
     },
     /** 服务停止：没结的全部按 cancelled 结算，之后的请求直接拒绝 */
     close() {

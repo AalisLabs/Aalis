@@ -13,7 +13,7 @@ import {
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { INBOUND_PHASE, INBOUND_PHASE_ORDER, type InboundPhase } from '../../packages/api-gateway/src/index.js';
+import { INBOUND_PHASE, INBOUND_PHASE_ORDER } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type SessionAttachmentsService, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -1309,29 +1309,6 @@ describe('卡在等时这个会话里来了叫到她的别的话', () => {
       expect(pushed(c).map(a => a.callId)).toEqual(['call-1', 'call-2']);
       await end();
     });
-  });
-
-  it.each([
-    ['叫到她的', '等一下', {}],
-    ['群里过了判定才知道是叫她的', '小助手，等一下', { multiParty: true }],
-  ])('等过一阵才认出不是指令（登记指令的插件在重载），%s：只拒它到的时候在等的，等的期间才出的卡照旧等', async (_name, content, chat) => {
-    const { host, mine, connect, request, flush } = await setup();
-    await connect();
-    const waiting = request(mine, { callId: 'call-1' });
-    await flush();
-    const message: IncomingMessage = { content, sessionId: mine, ...OWNER, triggerType: 'immediate' };
-    const run = (phase: InboundPhase, action = async () => {}) =>
-      host.hooks.use.run(phase, { ...phaseData(message), chat } as never, action);
-    const recognized = deferred();
-    const walking = run(INBOUND_PHASE.COMMAND, () => recognized.promise);
-    const late = request(mine, { callId: 'call-2' });
-    await flush();
-    recognized.resolve();
-    await walking;
-    await run(INBOUND_PHASE.FLOW);
-    await flush();
-    expect(waiting.outcome).toMatchObject({ approved: false, source: 'next-message' });
-    expect(late.outcome).toBeUndefined();
   });
 
   it('当指令执行掉了的：不算别的话，在等的卡照旧等', async () => {

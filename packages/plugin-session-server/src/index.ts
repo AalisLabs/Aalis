@@ -5,7 +5,7 @@ import { checkpoint } from '@aalis/api-checkpoint';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
-import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
+import { gateway, INBOUND_PHASE, type InboundPhaseData } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { sessionAttachments } from '@aalis/api-media';
@@ -394,28 +394,25 @@ async function run(caps: Caps): Promise<void> {
   });
   // 卡在等时这个会话里来了真人发的、叫到她的别的话：在等的卡按拒绝结算，话照常往下走。指令不算，应答词也不算：认得出回哪一张的已在
   // 指令相位截下。每条只算一次，一认出是叫她的就算：私聊与 owner 自己的会话里的、群里 @ 她的、引用她的话的，过了指令相位就认得出，不等前面排着的，
-  // 叫得太勤、禁言期里判下来不让她回的也作数；群里别的（叫她名字的、戳她的），过了触发判定与流控才知道，频率挑中的不算叫她。判定要
-  // 一会儿，期间新出的卡不是这句话说的：只拒它到的时候在等的，与它们同一批、之后才要批的（见 approvals.ts）
-  const waiting = new WeakMap<IncomingMessage, ReturnType<typeof approval.waiting>>();
-  const supersede = (message: IncomingMessage, cards: ReturnType<typeof approval.waiting>) => {
+  // 叫得太勤、禁言期里判下来不让她回的也作数；群里别的（叫她名字的、戳她的），过了触发判定与流控才知道，频率挑中的不算叫她。与拒掉的
+  // 同一批、之后才要批的一并拒（见 approvals.ts）
+  const supersede = (message: IncomingMessage) => {
     if (message.source !== undefined || !message.userId || answerWordOf(withoutAtSelf(message.content))) return;
     const speaker = speakerOf(message, {
       sessionManager: sm,
       authority: caps.authority.present ? caps.authority.use : undefined,
     });
-    cards.supersede(getSenderLabel(speaker?.nickname, speaker?.userId), message.content);
+    approval.supersede(message.sessionId, getSenderLabel(speaker?.nickname, speaker?.userId), message.content);
   };
-  hooks.use.middleware(INBOUND_PHASE.COMMAND, async ({ message, chat }, next) => {
-    const cards = approval.waiting(message.sessionId);
-    waiting.set(message, cards);
-    // 是不是指令，走到底之后网关才认得出：登记它的一方在重载时要等一阵，在等的卡按这句话到的时候算。等的期间本插件停下了的，卡已随它结了
+  /** 过了指令相位就认得出是叫她的 */
+  const plainlyToHer = ({ message, chat }: InboundPhaseData) => !chat?.multiParty || saidToSelf(message);
+  hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
+    // 是不是指令，走到底之后网关才认得出。等的期间本插件停下了的，卡已随它结了
     await next();
-    if (signal.aborted || message.takenAsCommand) return;
-    if (!chat?.multiParty || saidToSelf(message)) supersede(message, cards);
+    if (!signal.aborted && !data.message.takenAsCommand && plainlyToHer(data)) supersede(data.message);
   });
-  hooks.use.middleware(INBOUND_PHASE.FLOW, async ({ message }, next) => {
-    const cards = waiting.get(message);
-    if (cards && wasAddressed(message)) supersede(message, cards);
+  hooks.use.middleware(INBOUND_PHASE.FLOW, async (data, next) => {
+    if (!plainlyToHer(data) && wasAddressed(data.message)) supersede(data.message);
     await next();
   });
   hooks.use.middleware('agent:llm:after', async (_data, next) => {

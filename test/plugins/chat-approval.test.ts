@@ -1288,31 +1288,6 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(second.outcome).toBeUndefined();
   });
 
-  it('叫她名字的话判定要一会儿：判出来时把它到之前就在等的卡按拒绝结算，判定期间新出的卡它不拒', async () => {
-    const s = await setup();
-    let judged = () => {};
-    const judging = definePlugin({
-      name: '@test/judging',
-      uses: { hooks },
-      apply: ({ hooks }) => {
-        hooks.use.middleware(INBOUND_PHASE.TRIGGER, async ({ message }, next) => {
-          await new Promise<void>(resolve => (judged = resolve));
-          message.triggerType = 'immediate';
-          await next();
-        });
-      },
-    });
-    await s.app.plugins.register(judging);
-    const first = s.ask();
-    await s.posted();
-    await s.say('小助手看看这张图', inGroup(L1));
-    const second = s.ask(GROUP, { command: 'rm -rf cache' });
-    judged();
-    await vi.waitFor(() => expect(first.outcome).toMatchObject({ approved: false, source: 'next-message' }));
-    await settle();
-    expect(second.outcome).toBeUndefined();
-  });
-
   it('私聊里前面排着一条还没处理完的指令：之后说的「不要了」一到就把卡按拒绝结算，不等指令', async () => {
     const s = await setup();
     let ran = () => {};
