@@ -11,8 +11,8 @@
 ## 2026-12-26（0.24.0-rc.1；142 个包：108 minor / 6 patch / 28 新包；版本号都带 `-rc.1`）
 
 - 改名（破坏性）：用着 Node 的工具包名字里带 `node`。@aalis/util-chromium 改为 @aalis/util-node-chromium，@aalis/util-content-dirs 改为 @aalis/util-node-content-dirs，内容不变。旧名不再出新版本。
-- @aalis/api-reach、@aalis/api-sandbox（破坏性）：契约不再带 Node 的类型。平台的类型改用自己导出的 `HostPlatform`，取值不变；`ReachCredential` 加 `platform`（命令跑在哪种系统上），自己实现触及服务的要给出；`shellCommand` 多收第三个参数 `platform`，`overlayEnv` 的第一个参数是 `platform`，都取凭据的。
-- @aalis/api-storage、@aalis/api-checkpoint、@aalis/api-network（破坏性）：契约不再带 Node 的类型。`readFile`、`readFileRange`、`readLocalFileWithin`、`readCapped` 与检查点的 `original()` 交回 `Uint8Array`，原先是 `Buffer`；存储的读流是标准的 `ReadableStream<Uint8Array>`，原先是 Node 的 `Readable`；写入收 `Uint8Array`；`readFile` 的 `encoding` 只收 `utf-8`。
+- @aalis/api-reach、@aalis/api-sandbox（破坏性）：平台的类型不再用 Node 的，改用自己导出的 `HostPlatform`，取值不变；`ReachCredential` 加 `platform`（命令跑在哪种系统上），自己实现触及服务的要给出；`shellCommand` 多收第三个参数 `platform`，`overlayEnv` 的第一个参数是 `platform`，都取凭据的。
+- @aalis/api-storage、@aalis/api-checkpoint、@aalis/api-network（破坏性）：`readFile`、`readFileRange`、`readLocalFileWithin`、`readCapped` 与检查点的 `original()` 交回 `Uint8Array`，原先是 `Buffer`；存储的读流是标准的 `ReadableStream<Uint8Array>`，原先是 Node 的 `Readable`；写入收 `Uint8Array`；`readFile` 的 `encoding` 只收 `utf-8`。
 - 新包 @aalis/util-yaml：解析可能是别人写的 YAML（`parseYaml`、`MAX_YAML_CHARS`）与拆 Markdown 的文件头（`splitFrontmatter`），只处理文字，不碰文件。
 - @aalis/plugin-tools、@aalis/plugin-agent：工具的结果太长、只给了她一部分的，全文留在记忆里，结果开头写明怎么取：她用 `background_output` 取任意一段（`after` 填负数从末尾往回数），或用 `find` 按字找。后台任务的输出与结果同样留着，重启之后照样取得到，进程被强制结束的至多少最后一秒的输出。一次调用留最近约 800 万字。重启时还在跑的算最近结束的；原先按最后一次输出的时刻算，起得早、很久没有输出的当成最旧的从列表里挤掉。清空消息历史与删会话时一并清掉。原先前台调用截掉的部分取不回来；后台任务的输出只留末尾 64 KiB，重启就没了。记忆服务在时，会话里有别的工具就给她 `background_output`，不要的在会话的工具页单独关掉。同一轮里较早的工具结果压成一行摘要时，写着怎么取的那一句整段留着，后面照旧留 100 字。
 - @aalis/plugin-tool-system、@aalis/plugin-custom-tools、@aalis/api-sandbox：命令的输出太长时给开头与末尾，中间写明略去多少字。原先只给开头，写在末尾的报错与汇总她看不到。`maxOutputSize` 改为按字数算，原先按字节算。
