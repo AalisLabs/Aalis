@@ -222,8 +222,7 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
   async function fill(source: Source, sessionId: string, room: RoomAddress, from: Point): Promise<void> {
     /** 平台的发送时间只到秒：与清空同一秒的算清掉了 */
     const cleared = () => rooms.getSession(sessionId)?.historyClearedAt ?? 0;
-    const since = cleared();
-    const found = await missed(source, sessionId, room, from, since);
+    const found = await missed(source, sessionId, room, from, cleared());
     const more = found.length > LIMIT;
     const receipts: AttachmentReceipt[] = [];
     const entries: Array<Missed & { message: IncomingMessage }> = [];
@@ -257,7 +256,7 @@ export function createBackfills({ logger, memory, archive, rooms, attachments, s
       await archive.use.backfillIncoming!(
         sessionId,
         fresh.map(({ message, stamp }) => ({ message, at: Math.min(stamp, Date.now()) })),
-        more && floor === since
+        more
           ? {
               noticeType: 'backfill',
               subType: 'truncated',

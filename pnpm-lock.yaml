@@ -1105,6 +1105,9 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
+      '@aalis/util-bounded-map':
+        specifier: workspace:>=0.6.1 <1.0.0
+        version: link:../util-bounded-map
       '@aalis/util-file-signature':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-file-signature

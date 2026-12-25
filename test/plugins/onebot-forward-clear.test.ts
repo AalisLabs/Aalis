@@ -230,9 +230,29 @@ describe('收到过的合并转发按会话记', () => {
     expect(chat).toHaveBeenCalledTimes(1);
   });
 
+  it('同一份转发又发到别的会话：各展开、各记一条，摘要用先写的那一次、不再叫模型；清空之后收到的重写', async () => {
+    const { mem } = await inMemory();
+    const chat = vi.fn(async () => ({ content: '摘要' }));
+    const fetch = vi.fn(async () => ({ messages: [node('在')] }));
+    const expander = expanderOn(mem, { forwardCfg: { ...CFG, summarize: true }, chat, fetch });
+    const receive = async (sessionId: string) => {
+      const [{ facts, expansion }] = await expander.expandForwards(null, forward('f'), sessionId, noForwardMedia);
+      return [facts?.text, expansion?.reused];
+    };
+    const both = await Promise.all([P, G].map(receive));
+    expect(both).toContainEqual(['摘要', undefined]);
+    expect(both).toContainEqual(['摘要', true]);
+    expect((await expander.read('f', G)).summary).toBe('摘要');
+    expect([chat.mock.calls.length, fetch.mock.calls.length]).toEqual([1, 2]);
+    await expander.clearAll();
+    expect(await receive(G)).toEqual(['摘要', undefined]);
+    expect(chat).toHaveBeenCalledTimes(2);
+  });
+
   it('记不下时只记日志，展开照常交出', async () => {
     const { mem } = await inMemory();
     vi.spyOn(mem, 'saveMetadata').mockRejectedValue(new Error('满了'));
+    vi.spyOn(mem, 'getMetadata').mockRejectedValue(new Error('读不出'));
     const [chat] = await expanderOn(mem).expandForwards(null, forward('f'), P, noForwardMedia);
     expect(chat.facts?.text).toBe('1. 甲(账号未知): 在');
   });

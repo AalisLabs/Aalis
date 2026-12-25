@@ -8,6 +8,7 @@ import type { ProcessService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { escapeMarkup, type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
+import { createBoundedMap } from '@aalis/util-bounded-map';
 import { cacheOneAttachment, type StoreAttachment, warnNotStored } from './attachment-cache.js';
 import type { ExpandedForward, ForwardMediaTask, ResolvedForwardMedia } from './forward.js';
 import { collectInlineIds, expandForward, forwardedChat } from './forward.js';
@@ -201,8 +202,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
   let clears = 0;
   /** 上次回收过期条目的时刻。0 = 本次启动还没扫过 */
   let lastSweepAt = 0;
-  /** 正在写摘要的各条：同一会话里同一份又来了（发完马上被引用）的等它写完，用它的 */
-  const summarizing = new Map<string, Promise<unknown>>();
+  /** 写过与正在写的摘要，按转发的 id：别的会话收到同一份、发完马上被引用的用它的，不再叫模型。没写成的下次再写 */
+  const summaries = createBoundedMap<string, Promise<string | null>>({ max: 500 });
 
   async function recordOf(id: string, sessionId: string): Promise<ForwardRecord | undefined> {
     return (await memory.use.getMetadata(FORWARD_METADATA_NS, recordKey(id, sessionId))) as ForwardRecord | undefined;
@@ -241,7 +242,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 用 LLM 给一段 forward 原文生成摘要；失败/没有能对话的模型则返回 null。模型取 llm 服务给本插件挑的能对话的那一个
    * （见 chatModelPicker）。输出上限不另设、用模型自己的：会思考的模型把思考也算在上限里，思考多长由模型定，写死的小上限会被
    * 思考用光、正文为空；摘要的长度由提示里的目标字数管。模型没写完就停下（见 CUT_SHORT）时末尾标出截断，标记与摘要的输出语言按
-   * 同一读者（host）。这个会话先前收到它时写过的（written）直接用，不再叫模型
+   * 同一读者（host）。先前收到它时写过的（written）直接用，不再叫模型
    */
   async function summarizeForward(
     config: ForwardConfig,
@@ -397,9 +398,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         const ref = (await download(task)) ?? undefined;
         const src = ref ?? task.src;
         if (!src || task.kind === 'file') return { ref };
-        const key = `${task.kind}|${src}`;
-        const work = recognized.get(key) ?? recognize({ kind: task.kind, src });
-        recognized.set(key, work);
+        const work = recognized.get(src) ?? recognize({ kind: task.kind, src });
+        recognized.set(src, work);
         return { desc: await work, ref };
       });
       if (cap > 0 && count > cap) {
@@ -486,21 +486,15 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           const expanded = await expand(config, state, id, nodes ?? null, resolveMedia, signal);
           await inner(expanded.nested);
           if (expanded.count === 0) return timed({ id, content: forwardedChat(expanded, null).content });
-          const key = recordKey(id, sessionId);
-          const turn = Promise.resolve(summarizing.get(key)).then(async () => {
-            const written = (await recordOf(id, sessionId).catch(() => undefined))?.expansion?.summary;
-            const summary = await summarizeForward(config, sessionId, expanded, written);
-            signal.throwIfAborted();
-            await remember({ id, sessionId, expansion: { ...expanded, summary } }, started);
-            return timed(forwardedChat(expanded, summary), summary !== null && summary === written);
-          });
-          const settled = turn
-            .catch(() => {})
-            .then(() => {
-              if (summarizing.get(key) === settled) summarizing.delete(key);
-            });
-          summarizing.set(key, settled);
-          return await turn;
+          const known = (await recordOf(id, sessionId).catch(() => undefined))?.expansion?.summary;
+          const shared = summaries.get(id);
+          const written = known ?? (shared && (await shared));
+          const writing = summarizeForward(config, sessionId, expanded, written);
+          summaries.set(id, writing);
+          const summary = await writing;
+          signal.throwIfAborted();
+          await remember({ id, sessionId, expansion: { ...expanded, summary } }, started);
+          return timed(forwardedChat(expanded, summary), summary !== null && summary === written);
         } catch (err) {
           // 被停用打断的这一段留占位，同一条消息里别的段照常交出
           if (signal.aborted) return pendingForward(id);
@@ -536,6 +530,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     },
     async clearAll() {
       clears++;
+      summaries.clear();
       const [keys] = await clearMetadataNamespaces(memory.use, [FORWARD_METADATA_NS], logger);
       return keys.length;
     },
