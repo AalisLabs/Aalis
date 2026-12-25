@@ -523,7 +523,7 @@ export interface SessionManagerService {
   /**
    * 按地址找 IM 房间：会话表里记下的地址（{@link roomAddressOf}）各项都相同的根会话。同一地址有几条记录时取建档最早的
    * （createdAt 最小，相同时 id 按字典序最小的）；没有时为 undefined。按会话表此刻的记录找：删除会话从开始删除那一步起不算，
-   * 换后端读表之后按新表，openRoom 建的房间从发 session:created 起才算
+   * openRoom 建的房间从发 session:created 起才算
    */
   findRoom(address: RoomAddress): SessionInfo | undefined;
   /**
@@ -532,16 +532,14 @@ export interface SessionManagerService {
    * 返回时已记进会话表，同一地址之后的找或建（同一拍里的也一样）交回的就是它；建档在返回之后落定（见 {@link roomSettled}）。
    * 发 session:created 之前它不对外：getSession、listSessions、findRoom 都没有它，也不收 session:updated；没能落定而撤回的
    * 房间从没对外出现过，撤回时不发事件。
-   * 会话表没读出来时（读表失败，读出来之前会话的改动不落盘）不建，抛错：建了的记录落不了盘，读出来之后按地址找到的是后端里原来的
-   * 房间，记在新 id 下的东西找不回。这个平台的适配器不在时（停用、重载期间）同样不建、抛错：不知道它的类型声明，多方标记建档时
+   * 这个平台的适配器不在时（停用、重载期间）不建、抛错：不知道它的类型声明，多方标记建档时
    * 记下、之后不改，猜错的一直按猜的算。平台适配器收到消息与通知、别的插件要往一个聊天窗口发消息时用它取会话，抛错的按没取到
    */
   openRoom(address: RoomAddress): SessionInfo;
   /**
    * openRoom 建的房间落定时兑现：记录写进了会话表所在的后端，session:created、窗口的场所记录与所属实例随后落定，交回 true。
-   * 记录没能写进后端的（写盘失败；换后端时兑现之前读进来的新表里没有它）撤回这个房间，交回 false，之后同一地址的找或建
-   * 另建；落定之前开始删除的同样交回 false。交回 true 说的是记录写进了兑现时会话表所在的后端：落定期间开始换后端、新表在兑现之后
-   * 才读完的，与之后的任何一次换后端一样，新表里没有它（换后端不跨后端合并）。不是 openRoom 正在建的会话立即兑现为 true。往
+   * 记录没能写进后端的撤回这个房间，交回 false，之后同一地址的找或建
+   * 另建；落定之前开始删除的同样交回 false。不是 openRoom 正在建的会话立即兑现为 true。往
    * openRoom 交回的会话里写东西（存附件、入档、交出入站、往里发消息）之前，在交回之后接着等它：记录没落盘的会话 id 重启之后找
    * 不回，写下的东西成了孤儿。
    * 兑现之后、写进去之前（如存附件期间）这个会话开始删除的：交出的入站在 {@link recordInbound} 里放掉；自己存下的东西与不经
@@ -564,8 +562,7 @@ export interface SessionManagerService {
   /**
    * 这个 id 是不是删过、之后不会再回来的会话。记录上带着 {@link SessionInfo.idGenerated} 的会话（id 由会话管理给：IM 房间、新建的
    * 根会话、子会话）从开始删除那一步起就是（找或建与新建会话都不再交出这个 id，按 id 建档的 ensureSession 抛错），之后一直是：
-   * 跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样是；换后端时跟会话表一样，换成新后端里记下的；会话表读不出来时
-   * 认不出之前删的，读出来之后照样认得。记录上没有这个标记的会话不是（按调用方给的 id 建档的 ensureSession 没有它，删掉之后照常
+   * 跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样是；换后端时跟会话表一样，换成新后端里记下的。记录上没有这个标记的会话不是（按调用方给的 id 建档的 ensureSession 没有它，删掉之后照常
    * 按同一个 id 补建）。收录据它放掉入站（见 {@link recordInbound}）
    */
   isRetired(sessionId: string): boolean;

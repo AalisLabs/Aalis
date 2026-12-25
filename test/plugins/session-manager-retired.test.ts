@@ -311,24 +311,6 @@ describe('deletedSince：记下之后这个会话删过没有', () => {
 });
 
 describe('generationOf：删过几次，跟会话表一起存', () => {
-  it('会话表读不出来时没有值，读出来之后照记下的', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-    try {
-      const mem = fakeMemory();
-      await mem.commitMetadata([{ op: 'put', namespace: 'sessions-deletions', key: 'zz-local', data: { times: 1 } }]);
-      const unreadable = vi.spyOn(mem, 'listMetadata').mockRejectedValue(new Error('<连不上>'));
-      const booting = setup(mem);
-      await vi.advanceTimersByTimeAsync(15_000);
-      const { sm } = await booting;
-      expect([sm().generationOf('zz-local'), sm().generationOf('zz-never')]).toEqual([undefined, undefined]);
-      unreadable.mockRestore();
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect([sm().generationOf('zz-local'), sm().generationOf('zz-never')]).toEqual([1, 0]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('按固定 id 建档的会话删掉之后是 1，补建不变，会话管理重新激活之后照样是 1；再删一次是 2，宿主重启之后照样', async () => {
     const mem = fakeMemory();
     const { app, sm } = await setup(mem);

@@ -29,7 +29,7 @@
 | `doctor` | `@aalis/plugin-doctor` | 检查项、最近一次报告 | n/a | 否 | 重载后检查项由 `registrar` 重挂；报告丢失，需重新 `runChecks` |
 | `scheduler` | `@aalis/plugin-scheduler` | 任务调度状态 | `data:/scheduler-jobs.json` | 是（持久部分） | 重载后从 JSON 读回；运行中的 timer 会重建 |
 | `authority` | `@aalis/plugin-authority` | 用户等级、所属权限组与备注 | `data:/users.json`；owner 名单、封禁的能力、门槛覆盖与权限组的定义在配置文件 | 是 | 重载后从 `data:/users.json` 读回；配置文件里的几项不留副本，每次判定现读 |
-| `session-manager` | `@aalis/plugin-session-manager` | 活跃 session Map | 视下游 memory 插件 | 部分 | 历史走 memory 服务，活跃句柄丢失需重建；会话表跟随 memory 选中的那一家，换后端时先把未落盘的变更写回旧后端，再从新后端读表整体替换（不跨后端合并） |
+| `session-manager` | `@aalis/plugin-session-manager` | 活跃 session Map | 视下游 memory 插件 | 部分 | 历史走 memory 服务，活跃句柄丢失需重建；会话表随 memory 选中的那一家走，换后端时会话管理重载一次、从新的一家读（不跨后端合并） |
 | `memory` | `@aalis/plugin-memory-sqlite` / `-mongodb` / `-files` / `-inmemory` | sqlite、mongodb 是连接，files 是各会话的位置表，inmemory 是全部数据 | SQLite / MongoDB / 明文文件（内存版除外） | 是（持久驱动）/ 否（inmemory） | inmemory 驱动重载即清空 |
 | `vectorstore` | `@aalis/plugin-vectorstore-lancedb` / `-flat` | lancedb 是库与表的句柄，flat 是全部向量 | `data:/lancedb` / `data:/vectorstore/vectors.json` | 是 | 重建后数据可用 |
 | `embedding` | `@aalis/plugin-embedding-*` | HTTP client | n/a | n/a（无状态） | 重建即可用 |

@@ -1117,33 +1117,6 @@ describe('缺口没补完时不往后记', () => {
     expect(await heard(await roomId())).toEqual(['早', '漏掉的', '说了一句']);
   });
 
-  it('起来时会话表读不出、连上之后才读出来：这时说的不当成补完了，再连上时补', async () => {
-    const first = await boot();
-    await say('早');
-    await first.stop();
-    post('漏掉的');
-    clock(true);
-    let broken = true;
-    const booting = boot({
-      memory: inner => ({
-        listMetadata: async (ns: string) => {
-          if (broken && ns === 'sessions') throw new Error('连不上');
-          return inner.listMetadata(ns);
-        },
-      }),
-    });
-    // 读表重试用尽，先以空表起来；之后每 10 秒再读一次
-    for (let i = 0; i < 4; i++) await flush();
-    const second = await booting;
-    expect(second.host.sessionManager.use.listSessions()).toEqual([]);
-    broken = false;
-    for (let i = 0; i < 3; i++) await flush();
-    await say('说了一句');
-    await flush();
-    await relogin();
-    expect(await heard(await roomId())).toEqual(['早', '漏掉的', '说了一句']);
-  });
-
   it.each([
     ['前面有漏收的', ['漏掉的']],
     ['没有漏收的', []],

@@ -51,6 +51,7 @@ import {
   type BoundOf,
   config,
   definePlugin,
+  type Logger,
   lifecycle,
   logger,
   optional,
@@ -152,10 +153,10 @@ const DEFAULT_PLACE: SessionPlace = Object.freeze({
   kind: 'workspace',
   key: `${WORKSPACE_PREFIX}${DEFAULT_WORKSPACE}`,
 });
-/** 读会话表失败后的重试间隔（毫秒）；用尽之后按最后一档的间隔接着读，直到读出来 */
+/** 读会话表失败后的重试间隔（毫秒），用尽了还读不出的见 {@link reloadWhenReadable} */
 const LOAD_RETRY_DELAYS = [1000, 3000, 10_000];
-/** 重试用尽之后接着读的间隔（毫秒）：重试间隔的最后一档 */
-const REREAD_DELAY = LOAD_RETRY_DELAYS[LOAD_RETRY_DELAYS.length - 1];
+/** 重试用尽之后隔多久再读一次（毫秒） */
+const REREAD_DELAY = 10_000;
 /** 最近一轮出错原因最多留多少字 */
 const ERROR_MAX = 200;
 
@@ -177,7 +178,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 // ===== SessionManager 实现 =====
 
 /**
- * SessionManager 用到的能力：落盘的 memory、会话事件、memory:clear 钩子、标题生成的 LLM 与输出语言、中止读表重试的 lifecycle，
+ * SessionManager 用到的能力：读历史的 memory、会话事件、memory:clear 钩子、标题生成的 LLM 与输出语言、中止标题生成的 lifecycle，
  * 房间建档时取类型声明、解析接管房间的适配器实例的 platform，取别的会话时看在不在的会话设置（sessionFields），与删除时叫停会话名下
  * 的事的贡献点（contributions）
  */
@@ -218,17 +219,6 @@ interface Loaded {
   deletions: Map<string, number>;
 }
 
-/** 一次删除沿开始时的会话表下行。换表快照没有包含的后续删除单独写回这一家。 */
-interface Removal {
-  sessions: Map<string, SessionInfo>;
-  generations: Map<string, number>;
-  removing: Map<string, { parentId?: string; done: Promise<void> }>;
-  memory: MemoryService;
-  pending: MetadataOp[];
-  parents: Set<SessionInfo>;
-  failures: unknown[];
-}
-
 /** 在做的一件事：管到哪个会话（没有时管全部），做完时兑现（成败都算） */
 interface Ongoing {
   sessionId?: string;
@@ -243,9 +233,9 @@ function track<T>(ongoing: Set<Ongoing>, sessionId: string | undefined, work: Pr
 }
 
 class SessionManager implements SessionManagerService {
-  private sessions = new Map<string, SessionInfo>();
+  private readonly sessions: Map<string, SessionInfo>;
   /** 场所记录：键 → 记录。与会话表一同加载与落盘 */
-  private places = new Map<string, PlaceRecord>();
+  private readonly places: Map<string, PlaceRecord>;
   private caps: ManagerCaps;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
@@ -259,20 +249,9 @@ class SessionManager implements SessionManagerService {
   /**
    * 本进程显式删除、尚未落盘的记录（墓碑），按表分开。persist 写全量快照，但只删这些键，不按「后端有、内存无」清扫：
    * 后端里还可能有本进程没读到的记录，按差集清扫会把它们当孤儿删掉。每条墓碑带令牌，提交成功后只清掉
-   * 提交时那一版，提交期间再删的保留到下一次。换后端时墓碑随旧表一起作废。
+   * 提交时那一版，提交期间再删的保留到下一次。
    */
   private deleted: Record<Table, Map<string, symbol>> = { [SESSIONS]: new Map(), [PLACES]: new Map() };
-  /**
-   * 会话表所在的 memory 实例：跟随 memory 胜者。换人时先把旧表的未落盘变更写回旧实例，再从新实例读表整体替换
-   * （换后端即换库，不跨后端合并）。新表加载完成前仍指向旧实例，落盘不会把旧表写进新后端；加载窗口里的改动
-   * 在换表时写回旧实例，旧的那一条登记已撤回的（卸载、停用、重载）写回失败、这些改动丢掉。读表重试用尽、还没读出来时为 undefined：
-   * 空表不能当作权威，否则落盘会用新建的空白记录覆盖后端原记录。
-   */
-  private store: { memory: MemoryService; writeBack?: Promise<void> } | undefined;
-  /** 最近一次挂接的加载（读出来，或重试用尽、换成空表）；apply 等它完成再对外提供服务 */
-  loading: Promise<void> = Promise.resolve();
-  /** 重试用尽之后接着读的那一轮（见 {@link reread}），读出来或被中止时落定；挂接的清理等它 */
-  private rereading: Promise<void> = Promise.resolve();
   /** 已告警过的问题（坏数据、声明里没有的类型名）：同一处只告警一次 */
   private readonly warned = new Set<string>();
   /**
@@ -293,33 +272,32 @@ class SessionManager implements SessionManagerService {
    * 正在取消登记的工作区（场所键），从 removeWorkspace 开始到它落定：这期间在它里面建根会话、再取消一次、再登记它的目录都被拒；
    * 记录要等删完会话树才删，读取照样看得到它
    */
-  private unregistering = new Set<string>();
+  private readonly unregistering = new Set<string>();
   /** 会话从摘掉到清完数据期间，记录直属父会话和清理完成信号。删父会话、同 ID 补建与入站等 done，永久删除的入站直接放掉。 */
-  private removing: Removal['removing'] = new Map();
-  /** 关停等整批删除落定，包含后续根会话、工作区记录和换表后的写回。 */
+  private readonly removing = new Map<string, { parentId?: string; done: Promise<void> }>();
+  /** 在做的各批删除（一批连同后续根会话与工作区记录）：关停等它们落定 */
   private readonly removals = new Set<Promise<number>>();
   /**
    * 删过、不会再回来的会话 id（isRetired），从开始删除那一步起记下、一直留着：找或建与新建会话不再交出这些 id，按 id 建档
    * （ensureSession）抛错，带着它们的入站都是删除之前的一代，删除期间与删完之后都在 recordInbound 里放掉，不往删掉的 id 下记东西。
-   * 与会话表一同读表、换表与落盘，重新激活、重启之后照样认得。记的是 id 由会话管理给的会话（只看记录上的 idGenerated，没有它的
+   * 与会话表一同读表与落盘，重新激活、重启之后照样认得。记的是 id 由会话管理给的会话（只看记录上的 idGenerated，没有它的
    * 不记）；按固定 id 建档的会话不记，删掉之后照常按同一个 id 补建，它的入站是新的一代。每删一个占一项，随删除次数一直增加
    * （子会话交回结果后闲置到期就删），落盘只写新增的（见 {@link unsavedRetired}）
    */
-  private retired = new Set<string>();
+  private readonly retired: Set<string>;
   /**
-   * 删过的 id 里还没写进会话表所在后端的：落盘只写这些，写成了的去掉，写失败的留着随下一批写；读表时清空（换成那一家记下的，加载
-   * 窗口里新删的随换表时的写回写回旧的那一家）。{@link retired} 只增不删，后端里写成了的不必再写
+   * 删过的 id 里还没写进会话表所在后端的：落盘只写这些，写成了的去掉，写失败的留着随下一批写。{@link retired}
+   * 只增不删，后端里写成了的不必再写
    */
   private readonly unsavedRetired = new Set<string>();
   /**
    * 各会话开始删除的次数（generationOf），在 remove 里加一，没删过的不在里面。只记删过的 id，一直留着（之后同一 id 再建档也不换回去，
-   * 半路上删除之前的一代与记着往后要做的事的一方才认得出来），每个删过的 id 占一项。与会话表一同读表、换表与落盘，重新激活、重启
+   * 半路上删除之前的一代与记着往后要做的事的一方才认得出来），每个删过的 id 占一项。与会话表一同读表与落盘，重新激活、重启
    * 之后照样；落盘只写变了的（见 {@link unsavedDeletions}）。新会话的 id 避开这里的（见 {@link newId}）
    */
-  private generations = new Map<string, number>();
+  private readonly generations: Map<string, number>;
   /**
-   * 删过的次数里还没写进会话表所在后端的 id：落盘写这些 id 此刻的次数，写成了、写的期间没再删的去掉，写失败的留着随下一批写；读表时
-   * 清空（换成那一家记下的，加载窗口里新删的随换表时的写回写回旧的那一家）
+   * 删过的次数里还没写进会话表所在后端的 id：落盘写这些 id 此刻的次数，写成了、写的期间没再删的去掉，写失败的留着随下一批写
    */
   private readonly unsavedDeletions = new Set<string>();
   /**
@@ -338,201 +316,27 @@ class SessionManager implements SessionManagerService {
   private resolving = new WeakSet<SessionInfo>();
   /**
    * 房间地址的键（api-session-manager 的 roomKey）→ 这个地址的房间（同一地址几条记录时取建档最早的那条）：findRoom 用到时按会话表建。
-   * 会话表里多了或少了房间（建档、撤回、开始删除）与整个换掉（读表）时作废，下次用到时重建
+   * 会话表里多了或少了房间（建档、撤回、开始删除）时作废，下次用到时重建
    */
   private roomIndex: Map<string, SessionInfo> | undefined;
   private readonly lookup = (id: string) => this.sessions.get(id);
 
-  /** scopes 读一方所在会话此刻的读范围与自动带进来的会话（生效值，坏值原样） */
+  /**
+   * scopes 读一方所在会话此刻的读范围与自动带进来的会话（生效值，坏值原样）；store 是读出这份 tables 的那一家记忆后端，落盘都写进它。
+   * 默认工作区的记录不在时补上（随下一次落盘写进后端）
+   */
   constructor(
     caps: ManagerCaps,
     private readonly scopes: SessionFieldReader<typeof configSchema>,
+    private readonly store: MemoryService,
+    { sessions, places, retired, deletions }: Loaded,
   ) {
     this.caps = caps;
-  }
-
-  /**
-   * memory 胜者的 follow 挂接：从这个实例读会话表与场所记录，整体替换内存里的这份。
-   * 返回的清理在换人或关闭时执行：中止读表重试与接着读的等待，等本次加载与接着读落定，再把未落盘的变更写回这个实例。
-   */
-  attach(instance: MemoryService): () => Promise<void> {
-    const detached = new AbortController();
-    // 挂上的句柄只活到这次挂载的清理落定；之后的落盘（换人后的加载窗口、停机时的收尾）经钉在这一条登记上的句柄打到这一家，
-    // 它撤回之后（含同一个 id 换了新实例）落盘抛错，不写进别的实例。list() 排在最前的就是此刻挂上的这一条
-    const target = this.caps.memory.list()[0].use;
-    this.loading = this.load(instance, target, AbortSignal.any([detached.signal, this.caps.lifecycle.use.signal]));
-    return async () => {
-      detached.abort();
-      await this.loading;
-      await this.rereading;
-      this.cancelPersistTimer();
-      // 这一家可能已经撤回：清理期间经挂上的句柄落盘
-      await this.persist(instance).catch(err => this.caps.logger.use.warn('换后端前落盘会话失败:', err));
-    };
-  }
-
-  /**
-   * 从 memory 元数据加载会话表、场所记录与删过的会话 id，加载完成后以它们为准、以 target 为落盘目标。读表失败按
-   * {@link LOAD_RETRY_DELAYS} 重试，其间仍用原来的表与落盘目标；被中止（换人、停机）时这几样都为空且不落盘，也不建 IM 房间（见
-   * openRoom）。重试用尽时同样换成空表，再按最后一档的间隔接着读（见 {@link reread}），记一条 error。
-   */
-  private async load(instance: MemoryService, target: MemoryService, signal: AbortSignal): Promise<void> {
-    let loaded: Loaded | undefined;
-    let exhausted = false;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        loaded = await this.read(instance);
-        break;
-      } catch (err) {
-        const delay = LOAD_RETRY_DELAYS[attempt];
-        if (delay !== undefined && !signal.aborted) {
-          this.caps.logger.use.warn(`加载会话数据失败，${delay}ms 后重试:`, err);
-          await wait(delay, signal);
-          if (!signal.aborted) continue;
-        }
-        if (signal.aborted) this.caps.logger.use.info('已中止加载会话数据（停用、停机或换后端）');
-        else {
-          exhausted = true;
-          this.caps.logger.use.error(
-            `加载会话数据失败，之后每 ${REREAD_DELAY}ms 再读一次。读出来之前会话改动不落盘` +
-              '（以免覆盖原有记录），也不建 IM 房间（建了的会话 id 重启之后找不回），聊天平台新来的消息与通知放掉；' +
-              '读出来时换上读出来的表，这期间的会话改动不留:',
-            err,
-          );
-        }
-        break;
-      }
-    }
-    await this.swap(loaded, target);
-    // 换成空表之后才开始：接着读读出来的表不会被这次的空表盖掉
-    if (exhausted) this.rereading = this.reread(instance, target, signal);
-  }
-
-  /**
-   * 重试用尽之后接着读：按最后一档的间隔读，读出来就照 {@link swap} 换上这张表、以 target 为落盘目标；每次失败记 debug（转入时的
-   * error 已写明之后怎样）。被中止（换人、停用、停机）时不再读，在途的那一次读完照常换（同 load）。读不出来的这段时间与读表失败时
-   * 一样：空表、不落盘、不建 IM 房间；这期间在空表上的改动没有落盘，换表时不留，与重启之后读回后端里的表相同
-   */
-  private async reread(instance: MemoryService, target: MemoryService, signal: AbortSignal): Promise<void> {
-    // 先看中止再等：已中止的信号不再发 abort，等待要等满间隔
-    while (!signal.aborted) {
-      await wait(REREAD_DELAY, signal);
-      if (signal.aborted) return;
-      let loaded: Loaded;
-      try {
-        loaded = await this.read(instance);
-      } catch (err) {
-        this.caps.logger.use.debug(`再读会话数据失败，${REREAD_DELAY}ms 后再读:`, err);
-        continue;
-      }
-      await this.swap(loaded, target);
-      return;
-    }
-  }
-
-  /** 从这个实例读会话表、场所记录与删过的会话 id；读失败时抛错。会话表的父子关系在这里理顺（见 {@link untangle}） */
-  private async read(instance: MemoryService): Promise<Loaded> {
-    const sessions = await this.readTable(instance, SESSIONS, '会话记录', storedSession);
-    const untangled = untangle(sessions);
-    if (untangled.length > 0)
-      this.caps.logger.use.warn(
-        '会话记录的父子关系成环或对不上，理顺后照常载入（成环的父会话链上各条去掉父会话，按父会话重建子会话列表）：' +
-          untangled.join('、'),
-      );
-    return {
-      sessions,
-      places: await this.readTable(instance, PLACES, '场所记录', storedPlace),
-      retired: new Set((await instance.listMetadata(RETIRED)).map(entry => entry.key)),
-      deletions: await this.readDeletions(instance),
-    };
-  }
-
-  /** 读各会话删过的次数：次数不是正整数的不载入、告警，这个会话按没删过算，下次删它时整条改写 */
-  private async readDeletions(instance: MemoryService): Promise<Map<string, number>> {
-    const deletions = new Map<string, number>();
-    const wrong: string[] = [];
-    for (const { key, data } of await instance.listMetadata(DELETIONS)) {
-      if (Number.isSafeInteger(data.times) && (data.times as number) > 0) deletions.set(key, data.times as number);
-      else wrong.push(key);
-    }
-    if (wrong.length > 0)
-      this.caps.logger.use.warn(`删过的次数不是正整数，没有载入，这些会话按没删过算：${wrong.join('、')}`);
-    return deletions;
-  }
-
-  /**
-   * 换上读出来的表（没读出来的换成空表，不落盘），以 target 为落盘目标。默认工作区的记录不在时补上（随下一次落盘写进后端）
-   */
-  private async swap(loaded: Loaded | undefined, target: MemoryService): Promise<void> {
-    // 加载窗口里旧表的改动：落盘目标此前仍是旧的那一家，换表前取快照，换表后写回。先等在途的那一批落定：它失败时复位的
-    // dirty 落在它取快照的这张旧表上，写回才带得上；等完到写回发出之间不再等待，写回时没有别的批在往旧的那一家写
-    while (this.flushing) await this.flushing;
-    const previous = this.store;
-    const pending = previous && this.dirty ? this.snapshot().ops : undefined;
-    // 回合登记只属于开始时的会话表，换表后不再参与同名会话的建档和收口。
-    this.turns.clear();
-    this.removing = new Map();
-    this.unregistering = new Set();
-    this.sessions = loaded?.sessions ?? new Map();
-    this.roomIndex = undefined;
-    this.places = loaded?.places ?? new Map();
-    this.retired = loaded?.retired ?? new Set();
-    this.unsavedRetired.clear();
-    this.generations = loaded?.deletions ?? new Map();
-    this.unsavedDeletions.clear();
-    if (!this.places.has(DEFAULT_PLACE.key)) this.places.set(DEFAULT_PLACE.key, newPlace(DEFAULT_PLACE));
-    this.deleted = { [SESSIONS]: new Map(), [PLACES]: new Map() };
-    this.dirty = false;
-    this.store = loaded ? { memory: target } : undefined;
-    if (loaded) this.caps.logger.use.info(`已加载 ${loaded.sessions.size} 个会话、${loaded.places.size} 个场所`);
-    if (previous && pending) {
-      try {
-        previous.writeBack = previous.memory.commitMetadata(pending);
-        await previous.writeBack;
-      } catch (err) {
-        this.caps.logger.use.warn('换后端时写回旧后端失败:', err);
-      }
-    }
-  }
-
-  /**
-   * 读会话表和场所表时，先去掉存储用 null 表示的空字段。必填字段不对的记录移到 `<命名空间>-rejected`，先写副本再删原处，
-   * 后端不保证整批原子时也不丢记录。可选字段类型不对的去掉这些字段照常载入。两种都告警
-   */
-  private async readTable<T>(
-    instance: MemoryService,
-    namespace: Table,
-    label: string,
-    parse: (key: string, data: Record<string, unknown>) => { record: T; dropped: string[] } | { wrong: string },
-  ): Promise<Map<string, T>> {
-    const rows = new Map<string, T>();
-    const dropped: string[] = [];
-    const rejected: Array<{ key: string; data: Record<string, unknown>; field: string }> = [];
-    for (const { key, data } of await instance.listMetadata(namespace)) {
-      const read = parse(key, Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null)));
-      if ('wrong' in read) {
-        rejected.push({ key, data, field: read.wrong });
-        continue;
-      }
-      if (read.dropped.length > 0) dropped.push(`${key}（${read.dropped.join('、')}）`);
-      rows.set(key, read.record);
-    }
-    const aside = `${namespace}${REJECTED_SUFFIX}`;
-    if (rejected.length > 0) {
-      await instance.commitMetadata(
-        rejected.flatMap(({ key, data }): MetadataOp[] => [
-          { op: 'put', namespace: aside, key, data },
-          { op: 'del', namespace, key },
-        ]),
-      );
-      this.caps.logger.use.warn(
-        `${label}的必填字段不对，没有载入，原记录已移到 metadata 命名空间 ${aside}：` +
-          rejected.map(({ key, field }) => `${key}（${field}）`).join('、'),
-      );
-    }
-    if (dropped.length > 0)
-      this.caps.logger.use.warn(`${label}有字段类型不对，去掉这些字段后照常载入：${dropped.join('、')}`);
-    return rows;
+    this.sessions = sessions;
+    this.places = places;
+    this.retired = retired;
+    this.generations = deletions;
+    if (!places.has(DEFAULT_PLACE.key)) places.set(DEFAULT_PLACE.key, newPlace(DEFAULT_PLACE));
   }
 
   private cancelPersistTimer(): void {
@@ -562,21 +366,19 @@ class SessionManager implements SessionManagerService {
    *
    * 整批提交的原子性按后端分档（见 api-memory 契约）：sqlite/inmemory 真事务，mongodb 只保证按序执行、遇错即停，可能停在
    * 半途；几批之间谁先生效，契约不承诺。所以：
-   * - 串行：同一时间只有一批在途，到点的、停机的、换后端前的落盘都等它落定再取快照、发出（换表时写回旧后端的那一次见
-   *   load）。两批同时在途时，先发出、后落地的一批会把它快照里已删的记录写回去，后一批成功时墓碑已清，之后不会再删。
+   * - 串行：同一时间只有一批在途，到点的、停机的落盘都等它落定再取快照、发出。两批同时在途时，先发出、后落地的一批会把它快照里已删的记录写回去，后一批成功时墓碑已清，之后不会再删。
    *   在途的那一批一直不落定时，后面的都等着它。
    * - 一批里先删后写：墓碑的 del 都在记录的 put 之前（del 只发给表里已经没有的键，不会与 put 是同一个键）。停在半途、进程
    *   又停了时，少的是还没写到的新记录，不会旧的没删、新的已写（取消登记后马上再登记同一个目录，重启后同一个目录两条登记）。
    * - 幂等、可重试：两张表每次写的是全量快照（不是增量），删除只针对墓碑；失败时 dirty 复位、墓碑保留，下一次落盘把完整状态
    *   重写一遍，前一次的半成品被整体覆盖。删过的 id 与删过的次数只增不删，只写还没写成的，失败时留着随下一批再写。
-   * 写入目标缺省取等完之后会话表所在的实例：等的期间可能已经换表，换人窗口里当前胜者可能已是新后端，旧表不能写过去。
    * 落定时在途期间有改动的随后排 1 秒后落盘（在途时不排，见 {@link schedule}）；这一批失败而在途期间没有改动的不另排，等下
    * 一次改动或停机再写。
    */
-  async persist(target?: MemoryService): Promise<void> {
+  async persist(): Promise<void> {
     // 几个等着的同时醒来时只有头一个接着发，其余的看到新的在途接着等
     while (this.flushing) await this.flushing;
-    if (!this.dirty || !this.store) return;
+    if (!this.dirty) return;
     this.dirty = false;
     const { ops, tombstones, retired, deletions } = this.snapshot();
     let release!: () => void;
@@ -585,7 +387,7 @@ class SessionManager implements SessionManagerService {
     });
     let committed = false;
     try {
-      const commit = (target ?? this.store.memory).commitMetadata(ops);
+      const commit = this.store.commitMetadata(ops);
       // 登记之后头一回取快照的、还在落定的房间记录：落定等的就是这一批
       for (const [session, batch] of this.unwritten) if (!batch) this.unwritten.set(session, commit);
       await commit;
@@ -750,7 +552,7 @@ class SessionManager implements SessionManagerService {
   }
 
   generationOf(sessionId: string): number | undefined {
-    return this.store && (this.generations.get(sessionId) ?? 0);
+    return this.generations.get(sessionId) ?? 0;
   }
 
   isRetired(sessionId: string): boolean {
@@ -787,12 +589,11 @@ class SessionManager implements SessionManagerService {
   /**
    * 按地址找或建 IM 房间。建档同步登记（返回时记录已在会话表里，房间索引随之作废、下次用到时重建，同一地址再来交回它）；落定在
    * 返回之后（见 {@link settle}），这期间记在 opening 里，这个会话的 recordInbound 与 roomSettled 等它，对外取不到它（见
-   * {@link unwritten}）。会话表没读出来时（读出来之前的改动落不了盘）、这个平台的适配器不在时（不知道它的类型声明）抛错、不建
+   * {@link unwritten}）。这个平台的适配器不在时（不知道它的类型声明）抛错、不建
    */
   openRoom(address: RoomAddress): SessionInfo {
     const found = this.roomAt(address);
     if (found) return found;
-    if (!this.store) throw new Error('会话表没读出来：不建 IM 房间（建了的会话 id 重启之后找不回）');
     const { platform, selfId, type, targetId } = address;
     const adapter = getPlatformAdapters(this.caps.platform).find(a => a.platform === platform);
     // 适配器不在（停用、重载期间）时不知道这个平台的类型声明：多方标记建档时记下、之后不改，猜错了这个窗口一直按猜的算
@@ -820,8 +621,7 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * openRoom 建的房间的落定，交回能不能往这个会话里写。先等写着这条记录的那一批落盘写完（见 {@link written}），不等 1 秒合并窗口（换
-   * 后端的读表在途时先等它读完：读完换了表的，这条记录随旧表写回旧后端，不在这张表里）；写进了才发 session:created、建窗口的场所
+   * openRoom 建的房间的落定，交回能不能往这个会话里写。先等写着这条记录的那一批落盘写完（见 {@link written}），不等 1 秒合并窗口；写进了才发 session:created、建窗口的场所
    * 记录（显示名先用场所键，之后随出生平台的入站更新）、解析所属实例，交回 true，从发建档通知起对外取得到它。没写进的撤回这个
    * 房间：从会话表里摘掉，后端里可能写下的一半随下一次落盘删掉，告警，交回 false。写盘期间开始删除的不再发建档通知，交回 false；
    * 落定途中开始删除的同样交回 false。不会拒绝
@@ -831,7 +631,8 @@ class SessionManager implements SessionManagerService {
     let failure: unknown;
     this.unwritten.set(session, undefined);
     try {
-      await this.loading;
+      // 同一拍里开的几个并进一批
+      await Promise.resolve();
       await this.written(session);
     } catch (err) {
       failure = err;
@@ -840,12 +641,9 @@ class SessionManager implements SessionManagerService {
     }
     // 写盘期间开始删除的（删除换了它的代号；新房间的 id 不取删过的，代号表里有它即建档之后开始了删除）：不是没写进
     if (this.generations.has(id)) return false;
-    if (failure !== undefined || this.sessions.get(id) !== session) {
-      if (this.sessions.get(id) === session) this.unlist(id);
-      this.caps.logger.use.warn(
-        `IM 房间的记录没能写进后端，撤回这个房间 (${id})，等它落定的消息与通知放掉:`,
-        failure ?? '换后端时新读的会话表里没有它',
-      );
+    if (failure !== undefined) {
+      this.unlist(id);
+      this.caps.logger.use.warn(`IM 房间的记录没能写进后端，撤回这个房间 (${id})，等它落定的消息与通知放掉:`, failure);
       return false;
     }
     try {
@@ -860,8 +658,7 @@ class SessionManager implements SessionManagerService {
 
   /**
    * 等这条房间记录登记之后取快照的第一批落盘落定，写失败时以原因拒绝：在途的一批是登记之前取的快照时先等它落定（其间别人发的下一批
-   * 可能已取了快照），还没有时发一批（登记时置的 dirty 在取快照或读表换表之前一直在；读表换了表的，这条记录已不在表里，由落定按
-   * 会话表判）
+   * 可能已取了快照），还没有时发一批（登记时置的 dirty 在取快照之前一直在）
    */
   private async written(session: SessionInfo): Promise<void> {
     while (!this.unwritten.get(session) && this.flushing) await this.flushing;
@@ -904,7 +701,7 @@ class SessionManager implements SessionManagerService {
   /**
    * 有出生平台的房间还没记下接管它的适配器实例时，解析并记下，会话列表按它分组；已记下的不改，子会话与 owner 面
    * 会话不记。openRoom 建档落定时解析一次；当时没有适配器认领（适配器没装好、连接还没上来、账号暂时不属于任何实例）的
-   * 房间与读表读进来的旧房间，由之后的真人入站调它补记。解析期间会话被删除或换表的不再写回，同一条记录的解析不并发。不会拒绝。
+   * 房间与读表读进来的旧房间，由之后的真人入站调它补记。解析期间会话被删除的不再写回，同一条记录的解析不并发。不会拒绝。
    */
   async recordOriginInstance(session: SessionInfo): Promise<void> {
     if (session.kind !== 'room' || session.originInstance || this.resolving.has(session)) return;
@@ -1122,46 +919,15 @@ class SessionManager implements SessionManagerService {
 
   private async removeTrees(sessions: readonly SessionInfo[], workspace?: string): Promise<number> {
     if (sessions.length > 0 && !this.caps.contributions.present) throw new TextError(t('noHoldings'));
-    const { places, store, unregistering } = this;
-    const run: Removal = {
-      sessions: this.sessions,
-      generations: this.generations,
-      removing: this.removing,
-      memory: store?.memory ?? this.caps.memory.list()[0].use,
-      pending: [],
-      parents: new Set(),
-      failures: [],
-    };
-    const { pending, failures } = run;
-    if (workspace !== undefined) unregistering.add(workspace);
+    const failures: unknown[] = [];
+    if (workspace !== undefined) this.unregistering.add(workspace);
     let removed = 0;
-    for (const session of sessions) removed += await this.remove(session, run);
+    for (const session of sessions) removed += await this.remove(session, failures);
     if (workspace !== undefined) {
-      places.delete(workspace);
-      unregistering.delete(workspace);
-      if (places === this.places) {
-        this.deleted[PLACES].set(workspace, Symbol(workspace));
-        this.markDirty();
-      } else pending.push({ op: 'del', namespace: PLACES, key: workspace });
-    }
-    // 换表前的删除随快照落盘，换表之后摘掉的记录等快照写完再删，避免快照把它们写回来。
-    if (store && pending.length) {
-      await store.writeBack?.catch(() => {}); // swap 已报告写回失败
-      // 单独清子会话时父会话留在表里，它的子会话列表也随这批写回。
-      for (const parent of run.parents) {
-        if (run.sessions.has(parent.id))
-          pending.push({
-            op: 'put',
-            namespace: SESSIONS,
-            key: parent.id,
-            data: parent as unknown as Record<string, unknown>,
-          });
-      }
-      try {
-        await store.memory.commitMetadata(pending);
-      } catch (err) {
-        failures.push(err);
-      }
+      this.places.delete(workspace);
+      this.unregistering.delete(workspace);
+      this.deleted[PLACES].set(workspace, Symbol(workspace));
+      this.markDirty();
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {
@@ -1175,8 +941,8 @@ class SessionManager implements SessionManagerService {
    * 删掉这一条会话记录连同下面各级子会话，返回删掉的会话数（表里这个 id 已经不是它的算 0）；抛错带会话 id 告警、收进 failures，
    * 自己不抛
    */
-  private async remove(session: SessionInfo, run: Removal): Promise<number> {
-    const { sessions, generations, removing, failures } = run;
+  private async remove(session: SessionInfo, failures: unknown[]): Promise<number> {
+    const { sessions, removing } = this;
     const { id } = session;
     if (sessions.get(id) !== session) return 0;
     // 摘掉之前取齐仍在表里的子会话。之后不能再挂新子会话，已被别处摘掉的由 removing 记着
@@ -1191,22 +957,13 @@ class SessionManager implements SessionManagerService {
       parent.children = parent.children.filter(c => c !== id);
       parent.updatedAt = Date.now();
     }
-    const times = (generations.get(id) ?? 0) + 1;
-    generations.set(id, times);
-    if (sessions === this.sessions) {
-      this.unlist(id);
-      if (session.idGenerated) {
-        this.retired.add(id);
-        this.unsavedRetired.add(id);
-      }
-      this.unsavedDeletions.add(id);
-    } else {
-      sessions.delete(id);
-      if (parent) run.parents.add(parent);
-      run.pending.push({ op: 'del', namespace: SESSIONS, key: id });
-      if (session.idGenerated) run.pending.push({ op: 'put', namespace: RETIRED, key: id, data: {} });
-      run.pending.push({ op: 'put', namespace: DELETIONS, key: id, data: { times } });
+    this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
+    this.unlist(id);
+    if (session.idGenerated) {
+      this.retired.add(id);
+      this.unsavedRetired.add(id);
     }
+    this.unsavedDeletions.add(id);
     let done!: () => void;
     removing.set(id, { parentId: session.parentId, done: new Promise<void>(resolve => (done = resolve)) });
 
@@ -1217,12 +974,12 @@ class SessionManager implements SessionManagerService {
     // 无法再删一次
     let removed = 1;
     const finish = async () => {
-      for (const child of children) removed += await this.remove(child, run);
+      for (const child of children) removed += await this.remove(child, failures);
       // 其他删除可能在本次摘掉父会话之前或遍历期间摘掉子会话。只等直属子会话自己清完，不等对方整批，也不接手它的失败。
       for (const child of removing.values()) if (child.parentId === id) await child.done;
       await this.stopHoldings(id, failures);
       await this.caps.events.use.emit('session:deleted', id);
-      await this.clearDeletedSessionData(id, run);
+      await this.clearDeletedSessionData(id, failures);
     };
     try {
       await (this.caps.agent.present ? this.caps.agent.use.clearing([id], finish, '会话删除') : finish());
@@ -1257,24 +1014,21 @@ class SessionManager implements SessionManagerService {
     });
   }
 
-  private async clearDeletedSessionData(id: string, { memory, failures }: Removal): Promise<void> {
+  private async clearDeletedSessionData(id: string, failures: unknown[]): Promise<void> {
     const clearData: HookContextMap['memory:clear'] = {
       scope: 'session',
       sessionId: id,
       results: [],
     };
-    // 删除途中换了记忆后端的，清掉的是原来那一家的历史，这一行不标 context：按它判的各方（摘要、子会话）管的是新后端里的同名会话
-    const type = () => (memory === this.caps.memory.list()[0]?.use ? 'context' : undefined);
-
     try {
       await this.clearing(id, () =>
         this.caps.hooks.use.run('memory:clear', clearData, async () => {
           try {
-            await memory.clearSession(id);
-            clearData.results.push({ source: 'memory', type: type(), success: true, message: '会话消息历史已清空' });
+            await this.store.clearSession(id);
+            clearData.results.push({ source: 'memory', type: 'context', success: true, message: '会话消息历史已清空' });
           } catch (err) {
             const message = t('historyClearFailed', { error: textOf(err) });
-            clearData.results.push({ source: 'memory', type: type(), success: false, message });
+            clearData.results.push({ source: 'memory', type: 'context', success: false, message });
           }
         }),
       );
@@ -1681,6 +1435,112 @@ class SessionManager implements SessionManagerService {
   }
 }
 
+// ===== 读会话表 =====
+
+/**
+ * 从这一家记忆后端读会话表、场所记录与删过的会话 id，失败的按 {@link LOAD_RETRY_DELAYS} 重试，都失败的抛错。空表不能当作权威：之后的
+ * 落盘会盖掉后端里原有的记录。signal 中止时不再重试
+ */
+async function loadTables(store: MemoryService, logger: Logger, signal: AbortSignal): Promise<Loaded> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const loaded = await readTables(store, logger);
+      logger.info(`已加载 ${loaded.sessions.size} 个会话、${loaded.places.size} 个场所`);
+      return loaded;
+    } catch (err) {
+      signal.throwIfAborted();
+      const delay = LOAD_RETRY_DELAYS[attempt];
+      if (delay === undefined) throw err;
+      logger.warn(`加载会话数据失败，${delay}ms 后重试:`, err);
+      await wait(delay, signal);
+      signal.throwIfAborted();
+    }
+  }
+}
+
+/** 重试用尽之后每 {@link REREAD_DELAY} 毫秒读一次，读出来就重载本插件；停用、停机、换后端时停下 */
+async function reloadWhenReadable({ lifecycle, plugins, logger }: Caps, store: MemoryService): Promise<void> {
+  const { signal, id } = lifecycle.use;
+  while (!signal.aborted) {
+    await wait(REREAD_DELAY, signal);
+    if (signal.aborted) return;
+    const readable = await readTables(store, logger.use).then(
+      () => true,
+      () => false,
+    );
+    if (readable && !signal.aborted) return void plugins.use.reload(id);
+  }
+}
+
+/** 读一遍；读失败时抛错。会话表的父子关系在这里理顺（见 {@link untangle}） */
+async function readTables(store: MemoryService, logger: Logger): Promise<Loaded> {
+  const sessions = await readTable(store, logger, SESSIONS, '会话记录', storedSession);
+  const untangled = untangle(sessions);
+  if (untangled.length > 0)
+    logger.warn(
+      '会话记录的父子关系成环或对不上，理顺后照常载入（成环的父会话链上各条去掉父会话，按父会话重建子会话列表）：' +
+        untangled.join('、'),
+    );
+  return {
+    sessions,
+    places: await readTable(store, logger, PLACES, '场所记录', storedPlace),
+    retired: new Set((await store.listMetadata(RETIRED)).map(entry => entry.key)),
+    deletions: await readDeletions(store, logger),
+  };
+}
+
+/** 读各会话删过的次数：次数不是正整数的不载入、告警，这个会话按没删过算，下次删它时整条改写 */
+async function readDeletions(store: MemoryService, logger: Logger): Promise<Map<string, number>> {
+  const deletions = new Map<string, number>();
+  const wrong: string[] = [];
+  for (const { key, data } of await store.listMetadata(DELETIONS)) {
+    if (Number.isSafeInteger(data.times) && (data.times as number) > 0) deletions.set(key, data.times as number);
+    else wrong.push(key);
+  }
+  if (wrong.length > 0) logger.warn(`删过的次数不是正整数，没有载入，这些会话按没删过算：${wrong.join('、')}`);
+  return deletions;
+}
+
+/**
+ * 读会话表和场所表时，先去掉存储用 null 表示的空字段。必填字段不对的记录移到 `<命名空间>-rejected`，先写副本再删原处，
+ * 后端不保证整批原子时也不丢记录。可选字段类型不对的去掉这些字段照常载入。两种都告警
+ */
+async function readTable<T>(
+  store: MemoryService,
+  logger: Logger,
+  namespace: Table,
+  label: string,
+  parse: (key: string, data: Record<string, unknown>) => { record: T; dropped: string[] } | { wrong: string },
+): Promise<Map<string, T>> {
+  const rows = new Map<string, T>();
+  const dropped: string[] = [];
+  const rejected: Array<{ key: string; data: Record<string, unknown>; field: string }> = [];
+  for (const { key, data } of await store.listMetadata(namespace)) {
+    const read = parse(key, Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null)));
+    if ('wrong' in read) {
+      rejected.push({ key, data, field: read.wrong });
+      continue;
+    }
+    if (read.dropped.length > 0) dropped.push(`${key}（${read.dropped.join('、')}）`);
+    rows.set(key, read.record);
+  }
+  const aside = `${namespace}${REJECTED_SUFFIX}`;
+  if (rejected.length > 0) {
+    await store.commitMetadata(
+      rejected.flatMap(({ key, data }): MetadataOp[] => [
+        { op: 'put', namespace: aside, key, data },
+        { op: 'del', namespace, key },
+      ]),
+    );
+    logger.warn(
+      `${label}的必填字段不对，没有载入，原记录已移到 metadata 命名空间 ${aside}：` +
+        rejected.map(({ key, field }) => `${key}（${field}）`).join('、'),
+    );
+  }
+  if (dropped.length > 0) logger.warn(`${label}有字段类型不对，去掉这些字段后照常载入：${dropped.join('、')}`);
+  return rows;
+}
+
 // ===== 工具函数 =====
 
 /** 写成 `YYYY-MM-DD` 的那一天按本机时区的起止：那天 0 点与第二天 0 点的时间戳；写法不对、没有这一天（如 2 月 30 日）的没有 */
@@ -1963,6 +1823,8 @@ const uses = {
   tools: optional(tools),
   /** 会话附件存在它的 attachments 根里；缺席时写附件抛错，清理、保留期与说明什么都不做 */
   storage: optional(storage),
+  /** 选中的记忆后端换了一家时重载自己 */
+  plugins: pluginsService,
   services,
   /**
    * 当前目录作为会话状态交给检查点；删会话时叫停 session:holdings 登记的各份，缺席时有要删的会话就拒绝删除。登记会话附件的四种清理类型，
@@ -1990,15 +1852,31 @@ export default definePlugin({
 });
 
 async function run(caps: Caps): Promise<void> {
-  const { memory, events, hooks, lifecycle, logger, provide } = caps;
+  const { memory, events, hooks, lifecycle, logger, provide, plugins } = caps;
 
-  const manager = new SessionManager(caps, caps.sessionFields.use.fields(configSchema, caps));
-
-  // 会话表跟随 memory 胜者：首次挂接即加载；运行中胜者换人时先写回旧后端再读新后端
-  memory.follow(instance => manager.attach(instance));
-  await manager.loading;
-  // 读表（含重试等待）期间停用或停机的，不再发布服务与登记
+  // 会话表随选中的这一家记忆后端走，之后都写回它；换成了另一家的，本插件重载一次，从新的那一家读
+  const store = memory.list()[0].use;
+  memory.watch(() => {
+    if (memory.list()[0]?.use === store) return;
+    logger.use.info('选中的记忆后端换了一家，重载会话管理，从它那里读会话表');
+    void plugins.use.reload(lifecycle.use.id);
+  });
+  let tables: Loaded;
+  try {
+    tables = await loadTables(store, logger.use, lifecycle.use.signal);
+  } catch (err) {
+    lifecycle.use.signal.throwIfAborted();
+    logger.use.error(
+      `读不出会话表，会话管理还没有启动，之后每 ${REREAD_DELAY}ms 再读一次，读出来就启动。检查记忆后端:`,
+      err,
+    );
+    // 激活不等它：宿主启动要等没有插件在初始化才往下走
+    void reloadWhenReadable(caps, store);
+    return;
+  }
+  // 读表期间停用或停机的，不再发布服务与登记
   lifecycle.use.signal.throwIfAborted();
+  const manager = new SessionManager(caps, caps.sessionFields.use.fields(configSchema, caps), store, tables);
 
   // 注册服务
   provide.use(sessionManager, manager, { label: t('displayName') });

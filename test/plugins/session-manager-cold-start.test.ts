@@ -1,17 +1,15 @@
-import { App, type Logger, provide } from '@aalis/core';
+import { App, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
-import { holdStep } from '../helpers/hold-step.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 会话表跟随 memory 胜者：运行中胜者换成另一个后端（新装或启用首选后端）时，先把旧表的未落盘变更写回
-// 旧后端，再从新后端读表整体替换（换后端即换库，不跨后端合并）。落盘只删本进程显式删除过的会话，
-// 不按差集清扫。
+// 会话表随选中的记忆后端走：运行中选中的换成了另一家（新装或启用首选后端）时，会话管理重载一次，没落盘的写回原来那一家，再从
+// 新的一家读（换后端即换库，不跨后端合并）。落盘只删本进程显式删除过的会话，不按差集清扫。
 
 const oldSession = {
   id: 'old-1',
@@ -22,7 +20,7 @@ const oldSession = {
   updatedAt: 1,
 };
 
-describe('session-manager 会话表跟随 memory 胜者', () => {
+describe('session-manager 会话表随选中的记忆后端走', () => {
   it('先从空后备加载、首选后端随后上线：换成首选后端的会话表，原有会话可见且不被删', async () => {
     const fallback = fakeMemory();
     const preferred = fakeMemory({ 'old-1': oldSession });
@@ -68,78 +66,23 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     expect([...preferred.meta.keys()].sort()).toEqual(['fresh', 'old-1']);
   });
 
-  it('新表加载窗口里的改动写回旧后端，不随换表丢失', async () => {
-    const fallback = fakeMemory();
-    const preferred = fakeMemory({ 'old-1': oldSession });
-    const list = preferred.listMetadata;
-    const listing = holdStep();
-    preferred.listMetadata = async namespace => {
-      await listing.wait();
-      return list(namespace);
-    };
+  it('会话表所在的那一条登记撤回之后，不写进同一个 id 的新登记', async () => {
+    const first = fakeMemory({ 'old-1': oldSession });
+    const second = fakeMemory();
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
-    host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugins.register(sessionManagerPlugin, {});
-    const sm = () => host.sessionManager.use;
-
-    host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
-    await listing.entered;
-    await sm().ensureSession('draft', { name: '加载窗口里建的会话', status: 'waiting' });
-    listing.release();
-    await expect.poll(() => sm().getSession('old-1')?.name).toBe('上次运行的会话');
-    await pluginsSettled(app);
-
-    expect(fallback.meta.get('draft')?.name, '窗口里的改动写回了旧后端').toBe('加载窗口里建的会话');
-    expect(preferred.meta.has('draft')).toBe(false);
-    await app.stop();
-  });
-
-  it('会话表所在的那一条登记撤回之后，加载窗口里的改动不写进同一个 id 的新登记，只记 warn', async () => {
-    const fallback = fakeMemory();
-    const first = fakeMemory({ 'old-1': oldSession });
-    const second = fakeMemory();
-    const list = fallback.listMetadata;
-    let gated = false;
-    const listing = holdStep();
-    fallback.listMetadata = async namespace => {
-      if (gated) await listing.wait();
-      return list(namespace);
-    };
-    const warns: unknown[][] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (...args) => void warns.push(args),
-      error() {},
-      child: () => logger,
-    };
-    const app = new App({ logger });
-    await registerHubs(app);
-    const host = app.bind({ provide, sessionManager });
-    host.provide.use(memory, fallback as never, { priority: -100 });
+    host.provide.use(memory, fakeMemory() as never, { priority: -100 });
     const withdraw = host.provide.use(memory, first as never, { priority: 10, entryId: 'memory-preferred' });
     await app.plugins.register(sessionManagerPlugin, {});
-    const sm = () => host.sessionManager.use;
-    expect(sm().getSession('old-1')?.name).toBe('上次运行的会话');
+    expect(host.sessionManager.use.getSession('old-1')?.name).toBe('上次运行的会话');
 
-    // 首选后端撤回，改读后备；后备的表读完之前，同一个 id 的新实例上线
-    gated = true;
     withdraw();
-    await listing.entered;
-    await sm().ensureSession('draft', { name: '加载窗口里建的会话', status: 'waiting' });
     host.provide.use(memory, second as never, { priority: 10, entryId: 'memory-preferred' });
-    listing.release();
-    const writeBackFailures = () => warns.filter(args => args[0] === '换后端时写回旧后端失败:');
-    await expect.poll(writeBackFailures).toHaveLength(1);
     await pluginsSettled(app);
-
-    expect(sm().getSession('draft'), '窗口里的改动随换表丢掉').toBeUndefined();
+    expect(host.sessionManager.use.listSessions()).toEqual([]);
     await app.stop();
-    expect(second.meta.has('draft'), '不写进同一个 id 的新登记').toBe(false);
-    expect([first.meta.has('draft'), fallback.meta.has('draft')]).toEqual([false, false]);
-    expect(writeBackFailures()).toHaveLength(1);
+    expect([...second.meta.keys()]).toEqual([]);
   });
 
   it('显式删除的会话仍从后端删掉', async () => {

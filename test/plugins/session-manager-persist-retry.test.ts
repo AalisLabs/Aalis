@@ -11,7 +11,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 会话表落盘失败后可重试：每次写全量快照，删除只针对墓碑；提交失败时墓碑保留，下一次落盘把删除补上。
 // 墓碑按令牌清：提交期间新删的会话留下新令牌，不被这次提交的收尾清掉。
 // mongodb 后端没有事务，瞬时失败后墓碑一旦丢失，用户显式删掉的会话会在下次加载时复活。
-// 落盘串行：后端不承诺几批之间的先后，同一时间只有一批在途，后来的（停机的、换后端的）等它落定再取快照；在途时不另排，
+// 落盘串行：后端不承诺几批之间的先后，同一时间只有一批在途，后来的（停机的）等它落定再取快照；在途时不另排，
 // 它落定后在途期间有改动的再过 1 秒发出。两批同时在途时，先发出、后落地的一批会把它快照里已删的记录写回去。
 
 const session = (id: string) => ({
@@ -49,19 +49,6 @@ function holdFirstCommit(store: ReturnType<typeof fakeMemory>, fail = false) {
     return commit(ops);
   };
   return held;
-}
-
-/** 新后端的读表停在 asked 落定时，resume 之后接着读：加载窗口开着的这段时间里落盘目标仍是旧的那一家 */
-function holdLoad(store: ReturnType<typeof fakeMemory>) {
-  const list = store.listMetadata;
-  const asked = deferred();
-  const reading = deferred();
-  store.listMetadata = async namespace => {
-    asked.resolve();
-    await reading.promise;
-    return list(namespace);
-  };
-  return { asked: asked.promise, resume: () => reading.resolve() };
 }
 
 /** 等过落盘前的 1 秒合并窗口 */
@@ -178,60 +165,6 @@ describe('session-manager 落盘串行', () => {
     await stopping;
     expect([...store.meta.keys()]).toEqual(['keep']);
     expect(store.meta.get('keep')?.name).toBe('<改名>');
-  });
-
-  it('换后端：加载窗口里还在往旧后端写的那一批落定之后才换表、写回旧后端；换表之后的改动写进新后端', async () => {
-    // drop 的 id 由会话管理给：删掉即记为删过，这一笔同样只写回旧后端
-    const fallback = fakeMemory({ keep: session('keep'), drop: { ...session('drop'), idGenerated: true } });
-    const preferred = fakeMemory();
-    const load = holdLoad(preferred);
-    const { app, host, sm } = await setup(fallback);
-
-    host.provide.use(memory, preferred as never, { priority: 10, entryId: 'zz-preferred' });
-    await load.asked;
-    const held = holdFirstCommit(fallback);
-    await sm.updateSession('keep', { name: '<改名>' });
-    // 到点的一批停在往旧后端的提交里：它的快照里还有 drop
-    await held.entered;
-    await sm.deleteSession('drop');
-    load.resume();
-    await new Promise(resolve => setTimeout(resolve, 50));
-    expect(sm.getSession('keep'), '在途的那一批落定之前不换表').toBeDefined();
-    expect(held.calls, '在途时写回旧后端不发出').toBe(1);
-
-    held.release();
-    await vi.waitFor(() => expect(sm.getSession('keep'), '已换成新后端的表').toBeUndefined());
-    const fresh = await sm.createSession({ name: '<换表之后建的>' });
-    await vi.waitFor(() => expect(preferred.meta.has(fresh.id)).toBe(true), { timeout: 3000 });
-    await app.stop();
-    expect(held.calls, '往旧后端只有在途的那一批与写回').toBe(2);
-    expect([...fallback.meta.keys()], '删掉的不回到旧后端，新后端的表不写进旧后端').toEqual(['keep']);
-    expect(fallback.meta.get('keep')?.name).toBe('<改名>');
-    expect([...preferred.meta.keys()], '旧表不写进新后端').toEqual([fresh.id]);
-    const retired = async (store: typeof fallback) =>
-      (await store.listMetadata('sessions-retired')).map(entry => entry.key);
-    expect(await retired(fallback)).toEqual(['drop']);
-    expect(await retired(preferred), '旧表里删过的 id 不写进新后端').toEqual([]);
-  });
-
-  it('换后端：加载窗口里往旧后端的那一批失败，它的改动随换表时的写回补进旧后端', async () => {
-    const fallback = fakeMemory({ keep: session('keep') });
-    const preferred = fakeMemory();
-    const load = holdLoad(preferred);
-    const { app, host, sm } = await setup(fallback);
-
-    host.provide.use(memory, preferred as never, { priority: 10, entryId: 'zz-preferred' });
-    await load.asked;
-    const held = holdFirstCommit(fallback, true);
-    await sm.updateSession('keep', { name: '<窗口里改的>' });
-    await held.entered;
-    // 读表先完成、在途的那一批后失败
-    load.resume();
-    await new Promise(resolve => setTimeout(resolve, 50));
-    held.release();
-    await vi.waitFor(() => expect(sm.getSession('keep'), '已换成新后端的表').toBeUndefined());
-    await app.stop();
-    expect(fallback.meta.get('keep')?.name).toBe('<窗口里改的>');
   });
 });
 

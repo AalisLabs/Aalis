@@ -169,8 +169,6 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     await registerHubs(app);
     await app.plugins.register(createMockLLMPlugin({ latencyMs: 200, responses: [{ content: 'should-not-land' }] }));
     await app.plugins.register(memoryInMemoryPlugin);
-    await app.plugins.register(sessionManagerPlugin);
-    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     // 覆盖胜者以便观测「memory 提供者」自己的 onDispose；存储仍交给 inmemory 的实例本身（业务句柄会转到新胜者，即自己）
     const inner = app.bind({ services }).services.use.get(memory)!;
     await app.plugins.register(
@@ -186,6 +184,8 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
         },
       }),
     );
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     await app.plugins.register(agentPlugin, AGENT_CONFIG);
     expect(app.plugins.getPlugin(agentPlugin.name)?.state, 'agent 未激活则整条断言恒真').toBe('active');
     expect(app.plugins.getPlugin('zz-memory-dispose-tap')?.state).toBe('active');

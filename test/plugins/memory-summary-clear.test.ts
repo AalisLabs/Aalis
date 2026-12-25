@@ -6,13 +6,10 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import type { App } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import { hanging } from '../fixtures/clearing.js';
 import { use } from '../fixtures/hubs.js';
 import { endTurn, fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
-import { fakeMemory } from '../fixtures/session-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { holdStep } from '../helpers/hold-step.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 摘要是归档消息的压缩：清消息历史（context）时一并清掉，否则每轮仍注入「之前对话的摘要」，
@@ -109,26 +106,6 @@ describe('plugin-memory-summary: 摘要随 context 清理', () => {
     await expect(sessions.deleteSession(failed)).rejects.toThrow('存储不可写');
     expect(await memory.countHistory(failed)).toBe(1);
     expect(await memory.getMetadata('summary', failed)).toEqual({ summary: `${failed} 的摘要` });
-  });
-
-  it('删会话途中换了记忆后端：新后端里同名会话的摘要留着', async () => {
-    const { app, host } = await setupSummary();
-    apps.push(app);
-    await use(app, sessionManagerPlugin);
-    const sessions = app.bind({ sessionManager }).sessionManager.use;
-    await sessions.ensureSession('s');
-    const next = fakeMemory({ s: { id: 's', children: [], status: 'waiting', createdAt: 1, updatedAt: 1 } });
-    const deleteMetadata = (namespace: string, key: string) => next.commitMetadata([{ op: 'del', namespace, key }]);
-    await next.commitMetadata([{ op: 'put', namespace: 'summary', key: 's', data: { summary: '仍有效' } }]);
-    const hold = hanging('session:deleted');
-    await hold.install(app);
-    const deleting = sessions.deleteSession('s');
-    await hold.entered;
-    host.provide.use(memoryService, { ...next, deleteMetadata } as never, { priority: 1000, entryId: 'next' });
-    await pluginsSettled(app);
-    hold.release();
-    await deleting;
-    expect(await next.listMetadata('summary')).toEqual([{ key: 's', data: { summary: '仍有效' } }]);
   });
 
   it('单独清理摘要时，活跃消息与归档消息都保留', async () => {

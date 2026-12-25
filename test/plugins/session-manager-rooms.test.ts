@@ -421,44 +421,6 @@ describe('新房间的记录落了盘才往里写', () => {
     const second = await setup(mem);
     expect(second.sm.findRoom(GROUP)?.id).toBe(again.id);
   });
-
-  it('换后端时新表还在读：这期间建的房间随旧表留在旧后端，落定与收录交回 false；同一地址在新表里另建，写进新后端', async () => {
-    const fallback = fakeMemory({
-      'zz-old': { id: 'zz-old', children: [], status: 'waiting', createdAt: 1, updatedAt: 1 },
-    });
-    const preferred = fakeMemory();
-    const gate = deferred();
-    const list = preferred.listMetadata;
-    preferred.listMetadata = async namespace => {
-      await gate.promise;
-      return list(namespace);
-    };
-    const app = new App({ logger: silentLogger() });
-    apps.push(app);
-    await registerHubs(app);
-    const host = app.bind({ provide, sessionManager });
-    host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugins.register(adapterPlugin('onebot-a', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
-    await app.plugins.register(sessionManagerPlugin, {});
-    const sm = () => host.sessionManager.use;
-
-    host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
-    await macrotask();
-    expect(sm().getSession('zz-old'), '新表还没读进来').toBeDefined();
-    const room = sm().openRoom(GROUP);
-    const settled = sm().roomSettled(room.id);
-    const recording = sm().recordInbound(fromGroup(room.id));
-    gate.resolve();
-    expect(await settled).toBe(false);
-    expect(await recording, '在收录里等着的这一条放掉').toBe(false);
-    expect(sm().getSession('zz-old'), '已换成新表').toBeUndefined();
-
-    const again = sm().openRoom(GROUP);
-    expect(again.id).not.toBe(room.id);
-    expect(await sm().roomSettled(again.id)).toBe(true);
-    expect(preferred.meta.has(again.id)).toBe(true);
-    expect(preferred.meta.has(room.id)).toBe(false);
-  });
 });
 
 describe('新房间在建档通知之前不对外', () => {

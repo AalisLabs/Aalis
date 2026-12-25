@@ -76,127 +76,36 @@ async function setup(
   return { app, host, sm, mem, order, clear, warns };
 }
 
-describe('在途操作期间切换记忆后端', () => {
+it('取消登记的途中换了记忆后端：做完才重载，删的只是原来那一家的记录与历史，新的一家里同名的不动', async () => {
   const place = { key: 'workspace:demo', kind: 'workspace', root: '/demo', createdAt: 1, updatedAt: 1 };
-
-  it('取消登记只删开始时的工作区、各棵会话树和历史，同名的新记录与历史保留', async () => {
-    const rows = {
-      p: stored('p', { workspace: 'demo', children: ['a', 'b'] }),
-      a: stored('a', { parentId: 'p' }),
-      b: stored('b', { parentId: 'p', idGenerated: true }),
-      q: stored('q', { workspace: 'demo' }),
-    };
-    const { app, sm, host, mem } = await setup({ [place.key]: place }, rows);
-    const next = fakeMemory(rows, { [place.key]: place });
-    const history = new Set(Object.keys(rows));
-    const fresh = new Set(history);
-    mem.clearSession = async id => void history.delete(id);
-    next.clearSession = async id => void fresh.delete(id);
-    const hold = hanging('session:deleted');
-    await hold.install(app);
-    const deleting = sm.removeWorkspace('demo');
-    await hold.entered;
-    host.provide.use(memory, next as never, { priority: 10, entryId: 'next' });
-    await pluginsSettled(app);
-    expect(sm.placeOf('q').key).toBe(place.key);
-    expect(sm.addWorkspace('/demo').existed).toBe(true);
-    const inbound = sm.recordInbound({ sessionId: 'p', platform: 'test', content: '甲' });
-    const accepted = await Promise.race([inbound, macrotask()]);
-    hold.release();
-    await deleting;
-    expect(accepted, '新表的入站不用等另一张表的删除').toBe(true);
-    expect(sm.placeOf('q').key).toBe(place.key);
-    await sm.ensureSession('new');
-    await app.stop();
-    expect([...fresh]).toEqual(Object.keys(rows));
-    expect(history.size).toBe(0);
-    expect(mem.meta.size).toBe(0);
-    expect(mem.places.has(place.key)).toBe(false);
-    expect(await mem.listMetadata('sessions-retired')).toEqual([{ key: 'b', data: {} }]);
-    expect((await mem.listMetadata('sessions-deletions')).map(row => row.key).sort()).toEqual(Object.keys(rows).sort());
-    expect(await next.listMetadata('sessions-deletions')).toEqual([]);
-    expect([...next.meta.keys()]).toEqual([...Object.keys(rows), 'new']);
-    expect(next.places.has(place.key)).toBe(true);
-  });
-
-  it('换表时的快照先于后续删除落盘，快照里的子会话不会被写回来', async () => {
-    const rows = { p: stored('p'), a: stored('a', { parentId: 'p' }), b: stored('b', { parentId: 'p' }) };
-    const { app, host, mem, sm } = await setup({}, rows);
-    const next = fakeMemory(rows);
-    const reading = deferred();
-    const read = deferred();
-    const list = next.listMetadata;
-    next.listMetadata = async ns => {
-      reading.resolve();
-      await read.promise;
-      return list(ns);
-    };
-    host.provide.use(memory, next as never, { priority: 10, entryId: 'next' });
-    await reading.promise;
-    const writing = deferred();
-    const written = deferred();
-    const commit = mem.commitMetadata;
-    mem.commitMetadata = async ops => {
-      mem.commitMetadata = commit;
-      writing.resolve();
-      await written.promise;
-      await commit(ops);
-    };
-    host.events.use.on('session:deleted', async id => {
-      if (id === 'a') {
-        read.resolve();
-        await writing.promise;
-      }
-    });
-    const deleting = sm.deleteSession('p');
-    await writing.promise;
-    await macrotask();
-    written.resolve();
-    await deleting;
-    await pluginsSettled(app);
-    expect([...mem.meta.keys()]).toEqual([]);
-    expect([...next.meta.keys()]).toEqual(['p', 'a', 'b']);
-  });
-
-  it('清历史连带删除子会话时换表，开始时的父记录落盘不再指向已删除的子会话', async () => {
-    const rows = {
-      p: stored('p', { children: ['a', 'b'] }),
-      a: stored('a', { parentId: 'p' }),
-      b: stored('b', { parentId: 'p' }),
-    };
-    const { app, host, mem, clear } = await setup({}, rows);
-    const next = fakeMemory(rows);
-    const updates: string[] = [];
-    host.events.use.on('session:updated', session => void updates.push(session.id));
-    host.events.use.on('session:deleted', async id => {
-      if (id !== 'a') return;
-      host.provide.use(memory, next as never, { priority: 10, entryId: 'next' });
-      await pluginsSettled(app);
-    });
-    await clear({ scope: 'session', sessionId: 'p' });
-    expect([...mem.meta.keys()]).toEqual(['p']);
-    expect(mem.meta.get('p')?.children).toEqual([]);
-    expect(next.meta.get('p')?.children).toEqual(['a', 'b']);
-    expect(updates).toEqual([]);
-  });
-
-  it('回合只属于开始时的会话表，换表后不影响同名会话的状态与最近回复', async () => {
-    const { app, sm, host } = await setup({}, { p: stored('p') });
-    const turn = {
-      sessionId: 'p',
-      turnId: 'first',
-      inputs: [{ message: { platform: 'test', sessionId: 'p', content: '甲' } }],
-    };
-    await host.hooks.use.run('agent:turn:before', turn, async () => {
-      host.provide.use(memory, fakeMemory({ q: stored('q') }) as never, { priority: 10, entryId: 'next' });
-      await pluginsSettled(app);
-      expect((await sm.ensureSession('p')).status).toBe('waiting');
-      await host.hooks.use.run('agent:turn:after', { ...turn, outcome: 'replied', reply: '乙' });
-    });
-    expect(sm.getSession('q')).toBeDefined();
-    expect(sm.getSession('p')?.lastTurn).toBeUndefined();
-    expect(sm.getSession('p')?.lastReplyAt).toBeUndefined();
-  });
+  const rows = {
+    p: stored('p', { workspace: 'demo', children: ['a'] }),
+    a: stored('a', { parentId: 'p' }),
+    q: stored('q', { workspace: 'demo' }),
+  };
+  const { app, sm, host, mem } = await setup({ [place.key]: place }, rows);
+  const next = fakeMemory(rows, { [place.key]: place });
+  const history = new Set(Object.keys(rows));
+  const fresh = new Set(history);
+  mem.clearSession = async id => void history.delete(id);
+  next.clearSession = async id => void fresh.delete(id);
+  const hold = hanging('session:deleted');
+  await hold.install(app);
+  const deleting = sm.removeWorkspace('demo');
+  await hold.entered;
+  host.provide.use(memory, next as never, { priority: 10, entryId: 'next' });
+  await macrotask();
+  hold.release();
+  await deleting;
+  await pluginsSettled(app);
+  expect(sm.placeOf('q').key, '已经从新的一家读').toBe(place.key);
+  await app.stop();
+  expect([[...history], [...mem.meta.keys()], mem.places.has(place.key)]).toEqual([[], [], false]);
+  expect([[...fresh], [...next.meta.keys()], next.places.has(place.key)]).toEqual([
+    Object.keys(rows),
+    Object.keys(rows),
+    true,
+  ]);
 });
 
 describe('会话记录被删除或替换', () => {

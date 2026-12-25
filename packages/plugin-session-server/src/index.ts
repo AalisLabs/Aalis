@@ -138,8 +138,7 @@ async function run(caps: Caps): Promise<void> {
   // session-manager 是 required 依赖：它换提供者时本插件随之重新激活，这里存下的引用不会过期
   const sm = caps.sessionManager.use;
   const store = caps.storage.use;
-  // 已删的会话只认会话表里没有、会话管理又记着删过（从没删过的 0 次算起）的。会话表没读出来时（读表失败）会话管理既没有会话、也
-  // 读不出次数：这时一条都不丢，不把读不出来当成全被删了
+  // 已删的会话只认会话表里没有、会话管理又记着删过（从没删过的 0 次算起）的
   const seen = await openSeenStore(
     store.own,
     logger.use,
