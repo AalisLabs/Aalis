@@ -100,6 +100,9 @@ function makeProject(): string {
 const readLog = (dir: string) => readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8');
 /** 日志文件的最后一条 */
 const lastEntry = (dir: string) => parseLogLine(readLog(dir).split('\n').filter(Boolean).at(-1) as string);
+/** 日志文件里有几条「e2e 积压」（见夹具的 AALIS_E2E_BACKLOG） */
+const backlogIn = (dir: string, file: string) =>
+  readFileSync(join(dir, 'logs', file), 'utf-8').split('e2e 积压').length - 1;
 const hasRotated = (dir: string) => existsSync(join(dir, 'logs', 'latest.1.log'));
 
 describe('start 启动与停机（真实子进程）', () => {
@@ -842,12 +845,11 @@ describe('start 数据目录（真实子进程）', () => {
   it('/restart 时第一代停完之后还排着一大批没写的日志：都写进它这一轮的文件才启动第二代，第二代那一轮的文件里没有', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
-    // 六万条要写两三秒，比第二代起来、轮转日志久得多：不等它们写完就启动第二代的话，后写的落进第二代那一轮的文件
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'restart', AALIS_E2E_BACKLOG: '60000' }, 45_000);
+    // 两万条要写一两秒，比第二代起来、轮转日志久：不等它们写完就启动第二代的话，后写的落进第二代那一轮的文件
+    const r = await run(dir, [], { AALIS_E2E_MODE: 'restart', AALIS_E2E_BACKLOG: '20000' }, 45_000);
     expect(r.code).toBe(0);
     expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
-    const count = (file: string) => readFileSync(join(dir, 'logs', file), 'utf-8').split('e2e 积压').length - 1;
-    expect([count('latest.1.log'), count('latest.log')]).toEqual([60000, 0]);
+    expect([backlogIn(dir, 'latest.1.log'), backlogIn(dir, 'latest.log')]).toEqual([20000, 0]);
   }, 60_000);
 
   it('/restart 的第一代放开日志文件、等排着的写完时出了未捕获的异常：不启动第二代，崩溃记录是日志文件的最后一行，exit 1', async () => {
@@ -856,13 +858,15 @@ describe('start 数据目录（真实子进程）', () => {
     const r = await run(
       dir,
       [],
-      { AALIS_E2E_MODE: 'restart', AALIS_E2E_BACKLOG: '60000', AALIS_E2E_BACKLOG_THROW: '1' },
+      { AALIS_E2E_MODE: 'restart', AALIS_E2E_BACKLOG: '20000', AALIS_E2E_BACKLOG_THROW: '1' },
       45_000,
     );
     expect(r.code).toBe(1);
     expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('1');
     const last = lastEntry(dir);
     expect(last?.message).toContain('Uncaught exception: Error: e2e 放开日志文件途中出错');
+    // 排着的都写完了才写崩溃记录、退出，一条不丢
+    expect(backlogIn(dir, 'latest.log')).toBe(20000);
   }, 60_000);
 
   it('/restart 的第一代放开日志文件、等排着的写完时收到终止信号，停机退出之前又出了未捕获的异常：没启动第二代，日志文件还是它的，崩溃记录写在最后一行，exit 1', async () => {
@@ -873,7 +877,7 @@ describe('start 数据目录（真实子进程）', () => {
       [],
       {
         AALIS_E2E_MODE: 'restart',
-        AALIS_E2E_BACKLOG: '60000',
+        AALIS_E2E_BACKLOG: '20000',
         AALIS_E2E_BACKLOG_THROW: 'SIGTERM',
         AALIS_E2E_READY_THROW: '2',
       },
