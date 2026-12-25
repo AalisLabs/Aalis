@@ -35,7 +35,6 @@ import { idleGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
-import { fakeMemory } from '../fixtures/session-memory.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -660,7 +659,7 @@ describe('收到的消息的附件（receive）', () => {
     >;
     const carrying = hosts.get(app.bind({ services }).services.use.get(pluginsService)!)!;
     expect([...carrying]).toEqual([
-      { sessionId: GROUP, uris: new Set([uri]), generation: expect.any(Number), message: msg },
+      { sessionId: GROUP, uris: new Set([uri]), deleted: expect.any(Function), message: msg },
     ]);
   });
 
@@ -802,56 +801,14 @@ describe('收到的消息的附件（receive）', () => {
     expect(await after.handOver(message())).toBe(true);
   });
 
-  it('收到时会话表读不出、之后读出来了：不算删过，附件照样存下，这条照样交出', async () => {
-    const { app, files, attachments, sm } = await boot();
-    await sm.ensureSession(GROUP);
-    await sm.deleteSession(GROUP);
-    await sm.ensureSession(GROUP);
-    const unread = vi
-      .spyOn(app.bind({ services }).services.use.get(sessionManager)!, 'generationOf')
-      .mockReturnValue(undefined);
-    const receipt = attachments.receive(GROUP, { from: 'onebot' });
-    unread.mockRestore();
-    const uri = await receipt.store({ kind: 'image', bytes: PNG });
-    expect(await receipt.handOver(message())).toBe(true);
-    expect(files.has(uri)).toBe(true);
-  });
-
-  it('收到时会话表读不出、之后会话删了且不会再回来：附件不写，这条不交出', async () => {
-    const { app, files, attachments, sm } = await boot();
+  it('收到之后、存之前会话删了：附件不写，这条不交出', async () => {
+    const { files, attachments, sm } = await boot();
     const { id } = await sm.createSession();
-    const unread = vi
-      .spyOn(app.bind({ services }).services.use.get(sessionManager)!, 'generationOf')
-      .mockReturnValue(undefined);
     const receipt = attachments.receive(id, { from: 'onebot' });
-    unread.mockRestore();
     await sm.deleteSession(id);
     await receipt.store({ kind: 'image', bytes: PNG });
     expect([...files.keys()]).toEqual([]);
     expect(await receipt.handOver(message())).toBe(false);
-  });
-
-  it('代号读回更小（换了后端）：不算删过，正在存的附件照样存下，路上的那条照样交出', async () => {
-    const files: MemoryFiles = new Map();
-    const { storage: store, hold } = gated(files);
-    const { app, host, attachments, sm } = await boot({ files, store });
-    await sm.ensureSession(GROUP);
-    await sm.deleteSession(GROUP);
-    await sm.ensureSession(GROUP);
-    expect(sm.generationOf(GROUP)).toBe(1);
-    const receipt = attachments.receive(GROUP, { from: 'onebot' });
-    const received = await receipt.store({ kind: 'image', bytes: PNG });
-    const writing = hold('writeFile', `${dirOf(GROUP)}/file.${hash(BLOB)}.bin`);
-    const pending = attachments.write(GROUP, { kind: 'file', bytes: BLOB }, { from: 'webui' });
-    const queued = attachments.write(GROUP, { kind: 'file', bytes: Buffer.from('<排着>') }, { from: 'webui' });
-    await writing.reached;
-    host.provide.use(memory, fakeMemory() as never, { priority: 10, entryId: 'memory-empty' });
-    await pluginsSettled(app);
-    expect(sm.generationOf(GROUP)).toBe(0);
-    writing.release();
-    for (const uri of await Promise.all([pending, queued])) expect(files.has(uri)).toBe(true);
-    expect(await receipt.handOver(message())).toBe(true);
-    expect(files.has(received)).toBe(true);
   });
 
   it('附件移走后删除会话，迟到的收据不删手工放回同一地址的文件', async () => {

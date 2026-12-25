@@ -137,13 +137,11 @@ const ATTACHMENT_TEXTS = {
 
 // ===== 常量 =====
 
-/** 会话表、场所记录与删过的会话 id 在记忆后端元数据里的命名空间 */
+/** 会话表与场所记录在记忆后端元数据里的命名空间 */
 const SESSIONS = 'sessions';
 const PLACES = 'places';
-/** 删过、不会再回来的会话 id（isRetired）：键是会话 id，内容为空 */
-const RETIRED = 'sessions-retired';
-/** 各会话开始删除的次数（generationOf）：键是会话 id，内容为 `{ times }`，times 是正整数 */
-const DELETIONS = 'sessions-deletions';
+/** 会话管理给的会话 id 的写法（见 {@link SessionManager.newId}） */
+const GENERATED_ID = /^session-[0-9a-f]{8}$/;
 /** 必填字段不对、没有载入的记录移到 `<命名空间>-rejected`：留在原处会被之后同键的建档整条覆盖 */
 const REJECTED_SUFFIX = '-rejected';
 /** 工作区的场所键前缀；默认工作区的 id 为 default */
@@ -211,12 +209,10 @@ interface PlaceRecord extends PlaceInfo {
 /** 存在记忆后端元数据里的两张表 */
 type Table = typeof SESSIONS | typeof PLACES;
 
-/** 从一个后端读出来的会话表、场所记录、删过的会话 id 与各会话删过的次数 */
+/** 从一个后端读出来的会话表与场所记录 */
 interface Loaded {
   sessions: Map<string, SessionInfo>;
   places: Map<string, PlaceRecord>;
-  retired: Set<string>;
-  deletions: Map<string, number>;
 }
 
 /** 在做的一件事：管到哪个会话（没有时管全部），做完时兑现（成败都算） */
@@ -264,29 +260,6 @@ class SessionManager implements SessionManagerService {
   /** 在做的各批删除（一批连同后续根会话与工作区记录）：关停等它们落定 */
   private readonly removals = new Set<Promise<number>>();
   /**
-   * 删过、不会再回来的会话 id（isRetired），从开始删除那一步起记下、一直留着：找或建与新建会话不再交出这些 id，按 id 建档
-   * （ensureSession）抛错，带着它们的入站都是删除之前的一代，删除期间与删完之后都在 recordInbound 里放掉，不往删掉的 id 下记东西。
-   * 与会话表一同读表与落盘，重新激活、重启之后照样认得。记的是 id 由会话管理给的会话（只看记录上的 idGenerated，没有它的
-   * 不记）；按固定 id 建档的会话不记，删掉之后照常按同一个 id 补建，它的入站是新的一代。每删一个占一项，随删除次数一直增加
-   * （子会话交回结果后闲置到期就删），落盘只写新增的（见 {@link unsavedRetired}）
-   */
-  private readonly retired: Set<string>;
-  /**
-   * 删过的 id 里还没写进会话表所在后端的：落盘只写这些，写成了的去掉，写失败的留着随下一批写。{@link retired}
-   * 只增不删，后端里写成了的不必再写
-   */
-  private readonly unsavedRetired = new Set<string>();
-  /**
-   * 各会话开始删除的次数（generationOf），在 remove 里加一，没删过的不在里面。只记删过的 id，一直留着（之后同一 id 再建档也不换回去，
-   * 半路上删除之前的一代与记着往后要做的事的一方才认得出来），每个删过的 id 占一项。与会话表一同读表与落盘，重新激活、重启
-   * 之后照样；落盘只写变了的（见 {@link unsavedDeletions}）。新会话的 id 避开这里的（见 {@link newId}）
-   */
-  private readonly generations: Map<string, number>;
-  /**
-   * 删过的次数里还没写进会话表所在后端的 id：落盘写这些 id 此刻的次数，写成了、写的期间没再删的去掉，写失败的留着随下一批写
-   */
-  private readonly unsavedDeletions = new Set<string>();
-  /**
    * 在飞的回合：turnId → 所在会话与这一轮的结局（出错、被打断时带原因，被打断时另带这一轮的事实）。agent:turn:before 进出登记
    * 与注销，结局由 agent:turn:after 记下（被拦下的一轮不发它，没有结局）。第一方 agent 同一会话一轮接一轮，契约不限别的实现在同一会话并行几轮，
    * 所以按回合 id 记、会话在最后一轮结束时才收口；回合之外建档的会话按这里有没有回合定初始状态（见 ensureSession）
@@ -315,13 +288,11 @@ class SessionManager implements SessionManagerService {
     caps: ManagerCaps,
     private readonly scopes: SessionFieldReader<typeof configSchema>,
     private readonly store: MemoryService,
-    { sessions, places, retired, deletions }: Loaded,
+    { sessions, places }: Loaded,
   ) {
     this.caps = caps;
     this.sessions = sessions;
     this.places = places;
-    this.retired = retired;
-    this.generations = deletions;
     if (!places.has(DEFAULT_PLACE.key)) places.set(DEFAULT_PLACE.key, newPlace(DEFAULT_PLACE));
   }
 
@@ -357,7 +328,7 @@ class SessionManager implements SessionManagerService {
    * - 一批里先删后写：墓碑的 del 都在记录的 put 之前（del 只发给表里已经没有的键，不会与 put 是同一个键）。停在半途、进程
    *   又停了时，少的是还没写到的新记录，不会旧的没删、新的已写（取消登记后马上再登记同一个目录，重启后同一个目录两条登记）。
    * - 幂等、可重试：两张表每次写的是全量快照（不是增量），删除只针对墓碑；失败时 dirty 复位、墓碑保留，下一次落盘把完整状态
-   *   重写一遍，前一次的半成品被整体覆盖。删过的 id 与删过的次数只增不删，只写还没写成的，失败时留着随下一批再写。
+   *   重写一遍，前一次的半成品被整体覆盖。
    * 落定时在途期间有改动的随后排 1 秒后落盘（在途时不排，见 {@link schedule}）；这一批失败而在途期间没有改动的不另排，等下
    * 一次改动或停机再写。
    */
@@ -366,7 +337,7 @@ class SessionManager implements SessionManagerService {
     while (this.flushing) await this.flushing;
     if (!this.dirty) return;
     this.dirty = false;
-    const { ops, tombstones, retired, deletions } = this.snapshot();
+    const { ops, tombstones } = this.snapshot();
     let release!: () => void;
     this.flushing = new Promise<void>(resolve => {
       release = resolve;
@@ -378,9 +349,6 @@ class SessionManager implements SessionManagerService {
       for (const [table, key, token] of tombstones) {
         if (this.deleted[table].get(key) === token) this.deleted[table].delete(key);
       }
-      for (const key of retired) this.unsavedRetired.delete(key);
-      // 写的期间又删了一次的，次数变了：留着随下一批写
-      for (const [key, times] of deletions) if (this.generations.get(key) === times) this.unsavedDeletions.delete(key);
     } finally {
       // 在途期间有没有改动：在失败复位 dirty 之前取，复位不算
       const changed = this.dirty;
@@ -391,17 +359,8 @@ class SessionManager implements SessionManagerService {
     }
   }
 
-  /**
-   * 全量快照：两张表的墓碑各一条 del 在前，每条记录一条 put 在后（见 {@link persist}），还没写成的删过的 id 与删过的次数各一条 put
-   * 在最后，只写不删。它们排在墓碑之后：一批停在半途时，不会已记为删过、记录却还在会话表里（那样按地址找到的是它，之后的入站全被
-   * 放掉）
-   */
-  private snapshot(): {
-    ops: MetadataOp[];
-    tombstones: Array<[Table, string, symbol]>;
-    retired: string[];
-    deletions: Array<[string, number]>;
-  } {
+  /** 全量快照：两张表的墓碑各一条 del 在前，每条记录一条 put 在后（见 {@link persist}） */
+  private snapshot(): { ops: MetadataOp[]; tombstones: Array<[Table, string, symbol]> } {
     const dels: MetadataOp[] = [];
     const puts: MetadataOp[] = [];
     const tombstones: Array<[Table, string, symbol]> = [];
@@ -417,20 +376,16 @@ class SessionManager implements SessionManagerService {
         puts.push({ op: 'put', namespace, key, data: data as unknown as Record<string, unknown> });
       }
     }
-    const retired = [...this.unsavedRetired];
-    for (const key of retired) puts.push({ op: 'put', namespace: RETIRED, key, data: {} });
-    const deletions = [...this.unsavedDeletions].map((key): [string, number] => [key, this.generations.get(key)!]);
-    for (const [key, times] of deletions) puts.push({ op: 'put', namespace: DELETIONS, key, data: { times } });
-    return { ops: [...dels, ...puts], tombstones, retired, deletions };
+    return { ops: [...dels, ...puts], tombstones };
   }
 
   /**
    * 按精确 id 幂等 upsert：命中走 updateSession（emit `session:updated`），未命中以传入 id 建档，建出的记录没有出生平台与创建来源。
-   * 固定 id 等同一 id 的删除清完再建档，避免清掉新写的附件。删过的 id（{@link retired}，删除进行中的也是）抛错、不建档：建回来的
+   * 固定 id 等同一 id 的删除清完再建档，避免清掉新写的附件。删过的 id（{@link isRetired}，删除进行中的也是）抛错、不建档：建回来的
    * 记录收不到入站（收录放掉），却在列表里、能挂子会话与写设置
    */
   async ensureSession(id: string, patch: SessionUpdates = {}): Promise<SessionInfo> {
-    if (this.retired.has(id)) throw new Error(`会话 ${id} 已删除，不会再回来：不按这个 id 建档`);
+    if (this.isRetired(id)) throw new Error(`会话 ${id} 已删除，不会再回来：不按这个 id 建档`);
     const removing = this.removing.get(id);
     if (removing) return removing.done.then(() => this.ensureSession(id, patch));
     if (!this.sessions.has(id)) {
@@ -514,7 +469,7 @@ class SessionManager implements SessionManagerService {
 
   /**
    * 入站的收录，交回要不要往下交：IM 房间由平台适配器经 openRoom 建档，这里不按消息带的 id 建档，按 id 建出的空记录也不补成
-   * 房间。带着删过的 id（{@link retired}）的交回 false（删除期间与删完之后一样，重新激活、重启之后也一样，带 source 的也一样）：
+   * 房间。带着删过的 id（{@link isRetired}）的交回 false（删除期间与删完之后一样，重新激活、重启之后也一样，带 source 的也一样）：
    * 找或建与新建会话不再交出这个 id，它们都是删除之前的一代，往下交的话这一轮与存档记在会话表里没有的 id 下，之后没有删除会清
    * 它。别的会话正在删除时先等删除做完，不被这次删除停下、清掉：按固定 id 建档的会话删掉之后照常补建，之后到的是新的一代。
    * 之后真人入站（不带 source）落在会话表里有的会话上的：出生平台自己的入站给还没取名的房间补名、更新窗口的显示名（多方取群名、
@@ -523,7 +478,7 @@ class SessionManager implements SessionManagerService {
    */
   recordInbound(msg: IncomingMessage): Promise<boolean> {
     const { sessionId } = msg;
-    if (this.retired.has(sessionId)) return Promise.resolve(false);
+    if (this.isRetired(sessionId)) return Promise.resolve(false);
     const removing = this.removing.get(sessionId);
     if (removing) return removing.done.then(() => this.recordInbound(msg));
     const session = msg.source ? undefined : this.sessions.get(sessionId);
@@ -531,12 +486,10 @@ class SessionManager implements SessionManagerService {
     return Promise.resolve(true);
   }
 
-  generationOf(sessionId: string): number | undefined {
-    return this.generations.get(sessionId) ?? 0;
-  }
+  generationOf(): undefined {}
 
   isRetired(sessionId: string): boolean {
-    return this.retired.has(sessionId);
+    return GENERATED_ID.test(sessionId) && !this.sessions.has(sessionId);
   }
 
   /**
@@ -595,14 +548,11 @@ class SessionManager implements SessionManagerService {
     return Promise.resolve(true);
   }
 
-  /**
-   * 新会话的 id：`session-` 加 8 位随机十六进制，撞上会话表里有的、记下删过次数的、记下的删过的 id 就重抽。删过的不再交出：
-   * 删除做完之前收录、session:deleted 与清数据按 id 进行，会把同一 id 的新会话的入站放掉、数据清掉；记下的删过的 id 的入站一律放掉
-   */
+  /** 新会话的 id，写法见 {@link GENERATED_ID}，撞上会话表里有的就重抽 */
   private newId(): string {
     let id: string;
     do id = `session-${crypto.randomUUID().slice(0, 8)}`;
-    while (this.sessions.has(id) || this.generations.has(id) || this.retired.has(id));
+    while (this.sessions.has(id));
     return id;
   }
 
@@ -863,25 +813,18 @@ class SessionManager implements SessionManagerService {
     // 摘掉之前取齐仍在表里的子会话。之后不能再挂新子会话，已被别处摘掉的由 removing 记着
     const children = session.children.flatMap(childId => sessions.get(childId) ?? []);
 
-    // 开始删除，同一步：从表里摘掉（父会话的子会话列表变了，删除之后再给它发一次 session:updated）、记为删过、换代号。这之后到的
-    // 同一会话的入站，删过的放掉（删完之后也一样：找或建与新建会话不再交出这个 id，带着它的都是旧的一代），按固定 id 建档的等删除
-    // 做完，是新的一代（见 recordInbound）；这之前已收录、还在半路上的是旧的一代，网关每个前置相位之前与交给 agent 之前、agent
-    // 交给通道之前比代号放掉、不归档
+    // 开始删除，同一步：从表里摘掉（父会话的子会话列表变了，删除之后再给它发一次 session:updated）。摘掉即算删过（见 isRetired）：
+    // 这之后到的同一会话的入站放掉，删完之后也一样；按固定 id 建档的等删除做完再收（见 recordInbound）。这之前已收录、还在半路上的由
+    // 网关每个相位之前与交给 agent 之前看会话还在不在，放掉
     const parent = session.parentId ? sessions.get(session.parentId) : undefined;
     if (parent) {
       parent.children = parent.children.filter(c => c !== id);
       parent.updatedAt = Date.now();
     }
-    this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
     sessions.delete(id);
     this.roomIndex = undefined;
     this.deleted[SESSIONS].set(id, Symbol(id));
     this.markDirty();
-    if (session.idGenerated) {
-      this.retired.add(id);
-      this.unsavedRetired.add(id);
-    }
-    this.unsavedDeletions.add(id);
     let done!: () => void;
     removing.set(id, { parentId: session.parentId, done: new Promise<void>(resolve => (done = resolve)) });
 
@@ -1356,7 +1299,7 @@ class SessionManager implements SessionManagerService {
 // ===== 读会话表 =====
 
 /**
- * 从这一家记忆后端读会话表、场所记录与删过的会话 id，失败的按 {@link LOAD_RETRY_DELAYS} 重试，都失败的抛错。空表不能当作权威：之后的
+ * 从这一家记忆后端读会话表与场所记录，失败的按 {@link LOAD_RETRY_DELAYS} 重试，都失败的抛错。空表不能当作权威：之后的
  * 落盘会盖掉后端里原有的记录。signal 中止时不再重试
  */
 async function loadTables(store: MemoryService, logger: Logger, signal: AbortSignal): Promise<Loaded> {
@@ -1402,21 +1345,7 @@ async function readTables(store: MemoryService, logger: Logger): Promise<Loaded>
   return {
     sessions,
     places: await readTable(store, logger, PLACES, '场所记录', storedPlace),
-    retired: new Set((await store.listMetadata(RETIRED)).map(entry => entry.key)),
-    deletions: await readDeletions(store, logger),
   };
-}
-
-/** 读各会话删过的次数：次数不是正整数的不载入、告警，这个会话按没删过算，下次删它时整条改写 */
-async function readDeletions(store: MemoryService, logger: Logger): Promise<Map<string, number>> {
-  const deletions = new Map<string, number>();
-  const wrong: string[] = [];
-  for (const { key, data } of await store.listMetadata(DELETIONS)) {
-    if (Number.isSafeInteger(data.times) && (data.times as number) > 0) deletions.set(key, data.times as number);
-    else wrong.push(key);
-  }
-  if (wrong.length > 0) logger.warn(`删过的次数不是正整数，没有载入，这些会话按没删过算：${wrong.join('、')}`);
-  return deletions;
 }
 
 /**

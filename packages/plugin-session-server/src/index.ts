@@ -14,7 +14,7 @@ import { messageArchive, speakerOf } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
-import { deletedSince, roomAddressOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
+import { roomAddressOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
 import { type Features, type SessionPeer, sessionProtocol } from '@aalis/api-session-protocol';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
@@ -138,12 +138,7 @@ async function run(caps: Caps): Promise<void> {
   // session-manager 是 required 依赖：它换提供者时本插件随之重新激活，这里存下的引用不会过期
   const sm = caps.sessionManager.use;
   const store = caps.storage.use;
-  // 已删的会话只认会话表里没有、会话管理又记着删过（从没删过的 0 次算起）的
-  const seen = await openSeenStore(
-    store.own,
-    logger.use,
-    id => sm.getSession(id) === undefined && deletedSince(sm, id, 0),
-  );
+  const seen = await openSeenStore(store.own, logger.use);
   const files = createFileHandles(caps.sessionManager);
   const isOwner: IsOwner = (platformName, userId) =>
     userId !== undefined && (caps.authority.present ? caps.authority.use.isOwner(platformName, userId) : false);

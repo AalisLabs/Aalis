@@ -95,7 +95,7 @@ async function setup(
     network?: Record<string, unknown>;
     signal?: AbortSignal;
     take?: AccessVerdict;
-    generationOf?: () => number | undefined;
+    isRetired?: () => boolean;
   } = {},
 ): Promise<Fixture> {
   const app = new App({ logger: silentLogger() });
@@ -119,7 +119,7 @@ async function setup(
   host.provide.use(sessionManager, {
     ...sessionTableManager(opts.sessions ?? []),
     ...(take ? { canAccess: () => take } : {}),
-    ...(opts.generationOf ? { generationOf: opts.generationOf } : {}),
+    ...(opts.isRetired ? { isRetired: opts.isRetired } : {}),
   });
   const { owners } = opts;
   if (owners) {
@@ -1179,35 +1179,23 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
     }
   });
 
-  it('下载期间会话删了又按同一编号建档：旧消息的文件不存进新的会话', async () => {
-    let generation = 0;
+  it('下载期间会话删了：旧消息的文件不存', async () => {
+    let deleted = false;
     const server = createServer((_req, res) => {
-      generation++;
+      deleted = true;
       res.end('hi');
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const fx = await setup({}, { network: LOCAL_UPSTREAM, generationOf: () => generation });
+    const fx = await setup({}, { network: LOCAL_UPSTREAM, isRetired: () => deleted });
     try {
       const data = `http://127.0.0.1:${(server.address() as AddressInfo).port}/old.txt`;
       const { message } = await fx.attach('s-q', { kind: 'file', data, name: 'old.txt' });
-      expect(generation).toBe(1);
+      expect(deleted).toBe(true);
       expect(message.attachments?.[0]?.data).toBe(data);
       await expect(fx.store.list('attachments:/s-q')).rejects.toThrow('ENOENT');
     } finally {
       await fx.dispose();
       await new Promise(resolve => server.close(resolve));
-    }
-  });
-
-  it('处理途中会话表读不出：不算删过，文件照存、照读', async () => {
-    const reads = [1];
-    const fx = await setup({}, { generationOf: () => reads.shift() });
-    try {
-      const { ref, desc } = await fx.upload('s-q', 'a.txt', '正文');
-      expect(ref).toMatch(/^attachments:\/s-q\//);
-      expect(desc).toContain('正文');
-    } finally {
-      await fx.dispose();
     }
   });
 

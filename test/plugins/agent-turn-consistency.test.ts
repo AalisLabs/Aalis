@@ -189,36 +189,23 @@ it('仅由空白构成的非法 JSON 不应按无参执行', async () => {
   expect(s.executed()).toBe(0);
 });
 
-it.each<[string, number | undefined, number | undefined, number]>([
-  ['代号不变：记下', 0, 0, 1],
-  ['代号变大（会话删过）：舍弃', 0, 1, 0],
-  ['会话表读不出、之后读出来了：不算删过，记下', undefined, 1, 1],
-])('连续清理期间到达的群消息等最后一次放开，%s', async (_name, before, after, recorded) => {
+it.each<[string, boolean, number]>([
+  ['会话还在：记下', false, 1],
+  ['会话删了：舍弃', true, 0],
+])('连续清理期间到达的群消息等最后一次放开，%s', async (_name, gone, recorded) => {
   const s = await boot();
-  const generation = vi.spyOn(s.manager, 'generationOf').mockReturnValue(before);
+  const deleted = vi.spyOn(s.manager, 'isRetired');
   const first = s.a.clearing([sessionId], async () => {});
   const arrival = s.a.arrive(msg('待归档'));
   const second = first.then(() =>
     s.a.clearing([sessionId], async () => {
-      generation.mockReturnValue(after);
+      deleted.mockReturnValue(gone);
       await new Promise(resolve => setImmediate(resolve));
       expect(await s.history()).toHaveLength(0);
     }),
   );
   await Promise.all([arrival, second]);
   expect(await s.history()).toHaveLength(recorded);
-});
-
-it('清理按住期间交来的话，那时会话表读不出、放开时读出来了：不算删过，照样开轮', async () => {
-  const s = await boot();
-  const generation = vi.spyOn(s.manager, 'generationOf').mockReturnValue(undefined);
-  let turn: Promise<unknown> | undefined;
-  await s.a.clearing([sessionId], async () => {
-    turn = s.say('期间的消息');
-    generation.mockReturnValue(1);
-  });
-  await turn;
-  expect(s.model.requests).toHaveLength(1);
 });
 
 it('整段读入十五万条历史后应保留最近的消息参与模型请求', async () => {

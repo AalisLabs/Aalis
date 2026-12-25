@@ -240,7 +240,7 @@ describe('删会话先叫停会话名下的事、等它们停完', () => {
 });
 
 describe('没有贡献点服务', () => {
-  it('删会话与取消登记工作区抛错，什么都不动：会话仍在表里、没记删过、代号没变，工作区仍登记', async () => {
+  it('删会话与取消登记工作区抛错，什么都不动：会话仍在表里、不算删过，工作区仍登记', async () => {
     const { steps, sm } = await setup({ withContributions: false });
     const session = await sm().createSession({}, { createdFrom: 'webui' });
     const { workspace } = sm().addWorkspace('/zz-holdings');
@@ -253,7 +253,6 @@ describe('没有贡献点服务', () => {
     for (const each of [session, inside]) {
       expect(sm().getSession(each.id), each.id).toBeDefined();
       expect(sm().isRetired(each.id), each.id).toBe(false);
-      expect(sm().generationOf(each.id), each.id).toBe(0);
     }
     expect(
       sm()

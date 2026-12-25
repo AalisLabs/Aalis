@@ -1786,7 +1786,7 @@ it('通知到时会话表读不出、排队期间读出来了：不算删过，�
   expect((await s.history()).at(-1)).toMatchObject({ kind: 'friend_add' });
 });
 
-it('带附件收据的入站正常交出，普通通知排队期间换代则不入档', async () => {
+it('带附件收据的入站正常交出，普通通知排队期间会话删了则不入档', async () => {
   const s = await boot();
   await s.login([]);
   push(raw(2));
@@ -1794,8 +1794,9 @@ it('带附件收据的入站正常交出，普通通知排队期间换代则不�
   expect(s.inbound).toHaveLength(1);
   const notice = { post_type: 'notice', notice_type: 'friend_add', user_id: 20000, self_id: 10000 };
   push(notice);
-  vi.spyOn(s.manager, 'generationOf').mockReturnValue(1);
+  const deleted = vi.spyOn(s.manager, 'isRetired').mockReturnValue(true);
   await tick();
+  deleted.mockRestore();
   expect(await s.ids()).toEqual(['1', '2']);
   push(notice);
   await tick();

@@ -21,12 +21,10 @@ export interface SeenStore {
 /**
  * 读出已读记录。文件不存在按没有记录起步；内容坏了告警后同样从空起步，下次记已读时覆盖。
  * 读不出来（权限、存储不可用）直接抛出：照空表落盘会覆盖原有记录。
- * deleted 判一个会话是不是已经删掉：本服务不在时删掉的会话收不到删除事件，读回时据它丢掉，丢掉的下次落盘不写回
  */
 export async function openSeenStore(
   storage: Pick<PluginDirStorage, 'readFile' | 'writeFile' | 'uri'>,
   logger: Logger,
-  deleted: (sessionId: string) => boolean,
 ): Promise<SeenStore> {
   const seen = new Map<string, number>();
   let text: string | undefined;
@@ -38,7 +36,7 @@ export async function openSeenStore(
   if (text !== undefined) {
     try {
       const { seen: entries } = JSON.parse(text) as { seen: Record<string, unknown> };
-      for (const [id, at] of Object.entries(entries)) if (typeof at === 'number' && !deleted(id)) seen.set(id, at);
+      for (const [id, at] of Object.entries(entries)) if (typeof at === 'number') seen.set(id, at);
     } catch (err) {
       logger.warn(`已读记录 ${storage.uri(SEEN)} 读不懂，按没有记录起步，下次记已读时覆盖:`, err);
     }

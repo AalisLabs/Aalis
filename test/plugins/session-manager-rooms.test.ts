@@ -95,28 +95,6 @@ describe('openRoom：按地址找或建', () => {
     expect(sm.openRoom(DIRECT).id).toBe('room-a');
   });
 
-  it('新房间的随机 id 撞上这次激活里删过、没记成删过的 id（没有 idGenerated 的旧根会话）：不交出它（建档通知、收录往下交照常）', async () => {
-    const uuid = vi.spyOn(globalThis.crypto, 'randomUUID');
-    const old = 'session-0000aaaa';
-    const { sm, created } = await setup(
-      fakeMemory({
-        [old]: { id: old, children: [], status: 'waiting', createdAt: 1, updatedAt: 1, createdFrom: 'webui' },
-      }),
-    );
-    await sm.deleteSession(old);
-    expect(sm.isRetired(old), '记录上没有 idGenerated，不记成删过').toBe(false);
-    expect(sm.generationOf(old)).toBe(1);
-    uuid
-      .mockReturnValueOnce('0000aaaa-0000-4000-8000-000000000000')
-      .mockReturnValueOnce('0000bbbb-0000-4000-8000-000000000000');
-    const room = sm.openRoom(GROUP);
-    expect(room.id).toBe('session-0000bbbb');
-    expect(await sm.recordInbound({ content: '<消息>', sessionId: room.id, platform: 'onebot', selfId: '10000' })).toBe(
-      true,
-    );
-    expect(created.map(s => s.id)).toEqual([room.id]);
-  });
-
   it('刚建的房间当场就能收录：由这条入站补名、改窗口的显示名，建档通知的监听者还没跑完也一样', async () => {
     const { host, sm } = await setup();
     const gate = deferred();

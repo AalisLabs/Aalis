@@ -158,8 +158,7 @@ export interface SessionInfo {
   kind: SessionKind;
   /**
    * id 由会话管理给（openRoom 与 createSession 建的：IM 房间、新建的根会话、子会话）的为 true，建档时写，之后不变；按调用方给的
-   * id 建档的（ensureSession）没有。删掉之后算不算删过只据它定（{@link SessionManagerService.isRetired}），没有它的记录不算。
-   * 不收调用方传值
+   * id 建档的（ensureSession）没有。不收调用方传值
    */
   idGenerated?: boolean;
   /**
@@ -448,18 +447,13 @@ export function sessionsToSearch(
 /** 改会话时调用方能给的字段：metadata 合并式改（顶层键整键替换） */
 export type SessionUpdates = Partial<Pick<SessionInfo, 'name' | 'status' | 'metadata'>>;
 
-/**
- * 记下 before（当时的 {@link SessionManagerService.generationOf}）之后，这个会话删过没有：两次都读得出、后一次更大的算。此刻读不出的、
- * 更小的（换了后端）不算；记下时读不出的（没有 before）无从比，只认删过、不会再回来的（{@link SessionManagerService.isRetired}）
- */
+/** 会话删过没有：同 {@link SessionManagerService.isRetired} */
 export function deletedSince(
-  sessions: Pick<SessionManagerService, 'generationOf' | 'isRetired'>,
+  sessions: Pick<SessionManagerService, 'isRetired'>,
   sessionId: string,
-  before: number | undefined,
+  _before?: number,
 ): boolean {
-  if (before === undefined) return sessions.isRetired(sessionId);
-  const now = sessions.generationOf(sessionId);
-  return now !== undefined && now > before;
+  return sessions.isRetired(sessionId);
 }
 
 /**
@@ -505,8 +499,7 @@ export interface SessionManagerService {
   /**
    * 删除会话，连同下面各级子会话：先从表里摘掉，停下在跑的一轮，删各级子会话，再调 `session:holdings` 登记的各份的 stop 停下这个
    * 会话名下的事、全部落定才往下（没有上限），然后发 `session:deleted`，最后经 memory:clear 清它的消息历史与各插件按会话存的数据。
-   * 一份 stop 抛错只记成出错，不拦住别的与之后各步，删完之后交给调用方。有要删的会话而贡献点服务不在时抛错，什么都不动。删除前后的
-   * 两代见 {@link generationOf}
+   * 一份 stop 抛错只记成出错，不拦住别的与之后各步，删完之后交给调用方。有要删的会话而贡献点服务不在时抛错，什么都不动
    */
   deleteSession(id: string): Promise<void>;
 
@@ -533,24 +526,13 @@ export interface SessionManagerService {
   openRoom(address: RoomAddress): SessionInfo;
   /** 恒为 true：openRoom 交回的会话当场就能往里写，不用等 */
   roomSettled(sessionId: string): Promise<boolean>;
-  /**
-   * 这个会话开始删除的次数，分删除前后的两代：开始删除这个会话时（与收录从此放掉带着这个房间 id 的入站、让别的会话新来的入站在
-   * recordInbound 里等着同一步，同步地，带子会话的先于删子会话）加一；其余时候不变，删过的 id 之后再建档也不变；没删过的为 0。
-   * 所有会话都记，跟会话表存在同一个后端里：会话管理重新激活、宿主重启之后照样；换后端时跟会话表一样，换成新后端里记下的。
-   * 会话表读不出来时交回 undefined，与没删过的 0 分得开。记下之后这个会话删没删过一律由 {@link deletedSince} 判，读不出的照样记下，
-   * 不当成 0。据它判的有三类：网关每个前置相位之前与交给 agent 的 arrive、handleMessage 之前，agent 在 arrive 记下与交给通道之前（按住期间
-   * 等着的放开之后），放掉删除开始之前已收录的旧一代（见 api-agent 的 arrive 与 handleMessage）；拿到会话 id 之后、写进去之前自己先存东西的一方
-   * （平台适配器存附件与通知入档；网页端存上传的附件），写之前判成删过的不写、已存下的自己删掉（删除时的清理可能在存完之前就跑过，
-   * 之后没有谁会清它们）；按会话 id 记着往后要做的事的一方，记下时连同
-   * 它一起记，之后判成删过的即记下之后删的：删除那一刻自己不在、没被叫停的，回来时据此认出并清掉。
-   * 会话管理不在时没有删除：记下时不在的同读不出来，判的时候不在的按没删过
-   */
+  /** 恒为 undefined：删没删过用 {@link isRetired} 问 */
   generationOf(sessionId: string): number | undefined;
   /**
-   * 这个 id 是不是删过、之后不会再回来的会话。记录上带着 {@link SessionInfo.idGenerated} 的会话（id 由会话管理给：IM 房间、新建的
-   * 根会话、子会话）从开始删除那一步起就是（找或建与新建会话都不再交出这个 id，按 id 建档的 ensureSession 抛错），之后一直是：
-   * 跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样是；换后端时跟会话表一样，换成新后端里记下的。记录上没有这个标记的会话不是（按调用方给的 id 建档的 ensureSession 没有它，删掉之后照常
-   * 按同一个 id 补建）。收录据它放掉入站（见 {@link recordInbound}）
+   * 这个 id 是不是会话管理给过、现在不在会话表里的会话（IM 房间、新建的根会话、子会话），平常即删掉了的：开始删除那一步起就是，之后
+   * 一直是，会话管理重新激活、宿主重启之后照样是。按会话表此刻的样子答：换了记忆后端的，原来那一家的会话在这里也答是。所以只据它不收、
+   * 不写（收录据它放掉入站，见 {@link recordInbound}），不据它删东西：删数据只由删会话这一次做（`session:holdings` 的 stop、
+   * `session:deleted` 与 memory:clear）。按调用方给的 id 建档的（ensureSession）不是：删掉之后照常按同一个 id 补建
    */
   isRetired(sessionId: string): boolean;
   /**

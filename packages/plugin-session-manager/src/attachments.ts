@@ -21,13 +21,7 @@ import {
   type SessionAttachmentsService,
   sessionDirName,
 } from '@aalis/api-media';
-import {
-  deletedSince,
-  placeLabel,
-  rootSessionOf,
-  type SessionManagerService,
-  sessionLabel,
-} from '@aalis/api-session-manager';
+import { placeLabel, rootSessionOf, type SessionManagerService, sessionLabel } from '@aalis/api-session-manager';
 import { isStorageNotFound, parseStorageUri, type StorageEntry, type StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import type { IncomingMessage } from '@aalis/schema-message';
@@ -70,7 +64,8 @@ interface Dir {
 interface Carried {
   sessionId: string;
   uris: Set<string>;
-  generation: number | undefined;
+  /** 收到之后会话删了没有 */
+  deleted: () => boolean;
   message?: IncomingMessage;
 }
 
@@ -101,7 +96,7 @@ interface Item {
 interface Deps {
   /** 可选：不在时写入抛错，清理、保留期与说明什么都不做 */
   storage: Pick<ServiceSelection<StorageService>, 'present' | 'use'>;
-  sessions: Pick<SessionManagerService, 'getSession' | 'generationOf' | 'isRetired' | 'placeOf' | 'getPlace'>;
+  sessions: Pick<SessionManagerService, 'getSession' | 'isRetired' | 'placeOf' | 'getPlace'>;
   i18n: Pick<ServiceSelection<I18nService>, 'present' | 'use'>;
   logger: Logger;
   retention: Retention;
@@ -132,6 +127,12 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     dir.tail = tail;
     return run;
   }
+
+  /** 从此刻起，会话 sessionId 删了没有 */
+  const watchDeleted = (sessionId: string): (() => boolean) => {
+    const known = sessions.getSession(sessionId);
+    return () => (known ? sessions.getSession(sessionId) !== known : sessions.isRetired(sessionId));
+  };
 
   /** 摘掉交接完的 */
   const prune = () => {
@@ -306,8 +307,8 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     origin: AttachmentOrigin,
     carried?: Carried,
   ): Promise<string> {
-    if (!carried && sessions.isRetired(sessionId)) throw new Error(`会话 ${sessionId} 已删除，不能写入附件`);
-    const { generation } = carried ?? { generation: sessions.generationOf(sessionId) };
+    const deleted = carried?.deleted ?? watchDeleted(sessionId);
+    if (!carried && deleted()) throw new Error(`会话 ${sessionId} 已删除，不能写入附件`);
     const store = storage.use;
     const name = sessionDirName(sessionId);
     const { format, ext } = detect(file.bytes);
@@ -316,8 +317,8 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     const uri = `${dirUri(name)}/${fileName}`;
     carried?.uris.add(uri);
     return inDir(name, async dir => {
-      // 算哈希和排队期间可能换代。上一代的收据不写文件，交接时按代号放掉消息。
-      if (deletedSince(sessions, sessionId, generation)) {
+      // 算哈希和排队期间会话可能删掉：不写文件，消息在交接时放掉
+      if (deleted()) {
         if (!carried) throw new Error(`会话 ${sessionId} 已删除，不能写入附件`);
         return uri;
       }
@@ -336,7 +337,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       dir.readme ||= '';
       // 说明写不下不拦附件：下一次写进这个目录时再写
       await writeReadme(name, dir, sessionId).catch(err => logger.warn(`会话附件的说明没能写下 (${name}):`, err));
-      if (deletedSince(sessions, sessionId, generation)) {
+      if (deleted()) {
         await removeAttachment(name, fileName);
         await sweep(name, dir);
         if (!carried) throw new Error(`会话 ${sessionId} 已删除，已撤销附件写入`);
@@ -357,7 +358,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     write: (sessionId, file, origin) => put(sessionId, file, origin),
     receive(sessionId, origin): AttachmentReceipt {
       prune();
-      const generation = sessions.generationOf(sessionId);
+      const deleted = watchDeleted(sessionId);
       // 第一次存的时候记下：没存过附件的收据不记
       let record: Carried | undefined;
       const dropped = () => {
@@ -366,13 +367,13 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       return {
         store(file) {
           if (!record) {
-            record = { sessionId, uris: new Set(), generation };
+            record = { sessionId, uris: new Set(), deleted };
             carrying.add(record);
           }
           return put(sessionId, file, origin, record);
         },
         async handOver(message) {
-          if (!deletedSince(sessions, sessionId, generation)) {
+          if (!deleted()) {
             if (record) record.message = message;
             return true;
           }
@@ -452,11 +453,9 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     return removed;
   }
 
-  /** 删了会话：删除之前那一代还在路上的附件不再留，接着的清理照常删；删除开始之后收到的是新的一代，照旧在路上 */
+  /** 删了会话：删除之前收到、还在路上的附件不再留，接着的清理照常删 */
   function forget(sessionId: string): void {
-    for (const carried of carrying)
-      if (carried.sessionId === sessionId && deletedSince(sessions, sessionId, carried.generation))
-        carrying.delete(carried);
+    for (const carried of carrying) if (carried.sessionId === sessionId && carried.deleted()) carrying.delete(carried);
   }
 
   /** 会话建档或改了名（标题、名字、场所）：它有附件目录时按此刻的样子改写说明；sessionIds 是它与它的各级子会话 */

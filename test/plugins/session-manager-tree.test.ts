@@ -238,24 +238,6 @@ describe('删除会话', () => {
     expect(order).toEqual([`deleted:${id}`, 'clear']);
   });
 
-  it('代号：开始删除的同一步换（带子会话的不等删完子会话），删完同一 id 再建档也不换回去；连带删掉的子会话各自换，别的会话不变', async () => {
-    const { sm } = await setup();
-    // 按固定 id 建档：删掉之后能按同一个 id 再建档（id 由会话管理给的删掉之后不再建档）
-    const parent = await sm.ensureSession('zz-parent', { name: '<父会话>' });
-    const child = await sm.createSession({ parentId: parent.id });
-    const other = await sm.createSession({ name: '<另一个会话>' });
-    const before = new Map([parent, child, other].map(({ id }) => [id, sm.generationOf(id)]));
-    const deleting = sm.deleteSession(parent.id);
-    expect(sm.generationOf(parent.id), '开始删除的同一步就换了').not.toBe(before.get(parent.id));
-    expect(sm.generationOf(child.id), '子会话在开始删它的同一步换').not.toBe(before.get(child.id));
-    await deleting;
-    expect(sm.generationOf(parent.id), '删完之后不换回去').not.toBe(before.get(parent.id));
-    expect(sm.generationOf(other.id), '别的会话不变').toBe(before.get(other.id));
-    const deleted = sm.generationOf(parent.id);
-    await sm.ensureSession(parent.id);
-    expect(sm.generationOf(parent.id), '同一 id 再建档不换').toBe(deleted);
-  });
-
   type Node = 'parent' | 'first' | 'grandchild' | 'second';
 
   /**
